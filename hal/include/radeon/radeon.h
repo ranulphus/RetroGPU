@@ -266,4 +266,11 @@ void radeon_cursor_colours(uint32_t c0, uint32_t c1);
 void radeon_cursor_show(int on);
 void radeon_cursor_move(int x, int y);
 
+/* r300tri.c: the R300 family's 3D engine by plain register writes (RX2): its defaults, then the state and the
+ * draw for Gouraud triangles (eight floats a vertex: x, y, z, w in window coordinates, then r, g, b, a) into a
+ * 32-bit surface at off, pitch_bytes a row, w x h. */
+void r300_3d_init(void);
+void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h);
+void r300_tri0_draw(const float *v, int n);
+
 #endif

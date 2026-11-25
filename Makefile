@@ -25,7 +25,8 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
               hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
               hal/src/rg/radeon.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c \
-              hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c
+              hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
+              hal/src/radeon/r300tri.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -113,7 +114,7 @@ build/djgpp/libr128.a: $(R128_SRCS:%.c=build/djgpp/%.o)
 	$(DJAR) rcs $@ $^
 # The ATI Radeon (docs/radeon.md): its register layer, a library of its own as the Rage 128's.
 RADEON_SRCS := hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c hal/src/radeon/tri.c \
-               hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c
+               hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c hal/src/radeon/r300tri.c
 build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -180,6 +181,8 @@ DJ_SRC_DMEM := tests/radeon/dmem.c build/djgpp/libradeon.a
 DJ_SRC_DCOPY := tests/radeon/dcopy.c build/djgpp/libradeon.a
 # DTRI0 (RD2: three Gouraud triangles by plain register writes: coverage, colours, depth).
 DJ_SRC_DTRI0 := tests/radeon/dtri0.c build/djgpp/libradeon.a
+# DTRI3 (RX2: the R300 family's first Gouraud triangle by plain register writes: coverage, colours).
+DJ_SRC_DTRI3 := tests/radeon/dtri3.c build/djgpp/libradeon.a
 # DTRI (RD2: RTRI's scenes against OpenGL's rules: Gouraud, Z, blending, textures, fog).
 DJ_SRC_DTRI := tests/radeon/dtri.c build/djgpp/libradeon.a
 # DMIP (which mipmap level the chip takes, by footprint).
@@ -254,6 +257,7 @@ build/djgpp/DFLIP.EXE: tests/radeon/dflip.c build/djgpp/libradeon.a
 build/djgpp/DMEM.EXE: tests/radeon/dmem.c build/djgpp/libradeon.a
 build/djgpp/DCOPY.EXE: tests/radeon/dcopy.c build/djgpp/libradeon.a
 build/djgpp/DTRI0.EXE: tests/radeon/dtri0.c build/djgpp/libradeon.a
+build/djgpp/DTRI3.EXE: tests/radeon/dtri3.c build/djgpp/libradeon.a
 build/djgpp/DTRI.EXE: tests/radeon/dtri.c build/djgpp/libradeon.a
 build/djgpp/DMIP.EXE: tests/radeon/dmip.c build/djgpp/libradeon.a
 build/djgpp/DTRI32.EXE: tests/radeon/dtri32.c build/djgpp/libradeon.a

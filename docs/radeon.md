@@ -468,3 +468,29 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   1290 MB/s (20 and 40 times uncached), reads 7 MB/s, the frame in 0.4 ms; readback and engine-sees still 0 wrong.
   BAR0 is 128 MB (the two 64 MB apertures inside it, BAR2 after it): the CPU reaches the first 64 MB of memory.
 - Owed: a watcher's word on DCURSOR (the arrow drawn) and DFLIP (no black flashes).
+
+### RX2, first part: a Gouraud triangle by plain register writes (bench F, 2026-11-25)
+
+- hal/src/radeon/r300tri.c: the engine's defaults (X.org's RADEONInit3DEngine, R300 part, without its preloaded
+  programs), then a draw's state and the draw: a two-instruction vertex program (out 0 = in 0, out 1 = in 1:
+  the RV370 has the vertex engine, so it is used, not the bypass X.org keeps for chips without), two streams of
+  four floats, the colour carried as texture coordinate 0 through the rasteriser's texture interpolators into the
+  fragment program's temp 0, a one-instruction fragment program (temp 0 * 1 + 0), ARGB8888 into a linear surface,
+  no blending, no depth; the vertices through SE_VF_CNTL and SE_PORT_DATA0. regs_r300.h: X.org's radeon_reg.h
+  definitions by a script, plus seven of Mesa's r300_reg.h that X.org's lacks.
+- DTRI3: one triangle, red, green and blue at its corners, 640x480x32: coverage exact (72,322 pixels inside lit,
+  none of 231,098 outside), the centroid 85,85,85 and the corners 204,26,26 / 25,204,26 / 25,26,204 exactly;
+  three runs, z 0.25-0.9.
+- What it took (the known-good reference: r300g, Mesa 11.2, drawing the same triangle on bench F's own card
+  under its Ubuntu, its command stream captured by an ioctl shim: out/rx2/):
+  - **A vertex-program instruction reads one input register.** Its unused sources (every component forced to
+    0) must name the same input as the real one; naming input 0 there made an instruction meant to read input 1
+    read input 0: every colour came out as the position. r300g's words name the same register in all three.
+  - The program's words go through VAP_PVS_UPLOAD_DATA (0x2208), as Mesa's drivers write them; the colour as a
+    texture coordinate, as r300g carries every varying; VAP_INPUT_CNTL_0 0x5555 and _1 POS | TC0; the streams
+    without SIGNED, written before the program; the index range (VF_MAX/MIN_VTX_INDX) and VAP_VTX_SIZE last
+    before the draw. (Not each proved necessary: what r300g does, kept.)
+- **A hang on the way (12:51):** a probe sent a vertex of 12 dwords against VAP_VTX_SIZE 8; the 3D engine waited
+  for the rest, the soft reset didn't free it, and the next run's first writes froze the PC (the owner switched
+  it off and on). DTRI3 now refuses to write to an engine that isn't idle. Never send vertex data that
+  disagrees with VAP_VTX_SIZE.
