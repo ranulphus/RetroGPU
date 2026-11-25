@@ -195,9 +195,9 @@ int main(int argc, char **argv)
 
     /* BAR2: the registers (64 KB). Reads only, but for the clock index (put back). */
     mmio = (volatile uint32_t *)sys_map_phys(bar2 & ~0xFu, RADEON_MMIO_BYTES);
-    if (!mmio) {
+    if (!mmio) {                                /* (the BIOS's name and the VBE modes are still worth having) */
         hx_test("regs", 0, "BAR2 not mapped");
-        hx_done(1);
+        goto bios;
     }
     hx_log("DPROBE-REG config_cntl=%08lx xstrap=%08lx bonds=%08lx memsize=%08lx aper0=%08lx aper1=%08lx aper_size=%08lx "
            "reg1=%08lx reg_aper_size=%08lx", (unsigned long)rd(RADEON_CONFIG_CNTL), (unsigned long)rd(RADEON_CONFIG_XSTRAP),
@@ -261,6 +261,7 @@ int main(int argc, char **argv)
     sys_unmap_phys((void *)mmio, RADEON_MMIO_BYTES);
 
     /* The video BIOS (the shadow at C000:0): the signature and its name. */
+bios:
     {
         const uint8_t *rom = (const uint8_t *)sys_real_ptr(0xC000, 0);
         int sig = rom && rom[0] == 0x55 && rom[1] == 0xAA, ati = 0, at = -1;
