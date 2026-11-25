@@ -4,12 +4,14 @@
  * every VBE mode its BIOS offers (DPROBE-MODE lines, unfiltered). RPROBE (tests/r128/rprobe.c), from which it is
  * made.
  *
- *   DPROBE [nopll]
+ *   DPROBE [nopll | pll]
  *
  * Reads only, with one exception: the PLL registers are read through CLOCK_CNTL_INDEX (an index write selects one,
  * with the write-enable bit clear), and the index the BIOS left there is put back at the end. After every PLL
  * access 5 ms pass: on the RV100, RS100 and RS200 "the chip could hang on a subsequent access" otherwise (X.org's
- * RADEONPllErrataAfterData, CHIP_ERRATA_PLL_DELAY). nopll: no PLL reads at all.
+ * RADEONPllErrataAfterData, CHIP_ERRATA_PLL_DELAY). nopll: no PLL reads at all. A chip of a later family (the
+ * R300's: bench F's X550, RX0 of the X550 plan) has its PLLs read only when asked (pll): its errata aren't the
+ * R100's, and the probe then writes nothing at all.
  *
  * Lines: DPROBE-PCI, DPROBE-AGP, DPROBE-REG, DPROBE-MEM, DPROBE-CRTC, DPROBE-CP, DPROBE-PLL, DPROBE-BIOS,
  * DPROBE-VBE, DPROBE-MODE; tests "pci", "regs", "bios", "vbe". Register offsets are X.org's xf86-video-ati
@@ -81,7 +83,10 @@ static const char *radeon_name(uint16_t id)
     case 0x4C57: case 0x4C58: return "Radeon Mobility M7";
     case 0x4136: case 0x4336: return "Radeon IGP 320 (RS100)";
     case 0x4137: case 0x4337: case 0x4237: case 0x4437: return "Radeon IGP 330/340/350 (RS200)";
-    default: return "not an R100-family Radeon known here";
+    /* (the R300 family's PCIe RV370 and RV380, by xf86-video-ati's list: X300, X550, X600, X1050) */
+    case 0x5B60: case 0x5B62: case 0x5B63: case 0x5B64: case 0x5B65: return "Radeon RV370 (X300/X550/X1050)";
+    case 0x3E50: case 0x3E54: return "Radeon RV380 (X600)";
+    default: return "not a Radeon known here";
     }
 }
 
@@ -138,8 +143,11 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++)
         if (!strcmp(argv[i], "nopll"))
             nopll = 1;
+        else if (!strcmp(argv[i], "pll"))
+            nopll = -1;
     hx_init(1, argv, "dprobe");                 /* (its own arguments only) */
-    for (bus = 0; bus < 4 && !found; bus++)       /* (an AGP card sits behind the AGP bridge: bus 1) */
+    for (bus = 0; bus < 8 && !found; bus++)       /* (an AGP card sits behind the AGP bridge, bus 1; a PCIe one
+                                                     behind its root port, wherever the BIOS numbered it) */
         for (dev = 0; dev < 32 && !found; dev++) {
             uint32_t id = mga_pci_read32(bus, dev, 0, 0);
             uint32_t cls = mga_pci_read32(bus, dev, 0, 0x08) >> 16;
@@ -173,7 +181,13 @@ int main(int argc, char **argv)
                 hx_log("DPROBE-AGP cap=%02x version=%u.%u status=%08x command=%08x", (unsigned)cap,
                        (unsigned)((w >> 20) & 0xF), (unsigned)((w >> 16) & 0xF),
                        (unsigned)mga_pci_read32(bx, dx, 0, cap + 4), (unsigned)mga_pci_read32(bx, dx, 0, cap + 8));
-            else
+            else if ((w & 0xFF) == 0x10) {      /* PCI Express: the link's width and speed, as trained and as able */
+                uint32_t lcap = mga_pci_read32(bx, dx, 0, cap + 0x0C), lst = mga_pci_read32(bx, dx, 0, cap + 0x10) >> 16;
+                hx_log("DPROBE-PCIE cap=%02x version=%u type=%u link=x%u gen%u able=x%u gen%u devctl=%04x", (unsigned)cap,
+                       (unsigned)((w >> 16) & 0xF), (unsigned)((w >> 20) & 0xF), (unsigned)((lst >> 4) & 0x3F),
+                       (unsigned)(lst & 0xF), (unsigned)((lcap >> 4) & 0x3F), (unsigned)(lcap & 0xF),
+                       (unsigned)(mga_pci_read32(bx, dx, 0, cap + 0x08) & 0xFFFF));
+            } else
                 hx_log("DPROBE-AGP cap=%02x id=%02x", (unsigned)cap, (unsigned)(w & 0xFF));
             cap = (w >> 8) & 0xFC;
         }
@@ -223,7 +237,13 @@ int main(int argc, char **argv)
            (unsigned long)rd(RADEON_RBBM_SOFT_RESET), (unsigned long)rd(RADEON_CP_CSQ_CNTL),
            (unsigned long)rd(RADEON_CP_CSQ_STAT), (unsigned long)rd(RADEON_CP_RB_CNTL),
            (unsigned long)rd(RADEON_SE_CNTL_STATUS), (unsigned long)rd(RADEON_RB3D_DSTCACHE_CTLSTAT));
-    if (!nopll) {
+    if (nopll == 0 && !strstr(radeon_name(did), "R100") && !strstr(radeon_name(did), "RV100")
+        && !strstr(radeon_name(did), "RV200") && !strstr(radeon_name(did), "RS1") && !strstr(radeon_name(did), "RS2")
+        && !strstr(radeon_name(did), "M6") && !strstr(radeon_name(did), "M7")) {
+        hx_log("DPROBE-PLL skipped: not an R100-family chip (DPROBE pll reads them)");
+        nopll = 1;
+    }
+    if (nopll <= 0) {
         /* (CLK_PIN 01, PPLL_CNTL 02, PPLL_REF_DIV 03, PPLL_DIV_0-3 04-07, VCLK_ECP 08, HTOTAL 09, M_SPLL_REF_FB_DIV
          * 0A, AGP_PLL 0B, SPLL 0C, SCLK 0D, MPLL 0E, MCLK 12) */
         static const uint8_t which[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D,
@@ -252,7 +272,8 @@ int main(int argc, char **argv)
                 at = i, ati = 1;
         if (sig) {
             for (i = 0; i < 0x7F00 && !k; i++)
-                if (!memcmp(rom + i, "RADEON", 6) || !memcmp(rom + i, "Radeon", 6) || !memcmp(rom + i, "RV100", 5)) {
+                if (!memcmp(rom + i, "RADEON", 6) || !memcmp(rom + i, "Radeon", 6) || !memcmp(rom + i, "RV100", 5)
+                    || !memcmp(rom + i, "RV37", 4) || !memcmp(rom + i, "X550", 4) || !memcmp(rom + i, "X300", 4)) {
                     int j = i;
                     while (j > 0 && rom[j - 1] >= 32 && rom[j - 1] < 127 && i - j < 24)
                         j--;
