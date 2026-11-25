@@ -65,12 +65,21 @@ static const struct {
     { 0x5158, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
     { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
+    /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
+    { 0x5B60, RADEON_R300, "Radeon X300 / X550 (RV370)" },
+    { 0x5B62, RADEON_R300, "Radeon X600 (RV370)" },
+    { 0x5B63, RADEON_R300, "Radeon X300 / X550 / X1050 (RV370)" },
+    { 0x5B64, RADEON_R300, "FireGL V3100 (RV370)" },
+    { 0x5B65, RADEON_R300, "FireMV 2200 (RV370)" },
+    { 0x3E50, RADEON_R300, "Radeon X600 (RV380)" },
+    { 0x3E54, RADEON_R300, "FireGL V3200 (RV380)" },
 };
 
 int radeon_find(void)
 {
     int bus, dev;
-    for (bus = 0; bus < 4; bus++)               /* (an AGP card sits behind the AGP bridge: bus 1) */
+    for (bus = 0; bus < 8; bus++)               /* (an AGP card behind the AGP bridge, bus 1; a PCIe one behind its
+                                                   root port, wherever the BIOS numbered it: bench F's, bus 1) */
         for (dev = 0; dev < 32; dev++) {
             uint32_t id = pci_read32(bus, dev, 0), cls = pci_read32(bus, dev, 0x08) >> 16;
             unsigned k;
@@ -103,6 +112,14 @@ int radeon_map(void)
     radeon.vram_bytes = radeon_rd(RADEON_CONFIG_MEMSIZE);
     if (radeon.vram_bytes < (1u << 20) || radeon.vram_bytes > (128u << 20))
         radeon.vram_bytes = 32u << 20;
+    {
+        /* The CPU's window onto the memory (CONFIG_APER_SIZE): as large as the memory on the P3's 7000 VE (64 MB),
+         * half of it on bench F's X550 (128 MB, a 64 MB window; the second aperture at +64 MB shows the same memory
+         * again). What the layer uses is what the CPU can reach. */
+        uint32_t aper = radeon_rd(RADEON_CONFIG_APER_SIZE);
+        if (aper >= (1u << 20) && radeon.vram_bytes > aper)
+            radeon.vram_bytes = aper;
+    }
     /* (the engines' offsets count from the frame buffer's place in the chip's own address space: 0 as the P3's
      * BIOS leaves MC_FB_LOCATION) */
     radeon.fb_location = (radeon_rd(RADEON_MC_FB_LOCATION) & 0xFFFFu) << 16;
@@ -216,6 +233,14 @@ static void engine_init(int bpp, int pitch_bytes)
     uint32_t dt = bpp == 8 ? RADEON_DT_CI8 : bpp == 15 ? RADEON_DT_ARGB1555 : bpp == 16 ? RADEON_DT_RGB565
                 : RADEON_DT_ARGB8888;
     uint32_t po = ((uint32_t)(pitch_bytes / 64) << 22) | (radeon.fb_location >> 10);
+    if (radeon.flags & RADEON_R300) {
+        /* RADEONEngineInit's R300 part: tiling of 16 and the pipes (one on an RV3xx), the queue held until both
+         * engines are idle, the 2D cache flushing itself */
+        radeon_wr(R300_GB_TILE_CONFIG, R300_ENABLE_TILING | R300_TILE_SIZE_16 | R300_PIPE_COUNT_RV350);
+        radeon_wr(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
+        radeon_wr(R300_RB2D_DSTCACHE_MODE, radeon_rd(R300_RB2D_DSTCACHE_MODE) | R300_DC_AUTOFLUSH_ENABLE |
+                                           R300_DC_DC_DISABLE_IGNORE_PE);
+    }
     radeon_engine_reset();
     radeon_sync(100000);
     radeon_wr(RADEON_DST_PITCH_OFFSET, po);
@@ -251,6 +276,13 @@ void radeon_vram_written(uint32_t last)
         (void)*(volatile uint32_t *)(radeon.fb + (last & ~3u));   /* (the last write's own dword read back) */
     if (radeon.mmio && radeon_cp_running()) {
         radeon_cp_idle_wait(100000u);           /* (the caches purged in the stream) */
+        return;
+    }
+    if (radeon.mmio && (radeon.flags & RADEON_R300)) {
+        uint32_t t0 = sys_time_us();
+        radeon_wr(RADEON_DSTCACHE_CTLSTAT, radeon_rd(RADEON_DSTCACHE_CTLSTAT) | R300_DC_FLUSH_ALL_2D);
+        while ((radeon_rd(RADEON_DSTCACHE_CTLSTAT) & R300_DC_BUSY) && sys_time_us() - t0 < 100000u)
+            ;
         return;
     }
     if (radeon.mmio) {

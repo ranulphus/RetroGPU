@@ -446,3 +446,22 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   memory guard (since 4f903c7) refused every map at C0000000h and above.
 - Still owed to RX0 (with the owner's and the CUDA project's OK): one textured triangle by Mesa's r300 driver on
   bench F's Ubuntu, its registers and command stream kept as a known-good reference for RX2 and RX3.
+
+### RX1: the register layer's R300 family and the 2D engine (bench F, 2026-11-25)
+
+- `RADEON_R300` in the chip table (RV370 5B60-5B65, RV380 3E50/3E54); the PCI scan to bus 7. The layer uses what
+  the CPU can reach: CONFIG_APER_SIZE (64 MB here, of 128 MB; the second aperture shows the same memory again).
+- The 2D engine's drawing registers are the R100's, unchanged. What is the R300's (xf86-video-ati's
+  RADEONEngineInit, -Flush and -Reset): at set-up GB_TILE_CONFIG (tiling, 16, one pipe on an RV3xx), WAIT_UNTIL
+  2D and 3D idle-clean, RB2D_DSTCACHE_MODE's autoflush and DISABLE_IGNORE_PE; the caches flushed through
+  DSTCACHE_CTLSTAT (0x1714: 2D flush and free, busy in bit 31), never the R100's RB3D_DSTCACHE_CTLSTAT (0x325C); the
+  reset's second part CP, HI and E2 only, then RB3D_DSTCACHE_MODE bit 17, no host path reset. No PLL is touched.
+- The command processor refuses to start on an R300 (R100_cp_microcode and the AIC's GART are the R100's: RX4).
+- Tests (session jobs under GLOS, through C:\BENCH\RX.BAT, which sets HX_LOGFILE: in a graphics mode a session's
+  lines reach neither COM1, which GLOS keeps, nor the SSH output): DMEM 8 MB held 8 s and the whole 64 MB window
+  map clean (none of the P3 card's fault); DTWOD byte-exact at 8, 16 and 32 bits (fill, copy, copy-from, mono,
+  image, mixed); DCOPY 0 of 200 copies wrong; DFLIP 300 frames a phase, no retrace timed out, 13.35 ms frames
+  (75 Hz); DWC with the window uncached: dword fill 65 MB/s, 16-bit stores 32 MB/s, reads 7 MB/s, a 640x480x16
+  frame in 9.4 ms, nothing lost after the flush, the engine sees the CPU's last writes; DCURSOR's image loaded and
+  moved.
+- Owed: a watcher's word on DCURSOR (the arrow drawn) and DFLIP (no black flashes); DWC with `MTRR LFB ON`.

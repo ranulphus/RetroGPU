@@ -56,6 +56,20 @@
 #define RADEON_RB2D_DSTCACHE_CTLSTAT 0x342C     /* (the 2D engine's destination cache, written directly) */
 #define     RADEON_RB2D_DC_FLUSH_ALL 0xFu
 #define     RADEON_RB2D_DC_BUSY     (1u << 31)
+#define RADEON_RB3D_DSTCACHE_MODE   0x3258
+
+/* The R300 family's own (xf86-video-ati 6.14.6's radeon_reg.h, MIT): its destination caches are flushed through
+ * DSTCACHE_CTLSTAT (0x1714: bits 0 and 2 the 2D cache's flush and free, 1 and 3 the 3D cache's; busy in bit 31),
+ * never the R100's RB3D_DSTCACHE_CTLSTAT; the tiling and pipes' configuration; the 2D cache's mode. */
+#define     R300_DC_FLUSH_ALL_2D    0x5u
+#define     R300_DC_BUSY            (1u << 31)
+#define R300_GB_TILE_CONFIG         0x4018
+#define     R300_ENABLE_TILING      (1u << 0)
+#define     R300_PIPE_COUNT_RV350   (0u << 1)       /* (one quad pipe: the RV3xx chips; the R300 and R350 have two) */
+#define     R300_TILE_SIZE_16       (1u << 4)
+#define R300_RB2D_DSTCACHE_MODE     0x3428
+#define     R300_DC_AUTOFLUSH_ENABLE (1u << 8)
+#define     R300_DC_DC_DISABLE_IGNORE_PE (1u << 17)
 
 /* The CRTC: the display start (bytes, a multiple of 8, from DISPLAY_BASE_ADDR), the pitch (pixels / 8), the cursor */
 #define RADEON_CRTC_OFFSET          0x0224

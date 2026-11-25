@@ -106,6 +106,10 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     uint32_t lin, tbl, rb, spare, t0, gart, rp, va, vbytes = radeon_cp_varea_want & ~4095u;
     volatile uint32_t *t;
     uint8_t *blk;
+    /* (R100_cp_microcode and the AIC's PCI GART are the R100 family's: an R300's CP waits for RX4, its microcode
+       and the PCIe GART) */
+    if (radeon.flags & RADEON_R300)
+        return -1;
     if (!radeon.mmio || (bytes & (bytes - 1)) || bytes < 4096u || bytes > (1u << 18))
         return -1;
     if (running)

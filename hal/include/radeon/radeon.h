@@ -45,9 +45,14 @@ extern int radeon_stalled;
 #define RADEON_TILED_Z          32u     /* the 3D engine's depth buffer is always tiled (the chips with a transform
                                          * engine: Mesa's radeon_screen.c, X.org's RADEONChangeSurfaces; the RV100's is
                                          * linear): the CPU sees it through a surface, partial clears by the 3D engine */
+#define RADEON_R300             64u     /* the R300 family (bench F's X550, an RV370: docs/radeon.md's R300 part): the
+                                         * 2D engine's drawing registers are the R100's; its set-up, its caches' flush
+                                         * and its reset are the R300's (xf86-video-ati's RADEONEngineInit, -Flush,
+                                         * -Reset); no 3D engine of the R100's: radeon_3d_* and the CP are not for it
+                                         * yet (RX2 onwards) */
 
 /* chip.c */
-int  radeon_find(void);                 /* 0: a Radeon of the R100 family on PCI (bus 0-3); fills radeon's PCI fields */
+int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
 int  radeon_map(void);                  /* 0: registers and framebuffer mapped, the memory size read */
 void radeon_unmap(void);
 uint32_t radeon_rd(uint32_t off);

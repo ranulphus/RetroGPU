@@ -51,6 +51,13 @@ int radeon_idle(void)
 /* The destination caches out to memory, bounded: the 3D one (RADEONEngineFlush) and the 2D engine's own. */
 static int cache_flush(uint32_t t0, uint32_t timeout_us)
 {
+    if (radeon.flags & RADEON_R300) {   /* (the R300's: DSTCACHE_CTLSTAT, RADEONEngineFlush's R300 branch) */
+        radeon_wr(RADEON_DSTCACHE_CTLSTAT, radeon_rd(RADEON_DSTCACHE_CTLSTAT) | R300_DC_FLUSH_ALL_2D);
+        while (radeon_rd(RADEON_DSTCACHE_CTLSTAT) & R300_DC_BUSY)
+            if (sys_time_us() - t0 >= timeout_us)
+                return -1;
+        return 0;
+    }
     radeon_wr(RADEON_RB2D_DSTCACHE_CTLSTAT, radeon_rd(RADEON_RB2D_DSTCACHE_CTLSTAT) | RADEON_RB2D_DC_FLUSH_ALL);
     while (radeon_rd(RADEON_RB2D_DSTCACHE_CTLSTAT) & RADEON_RB2D_DC_BUSY)
         if (sys_time_us() - t0 >= timeout_us)
@@ -114,6 +121,17 @@ int radeon_engine_reset(void)
     (void)radeon_rd(RADEON_RBBM_SOFT_RESET);
     if ((radeon_rd(RADEON_RBBM_STATUS) & RADEON_RBBM_FIFOCNT_MASK) >= 64)
         cache_flush(sys_time_us(), 100000u);
+    if (radeon.flags & RADEON_R300) {
+        /* RADEONEngineReset's R300 branch (after the same first part, "to un-wedge an R300 after the command
+         * processor got stuck"): the CP, the host interface and the 2D engine reset, then nothing held; the 3D
+         * cache's mode bit 17 as X.org sets it ("FIXME" there); no host path reset */
+        rbbm = radeon_rd(RADEON_RBBM_SOFT_RESET);
+        radeon_wr(RADEON_RBBM_SOFT_RESET, rbbm | RADEON_SOFT_RESET_CP | RADEON_SOFT_RESET_HI | RADEON_SOFT_RESET_E2);
+        (void)radeon_rd(RADEON_RBBM_SOFT_RESET);
+        radeon_wr(RADEON_RBBM_SOFT_RESET, 0);
+        radeon_wr(RADEON_RB3D_DSTCACHE_MODE, radeon_rd(RADEON_RB3D_DSTCACHE_MODE) | (1u << 17));
+        return radeon_idle() ? 0 : -1;
+    }
     host = radeon_rd(RADEON_HOST_PATH_CNTL);
     rbbm = radeon_rd(RADEON_RBBM_SOFT_RESET);
     radeon_wr(RADEON_RBBM_SOFT_RESET, rbbm | eng);
