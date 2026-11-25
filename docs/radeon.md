@@ -464,4 +464,7 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   (75 Hz); DWC with the window uncached: dword fill 65 MB/s, 16-bit stores 32 MB/s, reads 7 MB/s, a 640x480x16
   frame in 9.4 ms, nothing lost after the flush, the engine sees the CPU's last writes; DCURSOR's image loaded and
   moved.
-- Owed: a watcher's word on DCURSOR (the arrow drawn) and DFLIP (no black flashes); DWC with `MTRR LFB ON`.
+- DWC with `glos mtrr lfb on` (GLOS chose E0000000, 32 MB; turned off after): dword fill 1286 MB/s, 16-bit stores
+  1290 MB/s (20 and 40 times uncached), reads 7 MB/s, the frame in 0.4 ms; readback and engine-sees still 0 wrong.
+  BAR0 is 128 MB (the two 64 MB apertures inside it, BAR2 after it): the CPU reaches the first 64 MB of memory.
+- Owed: a watcher's word on DCURSOR (the arrow drawn) and DFLIP (no black flashes).
