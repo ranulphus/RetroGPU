@@ -421,3 +421,28 @@ researched twice. Only the RV100 has been on a bench; the rest of this section i
   `radeon_texstate.c`): anisotropic filtering to 16:1 and a level bias (`PP_TXFILTER`), DXT1, DXT3 and DXT5
   textures (`TXFORMAT` 12, 14, 15), cube maps (`PP_CUBIC_FACES_0-2` at 0x1D24), textures to 2048 a side, and a
   combiner per unit with add, subtract, signed add, blend, dot3 and a scale of 2 or 4.
+
+## The R300 family: bench F's Radeon X550 (RV370, PCIe)
+
+The owner's plan of 2026-11-25 (RX0-RX7: the probe, the 2D engine, a first triangle by register writes, the scenes
+with fragment programs, the command processor through the PCIe GART, DOS-GL's and Glide's back ends, docs and
+merge). The R300's 2D engine is the R100's; its 3D engine is new (no fixed function: a vertex stage, which DOS-GL
+bypasses, R300_PVS_BYPASS, and a fragment program for every pixel). The references stay MIT: xf86-video-ati 6.14.6
+(its R300 Render and textured video by plain register writes in the MMIO path), Linux 2.6.29 (radeon_microcode.h's
+R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7.0.3's r300 driver.
+
+### What RX0 found (bench F, 2026-11-25, `DPROBE`)
+
+- GeCube HM550L: RV370 1002:5B63 rev 00, subsystem 18bc:1070, bus 1 device 0 behind the ICH6's root port, PCI
+  Express x16 at 2.5 GT/s (as able), interrupt 10. BAR0 E0000000 (the frame buffer, two 64 MB apertures:
+  CONFIG_APER_0/1_BASE E0000000 and E4000000), BAR1 I/O A000h, BAR2 E9000000 (the registers; REG_1_BASE E9008000).
+- 128 MB (CONFIG_MEMSIZE 08000000); the VBE BIOS (2.0, "ATI RV370", product "V380", 52 KB) says 16 MB.
+- MC_FB_LOCATION 1FFF0000, MC_AGP_LOCATION 27FF2000 (a GART range at 20000000 already set by the BIOS);
+  AGP_CNTL and AIC_CNTL read FFFFFFFF (none on a PCIe chip); the engine idle (RBBM_STATUS 00000140: 64 FIFO
+  slots), the command processor off; SURFACE_CNTL 100h.
+- 56 VBE modes, 320x200 to 1280x1024 in 8, 15, 16, 24 and 32 bits, every one with the frame buffer at E0000000.
+- The PLLs not read: DPROBE reads them on an R300 only when asked (`DPROBE pll`), so the probe wrote nothing.
+- Under GLOS, the register BAR's mapping (DPMI 0800h at E9000000) needed GLOS phase-h 7089bc8: main's kernel
+  memory guard (since 4f903c7) refused every map at C0000000h and above.
+- Still owed to RX0 (with the owner's and the CUDA project's OK): one textured triangle by Mesa's r300 driver on
+  bench F's Ubuntu, its registers and command stream kept as a known-good reference for RX2 and RX3.
