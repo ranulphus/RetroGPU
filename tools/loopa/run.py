@@ -413,15 +413,39 @@ def parse_serial(text):
 def hdd_disk(a):
     """--hdd: the image as C: (used in place: the guest writes to it), its cylinders from its size (63 sectors
     by 16 heads, as the golden C: is), and no floppy, so the BIOS boots the disk's own MBR. Nothing is put on
-    it: the job's files, RUN.BAT and the harness's tools belong to the golden disk."""
-    if a.exe or a.cmd or a.file or a.pre or a.ovl or a.game or a.net_dos:
-        raise RuntimeError("--hdd boots the disk as it is: no --exe, --cmd, --file, --pre, --ovl, --game or --net-dos")
+    it: the job's files, RUN.BAT and the harness's tools belong to the golden disk. A --game's disk may go with it
+    (as D:, with the --files that go there: GLOS's native runs of the games, its N7), never files for C:."""
+    if a.exe or a.cmd or a.pre or a.net_dos or ((a.ovl or a.file) and not a.game) \
+            or any(not (f.split("=", 1)[1] if "=" in f else "").replace("\\", "/")[:2].upper() == "D:" for f in a.file):
+        raise RuntimeError("--hdd boots the disk as it is: no --exe, --cmd, --pre or --net-dos, and --file and --ovl "
+                           "only onto a --game's D:")
     cimg = os.path.abspath(a.hdd)
     size = os.path.getsize(cimg)
     if not size or size % (63 * 16 * 512):
         raise RuntimeError("--hdd %s: %d bytes, not a whole number of cylinders (63 x 16 x 512)" % (cimg, size))
     a.hdd_cyls = size // (63 * 16 * 512)
     return cimg, "", ""
+
+
+def game_disk(a, vm, tmp):
+    """--game's disk, D: (IDE 0:1): the game's fixture made an image (tools/games/mkimage.sh), copied for the run.
+    (game, its Disk, 86Box's lines for it), or (None, None, "") with no --game."""
+    if not a.game:
+        return None, None, ""
+    game = json.load(open(a.games_file))[a.game]
+    fix = os.environ.get("FIXTURES_DIR", os.path.join(CACHE, "fixtures"))
+    # The D: image's size comes from the game (63 x 16 x cylinders, at most 1023:
+    # the BIOS CHS limit, about 504 MB).
+    cyl = int(game.get("cylinders", 406))
+    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh"), a.game,
+                               os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
+                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
+    gimg = os.path.join(vm, "game.img")
+    sh(["cp", "--sparse=always", gimg_src, gimg])
+    if a.sound is None:
+        a.sound = game.get("sound", "")
+    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, 16, %d, 0, ide\nhdd_02_fn = %s\n"
+                                        "hdd_02_ide_channel = 0:1\n" % (cyl, gimg))
 
 
 def scratch_cyls(mb):
@@ -453,6 +477,17 @@ def run(a):
             raise RuntimeError("--floppy goes with --hdd (the golden boot floppy is the harness's own)")
         if a.hdd:                               # a bench PC's own disk (docs/loops.md): booted as it is
             cimg, bootimg, extra = hdd_disk(a)
+            game, gd, gextra = game_disk(a, vm, tmp)     # (and a game's D: beside it: GLOS's native runs)
+            extra += gextra
+            for spec in a.file:                 # (hdd_disk let D:'s alone through)
+                src, dst = spec.split("=", 1)
+                dst = dst.replace("\\", "/")[2:]
+                parts = dst.strip("/").split("/")[:-1]
+                for i in range(1, len(parts) + 1):
+                    gd.mkdir("/" + "/".join(parts[:i]))
+                gd.put(src, dst)
+            if a.ovl:
+                gd.put(a.ovl, (a.ovl_dst or "D:\\" + game["ovl"])[2:].replace("\\", "/"))
             if a.floppy:                        # ... with a floppy of the job's own in A:, which the BIOS starts
                 bootimg = os.path.join(vm, "boot.img")      # from (GLOS's setup floppy and a blank disk)
                 shutil.copyfile(a.floppy, bootimg)
@@ -476,24 +511,7 @@ def run(a):
             exe_name = os.path.basename(a.exe).upper() if a.exe else None
             if a.exe:
                 d.put(a.exe, "/TEST/" + exe_name)
-            game = None
-            extra = ""
-            if a.game:
-                game = json.load(open(a.games_file))[a.game]
-                fix = os.environ.get("FIXTURES_DIR", os.path.join(CACHE, "fixtures"))
-                # The D: image's size comes from the game (63 x 16 x cylinders, at most 1023:
-                # the BIOS CHS limit, about 504 MB).
-                cyl = int(game.get("cylinders", 406))
-                gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh"), a.game,
-                                           os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
-                                          check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
-                gimg = os.path.join(vm, "game.img")
-                sh(["cp", "--sparse=always", gimg_src, gimg])
-                extra = ("hdd_02_parameters = 63, 16, %d, 0, ide\nhdd_02_fn = %s\n"
-                         "hdd_02_ide_channel = 0:1\n" % (cyl, gimg))
-                gd = Disk(gimg, tmp, "d")
-                if a.sound is None:
-                    a.sound = game.get("sound", "")
+            game, gd, extra = game_disk(a, vm, tmp)
             for spec in a.file:
                 src, dst = spec.split("=", 1) if "=" in spec else (spec, "/TEST/" + os.path.basename(spec).upper())
                 dst = dst.replace("\\", "/")
