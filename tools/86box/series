@@ -52,3 +52,4 @@ local/0136-verr-verw-limit-before-read.patch
 local/0137-mga-tw32-textures.patch
 local/0138-mga-z24-stencil.patch
 local/0139-mga-plnwt.patch
+local/0140-sdl-monitor-regs.patch

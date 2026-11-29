@@ -1,0 +1,57 @@
+diff --git a/src/unix/sdl_monitor.c b/src/unix/sdl_monitor.c
+--- a/src/unix/sdl_monitor.c	2026-11-29 13:48:37.447229203 +0000
++++ b/src/unix/sdl_monitor.c	2026-11-29 14:20:49.549626529 +0000
+@@ -15,6 +15,9 @@
+ #include <86box/keyboard.h>
+ #include <86box/mouse.h>
+ #include <86box/gameport.h>
++#include <86box/pic.h>
++#include <86box/mem.h>
++#include "cpu.h"
+ 
+ #include "sdl_monitor.h"
+ 
+@@ -206,6 +209,43 @@
+                 plat_joystick_state[v].a[n] = x < -32767 ? -32767 : x > 32767 ? 32767 : x;
+             else if (!strncasecmp(xargv[1], "button", 6) && n >= 0 && n < MAX_JOY_BUTTONS)
+                 plat_joystick_state[v].b[n] = x != 0;
++        } else if (strncasecmp(xargv[0], "regs", 4) == 0) {
++            /* RetroGPU local patch: "regs" prints the CPU's state and both PICs'
++             * on one line, for a guest that has gone silent (Loop A asks for it
++             * at a HANG or TIMEOUT). Read from the monitor's thread while the CPU
++             * runs: a snapshot, which a wedged guest holds still. With EIP in a
++             * kernel linked at 0xC0000000 + its physical address (GLOS), the 16
++             * code bytes there too. */
++            uint32_t fl = ((uint32_t) cpu_state.eflags << 16) | cpu_state.flags;
++            printf("REGS cs=%04x eip=%08x ss=%04x esp=%08x ebp=%08x eflags=%08x if=%u vm=%u cpl=%u cr0=%08x "
++                   "cr3=%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x "
++                   "pic1 irr=%02x isr=%02x imr=%02x pic2 irr=%02x isr=%02x imr=%02x",
++                   CS, cpu_state.pc, SS, ESP, EBP, fl, (fl >> 9) & 1, (fl >> 17) & 1, CPL, cr0, cr3,
++                   cpu_state.regs[0].l, cpu_state.regs[3].l, cpu_state.regs[1].l, cpu_state.regs[2].l,
++                   cpu_state.regs[6].l, cpu_state.regs[7].l,
++                   pic.irr, pic.isr, pic.imr, pic2.irr, pic2.isr, pic2.imr);
++            printf(" cr4=%08x", cr4);
++            if (fl & 0x20000) {                 /* V86: below 1 MB, physical as GLOS maps it */
++                uint32_t at = ((uint32_t) CS << 4) + (cpu_state.pc & 0xFFFF), st = ((uint32_t) SS << 4);
++                int i;
++                printf(" code");
++                for (i = 0; i < 8; i++)
++                    printf(" %02x", mem_readb_phys(at + i));
++                printf(" stack");
++                for (i = 0; i < 12; i++) {
++                    uint32_t a = st + ((ESP + 2 * i) & 0xFFFF);
++                    printf(" %04x", mem_readb_phys(a) | (mem_readb_phys(a + 1) << 8));
++                }
++            }
++            if (!(fl & 0x20000) && cpu_state.seg_cs.base + cpu_state.pc >= 0xC0000000u) {
++                uint32_t at = cpu_state.seg_cs.base + cpu_state.pc - 0xC0000000u;
++                int i;
++                printf(" code");
++                for (i = 0; i < 16; i++)
++                    printf(" %02x", mem_readb_phys(at + i));
++            }
++            printf("\n");
++            fflush(stdout);
+         } else if (strncasecmp(xargv[0], "version", 7) == 0) {
+ #ifndef EMU_GIT_HASH
+ #    define EMU_GIT_HASH "0000000"

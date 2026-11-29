@@ -683,7 +683,15 @@ def run(a):
                 break
             time.sleep(0.25)
         if p.poll() is None and status in ("HANG", "TIMEOUT"):
-            # Leave a picture of the emulated display for diagnosis.
+            # The CPU's state, five times (local patch 0140's "regs": REGS lines in the run's 86Box log; a
+            # binary without it says it doesn't know the command), then a picture of the emulated display.
+            try:
+                for _ in range(5):
+                    p.stdin.write(b"regs\n")
+                    p.stdin.flush()
+                    time.sleep(0.2)
+            except OSError:
+                pass
             try:
                 shots = os.path.join(vm, "screenshots")
                 p.stdin.write(b"screenshot\n")
