@@ -553,3 +553,10 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   the function in GL's order (bits 8-10) and the enable (bit 11). DTRI3 blend=1, over a background the CPU paints:
   SRC_ALPHA / ONE_MINUS_SRC_ALPHA, ONE / ONE, DST_COLOR / ZERO, and the alpha test (GREATER 128): every pixel's
   four channels within 3 of GL's, first try.
+- Z24 with an 8-bit stencil (`r300_depth(.., 24, ..)`, `r300_stencil`, `r300_color_mask`): ZB_FORMAT 2, the depth
+  in each word's top 24 bits (0.2 as 0x333333), the stencil in the low 8; ZB_CNTL bit 0; ZSTENCILCNTL's stencil
+  function (bits 3-5, the depth's numbering), its operations on a failed stencil test, a pass and a failed depth
+  test (6-8, 9-11, 12-14; INCR and DECR saturate), the back faces' the same 12 bits up; STENCILREFMASK. The depth's
+  and the stencil's parts are kept apart, so either sets its own. DTRI3 stencil=1: three triangles counted (INCR),
+  an occluder and a quad behind it whose depth failures INVERT, a REPLACE through the write mask 0xF0, then colour
+  where EQUAL 2, 0xFF and 0xA0 under 0xF0: all 297,123 pixels' stencil bytes, depths and colours exact, first try.

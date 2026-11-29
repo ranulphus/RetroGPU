@@ -246,13 +246,24 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
  * (R300_ZS_*), write its writes; func < 0 no depth test and nothing written. The depth comes from the vertices' z
  * (0 near, 1 far: window coordinates) by SU_DEPTH_SCALE's 2^24 - 1, the 16-bit format keeping the top 16 bits. The
  * Z cache flushed and freed either side, so a CPU clear before and a CPU read after see the memory itself. */
+/* The depth's and the stencil's parts of ZB_CNTL and ZSTENCILCNTL, and the stencil's reference and masks, kept
+ * apart so either sets its own and leaves the other's */
+static uint32_t zb_cntl_z, zb_zs_z, zb_cntl_s, zb_zs_s, zb_ref;
+
+static void zb_emit(void)
+{
+    out(R300_ZB_STENCILREFMASK, zb_ref);
+    out(R300_RB3D_ZSTENCILCNTL, zb_zs_z | zb_zs_s);
+    out(R300_RB3D_ZCNTL, zb_cntl_z | zb_cntl_s);
+}
+
 void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
 {
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     if (func < 0) {
-        out(R300_RB3D_ZCNTL, 0);
-        out(R300_RB3D_ZSTENCILCNTL, 0);
+        zb_cntl_z = zb_zs_z = 0;
+        zb_emit();
         return;
     }
     out(R300_ZB_FORMAT, bits == 16 ? R300_DEPTHFORMAT_16BIT_INT_Z : R300_DEPTHFORMAT_24BIT_INT_Z_8BIT_STENCIL);
@@ -260,9 +271,31 @@ void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
     out(R300_ZB_DEPTHPITCH, (uint32_t)pitch_px);
     out(R300_RB3D_ZTOP, 0);
     out(R300_RB3D_BW_CNTL, 0);
-    out(R300_ZB_STENCILREFMASK, 0);
-    out(R300_RB3D_ZSTENCILCNTL, (uint32_t)func << R300_ZB_ZFUNC_SHIFT);
-    out(R300_RB3D_ZCNTL, R300_ZB_Z_ENABLE | (write ? R300_ZB_ZWRITE_ENABLE : 0));
+    zb_zs_z = (uint32_t)func << R300_ZB_ZFUNC_SHIFT;
+    zb_cntl_z = R300_ZB_Z_ENABLE | (write ? R300_ZB_ZWRITE_ENABLE : 0);
+    zb_emit();
+}
+
+/* GL's stencil (ZB_CNTL bit 0; ZSTENCILCNTL: the function bits 3-5, on a failed stencil test 6-8, on a pass 9-11, on
+ * a failed depth test 12-14 (Mesa 7.0.3's FRONT_* shifts), the back faces' the same 12 bits up; STENCILREFMASK the
+ * reference, the test's mask and the write mask) */
+void r300_stencil(int on, int func, int ref, int mask, int wmask, int fail, int zfail, int zpass)
+{
+    const uint32_t s = ((uint32_t)func << R300_ZB_SFUNC_SHIFT) | ((uint32_t)fail << R300_ZB_SFAIL_SHIFT) |
+                       ((uint32_t)zpass << R300_ZB_SZPASS_SHIFT) | ((uint32_t)zfail << R300_ZB_SZFAIL_SHIFT);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
+    zb_cntl_s = on ? R300_ZB_STENCIL_ENABLE : 0;
+    zb_zs_s = on ? s | (s << 12) : 0;
+    zb_ref = on ? ((uint32_t)ref & 255u) | ((uint32_t)mask & 255u) << 8 | ((uint32_t)wmask & 255u) << 16 : 0;
+    zb_emit();
+}
+
+void r300_color_mask(int on)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_COLOR_CHANNEL_MASK, on ? R300_BLUE_MASK_EN | R300_GREEN_MASK_EN | R300_RED_MASK_EN |
+                                               R300_ALPHA_MASK_EN : 0u);
 }
 
 /* RX3's first: texture unit 0 and a fragment program that samples it. The second stream (texture coordinate 0, as

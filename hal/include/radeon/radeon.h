@@ -296,5 +296,15 @@ void r300_draw(const float *v, int n);      /* n vertices (a multiple of 3) of r
  * order, never to always; ref 0-255) or off. */
 void r300_blend(int on, int src, int dst);
 void r300_alpha_test(int on, int func, int ref);
+/* The stencil (a Z24S8 buffer from r300_depth(.., 24, ..)): func R300_ZS_* (as the depth's), ops R300_SOP_*, both
+ * faces alike; off. The colour writes on or off. */
+#define R300_SOP_KEEP    0
+#define R300_SOP_ZERO    1
+#define R300_SOP_REPLACE 2
+#define R300_SOP_INCR    3              /* (saturating, as GL's INCR; 6 and 7 the wrapping ones) */
+#define R300_SOP_DECR    4
+#define R300_SOP_INVERT  5
+void r300_stencil(int on, int func, int ref, int mask, int wmask, int fail, int zfail, int zpass);
+void r300_color_mask(int on);
 
 #endif

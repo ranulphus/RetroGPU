@@ -33,6 +33,12 @@
  * 3 of GL's (pixels whose alpha is within a step of the test's reference not judged). HX-TEST blend-alpha,
  * blend-add, blend-dst, atest.
  *
+ * stencil=1: a Z24S8 buffer (linear, the CPU clearing it: depth far, stencil 0), the colour writes off: depth=1's
+ * three triangles counted (INCR), an occluder at z 0.2 then a quad behind it whose depth failures INVERT, a REPLACE
+ * of 0xA5 through the write mask 0xF0; then, the colour on, EQUAL 2 green, EQUAL 0xFF red, 0xA0 under the mask 0xF0
+ * blue. Every pixel away from a triangle's edge: its stencil byte and its depth (the top 24 bits) exact, its colour
+ * exact. Lines DTRI3-STENCIL; HX-TEST stencil-values, stencil-depth, stencil-colour.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -369,6 +375,120 @@ static int blend_scene(int pitch)
     return 1;
 }
 
+static void quad8(float *v, float x0, float y0, float x1, float y1, float z, float r, float g, float b)
+{
+    static const int c[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+    int i;
+    for (i = 0; i < 6; i++) {
+        float *p = v + i * 8;
+        p[0] = c[i][0] ? x1 : x0, p[1] = c[i][1] ? y1 : y0, p[2] = z, p[3] = 1.0f;
+        p[4] = r, p[5] = g, p[6] = b, p[7] = 1.0f;
+    }
+}
+
+static int in_rect(int x, int y, int x0, int y0, int x1, int y1) { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+
+static int stencil_scene(int pitch)
+{
+    const uint32_t zoff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu;
+    volatile uint32_t *zs = (volatile uint32_t *)(radeon.fb + zoff);
+    float v[9 * 8];
+    int i, t, x, y, judged = 0, bad_s = 0, bad_z = 0, bad_c = 0;
+    for (i = 0; i < W * H; i++)
+        zs[i] = 0xFFFFFF00u;
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_layout(0);
+    r300_fprog_env(0, NULL);
+    r300_color_mask(0);
+    /* the count */
+    r300_depth(zoff, W, 24, R300_ZS_ALWAYS, 0);
+    r300_stencil(1, R300_ZS_ALWAYS, 0, 0xFF, 0xFF, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_INCR);
+    for (t = 0; t < 3; t++)
+        for (i = 0; i < 3; i++) {
+            float *p = v + (t * 3 + i) * 8;
+            p[0] = dx[t][i], p[1] = dy[t][i], p[2] = 0.5f, p[3] = 1.0f, p[4] = p[5] = p[6] = p[7] = 1.0f;
+        }
+    r300_draw(v, 9);
+    /* the occluder, then the inverting quad behind it */
+    r300_depth(zoff, W, 24, R300_ZS_LESS, 1);
+    r300_stencil(1, R300_ZS_ALWAYS, 0, 0xFF, 0xFF, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_KEEP);
+    quad8(v, 440, 320, 600, 440, 0.2f, 1, 1, 1);
+    r300_draw(v, 6);
+    r300_depth(zoff, W, 24, R300_ZS_LESS, 0);
+    r300_stencil(1, R300_ZS_ALWAYS, 0, 0xFF, 0xFF, R300_SOP_KEEP, R300_SOP_INVERT, R300_SOP_KEEP);
+    quad8(v, 400, 310, 620, 460, 0.8f, 1, 1, 1);
+    r300_draw(v, 6);
+    /* the write mask */
+    r300_depth(zoff, W, 24, R300_ZS_ALWAYS, 0);
+    r300_stencil(1, R300_ZS_ALWAYS, 0xA5, 0xFF, 0xF0, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_REPLACE);
+    quad8(v, 20, 400, 80, 470, 0.5f, 1, 1, 1);
+    r300_draw(v, 6);
+    /* the colour where the stencil says */
+    r300_color_mask(1);
+    r300_stencil(1, R300_ZS_EQUAL, 2, 0xFF, 0, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_KEEP);
+    quad8(v, 0, 0, W, H, 0.5f, 0, 1, 0);
+    r300_draw(v, 6);
+    r300_stencil(1, R300_ZS_EQUAL, 0xFF, 0xFF, 0, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_KEEP);
+    quad8(v, 0, 0, W, H, 0.5f, 1, 0, 0);
+    r300_draw(v, 6);
+    r300_stencil(1, R300_ZS_EQUAL, 0xA0, 0xF0, 0, R300_SOP_KEEP, R300_SOP_KEEP, R300_SOP_KEEP);
+    quad8(v, 0, 0, W, H, 0.5f, 0, 0, 1);
+    r300_draw(v, 6);
+    if (radeon_sync(1000000) < 0)
+        return 0;
+    r300_stencil(0, 0, 0, 0, 0, 0, 0, 0);
+    r300_depth(0, 0, 24, -1, 0);
+    if (radeon_sync(1000000) < 0)
+        return 0;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            float cx = x + 0.5f, cy = y + 0.5f;
+            int count = 0, edge = 0;
+            unsigned ws, wz = 0xFFFFFFu, gs, gz;
+            uint32_t wc, gc, w = zs[y * W + x];
+            for (t = 0; t < 3; t++) {
+                int k = where(t, cx, cy);
+                edge |= k == 0;
+                count += k == 1;
+            }
+            if (edge)
+                continue;
+            judged++;
+            ws = (unsigned)count;
+            if (in_rect(x, y, 440, 320, 600, 440)) {
+                wz = (unsigned)(0.2f * 16777215.0f + 0.5f);
+                if (in_rect(x, y, 400, 310, 620, 460))
+                    ws = ~ws & 0xFFu;
+            }
+            if (in_rect(x, y, 20, 400, 80, 470))
+                ws = (ws & 0x0Fu) | 0xA0u;
+            wc = ws == 2 ? 0x00FF00u : ws == 0xFF ? 0xFF0000u : (ws & 0xF0u) == 0xA0u ? 0x0000FFu : 0;
+            gs = w & 0xFFu, gz = w >> 8, gc = px(x, y, pitch) & 0xFFFFFFu;
+            if (gs != ws) {
+                if (bad_s < 4)
+                    hx_log("DTRI3-STENCIL stencil at %d,%d word %08lx want stencil %02x depth %06x", x, y,
+                           (unsigned long)w, ws, wz);
+                bad_s++;
+            }
+            if ((int)gz - (int)wz > 2 || (int)wz - (int)gz > 2)
+                bad_z++;
+            if (gc != wc) {
+                if (bad_c < 4)
+                    hx_log("DTRI3-STENCIL colour at %d,%d got %06lx want %06lx (stencil %02x)", x, y,
+                           (unsigned long)gc, (unsigned long)wc, ws);
+                bad_c++;
+            }
+        }
+    hx_log("DTRI3-STENCIL judged=%d stencil-off=%d depth-off=%d colour-off=%d (words: %08lx %08lx %08lx)", judged,
+           bad_s, bad_z, bad_c, (unsigned long)zs[200 * W + 330], (unsigned long)zs[380 * W + 520],
+           (unsigned long)zs[430 * W + 50]);
+    hx_test("stencil-values", bad_s == 0, "%d of %d stencil bytes wrong", bad_s, judged);
+    hx_test("stencil-depth", bad_z == 0, "%d of %d depths off by more than 2", bad_z, judged);
+    hx_test("stencil-colour", bad_c == 0, "%d of %d pixels the wrong colour", bad_c, judged);
+    return 1;
+}
+
 /* The texture scene. Returns 0 when the engine hung. */
 static int tex_scene(int pitch)
 {
@@ -495,11 +615,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "stencil=", 8))
+            sten = atoi(argv[i] + 8);
         else if (!strncmp(argv[i], "blend=", 6))
             blend = atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "env=", 4))
@@ -536,8 +658,8 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
-    if (depth || tex || envs || blend) {
-        if (!(blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
+    if (depth || tex || envs || blend || sten) {
+        if (!(sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();
