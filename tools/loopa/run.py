@@ -819,6 +819,10 @@ def run(a):
 
 
 def main():
+    if os.environ.get("LOOPA_ARGS_OUT"):        # (its arguments written for a caller that runs them its own way: GLOS's
+        with open(os.environ["LOOPA_ARGS_OUT"], "w") as f:     # census gate natively, a game's runner's run.py
+            json.dump({"cwd": os.getcwd(), "args": sys.argv[1:]}, f)   # call converted to a native disk; N7)
+        return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", required=True)
     ap.add_argument("--exe", help="DOS program to copy to C:\\TEST and run")
