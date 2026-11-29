@@ -265,6 +265,36 @@ void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
     out(R300_RB3D_ZCNTL, R300_ZB_Z_ENABLE | (write ? R300_ZB_ZWRITE_ENABLE : 0));
 }
 
+/* RX3's first: texture unit 0 and a fragment program that samples it. The second stream (texture coordinate 0, as
+ * r300_tri0_state routes it into temp 0) carries (s, t, 0, 1); one texture instruction loads unit 0 at temp 0's
+ * coordinates into temp 0, and the ALU instruction writes temp 0 out (X.org's R300PrepareComposite without a mask:
+ * US_CONFIG's FIRST_TEX, a texture code size of one, TEX_INST LD). The texture: ARGB8888 (X.org's a8r8g8b8: W8Z8Y8X8,
+ * the channels in place), linear (no tiles), the pitch through TXPITCH_EN, wrapped, its cache invalidated. */
+void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_INVALTAGS, 0);
+    out(R300_TX_FILTER0_0, (0u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S(R300_TX_CLAMP_WRAP) |
+                           R300_TX_CLAMP_T(R300_TX_CLAMP_WRAP) |
+                           (linear ? R300_TX_MAG_FILTER_LINEAR | R300_TX_MIN_FILTER_LINEAR
+                                   : R300_TX_MAG_FILTER_NEAREST | R300_TX_MIN_FILTER_NEAREST));
+    out(R300_TX_FILTER1_0, 0);
+    out(R300_TX_FORMAT0_0, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
+                           R300_TXPITCH_EN);
+    out(R300_TX_FORMAT1_0, R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8));
+    out(R300_TX_FORMAT2_0, (uint32_t)(pitch_px - 1));
+    out(R300_TX_OFFSET_0, radeon.fb_location + off);
+    out(R300_TX_BORDER_COLOR_0, 0);
+    out(R300_TX_ENABLE, 1);
+    out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | R300_FIRST_TEX);
+    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
+                             R300_TEX_CODE_SIZE(0));
+    out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0) |
+                             R300_RGBA_OUT);
+    out(R300_US_TEX_INST(0), R300_TEX_SRC_ADDR(0) | R300_TEX_DST_ADDR(0) | R300_TEX_ID(0) |
+                             R300_TEX_INST(R300_TEX_INST_LD));
+}
+
 /* n vertices (a multiple of 3) of eight floats as a triangle list, then the 3D cache flushed and the queue held
  * until the 3D engine is idle and clean. */
 void r300_tri0_draw(const float *v, int n)

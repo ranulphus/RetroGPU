@@ -13,6 +13,10 @@
  * black), and the depth buffer hold its z (65535 z, within 2) or the far plane. Lines DTRI3-DEPTH; HX-TEST
  * depth-cover, depth-values.
  *
+ * tex=1 (RX3's first): a 64x64 ARGB8888 texture, every texel different, on a 256x256 quad (two triangles, s and t
+ * 0 to 1) with nearest filtering: each pixel must be texel ((x - 100) / 4, (y - 100) / 4) exactly, outside black.
+ * Lines DTRI3-TEX; HX-TEST tex-texels, tex-outside.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -72,6 +76,57 @@ static int where(int t, float cx, float cy)
             near = 1;
     }
     return out ? -1 : near ? 0 : 1;
+}
+
+/* tex=1's texel at (u, v): every one different */
+static uint32_t texel(int u, int v)
+{
+    return 0xFF000000u | ((uint32_t)(u * 4) << 16) | ((uint32_t)(v * 4) << 8) | (((u ^ v) & 1) ? 0xF0u : 0x30u);
+}
+
+/* The texture scene. Returns 0 when the engine hung. */
+static int tex_scene(int pitch)
+{
+    const uint32_t toff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu;
+    volatile uint32_t *tx = (volatile uint32_t *)(radeon.fb + toff);
+    static const float q[6][4] = { { 100, 100, 0, 0 }, { 356, 100, 1, 0 }, { 356, 356, 1, 1 },
+                                   { 100, 100, 0, 0 }, { 356, 356, 1, 1 }, { 100, 356, 0, 1 } };
+    float v[48];
+    int i, x, y, inside = 0, bad = 0, stray = 0;
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++)
+            tx[y * 64 + x] = texel(x, y);
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_tex0(toff, 64, 64, 64, 0);
+    for (i = 0; i < 6; i++) {
+        float *p = v + i * 8;
+        p[0] = q[i][0], p[1] = q[i][1], p[2] = 0.5f, p[3] = 1.0f;
+        p[4] = q[i][2], p[5] = q[i][3], p[6] = 0.0f, p[7] = 1.0f;
+    }
+    r300_tri0_draw(v, 6);
+    if (radeon_sync(1000000) < 0)
+        return 0;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            uint32_t got = px(x, y, pitch) & 0xFFFFFFu;
+            if (x >= 100 && x < 356 && y >= 100 && y < 356) {
+                uint32_t want = texel((x - 100) / 4, (y - 100) / 4) & 0xFFFFFFu;
+                inside++;
+                if (got != want) {
+                    if (bad < 5)
+                        hx_log("DTRI3-TEX at %d,%d got %06lx want %06lx", x, y, (unsigned long)got,
+                               (unsigned long)want);
+                    bad++;
+                }
+            } else if ((x < 98 || x > 357 || y < 98 || y > 357) && got != 0)
+                stray++;
+        }
+    hx_log("DTRI3-TEX inside=%d off=%d stray=%d (at 100,100 %06lx; 355,355 %06lx)", inside, bad, stray,
+           (unsigned long)(px(100, 100, pitch) & 0xFFFFFFu), (unsigned long)(px(355, 355, pitch) & 0xFFFFFFu));
+    hx_test("tex-texels", bad == 0, "%d of %d pixels not their texel", bad, inside);
+    hx_test("tex-outside", stray == 0, "%d pixels drawn outside the quad", stray);
+    return 1;
 }
 
 /* The depth scene: drawn, then every pixel judged. Returns 0 when the engine hung (already reported). */
@@ -155,11 +210,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "tex=", 4))
+            tex = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "depth=", 6))
             depth = atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "z=", 2))
@@ -190,8 +247,8 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
-    if (depth) {
-        if (!depth_scene(pitch)) {
+    if (depth || tex) {
+        if (!(tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();

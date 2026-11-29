@@ -326,4 +326,48 @@
 #define R300_ZB_DEPTHPITCH 0x4f24               /* the pitch in pixels; macro tiles bit 16, micro tiles 17-18 */
 #define R300_ZB_DEPTHCLEARVALUE 0x4f28
 
+/* RX3: the texture units and the fragment program's texture instructions (X.org's radeon_reg.h, by hand). */
+#define R300_TX_FILTER0_0 0x4400                /* (unit n: + 4 n, as the rest) */
+#define R300_TX_CLAMP_S(x) ((x) << 0)
+#define R300_TX_CLAMP_T(x) ((x) << 3)
+#define R300_TX_CLAMP_WRAP 0
+#define R300_TX_CLAMP_CLAMP_LAST 2
+#define R300_TX_MAG_FILTER_NEAREST (1 << 9)
+#define R300_TX_MIN_FILTER_NEAREST (1 << 11)
+#define R300_TX_MAG_FILTER_LINEAR (2 << 9)
+#define R300_TX_MIN_FILTER_LINEAR (2 << 11)
+#define R300_TX_ID_SHIFT 28
+#define R300_TX_FILTER1_0 0x4440
+#define R300_TX_FORMAT0_0 0x4480
+#define R300_TXWIDTH_SHIFT 0
+#define R300_TXHEIGHT_SHIFT 11
+#define R300_TXPITCH_EN (1u << 31)
+#define R300_TX_FORMAT1_0 0x44c0
+#define R300_TX_FORMAT_W8Z8Y8X8 0xC
+#define R300_TX_FORMAT_X 0
+#define R300_TX_FORMAT_Y 1
+#define R300_TX_FORMAT_Z 2
+#define R300_TX_FORMAT_W 3
+#define R300_TX_FORMAT_ZERO 4
+#define R300_TX_FORMAT_ONE 5
+#define R300_TX_FORMAT_B_SHIFT 18
+#define R300_TX_FORMAT_G_SHIFT 15
+#define R300_TX_FORMAT_R_SHIFT 12
+#define R300_TX_FORMAT_A_SHIFT 9
+#define R300_EASY_TX_FORMAT(B, G, R, A, FMT) (((R300_TX_FORMAT_##B) << R300_TX_FORMAT_B_SHIFT) |                     \
+                                              ((R300_TX_FORMAT_##G) << R300_TX_FORMAT_G_SHIFT) |                     \
+                                              ((R300_TX_FORMAT_##R) << R300_TX_FORMAT_R_SHIFT) |                     \
+                                              ((R300_TX_FORMAT_##A) << R300_TX_FORMAT_A_SHIFT) | (R300_TX_FORMAT_##FMT))
+#define R300_TX_FORMAT2_0 0x4500                /* the pitch in texels - 1 (with TXPITCH_EN) */
+#define R300_TX_OFFSET_0 0x4540
+#define R300_TX_BORDER_COLOR_0 0x45c0
+#define R300_FIRST_TEX (1 << 3)                 /* (US_CONFIG: the program starts with its texture instructions) */
+#define R300_US_TEX_INST_0 0x4620
+#define R300_US_TEX_INST(x) (R300_US_TEX_INST_0 + (x) * 4)
+#define R300_TEX_SRC_ADDR(x) ((x) << 0)
+#define R300_TEX_DST_ADDR(x) ((x) << 6)
+#define R300_TEX_ID(x) ((x) << 11)
+#define R300_TEX_INST(x) ((x) << 15)
+#define R300_TEX_INST_LD 1
+
 #endif

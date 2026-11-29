@@ -275,5 +275,8 @@ void r300_tri0_draw(const float *v, int n);
 /* RX2's second part: a linear depth buffer (16 bits, or 24 with an 8-bit stencil) at off, pitch_px a row; func the
  * test (R300_ZS_*), write its writes; func < 0: none. */
 void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write);
+/* RX3's first: texture unit 0 (ARGB8888, linear, w x h texels, pitch_px a row, at off; wrapped; linear or nearest)
+ * and the fragment program that samples it at the second stream's (s, t) and writes the texel. */
+void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear);
 
 #endif

@@ -509,3 +509,14 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
 - DTRI3 depth=1: the CPU clears the buffer to 65535; red at z 0.3, green at 0.6, blue at 0.1 in one triangle list,
   LESS with writes. All 297,123 pixels further than 1.5 from an edge the nearest triangle's colour, every depth
   within 2 of 65535 z (in fact exact), first try. The plain triangle unchanged after the rebase onto main 5e64115.
+
+### RX3, first: a texture (bench F, 2026-11-29)
+
+- `r300_tex0` (r300tri.c): texture unit 0 (TX_FILTER0/1, TX_FORMAT0 with TXPITCH_EN, TX_FORMAT1 ARGB8888 as
+  X.org's a8r8g8b8 (W8Z8Y8X8, the channels in place), TX_FORMAT2 the pitch in texels - 1, TX_OFFSET, the cache
+  invalidated by TX_INVALTAGS) and a fragment program that samples it: US_CONFIG's FIRST_TEX, one texture
+  instruction (LD unit 0, coordinates and result in temp 0), then the same ALU instruction writing temp 0 out
+  (X.org's R300PrepareComposite without a mask). The coordinates are the second stream's (s, t, 0, 1), on the
+  route the colour took in RX2.
+- DTRI3 tex=1: a 64x64 texture, every texel different, on a 256x256 quad with nearest filtering: all 65,536 pixels
+  their texel exactly, nothing outside the quad, first try.
