@@ -42,13 +42,13 @@
 rg_mga_state rg_mga;
 
 #define ALIGN4K(x) (((x) + 4095u) & ~4095u)
-#define MAX_MODES 32
+#define MAX_MODES 64
 #define TEXTURE_RESERVE (512u * 1024u)   /* VRAM kept for textures when judging fit */
 
 static int discovered;                   /* 0 not yet, 1 found, -1 none */
 static char why_not[96];                 /* ... and why not */
 static rg_info info;
-static mga_vbe_mode vbe_all[MAX_MODES];  /* the BIOS's usable 16-bit modes on this card */
+static mga_vbe_mode vbe_all[MAX_MODES];  /* the BIOS's usable modes on this card: RGB565, and X8R8G8B8 (G200 on) */
 static int nvbe;
 static rg_mode modes[MAX_MODES];
 static mga_mode_plan plans[MAX_MODES];
@@ -84,19 +84,22 @@ static void note_vram(uint32_t bytes)
  * buffers (one or two) and, for a scaled mode, the render buffer. */
 static uint32_t colour_bytes(const rg_mode *d, int buffers)
 {
-    uint32_t disp = (uint32_t)rg_mga_pitch_for(d->display_width) * (uint32_t)d->display_height * 2u;
+    uint32_t bytes = d->color_bits == 32 ? 4u : 2u;
+    uint32_t disp = (uint32_t)rg_mga_pitch_for(d->display_width) * (uint32_t)d->display_height * bytes;
     if (d->scaled)
-        return 2u * disp + (uint32_t)d->pitch_px * (uint32_t)d->height * 2u;
-    return (uint32_t)buffers * (uint32_t)d->pitch_px * (uint32_t)d->height * 2u;
+        return 2u * disp + (uint32_t)d->pitch_px * (uint32_t)d->height * bytes;
+    return (uint32_t)buffers * (uint32_t)d->pitch_px * (uint32_t)d->height * bytes;
 }
 
 /* Advisory: whether double buffering and a depth buffer fit, against the
  * best VRAM figure known (the BIOS's, or the probe's once dglInit ran). */
 static void judge(rg_mode *d, uint32_t vram)
 {
-    uint32_t z = (uint32_t)d->pitch_px * (uint32_t)d->height * 2u;
+    /* (32-bit colour: a 32-bit depth buffer, told as 24 bits: the WARP takes z as a float) */
+    uint32_t z = (uint32_t)d->pitch_px * (uint32_t)d->height * (d->color_bits == 32 ? 4u : 2u);
     d->can_double_buffer = colour_bytes(d, 2) + TEXTURE_RESERVE <= vram;
-    d->max_depth_bits = colour_bytes(d, d->can_double_buffer ? 2 : 1) + z + TEXTURE_RESERVE <= vram ? 16 : 0;
+    d->max_depth_bits = colour_bytes(d, d->can_double_buffer ? 2 : 1) + z + TEXTURE_RESERVE <= vram
+                        ? (d->color_bits == 32 ? 24 : 16) : 0;
 }
 
 /* The most VRAM known: the probe's (dglInit), DGL_VRAM_KB, or the BIOS's. */
@@ -111,8 +114,13 @@ static uint32_t known_vram(void)
 static void mode_cb(const mga_vbe_mode *m, void *ctx)
 {
     (void)ctx;
-    /* Linear, direct colour (vbe.c already required both), 16 bpp RGB565. */
-    if (m->bpp != 16 || m->red_size != 5 || m->green_size != 6 || m->blue_size != 5 || !m->lfb_phys)
+    /* Linear, direct colour (vbe.c already required both): 16 bpp RGB565, or 32 bpp X8R8G8B8 on the G200 and later
+     * (the G100's engine draws no 32-bit 3D: the owner's X5a, 2026-11-28). */
+    if (!m->lfb_phys)
+        return;
+    if (!(m->bpp == 16 && m->red_size == 5 && m->green_size == 6 && m->blue_size == 5) &&
+        !(m->bpp == 32 && mga.family != MGA_FAMILY_G100 && m->red_size == 8 && m->green_size == 8 &&
+          m->blue_size == 8 && m->red_pos == 16 && m->green_pos == 8 && m->blue_pos == 0))
         return;
     if (m->lfb_phys != mga.fb_phys || !rg_mga_pitch_for(m->width))
         return;                          /* not this card's aperture, or too wide */
@@ -121,21 +129,24 @@ static void mode_cb(const mga_vbe_mode *m, void *ctx)
 }
 #endif
 
-/* Add w x h as the planner would show it (native, zoomed or scaled). */
-static void add_mode(int w, int h)
+/* Add w x h at bpp as the planner would show it (native, zoomed or scaled; 32 bits native only: the engine scales
+ * 16-bit pictures, as Glide's back end says). */
+static void add_mode(int w, int h, int bpp)
 {
     rg_mode d;
     mga_mode_plan p;
     int i;
-    if (nmodes == MAX_MODES || mga_plan_from_list(vbe_all, nvbe, w, h, 16, plan_flags, &p) != 0)
+    if (nmodes == MAX_MODES || mga_plan_from_list(vbe_all, nvbe, w, h, bpp, bpp == 32 ? 0 : plan_flags, &p) != 0)
+        return;
+    if (bpp == 32 && p.fit != MGA_FIT_NATIVE)
         return;
     for (i = 0; i < nmodes; i++)
-        if (modes[i].width == w && modes[i].height == h)
+        if (modes[i].width == w && modes[i].height == h && modes[i].color_bits == bpp)
             return;
     memset(&d, 0, sizeof d);
     d.width = w;
     d.height = h;
-    d.color_bits = 16;
+    d.color_bits = bpp;
     d.bios_mode = p.disp.mode;
     d.display_width = p.disp.width;
     d.display_height = p.disp.height;
@@ -237,9 +248,9 @@ static int probe(void)
     vbe_enumerate(mode_cb, NULL);
 #endif
     for (i = 0; i < nvbe; i++)
-        add_mode(vbe_all[i].width, vbe_all[i].height);
+        add_mode(vbe_all[i].width, vbe_all[i].height, vbe_all[i].bpp);
     for (i = 0; i < (int)(sizeof virtual_sizes / sizeof virtual_sizes[0]); i++)
-        add_mode(virtual_sizes[i][0], virtual_sizes[i][1]);
+        add_mode(virtual_sizes[i][0], virtual_sizes[i][1], 16);
     /* Smallest first. */
     for (i = 1; i < nmodes; i++)
         for (j = i; j > 0 && modes[j].width * modes[j].height < modes[j - 1].width * modes[j - 1].height; j--) {
@@ -259,7 +270,7 @@ static void caps(rg_caps *c)
 {
     memset(c, 0, sizeof *c);
     c->vram_bytes = info.vram_bytes;
-    c->max_color_bits = 16;
+    c->max_color_bits = mga.family == MGA_FAMILY_G100 ? 16 : 32;
     c->windows = 1;
     c->cursor = 1;
 }
@@ -276,12 +287,12 @@ static int list_modes(rg_mode *out, int max)
     return nmodes;
 }
 
-/* The enumerated mode for width x height, and how it is shown. */
-static const rg_mode *mode_for(int width, int height, const mga_mode_plan **plan)
+/* The enumerated mode for width x height at bpp, and how it is shown. */
+static const rg_mode *mode_for(int width, int height, int bpp, const mga_mode_plan **plan)
 {
     int i;
     for (i = 0; i < nmodes; i++)
-        if (modes[i].width == width && modes[i].height == height) {
+        if (modes[i].width == width && modes[i].height == height && modes[i].color_bits == bpp) {
             *plan = &plans[i];
             return &modes[i];
         }
@@ -305,8 +316,8 @@ static void set_target(void)
     t.color_off = rg_mga_color_off(rg_mga.draw_front);
     t.z_off = rg_mga.z_off;
     t.pitch_px = rg_mga.pitch_px;
-    t.bpp = 16;
-    t.zbits = rg_mga.z_off ? 16 : 0;
+    t.bpp = rg_mga.bpp;
+    t.zbits = rg_mga.z_off ? rg_mga.zbits : 0;
     engine_set_target(&t);
     engine_set_clip(0, 0, rg_mga.width, rg_mga.height);
 }
@@ -328,7 +339,7 @@ static void show_start(uint32_t off, int pitch_bytes)
     (void)pitch_bytes;
 #else
     PROF_SCOPE(PROF_FLIP);              /* (about 35 us a frame on bench-g400's G400: fe.md) */
-    vbe_set_display_start(off, pitch_bytes, 16);
+    vbe_set_display_start(off, pitch_bytes, rg_mga.scaled || !rg_mga.bpp ? 16 : rg_mga.bpp);
 #endif
 }
 
@@ -495,7 +506,7 @@ static int swap(int vsync)
     show = rg_mga.front_is_a ? rg_mga.back_off : rg_mga.front_off;
     if (rg_mga.vsync)
         retrace_wait();
-    show_start(show, rg_mga.pitch_px * 2);
+    show_start(show, rg_mga.pitch_px * (rg_mga.bpp / 8));
     rg_mga.front_is_a = !rg_mga.front_is_a;
     set_target();
     return RG_SWAP_TARGET;                      /* the target write reset MACCESS */
@@ -510,7 +521,7 @@ void rg_mga_clear_all(void)
     rg_mga.front_is_a = 0; set_target(); engine_fill(0, 0, rg_mga.width, rg_mga.height, 0);
     rg_mga.front_is_a = 1; set_target(); engine_fill(0, 0, rg_mga.width, rg_mga.height, 0);
     if (rg_mga.z_off)
-        engine_fill_depth(0, 0, rg_mga.width, rg_mga.height, 0xFFFF);
+        engine_fill_depth(0, 0, rg_mga.width, rg_mga.height, rg_mga.zbits == 32 ? 0xFFFFFFFFu : 0xFFFFu);
     engine_sync(500000);
 }
 
@@ -522,6 +533,7 @@ static void fill_opened(rg_opened *out, const char *fit)
     out->pitch_px = rg_mga.pitch_px;
     out->double_buffer = rg_mga.double_buffer;
     out->depth_bits = rg_mga.depth_bits;
+    out->color_bits = rg_mga.bpp;
     out->vsync = rg_mga.vsync;
     out->mem_start = rg_mga.heap_off;
     out->mem_end = rg_mga.heap_end;
@@ -535,19 +547,20 @@ static int open_screen(const rg_open *o, rg_opened *out)
 {
     const rg_mode *md;
     const mga_mode_plan *pl;
-    int pitch = 0;
-    uint32_t fb, render;
-    if (o->color_bits && o->color_bits != 16) {
-        rg_set_error("only 16-bit colour is supported");
+    int pitch = 0, bpp = o->color_bits ? o->color_bits : 16, bytes;
+    uint32_t fb, zb, render;
+    if (bpp != 16 && bpp != 32) {
+        rg_set_error("only 16- and 32-bit colour are drawn");
         return -1;
     }
     if (probe() != 0)
         return -1;
-    md = mode_for(o->width, o->height, &pl);
+    md = mode_for(o->width, o->height, bpp, &pl);
     if (!md) {
-        rg_set_error("no usable %dx%dx16 mode on this card", o->width, o->height);
+        rg_set_error("no usable %dx%dx%d mode on this card", o->width, o->height, bpp);
         return -1;
     }
+    bytes = bpp / 8;
     memset(&rg_mga, 0, sizeof rg_mga);
     rg_mga.hooks = *o;
     rg_mga.width = o->width;
@@ -561,7 +574,10 @@ static int open_screen(const rg_open *o, rg_opened *out)
     rg_mga.present_lag = o->present_lag;
     lag.pend = 0;
     rg_mga.double_buffer = o->double_buffer != 0;
-    rg_mga.depth_bits = o->depth_bits ? 16 : 0;
+    rg_mga.bpp = bpp;
+    /* (32-bit colour: a 32-bit depth buffer, told as 24 bits: the WARP takes z as a float of 24 bits' precision) */
+    rg_mga.zbits = o->depth_bits ? (bpp == 32 ? 32 : 16) : 0;
+    rg_mga.depth_bits = o->depth_bits ? (bpp == 32 ? 24 : 16) : 0;
     rg_mga.vsync = o->vsync != 0;
     rg_mga.vram_bytes = mga.vram_bytes;
     /* Map at least 16 MB (the most a G200 carries; every supported card's
@@ -607,10 +623,11 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
 #endif
     /* The layout, checked against the VRAM found (the BIOS can under-report). */
-    fb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * 2u;
+    fb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * (uint32_t)bytes;
+    zb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * (rg_mga.zbits == 32 ? 4u : 2u);
     render = rig_base;
     if (rg_mga.scaled) {
-        uint32_t disp = (uint32_t)rg_mga.disp_pitch_px * (uint32_t)pl->disp.height * 2u;
+        uint32_t disp = (uint32_t)rg_mga.disp_pitch_px * (uint32_t)pl->disp.height * 2u;    /* (16 bits only) */
         rg_mga.disp_off[0] = rig_base;
         rg_mga.disp_off[1] = ALIGN4K(rig_base + disp);
         render = ALIGN4K(rg_mga.disp_off[1] + disp);
@@ -618,7 +635,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     rg_mga.front_off = render;
     rg_mga.back_off = rg_mga.double_buffer && !rg_mga.scaled ? ALIGN4K(render + fb) : render;
     rg_mga.z_off = rg_mga.depth_bits ? ALIGN4K(rg_mga.back_off + fb) : 0;
-    rg_mga.heap_off = ALIGN4K((rg_mga.z_off ? rg_mga.z_off : rg_mga.back_off) + fb);
+    rg_mga.heap_off = rg_mga.z_off ? ALIGN4K(rg_mga.z_off + zb) : ALIGN4K(rg_mga.back_off + fb);
     if (rg_mga.heap_off > rg_mga.vram_bytes) {
         rg_set_error("%dx%d with these buffers needs %lu bytes of VRAM; the card has %lu", o->width, o->height,
                      (unsigned long)rg_mga.heap_off, (unsigned long)rg_mga.vram_bytes);
@@ -629,7 +646,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     rg_mga.heap_end = rg_mga.vram_bytes;
     if (o->heap_kb && rg_mga.heap_off + o->heap_kb * 1024u < rg_mga.heap_end)
         rg_mga.heap_end = rg_mga.heap_off + o->heap_kb * 1024u;
-    engine_init(rg_mga.pitch_px, 16);
+    engine_init(rg_mga.pitch_px, bpp);
 #ifndef DGL_RIG
     {
         /* 16-bit pixels index the DAC palette on these chips, and the BIOS
@@ -671,7 +688,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     rg_mga_clear_all();
     show_start(rg_mga.scaled ? rg_mga.disp_off[0] : rg_mga.front_off,
-               (rg_mga.scaled ? rg_mga.disp_pitch_px : rg_mga.pitch_px) * 2);
+               rg_mga.scaled ? rg_mga.disp_pitch_px * 2 : rg_mga.pitch_px * bytes);
     fill_opened(out, mga_fit_name(pl->fit));
     return 0;
 }
@@ -727,8 +744,8 @@ static int surface(int which, rg_surface *s)
     if (!rg_mga.active)
         return -1;
     s->off = rg_mga_color_off(which == RG_SURF_FRONT);
-    s->pitch_bytes = rg_mga.pitch_px * 2;
-    s->bpp = 16;
+    s->pitch_bytes = rg_mga.pitch_px * (rg_mga.bpp / 8);
+    s->bpp = rg_mga.bpp;
     s->width = rg_mga.width;
     s->height = rg_mga.height;
     return 0;
@@ -779,16 +796,18 @@ static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
 
 /* ---- Reading and diagnostics -------------------------------------------- */
 
-/* RGB565 expanded to 8 bits a channel by bit replication, alpha 255; rows top
- * down from (x, y), pixels outside the buffer black. */
+/* RGB565 expanded to 8 bits a channel by bit replication (X8R8G8B8 as it is), alpha 255; rows top down from (x,
+ * y), pixels outside the buffer black. */
 static int read_px(int front, int x, int y, int w, int h, uint8_t *rgba, int stride)
 {
     const volatile uint16_t *fb;
+    const volatile uint32_t *fb32;
     int i, j;
     if (!rg_mga.active)
         return -1;
     RG_GPU_QUIET();                         /* (the CPU's work from here) */
     fb = (const volatile uint16_t *)(mga_fb + rg_mga_color_off(front));
+    fb32 = (const volatile uint32_t *)(mga_fb + rg_mga_color_off(front));
     for (j = 0; j < h; j++, rgba += stride) {
         int sy = y + j;
         uint8_t *p = rgba;
@@ -797,7 +816,10 @@ static int read_px(int front, int x, int y, int w, int h, uint8_t *rgba, int str
         for (i = 0; i < w; i++, p += 4) {
             int sx = x + i;
             unsigned r = 0, g = 0, b = 0;
-            if (sx >= 0 && sx < rg_mga.width && sy >= 0 && sy < rg_mga.height) {
+            if (sx >= 0 && sx < rg_mga.width && sy >= 0 && sy < rg_mga.height && rg_mga.bpp == 32) {
+                uint32_t c = fb32[sy * rg_mga.pitch_px + sx];
+                r = (c >> 16) & 255; g = (c >> 8) & 255; b = c & 255;
+            } else if (sx >= 0 && sx < rg_mga.width && sy >= 0 && sy < rg_mga.height) {
                 uint16_t c = fb[sy * rg_mga.pitch_px + sx];
                 r = (c >> 11) & 31; g = (c >> 5) & 63; b = c & 31;
                 r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);

@@ -102,10 +102,18 @@ static uint32_t atmode_for(GLenum f)
     return m[(f - GL_NEVER) & 7];
 }
 
+/* The depth buffer's values (X5a): 0..65535 at Z16, 0..2^32-1 at Z32 (32-bit colour); and one step of it for
+ * glPolygonOffset's units, 256 at Z32 (the WARP takes z as a float: 24 bits' precision). Set at each open. */
+static double zmax = 65535.0, zinv = 1.0 / 65535.0, zstep = 1.0;
+
 static uint32_t plnwt_for(void)
 {
-    uint32_t m = (dgl_gl.color_mask[0] ? 0xF800u : 0) | (dgl_gl.color_mask[1] ? 0x07E0u : 0) |
-                 (dgl_gl.color_mask[2] ? 0x001Fu : 0);
+    uint32_t m;
+    if (rg_mga.bpp == 32)
+        return (dgl_gl.color_mask[0] ? 0x00FF0000u : 0) | (dgl_gl.color_mask[1] ? 0x0000FF00u : 0) |
+               (dgl_gl.color_mask[2] ? 0x000000FFu : 0) | (dgl_gl.color_mask[3] ? 0xFF000000u : 0);
+    m = (dgl_gl.color_mask[0] ? 0xF800u : 0) | (dgl_gl.color_mask[1] ? 0x07E0u : 0) |
+        (dgl_gl.color_mask[2] ? 0x001Fu : 0);
     return m | (m << 16);
 }
 
@@ -384,7 +392,8 @@ static void validate_state(void)
         }
         tctx.dwgctl = (textured ? DWG_OPCOD_TEXTURE_TRAP : DWG_OPCOD_TRAP) | zmode | DWG_BOP_COPY |
                       ((depth && dgl_gl.depth_mask) ? DWG_ATYPE_ZI : DWG_ATYPE_I);
-        tctx.flags = MGA_S_COLOR | (depth ? MGA_S_Z : 0) | (textured ? MGA_S_TEX : 0) | (dual ? MGA_S_TEX2 : 0);
+        tctx.flags = MGA_S_COLOR | (depth ? MGA_S_Z : 0) | (depth && rg_mga.zbits == 32 ? MGA_S_Z32 : 0) |
+                     (textured ? MGA_S_TEX : 0) | (dual ? MGA_S_TEX2 : 0);
         tctx.tex_tw = tstate.w_log2;
         tctx.tex_th = tstate.h_log2;
         tctx.tex_tw1 = tstate1.w_log2;
@@ -577,7 +586,7 @@ static __attribute__((noinline)) void project(const dgl_cvtx *c, proj *p)
     memset(&p->v, 0, sizeof p->v);
     p->v.X16 = mga_irint_nearest(p->x * 16.0);     /* lrint() inside DGL_FPU_ENTER, without the call */
     p->v.Y16 = mga_irint_nearest(p->y * 16.0);
-    p->v.z = zw < 0 ? 0 : zw > 1 ? 65535.0 : zw * 65535.0;
+    p->v.z = zw < 0 ? 0 : zw > 1 ? zmax : zw * zmax;
     p->v.r = c->r * 255.0f; p->v.g = c->g * 255.0f; p->v.b = c->b * 255.0f; p->v.a = c->a * 255.0f;
     p->v.fog = dgl_gl.fog ? 255.0f * fog_factor(c->eye_d) : 255.0f;
     /* Texture coordinates for the setup: normalised s, t times q = 1/w. */
@@ -618,7 +627,7 @@ static void to_wvtx(const proj *p, const mga_svtx *v, mga_wvtx *w)
     const float rq = 1.0f / (v->q > 0 ? v->q : 1e-9f);   /* one divide, not four */
     w->x = (float)p->x + WARP_SUBPIXEL_X;
     w->y = (float)p->y + WARP_SUBPIXEL_Y;
-    w->z = (float)(v->z * (1.0 / 65535.0));
+    w->z = (float)(v->z * zinv);
     w->rhw = v->q;
     w->bgra = byte_of(v->b) | (byte_of(v->g) << 8) | (byte_of(v->r) << 16) | (byte_of(v->a) << 24);
     w->spec = byte_of(v->sb) | (byte_of(v->sg) << 8) | (byte_of(v->sr) << 16) | (byte_of(v->fog) << 24);
@@ -677,7 +686,7 @@ static void draw_projected(const proj *p0, const proj *p1, const proj *p2, const
     }
     clamp_colour(&a); clamp_colour(&b); clamp_colour(&c);
     if (tri_offset != 0.0f) {
-#define OFS(v) v.z += tri_offset; if (v.z < 0) v.z = 0; else if (v.z > 65535.0) v.z = 65535.0
+#define OFS(v) v.z += tri_offset; if (v.z < 0) v.z = 0; else if (v.z > zmax) v.z = zmax
         OFS(a); OFS(b); OFS(c);
 #undef OFS
     }
@@ -813,7 +822,7 @@ static void warp_form(const dgl_cvtx *c, const proj *p, mga_wvtx *w)
     const mga_svtx *v = &p->v;
     w->x = (float)p->x + WARP_SUBPIXEL_X;
     w->y = (float)p->y + WARP_SUBPIXEL_Y;
-    w->z = (float)(v->z * (1.0 / 65535.0));
+    w->z = (float)(v->z * zinv);
     w->rhw = v->q;
     w->bgra = byte_of(v->b) | (byte_of(v->g) << 8) | (byte_of(v->r) << 16) | (byte_of(v->a) << 24);
     w->spec = byte_of(v->sb) | (byte_of(v->sg) << 8) | (byte_of(v->sr) << 16) | (byte_of(v->fog) << 24);
@@ -856,8 +865,8 @@ static int draw_warp(const mga_wvtx *a, const mga_wvtx *b, const mga_wvtx *c, co
     }
     if (tri_offset != 0.0f)
         for (i = 0; i < 3; i++) {
-            double z = w[i].z * 65535.0 + tri_offset;
-            w[i].z = (float)((z < 0 ? 0 : z > 65535.0 ? 65535.0 : z) * (1.0 / 65535.0));
+            double z = w[i].z * zmax + tri_offset;
+            w[i].z = (float)((z < 0 ? 0 : z > zmax ? zmax : z) * zinv);
         }
     if (textured)
         warp_wrap(w, 0, &tstate);
@@ -885,7 +894,7 @@ static float offset_for(const proj *p0, const proj *p1, const proj *p2)
             double dzdx = fabs((z1 * y2 - z2 * y1) / det), dzdy = fabs((x1 * z2 - x2 * z1) / det);
             m = dzdx > dzdy ? dzdx : dzdy;
         }
-        return (float)(dgl_gl.offset_factor * m + dgl_gl.offset_units);
+        return (float)(dgl_gl.offset_factor * m + dgl_gl.offset_units * zstep);
     }
     return 0.0f;
 }
@@ -1603,6 +1612,9 @@ static void dgl_emit_no_warp(void)
 void dgl_emit_install(void)
 {
     const char *e = getenv("DGL_WARP");
+    zmax = rg_mga.zbits == 32 ? 4294967295.0 : 65535.0;
+    zinv = 1.0 / zmax;
+    zstep = rg_mga.zbits == 32 ? 256.0 : 1.0;
     if (rg_lock.on)
         dgl_emit_no_warp();                     /* (a GLOS window: the CPU's setup; hal/src/rg/mga_glos.c) */
     warp_on = !(e && *e == '0') && warp_available() && !rg_lock.on;  /* (not in a GLOS window) */
@@ -1667,15 +1679,25 @@ void dgl_mga_clear(GLbitfield mask)
                                                    : ALPHACTRL_G100_FIXED);
     MGA_WR32(MGAREG_PLNWT, plnwt_for());
     if (mask & GL_COLOR_BUFFER_BIT) {
-        uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 31.0f);
-        uint32_t g = (uint32_t)lrintf(dgl_gl.clear_color[1] * 63.0f);
-        uint32_t b = (uint32_t)lrintf(dgl_gl.clear_color[2] * 31.0f);
-        engine_fill(x0, y0, x1 - x0, y1 - y0, (r << 11) | (g << 5) | b);
+        if (rg_mga.bpp == 32) {
+            uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 255.0f);
+            uint32_t g = (uint32_t)lrintf(dgl_gl.clear_color[1] * 255.0f);
+            uint32_t b = (uint32_t)lrintf(dgl_gl.clear_color[2] * 255.0f);
+            uint32_t a = (uint32_t)lrintf(dgl_gl.clear_color[3] * 255.0f);
+            engine_fill(x0, y0, x1 - x0, y1 - y0, (a << 24) | (r << 16) | (g << 8) | b);
+        } else {
+            uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 31.0f);
+            uint32_t g = (uint32_t)lrintf(dgl_gl.clear_color[1] * 63.0f);
+            uint32_t b = (uint32_t)lrintf(dgl_gl.clear_color[2] * 31.0f);
+            engine_fill(x0, y0, x1 - x0, y1 - y0, (r << 11) | (g << 5) | b);
+        }
     }
     if ((mask & GL_DEPTH_BUFFER_BIT) && rg_mga.z_off && dgl_gl.depth_mask) {
+        /* (through a double: lrint's long is 32 bits here, and Z32's top values don't fit one) */
+        double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? zmax : dgl_gl.clear_depth * zmax + 0.5;
         fifo_reserve(1);
         MGA_WR32(MGAREG_PLNWT, 0xFFFFFFFFu);
-        engine_fill_depth(x0, y0, x1 - x0, y1 - y0, (uint32_t)lrint(dgl_gl.clear_depth * 65535.0));
+        engine_fill_depth(x0, y0, x1 - x0, y1 - y0, d >= zmax ? (uint32_t)zmax : (uint32_t)d);
     }
     dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET;
     DGL_FPU_LEAVE();

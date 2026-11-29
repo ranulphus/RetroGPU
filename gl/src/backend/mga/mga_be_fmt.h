@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 /* Hardware texel formats (TEXCTL.texformat codes). */
-enum { DGL_TW8 = 1, DGL_TW15 = 2, DGL_TW16 = 3, DGL_TW12 = 4 };   /* TW8: indices into the texture LUT */
+enum { DGL_TW8 = 1, DGL_TW15 = 2, DGL_TW16 = 3, DGL_TW12 = 4, DGL_TW32 = 6 };   /* TW8: indices into the texture LUT;
+                                       TW32: ARGB8888 (G200 on), on 32-bit screens (X5a) */
 
 int      dgl_hwfmt_for_class(int cls);
 uint16_t dgl_pack_texel(int hwfmt, unsigned r, unsigned g, unsigned b, unsigned a);

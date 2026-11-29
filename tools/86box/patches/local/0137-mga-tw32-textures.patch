@@ -1,0 +1,44 @@
+RetroGPU local patch 0137: the Matrox model draws TW32 (ARGB8888) textures.
+
+The G200 and later take 32-bit textures (TEXCTL format 6, Mesa's TMC_tformat_tw32); the model's texel fetch knew
+TW4, TW8, TW15, TW12 and TW16 and stopped 86Box with "Unknown texture format 6" on any other. DOS-GL draws its
+textures TW32 on 32-bit screens since RetroGPU's X5a. The texel is read as four bytes, A R G B from the top; the
+alpha key as TW12's, on alpha's top four bits; through the G400's texture-cache model (tcache_at) as the other
+formats.
+
+--- a/src/video/vid_mga.c
++++ b/src/video/vid_mga.c
+@@ -506,6 +506,7 @@
+ #define TEXCTL_TEXFORMAT_TW15         (2 << 0)
+ #define TEXCTL_TEXFORMAT_TW16         (3 << 0)
+ #define TEXCTL_TEXFORMAT_TW12         (4 << 0)
++#define TEXCTL_TEXFORMAT_TW32         (6 << 0)
+ #define TEXCTL_PALSEL_MASK            (0xf << 4)
+ #define TEXCTL_TPITCH_SHIFT           (16)
+ #define TEXCTL_TPITCH_MASK            (7 << TEXCTL_TPITCH_SHIFT)
+@@ -6316,6 +6317,25 @@
+             *tex_b   = (src & 0x1f) << 3;
+             *atransp = 0;
+             break;
++        case TEXCTL_TEXFORMAT_TW32: {
++            /* ARGB8888 (G200 and later; DOS-GL's textures at 32-bit colour, RetroGPU X5a): the alpha key as
++               TW12's, on alpha's top four bits */
++            uint32_t c = *(const uint32_t*)tcache_at(mystique, (mystique->dwgreg.texorg + ((t * tex_pitch) + s) * 4) & mystique->vram_mask);
++            uint8_t  a4 = (c >> 28) & 0xf;
++            *tex_r = (c >> 16) & 0xff;
++            *tex_g = (c >> 8) & 0xff;
++            *tex_b = c & 0xff;
++            *tex_a = (c >> 24) & 0xff;
++            if (mystique->dwgreg.texctl & TEXCTL_AZEROEXTEND) {
++                *atransp = (a4 & mystique->dwgreg.ta_mask) == mystique->dwgreg.ta_key;
++            } else {
++                uint8_t ta_mask = mystique->dwgreg.ta_mask ? 0xf : 0x0;
++                uint8_t ta_key = mystique->dwgreg.ta_key ? 0xf : 0x0;
++                *atransp = (a4 & ta_mask) == ta_key;
++            }
++            src = (uint16_t)c;
++            break;
++        }
+         default:
+             fatal("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
+             break;

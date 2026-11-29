@@ -27,15 +27,22 @@ dglShutdown();
 ```
 
 - `dglEnumModes` lists, smallest first, the modes the card's BIOS offers
-  at each colour depth the card draws (`color_bits` 16; 32 on the TNT to
-  Quadro2, Rage 128 and Radeon, not yet the Matrox; `max_depth_bits` 24 at
-  32 bits) and (v1.2) 320x200, 320x240, 400x300, 512x384 and 640x512,
-  which the BIOSes lack. See "Resolutions" below.
+  at each colour depth the card draws (`color_bits` 16; 32 on the Matrox
+  G200 to G550, the TNT to Quadro2, Rage 128 and Radeon; `max_depth_bits` 24
+  at 32 bits) and (v1.2) 320x200, 320x240, 400x300, 512x384 and 640x512,
+  which the BIOSes lack, at 16 bits. See "Resolutions" below.
+- **Matrox 32-bit colour** (X5a, 2026-11-28; G200 to G550): X8R8G8B8 at the
+  BIOS's own sizes (the scaled and zoomed sizes stay 16-bit: the engine
+  scales 16-bit pictures), a 32-bit depth buffer (told as 24 bits: the
+  WARP takes z as a float), and textures at eight bits a component (TW32)
+  unless the program asked for few (`GL_RGB5`, `GL_RGBA4` and the like). A
+  16-bit screen draws exactly as before. No stencil yet (G400 to G550, Z24
+  with an 8-bit stencil, is the next step).
 - **A program chooses its own display settings** (the owner, 2026-11-27): a
   menu lists `dglEnumModes`; a size and depth from a command line go to
   `dglInit` as asked. What the card can't draw comes as its closest (v1.9:
-  32-bit colour as 16 and Z24 as Z16 on a Matrox until its 32-bit path or on
-  the ViRGE, a depth buffer or stencil it lacks as what it has), in one
+  32-bit colour as 16 and Z24 as Z16 on a G100 or the ViRGE, or at a size a
+  card draws only at 16, a depth buffer or stencil it lacks as what it has), in one
   `DGL-WARN asked ...: given ...` line; `glGetIntegerv` with `GL_RED_BITS`,
   `GL_DEPTH_BITS` and `GL_STENCIL_BITS` gives what the context got.
   `DGLConfig.exact` makes `dglInit` fail instead, its error naming what the
@@ -43,8 +50,8 @@ dglShutdown();
   `-bpp` (Quake 2's `vid_glbpp`), Half-Life's `-bpp 32` (its renderer's
   sizes), and SDL programs' GL sizes (`docs/sdl.md`). An unsized texture
   format (`GL_RGB`, `GL_LUMINANCE`) is drawn at the screen's depth: RGB565
-  on a 16-bit screen, eight bits a component on a 32-bit one (TNT to
-  Quadro2; the Matrox once it draws 32).
+  on a 16-bit screen, eight bits a component on a 32-bit one (the Matrox,
+  TNT to Quadro2).
 - **Texture copies.** DOS-GL keeps each texture level in system memory (the
   back ends load from it, and again after an eviction). On the Matrox, TNT
   to Quadro2 cards a copy is held as the card draws it: plain RGB as RGB565

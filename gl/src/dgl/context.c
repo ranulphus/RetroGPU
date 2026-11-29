@@ -235,7 +235,7 @@ static int opened(const DGLConfig *c, const rg_opened *op)
 }
 
 /* The best fit (the owner, 2026-11-27): a colour depth the card doesn't draw at that size is given as 16 bits (the
- * device would refuse it: the Matrox cards until their 32-bit path, the ViRGE), said in a DGL-WARN line; exact: an
+ * device would refuse it: a G100, the ViRGE, a size a card draws only at 16), said in a DGL-WARN line; exact: an
  * error naming what it draws instead. (Sizes: the device's own rules, scaled where the BIOS lacks one.) */
 static int fit_colour(rg_open *o, int exact)
 {

@@ -68,12 +68,12 @@ static void prof_micro(void)
 
 #endif
 
-/* GL's copies of plain RGB levels as RGB565, rounded as dgl_pack_texel rounds: every RGB texture is drawn TW16 here
- * (texstore.c). */
+/* GL's copies of plain RGB levels as the card draws them (texstore.c): RGB565, rounded as dgl_pack_texel rounds
+ * (TW16); three bytes where they are drawn TW32 (32-bit screens: dgl_mga_tw32). */
 static int tex_store(int ifc, GLint ifmt)
 {
-    (void)ifc, (void)ifmt;
-    return DGL_ST_RGB565R;
+    (void)ifc;
+    return dgl_mga_tw32(ifmt) ? DGL_ST_RGB8 : DGL_ST_RGB565R;
 }
 
 const dgl_backend dgl_mga_backend = {

@@ -726,8 +726,10 @@ int engine_vram_copy(uint32_t dst, uint32_t src, int pitch_px, int bpp, int w, i
     uint32_t b = (uint32_t)bpp / 8, sp = (uint32_t)pitch_px, W = (uint32_t)w - 1, x0 = (dst & 63u) / b,
              room = mga.family == MGA_FAMILY_G400 ? (1u << 21) - 1 : (1u << 17) - 1;   /* what AR0 can hold */
     int band, done, n;
+    /* (the engine's pitch: a multiple of 32 pixels whatever their size, as well as of 64 bytes; a 16-texel row at
+     * 32 bits is 64 bytes but too narrow: t18's and t32's lightmaps, X5a) */
     if (!mga.has_dstorg || (bpp != 8 && bpp != 16 && bpp != 32) || pitch_px <= 0 || pitch_px > 4096 ||
-        ((uint32_t)pitch_px * b) & 63u || dst % b || src % b || w > 4096 - (int)x0)
+        (pitch_px & 31) || ((uint32_t)pitch_px * b) & 63u || dst % b || src % b || w > 4096 - (int)x0)
         return 0;
     if (w <= 0 || h <= 0)
         return 1;

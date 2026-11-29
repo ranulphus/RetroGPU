@@ -35,14 +35,14 @@ static const rg_device *device(void)
 
 int dglEnumModes(DGLMode *out, int max_modes)
 {
-    rg_mode m[32];
+    rg_mode m[64];
     int n, i;
     if (dgl_glos_want())                        /* under GLOS: the sizes a window can have */
         return dgl_glos_modes(out, max_modes);
     if (!device() || dgl_dev->probe() != 0)
         return 0;
-    n = dgl_dev->modes(m, 32);
-    for (i = 0; i < n && i < 32 && i < max_modes && out; i++)
+    n = dgl_dev->modes(m, 64);
+    for (i = 0; i < n && i < 64 && i < max_modes && out; i++)
         dgl_mode_out(&out[i], &m[i]);
     return n;
 }

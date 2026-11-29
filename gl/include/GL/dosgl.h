@@ -13,8 +13,8 @@ extern "C" {
 typedef struct {
     int width, height;      /* any enumerated mode; 0 = 640x480 */
     int color_bits;         /* 16 (0 = 16); 32 where the card draws it (dglEnumModes lists each size at each depth:
-                               TNT to Quadro2, Rage 128, Radeon, the software renderer; not yet the Matrox, never the
-                               ViRGE); 8 (the software renderer) */
+                               the Matrox G200 to G550 at the BIOS's own sizes, TNT to Quadro2, Rage 128, Radeon,
+                               the software renderer; never the G100 or the ViRGE); 8 (the software renderer) */
     int depth_bits;         /* 0, 16, or 24 (32-bit colour on the cards above: DGLMode.max_depth_bits) */
     int refresh_hz;         /* 0 = BIOS default; VBE 3.0 only */
     int double_buffer;      /* nonzero for double buffering */

@@ -10,6 +10,8 @@ typedef struct {
     int      active;
     int      width, height, pitch_px;
     int      double_buffer, depth_bits, vsync;
+    int      bpp;                         /* the colour buffers' bits a pixel: 16 (RGB565) or 32 (X8R8G8B8, G200 on) */
+    int      zbits;                       /* the depth buffer's width in MACCESS terms: 16 or 32 (0: none) */
     uint32_t front_off, back_off, z_off, heap_off, heap_end, vram_bytes;
     int      front_is_a;                  /* which of the two colour buffers is shown */
     int      draw_front;                  /* drawing goes into the shown buffer (glDrawBuffer(GL_FRONT)) */

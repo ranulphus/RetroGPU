@@ -48,8 +48,8 @@ SDL_DestroyWindow(w);
   320x240, 400x300, 512x384 and 640x512, which it draws scaled (or zoomed)
   into a larger BIOS mode. `SDL_GetFullscreenDisplayModes` lists each size
   at each colour depth DOS-GL draws it: RGB565, and XRGB8888 on the cards
-  with 32-bit colour (TNT to Quadro2, Rage 128, Radeon; not yet the
-  Matrox); the ones only DOS-GL has are for OpenGL windows (a software
+  with 32-bit colour (the Matrox G200 to G550, TNT to Quadro2, Rage 128,
+  Radeon); the ones only DOS-GL has are for OpenGL windows (a software
   window asking for one gets an error). A size DOS-GL lacks is rounded up
   to the smallest of its modes that holds it.
 - The colour depth (patch 0013) is the program's GL sizes:

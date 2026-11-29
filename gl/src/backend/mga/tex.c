@@ -47,6 +47,24 @@ void dgl_mga_synced(void)
 
 static int log2i(int v) { int l = 0; while ((1 << l) < v) l++; return l; }
 
+/* Textures at eight bits a component (TW32, ARGB8888) on a 32-bit screen, unless the program asked for few
+ * (GL_RGB5, GL_RGBA4 and the like keep the 16-bit formats); a 16-bit screen's as before (X5a, 2026-11-28). The
+ * copies GL keeps follow it (backend.c's tex_store). */
+int dgl_mga_tw32(GLint ifmt)
+{
+    if (rg_mga.bpp != 32)
+        return 0;
+    switch (ifmt) {
+    case GL_R3_G3_B2: case GL_RGB4: case GL_RGB5: case GL_RGBA2: case GL_RGBA4: case GL_RGB5_A1: case GL_ALPHA4:
+    case GL_LUMINANCE4: case GL_LUMINANCE4_ALPHA4: case GL_INTENSITY4:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
+static uint32_t bpt_of(int hwfmt) { return hwfmt == DGL_TW8 ? 1u : hwfmt == DGL_TW32 ? 4u : 2u; }
+
 static void release_vram(dgl_texture *t)
 {
     if (!t->be || !MT(t)->resident)
@@ -149,7 +167,13 @@ static void pack_span(const dgl_texture *t, int hwfmt, const dgl_level *L, const
     static uint16_t px[2048];
     static unsigned char e[2048 * 4];
     int i;
-    if (hwfmt == DGL_TW8)
+    if (hwfmt == DGL_TW32) {                /* (one texel a dword: ARGB8888) */
+        const unsigned char *s = !L->idx && n <= 2048 ? dgl_level_span(L, src, n, e) : NULL;
+        for (i = 0; i < n; i++) {
+            const unsigned char *p = s ? s + i * 4 : texel(L, pal, src + i);
+            row[at + i] |= (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+        }
+    } else if (hwfmt == DGL_TW8)
         for (i = 0; i < n; i++)
             row[(at + i) >> 2] |= (uint32_t)L->idx[src + i] << (((at + i) & 3) * 8);
     else if (!L->idx && n <= 2048) {
@@ -175,8 +199,8 @@ static int sub_iload(dgl_texture *t, int level, const dgl_palette *pal, int x, i
     static uint32_t row[1024];
     const dgl_level *L = &t->level[level];
     int tw8 = MT(t)->hwfmt == DGL_TW8, n, j;
-    if (!iload_mode || (iload_mode < 0 && mga_cmd_open) || w > 2048)
-        return 0;
+    if (!iload_mode || (iload_mode < 0 && mga_cmd_open) || w > 2048 || MT(t)->hwfmt == DGL_TW32)
+        return 0;                       /* (the HAL's ILOAD: 8 and 16 bits a texel) */
     DGL_GPU_ENTER();
     n = engine_iload_begin(MT(t)->level_off[level], L->w, tw8 ? 8 : 16, x, y, w, h);
     if (!n)
@@ -201,7 +225,7 @@ static int sub_iload(dgl_texture *t, int level, const dgl_palette *pal, int x, i
 static int sub_move(dgl_texture *t, int level, int x, int y, int w, int h)
 {
     const dgl_level *L = &t->level[level];
-    uint32_t bpt = MT(t)->hwfmt == DGL_TW8 ? 1 : 2, rowb = (uint32_t)L->w * bpt, old = MT(t)->vram_off, d, noff, at, end;
+    uint32_t bpt = bpt_of(MT(t)->hwfmt), rowb = (uint32_t)L->w * bpt, old = MT(t)->vram_off, d, noff, at, end;
     int full = x == 0 && w == L->w, ok, l;
     if (!move_mode || !mga.has_dstorg || (!full && (rowb & 63u) != 0) || dgl_vram_alloc(MT(t)->vram_size, &noff) != 0)
         return 0;
@@ -245,7 +269,7 @@ static int sub_move(dgl_texture *t, int level, int x, int y, int w, int h)
 static int sub_in_place(dgl_texture *t, int level, int x, int y, int w, int h)
 {
     static const int fits[] = { [DGL_TW16] = DGL_ALPHA_OPAQUE, [DGL_TW15] = DGL_ALPHA_BINARY,
-                                [DGL_TW12] = DGL_ALPHA_GRADIENT };
+                                [DGL_TW12] = DGL_ALPHA_GRADIENT, [DGL_TW32] = DGL_ALPHA_GRADIENT };
     const dgl_level *L = &t->level[level];
     const dgl_palette *pal = L->idx ? dgl_palette_for(t) : NULL;
     int hw_w, j, i, cls = DGL_ALPHA_OPAQUE;
@@ -282,6 +306,20 @@ static int sub_in_place(dgl_texture *t, int level, int x, int y, int w, int h)
         dgl_texc.sub_fast++;
         return 1;
     }
+    if (MT(t)->hwfmt == DGL_TW32) {
+        static uint32_t row32[2048];
+        if (w > 2048)
+            return 0;
+        for (j = 0; j < h; j++) {
+            volatile uint32_t *d32 = (volatile uint32_t *)(mga_fb + MT(t)->level_off[level]) + (size_t)(y + j) * hw_w + x;
+            memset(row32, 0, (size_t)w * 4);
+            pack_span(t, DGL_TW32, L, pal, (size_t)(y + j) * L->w + x, w, row32, 0);
+            for (i = 0; i < w; i++)
+                d32[i] = row32[i];
+        }
+        dgl_texc.sub_fast++;
+        return 1;
+    }
     for (j = 0; j < h; j++) {
         /* A row packed at once, then written two texels a write (the level's
          * rows start on 4 bytes: its offset on 32, at least 8 texels wide). */
@@ -310,11 +348,11 @@ static int mip_filter(GLenum f) { return f >= GL_NEAREST_MIPMAP_NEAREST && f <= 
 static void write_level(const dgl_texture *t, int l, int hwfmt, uint32_t off, int hw_w, int hw_h,
                         const dgl_palette *pal)
 {
-    static uint32_t row[1024];
+    static uint32_t row[2048];
     const dgl_level *L = &t->level[l];
     dgl_tex_wgen++;
     volatile uint32_t *dst = (volatile uint32_t *)(mga_fb + off);
-    int n = hw_w * (hwfmt == DGL_TW8 ? 1 : 2) / 4, span = hw_w < L->w ? hw_w : L->w, x, y, i;
+    int n = hw_w * (int)bpt_of(hwfmt) / 4, span = hw_w < L->w ? hw_w : L->w, x, y, i;
     for (y = 0; y < hw_h; y++, dst += n) {
         int sy = y;
         if ((y & 15) == 15)
@@ -394,8 +432,11 @@ int dgl_texture_ready(dgl_texture *t)
               t->level[0].ifc == DGL_IF_LUMINANCE_ALPHA;
     hw_w = t->level[0].w < 8 ? 8 : t->level[0].w;
     hw_h = t->level[0].h < 8 ? 8 : t->level[0].h;
-    tw8 = pal && tlut_capable(pal);                  /* one byte a texel */
-    bpt = tw8 ? 1 : 2;
+    tw8 = pal && tlut_capable(pal) && rg_mga.bpp != 32;  /* one byte a texel (the LUT is RGB565: not at 32 bits) */
+    {
+        int hwfmt = tw8 ? DGL_TW8 : dgl_mga_tw32(t->level[0].ifmt) ? DGL_TW32 : dgl_hwfmt_for_class(cls);
+        bpt = (int)bpt_of(hwfmt);
+    }
     for (l = 0; l < levels; l++)
         size += (((uint32_t)(hw_w >> l) * (uint32_t)(hw_h >> l) * (uint32_t)bpt) + 31u) & ~31u;
     if (MT(t)->resident && (MT(t)->vram_size != size || dgl_texture_busy(t))) {
@@ -420,7 +461,7 @@ int dgl_texture_ready(dgl_texture *t)
     }
     dgl_texc.uploads++;
     dgl_texc.upload_bytes += size;
-    MT(t)->hwfmt = tw8 ? DGL_TW8 : dgl_hwfmt_for_class(cls);
+    MT(t)->hwfmt = tw8 ? DGL_TW8 : dgl_mga_tw32(t->level[0].ifmt) ? DGL_TW32 : dgl_hwfmt_for_class(cls);
     MT(t)->hw_levels = levels;
     MT(t)->hw_w_log2 = log2i(hw_w);
     MT(t)->hw_h_log2 = log2i(hw_h);
@@ -489,6 +530,10 @@ void dgl_mga_tex_reset(uint32_t heap_start, uint32_t heap_end)
 int dgl_mga_tex_info(const dgl_texture *t, int rgba[4])
 {
     int hwfmt = t->be ? MT(t)->hwfmt : 0;
+    if (hwfmt == DGL_TW32) {
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = 8;
+        return MT(t)->resident;
+    }
     rgba[0] = rgba[2] = hwfmt == DGL_TW12 ? 4 : 5;
     rgba[1] = hwfmt == DGL_TW12 ? 4 : hwfmt == DGL_TW15 ? 5 : 6;
     rgba[3] = hwfmt == DGL_TW12 ? 4 : hwfmt == DGL_TW15 ? 1 : 0;

@@ -44,6 +44,7 @@ int  dgl_white_texture(uint32_t *off);          /* resident 8x8 white TW16 */
 int  dgl_mga_tex_sub(dgl_texture *t, int level, int x, int y, int w, int h);
 void dgl_mga_tex_free(dgl_texture *t);
 int  dgl_mga_tex_info(const dgl_texture *t, int rgba[4]);
+int  dgl_mga_tw32(GLint ifmt);                 /* drawn as ARGB8888 (a 32-bit screen; tex.c) */
 void dgl_mga_tex_reset(uint32_t heap_start, uint32_t heap_end);
 
 /* combine.c */
