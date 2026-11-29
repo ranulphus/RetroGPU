@@ -292,5 +292,9 @@ void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear);
 void r300_fprog_env(int n, const int *env);
 void r300_env_color(int u, const float *rgba);  /* GL_TEXTURE_ENV_COLOR of unit u (fragment constant u) */
 void r300_draw(const float *v, int n);      /* n vertices (a multiple of 3) of r300_layout's floats */
+/* GL blending (factors R300_BLEND_GL_*, the same for alpha, the equation add) or off; the alpha test (func 0-7 in GL's
+ * order, never to always; ref 0-255) or off. */
+void r300_blend(int on, int src, int dst);
+void r300_alpha_test(int on, int func, int ref);
 
 #endif

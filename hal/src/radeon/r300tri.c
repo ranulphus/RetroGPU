@@ -502,6 +502,26 @@ void r300_env_color(int u, const float *rgba)
         out(R300_PFS_PARAM_0_X + 16u * (uint32_t)u + 4u * (uint32_t)i, float24(rgba[i]));
 }
 
+/* GL's blending (Mesa 7.0.3's r300SetBlendState): the colour's control with the enable, separate alpha and read
+ * bits, the alpha's the same factors, the equation add clamped; off, ONE and ZERO without the enable. */
+void r300_blend(int on, int src, int dst)
+{
+    const uint32_t f = on ? ((uint32_t)src << R300_SRC_BLEND_SHIFT) | ((uint32_t)dst << R300_DST_BLEND_SHIFT)
+                          : ((uint32_t)R300_BLEND_GL_ONE << R300_SRC_BLEND_SHIFT) |
+                                ((uint32_t)R300_BLEND_GL_ZERO << R300_DST_BLEND_SHIFT);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_BLENDCNTL, f | R300_COMB_FCN_ADD_CLAMP | (on ? R300_BLEND_ENABLE_BITS : 0u));
+    out(R300_RB3D_ABLENDCNTL, f | R300_COMB_FCN_ADD_CLAMP);
+}
+
+/* GL's alpha test: FG_ALPHA_FUNC's reference (8 bits), the function (GL's order: never, less, equal, lequal, greater,
+ * notequal, gequal, always) and the enable */
+void r300_alpha_test(int on, int func, int ref)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_FG_ALPHA_FUNC, on ? ((uint32_t)ref & 255u) | ((uint32_t)func << 8) | R300_ALPHA_TEST_ENABLE : 0u);
+}
+
 /* n vertices (a multiple of 3) of r300_layout's floats as a triangle list, then flushed (r300_tri0_draw's way) */
 void r300_draw(const float *v, int n)
 {

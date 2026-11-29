@@ -547,3 +547,9 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
     temp, then the mix.
   - **A difference must not be clamped.** Every instruction clamped (0-1), so a texel darker than the colour gave
     a difference of 0; the difference instruction now leaves CLAMP off.
+- Blending and the alpha test (`r300_blend`, `r300_alpha_test`, after Mesa 7.0.3's r300SetBlendState): BLENDCNTL
+  with its bits 0-2 (enable, separate alpha, read), the equation add clamped (bits 12-14) and the factors at bits 16
+  and 24 numbered 32 (ZERO) on in GL's order; ABLENDCNTL the same factors; FG_ALPHA_FUNC the reference (8 bits),
+  the function in GL's order (bits 8-10) and the enable (bit 11). DTRI3 blend=1, over a background the CPU paints:
+  SRC_ALPHA / ONE_MINUS_SRC_ALPHA, ONE / ONE, DST_COLOR / ZERO, and the alpha test (GREATER 128): every pixel's
+  four channels within 3 of GL's, first try.

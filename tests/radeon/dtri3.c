@@ -27,6 +27,12 @@
  * quad on its own coordinates. Every pixel's four channels within 2 of GL's, clamped after each unit. HX-TEST
  * env2-blend, env2-mod-decal, env2-mod-add, env2-rep-mod.
  *
+ * blend=1: a background the CPU paints (every pixel its own colour and alpha), then four quads of an affine colour
+ * whose alpha rises across: SRC_ALPHA / ONE_MINUS_SRC_ALPHA, ONE / ONE, DST_COLOR / ZERO, and the alpha test
+ * (greater than 0.5, no blending: the background kept where the alpha is lower). Every pixel's four channels within
+ * 3 of GL's (pixels whose alpha is within a step of the test's reference not judged). HX-TEST blend-alpha,
+ * blend-add, blend-dst, atest.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -284,6 +290,85 @@ static int env2_scene(int pitch)
     return 1;
 }
 
+/* blend=1's background */
+static uint32_t bg(int x, int y)
+{
+    return ((uint32_t)((x * 7) & 255) << 24) | ((uint32_t)(x & 255) << 16) | ((uint32_t)(y & 255) << 8) |
+           (uint32_t)((x + y) & 255);
+}
+
+static int blend_scene(int pitch)
+{
+    static const char *name[4] = { "blend-alpha", "blend-add", "blend-dst", "atest" };
+    static const int qx[4] = { 40, 344, 40, 344 }, qy[4] = { 40, 40, 264, 264 };
+    static const float c[6][2] = { { 0, 0 }, { 256, 0 }, { 256, 176 }, { 0, 0 }, { 256, 176 }, { 0, 176 } };
+    float v[6 * 8];
+    int i, q, x, y;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++)
+            *(volatile uint32_t *)(radeon.fb + (uint32_t)y * pitch + x * 4u) = bg(x, y);
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_layout(0);
+    r300_fprog_env(0, NULL);
+    for (q = 0; q < 4; q++) {
+        if (q == 0)
+            r300_blend(1, R300_BLEND_GL_SRC_ALPHA, R300_BLEND_GL_ONE_MINUS_SRC_ALPHA);
+        else if (q == 1)
+            r300_blend(1, R300_BLEND_GL_ONE, R300_BLEND_GL_ONE);
+        else if (q == 2)
+            r300_blend(1, R300_BLEND_GL_DST_COLOR, R300_BLEND_GL_ZERO);
+        else
+            r300_blend(0, 0, 0);
+        r300_alpha_test(q == 3, 4, 128);                    /* (GL_GREATER, 128 / 255) */
+        for (i = 0; i < 6; i++) {
+            float *p = v + i * 8;
+            p[0] = (float)qx[q] + c[i][0], p[1] = (float)qy[q] + c[i][1], p[2] = 0.5f, p[3] = 1.0f;
+            p[4] = c[i][0] / 256.0f, p[5] = c[i][1] / 176.0f, p[6] = 0.5f, p[7] = c[i][0] / 256.0f;
+        }
+        r300_draw(v, 6);
+        if (radeon_sync(1000000) < 0)
+            return 0;
+    }
+    r300_blend(0, 0, 0);
+    r300_alpha_test(0, 0, 0);
+    for (q = 0; q < 4; q++) {
+        int bad = 0, n = 0;
+        for (y = qy[q]; y < qy[q] + 176; y++)
+            for (x = qx[q]; x < qx[q] + 256; x++) {
+                uint32_t d = bg(x, y), got = px(x, y, pitch);
+                float s[4], dd[4], r[4];
+                int k, w[4], gc[4];
+                s[0] = (x - qx[q] + 0.5f) / 256.0f, s[1] = (y - qy[q] + 0.5f) / 176.0f, s[2] = 0.5f;
+                s[3] = (x - qx[q] + 0.5f) / 256.0f;
+                dd[0] = ((d >> 16) & 0xFF) / 255.0f, dd[1] = ((d >> 8) & 0xFF) / 255.0f, dd[2] = (d & 0xFF) / 255.0f;
+                dd[3] = (d >> 24) / 255.0f;
+                if (q == 3 && s[3] * 255.0f > 127.0f && s[3] * 255.0f < 129.5f)
+                    continue;                               /* (at the reference: either way) */
+                for (k = 0; k < 4; k++)
+                    r[k] = q == 0 ? s[k] * s[3] + dd[k] * (1 - s[3]) : q == 1 ? s[k] + dd[k] : q == 2 ? s[k] * dd[k]
+                         : s[3] * 255.0f > 128.0f ? s[k] : dd[k];
+                for (k = 0; k < 4; k++)
+                    w[k] = clamp255(r[k]);
+                gc[0] = (int)((got >> 16) & 0xFF), gc[1] = (int)((got >> 8) & 0xFF), gc[2] = (int)(got & 0xFF);
+                gc[3] = (int)(got >> 24);
+                n++;
+                for (k = 0; k < 4; k++)
+                    if (abs(gc[k] - w[k]) > 3)
+                        break;
+                if (k < 4) {
+                    if (bad < 3)
+                        hx_log("DTRI3-BLEND %s at %d,%d got %02x%02x%02x%02x want %02x%02x%02x%02x", name[q], x, y,
+                               gc[3], gc[0], gc[1], gc[2], w[3], w[0], w[1], w[2]);
+                    bad++;
+                }
+            }
+        hx_log("DTRI3-BLEND %s pixels=%d off=%d", name[q], n, bad);
+        hx_test(name[q], bad == 0, "%d of %d pixels more than 3 off GL's", bad, n);
+    }
+    return 1;
+}
+
 /* The texture scene. Returns 0 when the engine hung. */
 static int tex_scene(int pitch)
 {
@@ -410,11 +495,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "blend=", 6))
+            blend = atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "env=", 4))
             envs = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "tex=", 4))
@@ -449,8 +536,8 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
-    if (depth || tex || envs) {
-        if (!(envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
+    if (depth || tex || envs || blend) {
+        if (!(blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();

@@ -385,6 +385,18 @@
 #define R300_ALU_ALPHA_SRC1_A 10
 #define R300_ALU_ALPHA_SRC2_A 11
 #define R300_ALU_RGB_MOD_NEG 1                  /* (an operand negated) */
+/* Blending and the alpha test (Mesa 7.0.3's r300_reg.h; X.org names BLENDCNTL's bits 0-2) */
+#define R300_BLEND_ENABLE_BITS 7u               /* (BLENDCNTL: enable, separate alpha, read: Mesa's ENABLE | UNKNOWN) */
+#define R300_COMB_FCN_ADD_CLAMP (0 << 12)
+#define R300_SRC_BLEND_SHIFT 16
+#define R300_DST_BLEND_SHIFT 24
+#define R300_BLEND_GL_ZERO 32                   /* (then ONE, SRC_COLOR, ONE_MINUS_SRC_COLOR, DST_COLOR, ONE_MINUS_DST_COLOR, */
+#define R300_BLEND_GL_ONE 33                    /*  SRC_ALPHA, ONE_MINUS_SRC_ALPHA, DST_ALPHA, ONE_MINUS_DST_ALPHA, */
+#define R300_BLEND_GL_SRC_COLOR 34              /*  SRC_ALPHA_SATURATE: 32 to 42) */
+#define R300_BLEND_GL_DST_COLOR 36
+#define R300_BLEND_GL_SRC_ALPHA 38
+#define R300_BLEND_GL_ONE_MINUS_SRC_ALPHA 39
+#define R300_ALPHA_TEST_ENABLE (1 << 11)        /* FG_ALPHA_FUNC: the reference 7:0, the function 10:8 (GL's order) */
 #define R300_ALU_RGB_CONST(x) ((x) | (1 << 5))  /* (an ALU address of a constant, not a temp) */
 #define R300_ALU_ALPHA_CONST(x) ((x) | (1 << 5))
 #define R300_PFS_PARAM_0_X 0x4c00               /* (Mesa's: fragment constant k's x at + 16 k, then y, z, w; 24-bit floats) */
