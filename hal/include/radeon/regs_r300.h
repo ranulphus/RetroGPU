@@ -299,4 +299,31 @@
 #define R300_VAP_VF_MIN_VTX_INDX 0x2138
 #define R300_VAP_PVS_VTX_TIMEOUT_REG 0x2288      /* (r300g writes 0xFFFF; Mesa 7's VAP_UNKNOWN_2288) */
 
+/* The depth and stencil block (ZB) beyond X.org's three: Mesa 7.0.3's r300_reg.h has the registers with their bits
+ * guessed; their meanings as AMD's public R5xx acceleration reference gives them (the R300's ZB is the same), the
+ * format and pitch confirmed by r300g's stream on bench F (Z16, 0x4F10 = 0; a pitch in pixels, tiles above bit 16). */
+#define R300_ZB_STENCIL_ENABLE (1u << 0)        /* RB3D_ZCNTL (ZB_CNTL) */
+#define R300_ZB_Z_ENABLE (1u << 1)
+#define R300_ZB_ZWRITE_ENABLE (1u << 2)
+#define R300_ZB_ZFUNC_SHIFT 0                   /* RB3D_ZSTENCILCNTL: the depth test, then the stencil's */
+#define R300_ZB_SFUNC_SHIFT 3
+#define R300_ZB_SFAIL_SHIFT 6
+#define R300_ZB_SZPASS_SHIFT 9
+#define R300_ZB_SZFAIL_SHIFT 12
+#define R300_ZS_NEVER 0                         /* (the functions, NOT in GL's order) */
+#define R300_ZS_LESS 1
+#define R300_ZS_LEQUAL 2
+#define R300_ZS_EQUAL 3
+#define R300_ZS_GEQUAL 4
+#define R300_ZS_GREATER 5
+#define R300_ZS_NOTEQUAL 6
+#define R300_ZS_ALWAYS 7
+#define R300_ZB_STENCILREFMASK 0x4f08           /* reference 7:0, test mask 15:8, write mask 23:16 */
+#define R300_ZB_FORMAT 0x4f10
+#define R300_DEPTHFORMAT_16BIT_INT_Z 0
+#define R300_DEPTHFORMAT_24BIT_INT_Z_8BIT_STENCIL 2
+#define R300_ZB_DEPTHOFFSET 0x4f20
+#define R300_ZB_DEPTHPITCH 0x4f24               /* the pitch in pixels; macro tiles bit 16, micro tiles 17-18 */
+#define R300_ZB_DEPTHCLEARVALUE 0x4f28
+
 #endif

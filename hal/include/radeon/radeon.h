@@ -272,5 +272,8 @@ void radeon_cursor_move(int x, int y);
 void r300_3d_init(void);
 void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h);
 void r300_tri0_draw(const float *v, int n);
+/* RX2's second part: a linear depth buffer (16 bits, or 24 with an 8-bit stencil) at off, pitch_px a row; func the
+ * test (R300_ZS_*), write its writes; func < 0: none. */
+void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write);
 
 #endif

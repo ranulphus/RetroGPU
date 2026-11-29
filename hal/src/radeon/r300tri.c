@@ -241,6 +241,30 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
                           ((uint32_t)(h + 1440 - 1) << R300_SCISSOR_Y_SHIFT));
 }
 
+/* RX2's second part: a depth buffer, linear (no tiles, no Hi-Z, no compression: the CPU clears and reads it), 16
+ * bits a pixel or 24 with an 8-bit stencil, at off (bytes into the memory), pitch_px pixels a row; func the test
+ * (R300_ZS_*), write its writes; func < 0 no depth test and nothing written. The depth comes from the vertices' z
+ * (0 near, 1 far: window coordinates) by SU_DEPTH_SCALE's 2^24 - 1, the 16-bit format keeping the top 16 bits. The
+ * Z cache flushed and freed either side, so a CPU clear before and a CPU read after see the memory itself. */
+void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
+    if (func < 0) {
+        out(R300_RB3D_ZCNTL, 0);
+        out(R300_RB3D_ZSTENCILCNTL, 0);
+        return;
+    }
+    out(R300_ZB_FORMAT, bits == 16 ? R300_DEPTHFORMAT_16BIT_INT_Z : R300_DEPTHFORMAT_24BIT_INT_Z_8BIT_STENCIL);
+    out(R300_ZB_DEPTHOFFSET, radeon.fb_location + off);
+    out(R300_ZB_DEPTHPITCH, (uint32_t)pitch_px);
+    out(R300_RB3D_ZTOP, 0);
+    out(R300_RB3D_BW_CNTL, 0);
+    out(R300_ZB_STENCILREFMASK, 0);
+    out(R300_RB3D_ZSTENCILCNTL, (uint32_t)func << R300_ZB_ZFUNC_SHIFT);
+    out(R300_RB3D_ZCNTL, R300_ZB_Z_ENABLE | (write ? R300_ZB_ZWRITE_ENABLE : 0));
+}
+
 /* n vertices (a multiple of 3) of eight floats as a triangle list, then the 3D cache flushed and the queue held
  * until the 3D engine is idle and clean. */
 void r300_tri0_draw(const float *v, int n)
@@ -255,5 +279,6 @@ void r300_tri0_draw(const float *v, int n)
     for (i = 0; i < n * 8; i++)
         outf(RADEON_SE_PORT_DATA0, v[i]);
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
+    out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
 }

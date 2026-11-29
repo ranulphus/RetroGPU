@@ -5,13 +5,20 @@
  * further than 1.5 from every edge) lit and outside dark (the same margin), the colour at the centroid and near
  * each corner within a tolerance of the exact interpolation.
  *
- *   DTRI3 [hold=SECS]           (hold: the picture left on the screen that long before text mode, for a watcher)
+ *   DTRI3 [hold=SECS] [depth=1] (hold: the picture left on the screen that long before text mode, for a watcher)
+ *
+ * depth=1 (RX2's second part): a 16-bit depth buffer, linear, the CPU clearing it to the far plane; three flat
+ * triangles in one list with the test LESS and writes on: red at z 0.3, green at 0.6 (hidden where the red is),
+ * blue at 0.1 (over both). Every pixel further than 1.5 from every edge must show the nearest triangle's colour (or
+ * black), and the depth buffer hold its z (65535 z, within 2) or the far plane. Lines DTRI3-DEPTH; HX-TEST
+ * depth-cover, depth-values.
  *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#include "radeon/regs_r300.h"           /* (R300_ZS_*: depth=1) */
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +46,100 @@ static float elen(int a, int b)
 
 static uint32_t px(int x, int y, int pitch) { return *(volatile uint32_t *)(radeon.fb + (uint32_t)y * pitch + x * 4u); }
 
+/* depth=1: three triangles, their z and flat colours, nearest last but one (blue drawn after green, nearer than
+ * both). */
+static const float dx[3][3] = { { 100, 560, 300 }, { 60, 620, 340 }, { 250, 450, 330 } };
+static const float dy[3][3] = { { 80, 120, 420 }, { 300, 300, 40 }, { 150, 200, 350 } };
+static const float dz[3] = { 0.3f, 0.6f, 0.1f };
+static const uint32_t dcol[3] = { 0xFF0000u, 0x00FF00u, 0x0000FFu };
+
+/* Where the pixel centre (cx, cy) is against triangle t: 1 further than 1.5 inside every edge, -1 further than 1.5
+ * outside one, 0 near an edge. */
+static int where(int t, float cx, float cy)
+{
+    int e, out = 0, near = 0;
+    float area = (dx[t][1] - dx[t][0]) * (dy[t][2] - dy[t][0]) - (dy[t][1] - dy[t][0]) * (dx[t][2] - dx[t][0]);
+    for (e = 0; e < 3; e++) {
+        int a = e, b = (e + 1) % 3;
+        float ex = dx[t][b] - dx[t][a], ey = dy[t][b] - dy[t][a], l = ex * ex + ey * ey, s = l, d;
+        int i;
+        for (i = 0; i < 20; i++)
+            s = 0.5f * (s + l / s);
+        d = (ex * (cy - dy[t][a]) - ey * (cx - dx[t][a])) / s * (area < 0 ? -1.0f : 1.0f);
+        if (d < -1.5f)
+            out = 1;
+        else if (d <= 1.5f)
+            near = 1;
+    }
+    return out ? -1 : near ? 0 : 1;
+}
+
+/* The depth scene: drawn, then every pixel judged. Returns 0 when the engine hung (already reported). */
+static int depth_scene(int pitch)
+{
+    const uint32_t zoff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu;
+    volatile uint16_t *zb = (volatile uint16_t *)(radeon.fb + zoff);
+    float v[72];
+    int i, t, x, y, judged = 0, bad_c = 0, bad_z = 0, shown = 0;
+    for (i = 0; i < W * H; i++)
+        zb[i] = 0xFFFF;                         /* (the far plane, by the CPU: the buffer is linear) */
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_depth(zoff, W, 16, R300_ZS_LESS, 1);
+    for (t = 0; t < 3; t++)
+        for (i = 0; i < 3; i++) {
+            float *p = v + (t * 3 + i) * 8;
+            p[0] = dx[t][i], p[1] = dy[t][i], p[2] = dz[t], p[3] = 1.0f;
+            p[4] = (float)((dcol[t] >> 16) & 0xFF) / 255.0f, p[5] = (float)((dcol[t] >> 8) & 0xFF) / 255.0f;
+            p[6] = (float)(dcol[t] & 0xFF) / 255.0f, p[7] = 1.0f;
+        }
+    r300_tri0_draw(v, 9);
+    if (radeon_sync(1000000) < 0)
+        return 0;
+    r300_depth(0, 0, 16, -1, 0);
+    if (radeon_sync(1000000) < 0)
+        return 0;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            float cx = x + 0.5f, cy = y + 0.5f;
+            int w[3], near = -1, edge = 0;
+            uint32_t want_c = 0, got_c;
+            unsigned want_z = 0xFFFF, got_z;
+            for (t = 0; t < 3; t++) {
+                w[t] = where(t, cx, cy);
+                edge |= w[t] == 0;
+                if (w[t] == 1 && (near < 0 || dz[t] < dz[near]))
+                    near = t;
+            }
+            if (edge)
+                continue;
+            judged++;
+            if (near >= 0) {
+                want_c = dcol[near];
+                want_z = (unsigned)(dz[near] * 65535.0f + 0.5f);
+                shown++;
+            }
+            got_c = px(x, y, pitch) & 0xFFFFFFu;
+            got_z = zb[y * W + x];
+            if (got_c != want_c) {
+                if (bad_c < 5)
+                    hx_log("DTRI3-DEPTH colour at %d,%d got %06lx want %06lx", x, y, (unsigned long)got_c,
+                           (unsigned long)want_c);
+                bad_c++;
+            }
+            if ((int)got_z - (int)want_z > 2 || (int)want_z - (int)got_z > 2) {
+                if (bad_z < 5)
+                    hx_log("DTRI3-DEPTH depth at %d,%d got %u want %u", x, y, got_z, want_z);
+                bad_z++;
+            }
+        }
+    hx_log("DTRI3-DEPTH judged=%d drawn=%d colour-off=%d depth-off=%d (red z %u, green %u, blue %u)", judged, shown,
+           bad_c, bad_z, zb[110 * W + 200], zb[290 * W + 560], zb[220 * W + 330]);
+    hx_test("depth-cover", bad_c == 0, "%d of %d pixels the wrong colour", bad_c, judged);
+    hx_test("depth-values", bad_z == 0, "%d of %d depths off by more than 2", bad_z, judged);
+    return 1;
+}
+
 /* The expected colour (0-255 each) at the point with barycentric weights l0, l1, l2. */
 static int near_ok(uint32_t p, float l0, float l1, float l2, int tol, int *r, int *g, int *b)
 {
@@ -54,11 +155,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "depth=", 6))
+            depth = atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "z=", 2))
             zq = (float)atoi(argv[i] + 2) / 100.0f;      /* (z in hundredths: RX2's probe of where the colour comes from) */
     hx_init(1, argv, "dtri3");
@@ -87,6 +190,22 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
+    if (depth) {
+        if (!depth_scene(pitch)) {
+            hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
+            hx_test("idle", 0, "the engine never went idle");
+            radeon_engine_reset();
+            hx_log("DTRI3-STATUS after the reset rbbm=%08lx%s", (unsigned long)radeon_rd(RADEON_RBBM_STATUS),
+                   (radeon_rd(RADEON_RBBM_STATUS) & RADEON_RBBM_ACTIVE) ? ": STILL BUSY, the card wants a power cycle" : "");
+            radeon_text_mode();
+            hx_done(1);
+        }
+        hx_test("idle", 1, "idle after the draws");
+        if (hold > 0)
+            sys_delay_us((uint32_t)hold * 1000000u);
+        radeon_text_mode();
+        hx_done(0);
+    }
 
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);

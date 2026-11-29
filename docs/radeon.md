@@ -494,3 +494,18 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   for the rest, the soft reset didn't free it, and the next run's first writes froze the PC (the owner switched
   it off and on). DTRI3 now refuses to write to an engine that isn't idle. Never send vertex data that
   disagrees with VAP_VTX_SIZE.
+
+### RX2, second part: a 16-bit depth buffer (bench F, 2026-11-29)
+
+- `r300_depth` (r300tri.c): ZB_FORMAT 0 (16-bit integer), DEPTHOFFSET and DEPTHPITCH (in pixels; nothing above
+  bit 16, so linear: no macro or micro tiles), ZTOP 0 (the test after the shader), no Hi-Z or compression
+  (BW_CNTL 0), the test in ZSTENCILCNTL bits 0-2, ZB_CNTL's enable (bit 1) and write (bit 2) bits; the Z cache
+  flushed and freed either side, so the CPU clears and reads the buffer itself. The functions are numbered
+  never, less, lequal, equal, gequal, greater, notequal, always (not GL's order). Registers beyond X.org's from
+  Mesa 7.0.3's r300_reg.h, whose bits it guesses, read with AMD's public R5xx reference; r300g's stream on this
+  card agrees on the format and the pitch (it binds a tiled Z16 buffer, test off).
+- The depth: the vertices' window z (0 near, 1 far) by SU_DEPTH_SCALE's 2^24 - 1, the 16-bit format keeping the
+  top 16 bits: z 0.3, 0.6, 0.1 stored as 19660, 39321, 6553 (65535 z).
+- DTRI3 depth=1: the CPU clears the buffer to 65535; red at z 0.3, green at 0.6, blue at 0.1 in one triangle list,
+  LESS with writes. All 297,123 pixels further than 1.5 from an edge the nearest triangle's colour, every depth
+  within 2 of 65535 z (in fact exact), first try. The plain triangle unchanged after the rebase onto main 5e64115.
