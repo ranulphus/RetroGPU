@@ -252,6 +252,8 @@ int rg_mga_glos_open(const rg_open *o, rg_opened *out)
     rg_mga.pitch_px = rg_mga.disp_pitch_px = pitch_px;
     rg_mga.double_buffer = o->double_buffer != 0;
     rg_mga.depth_bits = o->depth_bits ? 16 : 0;
+    rg_mga.bpp = 16;                            /* (the desktop's 16 bits: X5a's fields, which set_target reads) */
+    rg_mga.zbits = rg_mga.depth_bits;
     rg_mga.vsync = 0;                           /* (the desktop shows the window when it composes) */
     rg_mga.front_off = front_off;
     rg_mga.back_off = back_off;

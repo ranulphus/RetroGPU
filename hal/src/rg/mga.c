@@ -316,8 +316,8 @@ static void set_target(void)
     t.color_off = rg_mga_color_off(rg_mga.draw_front);
     t.z_off = rg_mga.z_off;
     t.pitch_px = rg_mga.pitch_px;
-    t.bpp = rg_mga.bpp;
-    t.zbits = rg_mga.z_off ? rg_mga.zbits : 0;
+    t.bpp = rg_mga.bpp ? rg_mga.bpp : 16;
+    t.zbits = rg_mga.z_off ? (rg_mga.zbits ? rg_mga.zbits : 16) : 0;   /* (an open that set neither: 16, as before X5a) */
     engine_set_target(&t);
     engine_set_clip(0, 0, rg_mga.width, rg_mga.height);
 }
