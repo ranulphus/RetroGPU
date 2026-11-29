@@ -22,6 +22,11 @@
  * texture whose alpha rises across (texel u: alpha 4u), magnified 4x, nearest: every pixel's four channels within 2
  * of GL's formula. Lines DTRI3-ENV; HX-TEST env-replace, env-modulate, env-decal, env-add.
  *
+ * env=2: BLEND (an environment colour, a fragment constant) on one unit, then two units in turn: MODULATE then
+ * DECAL, MODULATE then ADD, REPLACE then MODULATE; unit 1's texture another pattern, repeated twice across the
+ * quad on its own coordinates. Every pixel's four channels within 2 of GL's, clamped after each unit. HX-TEST
+ * env2-blend, env2-mod-decal, env2-mod-add, env2-rep-mod.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -178,6 +183,104 @@ static int env_scene(int pitch)
                 stray++;
         }
     hx_log("DTRI3-ENV stray=%d", stray);
+    return 1;
+}
+
+/* env=2's second texture: another pattern, its alpha falling across */
+static uint32_t texel_b(int u, int v)
+{
+    return ((uint32_t)((63 - u) * 4) << 24) | ((uint32_t)(v * 4) << 16) | ((uint32_t)(u * 4) << 8) | 0x80u;
+}
+
+static float stage(int env, float c, float t, float ta, float ec, int alpha, float ca)
+{
+    float r;
+    switch (env) {
+    case R300_ENV_REPLACE: r = t; break;
+    case R300_ENV_MODULATE: r = c * t; break;
+    case R300_ENV_DECAL: r = alpha ? ca : c + (t - c) * ta; break;
+    case R300_ENV_ADD: r = alpha ? c * t : c + t; break;
+    default: r = alpha ? c * t : c + (ec - c) * t; break;        /* BLEND */
+    }
+    return r < 0 ? 0 : r > 1 ? 1 : r;
+}
+
+static int env2_scene(int pitch)
+{
+    static const char *name[4] = { "env2-blend", "env2-mod-decal", "env2-mod-add", "env2-rep-mod" };
+    static const int nu[4] = { 1, 2, 2, 2 };
+    static const int env[4][2] = { { R300_ENV_BLEND, 0 }, { R300_ENV_MODULATE, R300_ENV_DECAL },
+                                   { R300_ENV_MODULATE, R300_ENV_ADD }, { R300_ENV_REPLACE, R300_ENV_MODULATE } };
+    static const float ec[4] = { 0.2f, 0.6f, 0.9f, 0.5f };
+    static const int qx[4] = { 40, 344, 40, 344 }, qy[4] = { 40, 40, 264, 264 };
+    const uint32_t toff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu, toff2 = toff + 0x10000u;
+    volatile uint32_t *tx = (volatile uint32_t *)(radeon.fb + toff), *tx2 = (volatile uint32_t *)(radeon.fb + toff2);
+    float v[6 * 16];
+    int i, q, x, y;
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++) {
+            tx[y * 64 + x] = texel_a(x, y);
+            tx2[y * 64 + x] = texel_b(x, y);
+        }
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_unit(0, toff, 64, 64, 64, 0);
+    r300_unit(1, toff2, 64, 64, 64, 0);
+    r300_env_color(0, ec);
+    for (q = 0; q < 4; q++) {
+        static const float c[6][2] = { { 0, 0 }, { 256, 0 }, { 256, 176 }, { 0, 0 }, { 256, 176 }, { 0, 176 } };
+        const int nf = 4 * (nu[q] + 2);
+        r300_layout(nu[q]);
+        r300_fprog_env(nu[q], env[q]);
+        for (i = 0; i < 6; i++) {
+            float *p = v + i * nf;
+            p[0] = (float)qx[q] + c[i][0], p[1] = (float)qy[q] + c[i][1], p[2] = 0.5f, p[3] = 1.0f;
+            p[4] = c[i][0] / 256.0f, p[5] = c[i][1] / 176.0f, p[6] = 0.5f, p[7] = 0.75f;
+            p[8] = c[i][0] / 256.0f, p[9] = c[i][1] / 256.0f, p[10] = 0.0f, p[11] = 1.0f;
+            if (nu[q] > 1)
+                p[12] = 2.0f * c[i][0] / 256.0f, p[13] = 2.0f * c[i][1] / 256.0f, p[14] = 0.0f, p[15] = 1.0f;
+        }
+        r300_draw(v, 6);
+        if (radeon_sync(1000000) < 0)
+            return 0;
+    }
+    for (q = 0; q < 4; q++) {
+        int bad = 0, n = 0;
+        for (y = qy[q]; y < qy[q] + 176; y++)
+            for (x = qx[q]; x < qx[q] + 256; x++) {
+                uint32_t t[2], got = px(x, y, pitch);
+                float cc[4], tt[4], nc[4];
+                int k, u, w[4], gc[4];
+                t[0] = texel_a((x - qx[q]) / 4, (y - qy[q]) / 4);
+                t[1] = texel_b(((x - qx[q]) / 2) & 63, ((y - qy[q]) / 2) & 63);
+                cc[0] = (x - qx[q] + 0.5f) / 256.0f, cc[1] = (y - qy[q] + 0.5f) / 176.0f, cc[2] = 0.5f, cc[3] = 0.75f;
+                for (u = 0; u < nu[q]; u++) {
+                    tt[0] = ((t[u] >> 16) & 0xFF) / 255.0f, tt[1] = ((t[u] >> 8) & 0xFF) / 255.0f;
+                    tt[2] = (t[u] & 0xFF) / 255.0f, tt[3] = (t[u] >> 24) / 255.0f;
+                    for (k = 0; k < 4; k++)
+                        nc[k] = stage(env[q][u], cc[k], tt[k], tt[3], u == 0 ? ec[k] : 0, k == 3, cc[3]);
+                    if (env[q][u] == R300_ENV_REPLACE)
+                        nc[3] = tt[3];
+                    memcpy(cc, nc, sizeof cc);
+                }
+                for (k = 0; k < 4; k++)
+                    w[k] = clamp255(cc[k]);
+                gc[0] = (int)((got >> 16) & 0xFF), gc[1] = (int)((got >> 8) & 0xFF), gc[2] = (int)(got & 0xFF);
+                gc[3] = (int)(got >> 24);
+                n++;
+                for (k = 0; k < 4; k++)
+                    if (abs(gc[k] - w[k]) > 2)
+                        break;
+                if (k < 4) {
+                    if (bad < 3)
+                        hx_log("DTRI3-ENV %s at %d,%d got %02x%02x%02x%02x want %02x%02x%02x%02x", name[q], x, y,
+                               gc[3], gc[0], gc[1], gc[2], w[3], w[0], w[1], w[2]);
+                    bad++;
+                }
+            }
+        hx_log("DTRI3-ENV %s pixels=%d off=%d", name[q], n, bad);
+        hx_test(name[q], bad == 0, "%d of %d pixels more than 2 off GL's formula", bad, n);
+    }
     return 1;
 }
 
@@ -347,7 +450,7 @@ int main(int argc, char **argv)
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
     if (depth || tex || envs) {
-        if (!(envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
+        if (!(envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();

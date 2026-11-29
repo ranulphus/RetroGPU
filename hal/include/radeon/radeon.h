@@ -288,7 +288,9 @@ void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear);
 #define R300_ENV_MODULATE 1
 #define R300_ENV_DECAL    2
 #define R300_ENV_ADD      3
+#define R300_ENV_BLEND    4             /* (unit u's environment colour: r300_env_color) */
 void r300_fprog_env(int n, const int *env);
+void r300_env_color(int u, const float *rgba);  /* GL_TEXTURE_ENV_COLOR of unit u (fragment constant u) */
 void r300_draw(const float *v, int n);      /* n vertices (a multiple of 3) of r300_layout's floats */
 
 #endif

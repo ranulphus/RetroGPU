@@ -383,5 +383,10 @@
 #define R300_ALU_RGB_SRCP_OP_RGB1_MINUS_RGB0 1
 #define R300_ALU_ALPHA_WMASK(x) ((x) << 23)
 #define R300_ALU_ALPHA_SRC1_A 10
+#define R300_ALU_ALPHA_SRC2_A 11
+#define R300_ALU_RGB_MOD_NEG 1                  /* (an operand negated) */
+#define R300_ALU_RGB_CONST(x) ((x) | (1 << 5))  /* (an ALU address of a constant, not a temp) */
+#define R300_ALU_ALPHA_CONST(x) ((x) | (1 << 5))
+#define R300_PFS_PARAM_0_X 0x4c00               /* (Mesa's: fragment constant k's x at + 16 k, then y, z, w; 24-bit floats) */
 
 #endif

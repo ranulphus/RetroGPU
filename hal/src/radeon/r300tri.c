@@ -372,14 +372,16 @@ void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear)
 
 /* One ALU instruction, its RGB and alpha halves: sources by address (temps 0-31), the result into temp d, or (out)
  * to the output, clamped. */
-static int nalu;
+static int nalu, alu_noclamp;            /* (set for one instruction: a difference may be negative) */
 static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_sel, int d, int to_out)
 {
+    const uint32_t clamp = alu_noclamp ? 0u : R300_ALU_RGB_CLAMP;
+    alu_noclamp = 0;
     out(R300_US_ALU_RGB_ADDR(nalu), rgb_src | R300_ALU_RGB_ADDRD(d) | R300_ALU_RGB_TARGET_A |
                                     (to_out ? R300_ALU_RGB_OMASK(R300_ALU_RGB_MASK_RGB)
                                             : R300_ALU_RGB_WMASK(R300_ALU_RGB_MASK_RGB)));
     out(R300_US_ALU_RGB_INST(nalu), rgb_sel | R300_ALU_RGB_OP(R300_ALU_RGB_OP_MAD) |
-                                    R300_ALU_RGB_OMOD(R300_ALU_RGB_OMOD_NONE) | R300_ALU_RGB_CLAMP);
+                                    R300_ALU_RGB_OMOD(R300_ALU_RGB_OMOD_NONE) | clamp);
     out(R300_US_ALU_ALPHA_ADDR(nalu), a_src | R300_ALU_ALPHA_ADDRD(d) | R300_ALU_ALPHA_TARGET_A |
                                       R300_ALU_ALPHA_OMASK_W(R300_ALU_ALPHA_MASK_NONE) |
                                       (to_out ? R300_ALU_ALPHA_OMASK(R300_ALU_ALPHA_MASK_A)
@@ -395,9 +397,17 @@ static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_s
 
 /* The fragment program for n units: a texture instruction each (unit u at temp u + 1's coordinates into temp u + 1),
  * then each unit's environment on the colour in temp 0 (GL's: REPLACE takes the texel, MODULATE multiplies, DECAL
- * mixes by the texel's alpha and keeps the colour's, ADD adds the colours and multiplies the alphas), one MAD each,
- * the last one to the output. Source 0 is the current colour, source 1 the texel; DECAL's texel minus colour comes
- * from the presubtract (src1 - src0). */
+ * mixes by the texel's alpha and keeps the colour's, ADD adds the colours and multiplies the alphas, BLEND mixes the
+ * colour towards the unit's environment colour by the texel and multiplies the alphas), one MAD each, the last one
+ * to the output. Source 0 is the current colour, source 1 the texel; DECAL's texel minus colour comes from the
+ * presubtract (src1 - src0). BLEND's sources: 0 the colour, 1 the environment colour (constant u), 2 the texel,
+ * the presubtract giving environment colour minus colour.
+ *
+ * The presubtract only in the program's first ALU instruction: there it reads the rasteriser's colour; after an ALU
+ * instruction has written temp 0, it read temp 0 as it was before (bench F, 2026-11-29: MODULATE then DECAL mixed
+ * by texel minus the colour from before the MODULATE, 43,340 of 45,056 pixels off; a NOP between didn't help). So
+ * from the second unit on, DECAL and BLEND take two instructions: the difference into temp n + 1 (a MAD with the
+ * colour negated), then the mix, each reading the previous result through a plain operand. */
 void r300_fprog_env(int n, const int *env)
 {
     int u;
@@ -414,7 +424,33 @@ void r300_fprog_env(int n, const int *env)
         const uint32_t ra = R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(u + 1) | R300_ALU_RGB_ADDR2(0);
         const uint32_t aa = R300_ALU_ALPHA_ADDR0(0) | R300_ALU_ALPHA_ADDR1(u + 1) | R300_ALU_ALPHA_ADDR2(0);
         const int last = u == n - 1;
+        const int k = n + 1;                                /* (the spare temp for a difference) */
+        if (nalu && (env[u] == R300_ENV_DECAL || env[u] == R300_ENV_BLEND)) {
+            const int src = env[u] == R300_ENV_BLEND ? R300_ALU_RGB_CONST(u) : u + 1;
+            /* temp k = (texel or environment colour) - colour, unclamped (it may be negative: clamped, a texel darker
+             * than the colour left the colour as it was, bench F 2026-11-29) */
+            alu_noclamp = 1;
+            alu(R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(src) | R300_ALU_RGB_ADDR2(0),
+                RGB3(R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_SRC0_RGB) |
+                    R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), k, 0);
+            if (env[u] == R300_ENV_DECAL)           /* colour + texel alpha (alpha source 1) * difference */
+                alu(R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(u + 1) | R300_ALU_RGB_ADDR2(k),
+                    RGB3(R300_ALU_RGB_SRC1_AAA, R300_ALU_RGB_SRC2_RGB, R300_ALU_RGB_SRC0_RGB),
+                    aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, last);
+            else                                    /* colour + texel * difference; alphas multiplied */
+                alu(R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(k) | R300_ALU_RGB_ADDR2(u + 1),
+                    RGB3(R300_ALU_RGB_SRC2_RGB, R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_SRC0_RGB),
+                    aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), 0, last);
+            continue;
+        }
         switch (env[u]) {
+        case R300_ENV_BLEND:
+            alu(R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(R300_ALU_RGB_CONST(u)) | R300_ALU_RGB_ADDR2(u + 1),
+                RGB3(R300_ALU_RGB_SRC2_RGB, R300_ALU_RGB_SRCP_RGB, R300_ALU_RGB_SRC0_RGB) |
+                    R300_ALU_RGB_SRCP_OP(R300_ALU_RGB_SRCP_OP_RGB1_MINUS_RGB0),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), 0, last);
+            break;
         case R300_ENV_REPLACE:
             alu(ra, RGB3(R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
                 aa, ALPHA3(R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, last);
@@ -435,7 +471,7 @@ void r300_fprog_env(int n, const int *env)
         }
     }
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
-    out(R300_US_PIXSIZE, (uint32_t)n);                     /* (the highest temp used) */
+    out(R300_US_PIXSIZE, (uint32_t)n + 1u);                /* (the highest temp used: n + 1 a difference's) */
     out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
                              R300_TEX_CODE_SIZE(n ? n - 1 : 0));
     out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
@@ -443,6 +479,27 @@ void r300_fprog_env(int n, const int *env)
     out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(nalu - 1) | R300_TEX_START(0) |
                              R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
+}
+
+/* A float as the fragment unit's 24-bit float (Mesa 7.0.3's r300PackFloat24: the sign, a 7-bit exponent biased 63,
+ * the fraction's top 16 bits): IEEE's exponent less 64, its fraction less its 7 low bits; 0 and the tiny as 0. */
+static uint32_t float24(float f)
+{
+    union { float f; uint32_t u; } v;
+    uint32_t e;
+    v.f = f;
+    e = (v.u >> 23) & 0xFFu;
+    if (e <= 64u)
+        return 0;
+    return ((v.u >> 8) & 0x800000u) | ((e - 64u) << 16) | ((v.u & 0x7FFFFFu) >> 7);
+}
+
+void r300_env_color(int u, const float *rgba)
+{
+    int i;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    for (i = 0; i < 4; i++)
+        out(R300_PFS_PARAM_0_X + 16u * (uint32_t)u + 4u * (uint32_t)i, float24(rgba[i]));
 }
 
 /* n vertices (a multiple of 3) of r300_layout's floats as a triangle list, then flushed (r300_tri0_draw's way) */

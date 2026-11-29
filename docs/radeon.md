@@ -536,3 +536,14 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   addresses; WMASK into temp 0, OMASK for the last; US_PIXSIZE the highest temp.
 - DTRI3 env=1: four 256x176 quads, one an environment, a colour affine in x and y and a texture whose alpha rises
   across, magnified 4x, nearest: all 180,224 pixels' four channels within 2 of GL's formula, first try.
+- BLEND and two units (DTRI3 env=2): the environment colour is fragment constant u (PFS_PARAM, 0x4C00 + 16u, in
+  the unit's 24-bit float: sign, a 7-bit exponent biased 63, 16 bits of fraction; an ALU address with bit 5 set
+  names a constant). BLEND alone, and MODULATE then ADD, REPLACE then MODULATE, all within 2 of GL's, clamped
+  after each unit, the second unit's texture on its own coordinates.
+  - **The presubtract only in the first ALU instruction.** MODULATE then DECAL (DECAL by the presubtract,
+    texel - colour) came out as if the colour were the rasteriser's, from before the MODULATE wrote temp 0 (43,340
+    of 45,056 pixels off; the two logged pixels exactly so); R300_ALU_RGB_INSERT_NOP before it changed nothing.
+    From the second ALU instruction on, DECAL and BLEND are two plain instructions: the difference into a spare
+    temp, then the mix.
+  - **A difference must not be clamped.** Every instruction clamped (0-1), so a texel darker than the colour gave
+    a difference of 0; the difference instruction now leaves CLAMP off.
