@@ -560,3 +560,8 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   and the stencil's parts are kept apart, so either sets its own. DTRI3 stencil=1: three triangles counted (INCR),
   an occluder and a quad behind it whose depth failures INVERT, a REPLACE through the write mask 0xF0, then colour
   where EQUAL 2, 0xFF and 0xA0 under 0xF0: all 297,123 pixels' stencil bytes, depths and colours exact, first try.
+- Fog per pixel (`r300_layout_fog`, `r300_fog_color`): the fog factor a vertex set of its own (after the texture
+  sets), interpolated like any varying; after the texture stages, temp = colour - fog colour (constant 7,
+  unclamped), then out = f * temp + fog colour, the alpha kept: GL's fog with the factor interpolated per pixel,
+  not the triangle splitting the R100, TNT2 and Rage 128 back ends need. DTRI3 fog=1: MODULATE, the colour alone,
+  DECAL and REPLACE, each fogged: every pixel's four channels within 3 of GL's, first try.

@@ -280,6 +280,8 @@ void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write);
 void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear);
 /* RX3's general path. A vertex: x, y, z, w, then r, g, b, a, then n texture coordinate sets of s, t, r, q (n 0-2). */
 void r300_layout(int n);
+void r300_layout_fog(int n, int fog);       /* (fog: one more set after them, its s the fog factor, 1 no fog) */
+void r300_fog_color(const float *rgb);
 /* Texture unit u: ARGB8888, linear, at off; w x h texels, pitch_px a row; linear or nearest; wrapped. */
 void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear);
 /* The fragment program for n units (0-2) whose environments are env[] (GL's, in turn on the colour), unit u sampled

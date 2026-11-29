@@ -385,6 +385,7 @@
 #define R300_ALU_ALPHA_SRC1_A 10
 #define R300_ALU_ALPHA_SRC2_A 11
 #define R300_ALU_RGB_MOD_NEG 1                  /* (an operand negated) */
+#define R300_ALU_RGB_SRC0_RRR 1
 /* Blending and the alpha test (Mesa 7.0.3's r300_reg.h; X.org names BLENDCNTL's bits 0-2) */
 #define R300_BLEND_ENABLE_BITS 7u               /* (BLENDCNTL: enable, separate alpha, read: Mesa's ENABLE | UNKNOWN) */
 #define R300_COMB_FCN_ADD_CLAMP (0 << 12)

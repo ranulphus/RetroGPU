@@ -335,10 +335,13 @@ static int lay_floats = 8;                  /* (a vertex's floats: r300_layout's
 /* The vertex: position, colour, then n coordinate sets, four floats each, in streams 0 to n + 1 into inputs 0 to
  * n + 1; the vertex program copies input k to output k; the colour and the sets leave as texture coordinates 0 to
  * n (RX2: every varying as a texture coordinate, as r300g carries them), and the rasteriser interpolates each,
- * coordinate k into the fragment program's temp k: the colour in temp 0, set u in temp u + 1. */
-void r300_layout(int n)
+ * coordinate k into the fragment program's temp k: the colour in temp 0, set u in temp u + 1. With fog, one more
+ * set after them, the fog factor in its first component (temp n + 1): r300_fprog_env then mixes in the fog colour. */
+static int lay_fog;
+
+void r300_layout_fog(int n, int fog)
 {
-    int k, ns = n + 2;
+    int k, ns = n + 2 + (fog != 0);
     uint32_t cntl[2] = { 0, 0 }, ext[2] = { 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
@@ -382,6 +385,16 @@ void r300_layout(int n)
         out(R300_RS_INST_0 + 4u * (uint32_t)k, R300_INST_TEX_ID(k) | R300_RS_INST_TEX_CN_WRITE | R300_INST_TEX_ADDR(k));
     }
     lay_floats = 4 * ns;
+    lay_fog = fog != 0;
+}
+
+void r300_layout(int n) { r300_layout_fog(n, 0); }
+
+/* GL_FOG_COLOR: fragment constant 7 */
+void r300_fog_color(const float *rgb)
+{
+    const float c[4] = { rgb[0], rgb[1], rgb[2], 1.0f };
+    r300_env_color(7, c);
 }
 
 /* Texture unit u as r300_tex0 sets unit 0 (the enable bit left to the program: r300_fprog_env) */
@@ -450,14 +463,14 @@ void r300_fprog_env(int n, const int *env)
         out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(u + 1) | R300_TEX_DST_ADDR(u + 1) | R300_TEX_ID(u) |
                                  R300_TEX_INST(R300_TEX_INST_LD));
     nalu = 0;
-    if (!n)
+    if (!n && !lay_fog)
         alu(R300_ALU_RGB_ADDR0(0), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
             R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
     for (u = 0; u < n; u++) {
         const uint32_t ra = R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(u + 1) | R300_ALU_RGB_ADDR2(0);
         const uint32_t aa = R300_ALU_ALPHA_ADDR0(0) | R300_ALU_ALPHA_ADDR1(u + 1) | R300_ALU_ALPHA_ADDR2(0);
-        const int last = u == n - 1;
-        const int k = n + 1;                                /* (the spare temp for a difference) */
+        const int last = u == n - 1 && !lay_fog;
+        const int k = n + 1 + lay_fog;                      /* (the spare temp for a difference) */
         if (nalu && (env[u] == R300_ENV_DECAL || env[u] == R300_ENV_BLEND)) {
             const int src = env[u] == R300_ENV_BLEND ? R300_ALU_RGB_CONST(u) : u + 1;
             /* temp k = (texel or environment colour) - colour, unclamped (it may be negative: clamped, a texel darker
@@ -503,8 +516,21 @@ void r300_fprog_env(int n, const int *env)
             break;
         }
     }
+    if (lay_fog) {
+        /* GL's fog: the colour mixed towards the fog colour (constant 7) by the interpolated factor f (temp n + 1's
+         * first component): temp n + 2 = colour - fog colour, unclamped; out = f * that + fog colour; alpha kept.
+         * Plain operands only (a presubtract after an ALU write reads the old value). */
+        const int f = n + 1, k = n + 2;
+        alu_noclamp = 1;
+        alu(R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(R300_ALU_RGB_CONST(7)) | R300_ALU_RGB_ADDR2(0),
+            RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_SRC1_RGB) | R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG),
+            R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), k, 0);
+        alu(R300_ALU_RGB_ADDR0(f) | R300_ALU_RGB_ADDR1(k) | R300_ALU_RGB_ADDR2(R300_ALU_RGB_CONST(7)),
+            RGB3(R300_ALU_RGB_SRC0_RRR, R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_SRC2_RGB),
+            R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
+    }
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
-    out(R300_US_PIXSIZE, (uint32_t)n + 1u);                /* (the highest temp used: n + 1 a difference's) */
+    out(R300_US_PIXSIZE, (uint32_t)(n + 1 + lay_fog));     /* (the highest temp used: the spare for a difference) */
     out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
                              R300_TEX_CODE_SIZE(n ? n - 1 : 0));
     out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
