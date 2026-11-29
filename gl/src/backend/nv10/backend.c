@@ -1753,20 +1753,26 @@ static int tb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     } else
         vmin = first, vmax = first + count - 1;
     nv = vmax - vmin + 1;
-    {   /* (a draw of fewer than DGL_TNL_MINV vertices, 256 by default, through the CPU's path: on the Quadro2 the
-         * engine's cost a draw beats its transform below that; Echoes' scenes, docs/nv10.md Q5) */
-        static int minv = -1;
+    lit = dgl_gl.lighting != 0 || sphere_used();    /* (normals: lighting's, or a sphere map's) */
+    {   /* (a small draw through the CPU's path where that costs less than the engine's work a draw: of fewer than
+         * DGL_TNL_MINV vertices, 256 by default, when its vertices would be sent to the card and it is unlit (Echoes'
+         * scenes from client arrays); else of fewer than DGL_TNL_MINV_LIT, 8: a buffer object's vertices are in video
+         * memory already (Fifth Wheel's fogged world chunks: FW1 7% slower at 256), and the CPU would light a lit
+         * draw's vertices itself; docs/nv10.md Q5) */
+        static int minv = -1, minv_lit = -1;
+        int resident = dgl_draw_from_arrays() && dgl_gl.va.enabled && dgl_gl.va.buf;
         if (minv < 0) {
             const char *e = getenv("DGL_TNL_MINV");
             minv = e && *e ? atoi(e) : 256;
+            e = getenv("DGL_TNL_MINV_LIT");
+            minv_lit = e && *e ? atoi(e) : 8;
         }
-        if (nv < minv) {
+        if (nv < (lit || resident || generated(0) || generated(1) ? minv_lit : minv)) {
             tnl_small_n++;
             return 0;
         }
     }
     tm0 = generated(0) ? NULL : tex_matrix(0), tm1 = generated(1) ? NULL : tex_matrix(1);
-    lit = dgl_gl.lighting != 0 || sphere_used();    /* (normals: lighting's, or a sphere map's) */
     flush();                                    /* (the CPU path's triangles first) */
     if (vmax < 65536 && vc_key(&key, (valid_tex && !generated(0) ? 1 : 0) | (valid_tex1 && !generated(1) ? 2 : 0),
                                lit, tm0, tm1))
