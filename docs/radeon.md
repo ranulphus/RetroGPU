@@ -520,3 +520,19 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   route the colour took in RX2.
 - DTRI3 tex=1: a 64x64 texture, every texel different, on a 256x256 quad with nearest filtering: all 65,536 pixels
   their texel exactly, nothing outside the quad, first try.
+
+### RX3: the general path and fragment programs from texture environments (bench F, 2026-11-29)
+
+- `r300_layout(n)`: a vertex of position, colour and n coordinate sets (four floats each), streams 0 to n + 1
+  (PROG_STREAM_CNTL_0/1 and EXT_0/1, a stream every 16 bits, the last marked), a vertex program copying input k to
+  output k, the colour and the sets leaving as texture coordinates 0 to n (INPUT_CNTL_1 POS | TC0 << k,
+  OUT_VTX_FMT_1 four components each), and the rasteriser putting coordinate k in the fragment program's temp k
+  (RS_IP_k at component 4k, RS_INST_k). `r300_unit(u, ...)`: unit u as `r300_tex0`'s unit 0 (each register + 4u).
+  `r300_draw`: VAP_VTX_SIZE from the layout, so the floats sent always match it.
+- `r300_fprog_env(n, env)`: a texture instruction per unit (unit u at temp u + 1's coordinates into temp u + 1),
+  then one MAD per unit on the colour in temp 0, the last to the output: REPLACE (texel), MODULATE (colour times
+  texel), DECAL (the colour plus the texel's alpha times texel minus colour: the presubtract source, src1 - src0, as
+  B, the colour's alpha kept), ADD (colours added, alphas multiplied); RGB and alpha halves with their own
+  addresses; WMASK into temp 0, OMASK for the last; US_PIXSIZE the highest temp.
+- DTRI3 env=1: four 256x176 quads, one an environment, a colour affine in x and y and a texture whose alpha rises
+  across, magnified 4x, nearest: all 180,224 pixels' four channels within 2 of GL's formula, first try.

@@ -369,5 +369,19 @@
 #define R300_TEX_ID(x) ((x) << 11)
 #define R300_TEX_INST(x) ((x) << 15)
 #define R300_TEX_INST_LD 1
+/* RX3's general path: the third and fourth streams, the ALU's write masks, sources and presubtract (X.org). */
+#define R300_VAP_PROG_STREAM_CNTL_1 0x2154      /* (streams 2 and 3, laid out as CNTL_0's 0 and 1) */
+#define R300_LAST_VEC_0 (1 << 13)
+#define R300_INPUT_CNTL_TC1 0x00000800          /* (Mesa's; TC2 0x1000 is its guess) */
+#define R300_ALU_RGB_WMASK(x) ((x) << 23)
+#define R300_ALU_RGB_MASK_RGB 7
+#define R300_ALU_RGB_SRC1_RGB 4
+#define R300_ALU_RGB_SRC2_RGB 8
+#define R300_ALU_RGB_SRC1_AAA 13
+#define R300_ALU_RGB_SRCP_RGB 15
+#define R300_ALU_RGB_SRCP_OP(x) ((x) << 21)
+#define R300_ALU_RGB_SRCP_OP_RGB1_MINUS_RGB0 1
+#define R300_ALU_ALPHA_WMASK(x) ((x) << 23)
+#define R300_ALU_ALPHA_SRC1_A 10
 
 #endif

@@ -278,5 +278,17 @@ void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write);
 /* RX3's first: texture unit 0 (ARGB8888, linear, w x h texels, pitch_px a row, at off; wrapped; linear or nearest)
  * and the fragment program that samples it at the second stream's (s, t) and writes the texel. */
 void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear);
+/* RX3's general path. A vertex: x, y, z, w, then r, g, b, a, then n texture coordinate sets of s, t, r, q (n 0-2). */
+void r300_layout(int n);
+/* Texture unit u: ARGB8888, linear, at off; w x h texels, pitch_px a row; linear or nearest; wrapped. */
+void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear);
+/* The fragment program for n units (0-2) whose environments are env[] (GL's, in turn on the colour), unit u sampled
+ * at set u's coordinates. */
+#define R300_ENV_REPLACE  0
+#define R300_ENV_MODULATE 1
+#define R300_ENV_DECAL    2
+#define R300_ENV_ADD      3
+void r300_fprog_env(int n, const int *env);
+void r300_draw(const float *v, int n);      /* n vertices (a multiple of 3) of r300_layout's floats */
 
 #endif

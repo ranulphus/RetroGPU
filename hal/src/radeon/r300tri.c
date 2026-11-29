@@ -295,6 +295,172 @@ void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear)
                              R300_TEX_INST(R300_TEX_INST_LD));
 }
 
+/* ---- RX3: the general path ---------------------------------------------------------------------------------- */
+
+static int lay_floats = 8;                  /* (a vertex's floats: r300_layout's 4 (n + 2)) */
+
+/* The vertex: position, colour, then n coordinate sets, four floats each, in streams 0 to n + 1 into inputs 0 to
+ * n + 1; the vertex program copies input k to output k; the colour and the sets leave as texture coordinates 0 to
+ * n (RX2: every varying as a texture coordinate, as r300g carries them), and the rasteriser interpolates each,
+ * coordinate k into the fragment program's temp k: the colour in temp 0, set u in temp u + 1. */
+void r300_layout(int n)
+{
+    int k, ns = n + 2;
+    uint32_t cntl[2] = { 0, 0 }, ext[2] = { 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
+    out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
+    out(R300_VAP_PSC_SGN_NORM_CNTL, 0xAAAAAAAAu);
+    for (k = 0; k < ns; k++) {
+        uint32_t half = (R300_DATA_TYPE_FLOAT_4 << R300_DATA_TYPE_0_SHIFT) | ((uint32_t)k << R300_DST_VEC_LOC_0_SHIFT) |
+                        (k == ns - 1 ? (uint32_t)R300_LAST_VEC_0 : 0u);
+        cntl[k >> 1] |= half << ((k & 1) * 16);
+        ext[k >> 1] |= STREAM_XYZW(k & 1);
+        if (k) {
+            fmt1 |= 4u << (3 * (k - 1));                    /* (TEX_k-1_COMP_CNT: four) */
+            in1 |= (uint32_t)R300_INPUT_CNTL_TC0 << (k - 1);
+        }
+    }
+    out(R300_VAP_PROG_STREAM_CNTL_0, cntl[0]);
+    out(R300_VAP_PROG_STREAM_CNTL_EXT_0, ext[0]);
+    if (ns > 2) {
+        out(R300_VAP_PROG_STREAM_CNTL_1, cntl[1]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_1, ext[1]);
+    }
+    out(R300_VAP_PVS_CODE_CNTL_0, (0u << R300_PVS_FIRST_INST_SHIFT) | (0u << R300_PVS_XYZW_VALID_INST_SHIFT) |
+                                  ((uint32_t)(ns - 1) << R300_PVS_LAST_INST_SHIFT));
+    out(R300_VAP_PVS_CODE_CNTL_1, (uint32_t)(ns - 1) << R300_PVS_LAST_VTX_SRC_INST_SHIFT);
+    out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(0));
+    for (k = 0; k < ns; k++)
+        pvs(DST_OUT(k), SRC_IN(k, R300_PVS_SRC_SELECT_X, R300_PVS_SRC_SELECT_Y, R300_PVS_SRC_SELECT_Z, R300_PVS_SRC_SELECT_W),
+            SRC_ZERO(k), SRC_ZERO(k));
+    out(R300_VAP_PVS_FLOW_CNTL_OPC, 0);
+    out(R300_VAP_PVS_CONST_CNTL, R300_PVS_CONST_BASE_OFFSET(0) | R300_PVS_MAX_CONST_ADDR(0));
+    out(R300_VAP_INPUT_CNTL_0, 0x5555u);
+    out(R300_VAP_INPUT_CNTL_1, in1);
+    out(R300_VAP_OUT_VTX_FMT_0, R300_VTX_POS_PRESENT);
+    out(R300_VAP_OUT_VTX_FMT_1, fmt1);
+    out(R300_RS_COUNT, ((uint32_t)(4 * (ns - 1)) << R300_RS_COUNT_IT_COUNT_SHIFT) | R300_RS_COUNT_HIRES_EN);
+    out(R300_RS_INST_COUNT, R300_INST_COUNT_RS(ns - 2));
+    for (k = 0; k < ns - 1; k++) {
+        out(R300_RS_IP_0 + 4u * (uint32_t)k, R300_RS_TEX_PTR(4 * k) | R300_RS_SEL_S(R300_RS_SEL_C0) |
+                                                 R300_RS_SEL_T(R300_RS_SEL_C1) | R300_RS_SEL_R(R300_RS_SEL_C2) |
+                                                 R300_RS_SEL_Q(R300_RS_SEL_C3));
+        out(R300_RS_INST_0 + 4u * (uint32_t)k, R300_INST_TEX_ID(k) | R300_RS_INST_TEX_CN_WRITE | R300_INST_TEX_ADDR(k));
+    }
+    lay_floats = 4 * ns;
+}
+
+/* Texture unit u as r300_tex0 sets unit 0 (the enable bit left to the program: r300_fprog_env) */
+void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear)
+{
+    const uint32_t o = 4u * (uint32_t)u;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_INVALTAGS, 0);
+    out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S(R300_TX_CLAMP_WRAP) |
+                               R300_TX_CLAMP_T(R300_TX_CLAMP_WRAP) |
+                               (linear ? R300_TX_MAG_FILTER_LINEAR | R300_TX_MIN_FILTER_LINEAR
+                                       : R300_TX_MAG_FILTER_NEAREST | R300_TX_MIN_FILTER_NEAREST));
+    out(R300_TX_FILTER1_0 + o, 0);
+    out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
+                               R300_TXPITCH_EN);
+    out(R300_TX_FORMAT1_0 + o, R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8));
+    out(R300_TX_FORMAT2_0 + o, (uint32_t)(pitch_px - 1));
+    out(R300_TX_OFFSET_0 + o, radeon.fb_location + off);
+    out(R300_TX_BORDER_COLOR_0 + o, 0);
+}
+
+/* One ALU instruction, its RGB and alpha halves: sources by address (temps 0-31), the result into temp d, or (out)
+ * to the output, clamped. */
+static int nalu;
+static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_sel, int d, int to_out)
+{
+    out(R300_US_ALU_RGB_ADDR(nalu), rgb_src | R300_ALU_RGB_ADDRD(d) | R300_ALU_RGB_TARGET_A |
+                                    (to_out ? R300_ALU_RGB_OMASK(R300_ALU_RGB_MASK_RGB)
+                                            : R300_ALU_RGB_WMASK(R300_ALU_RGB_MASK_RGB)));
+    out(R300_US_ALU_RGB_INST(nalu), rgb_sel | R300_ALU_RGB_OP(R300_ALU_RGB_OP_MAD) |
+                                    R300_ALU_RGB_OMOD(R300_ALU_RGB_OMOD_NONE) | R300_ALU_RGB_CLAMP);
+    out(R300_US_ALU_ALPHA_ADDR(nalu), a_src | R300_ALU_ALPHA_ADDRD(d) | R300_ALU_ALPHA_TARGET_A |
+                                      R300_ALU_ALPHA_OMASK_W(R300_ALU_ALPHA_MASK_NONE) |
+                                      (to_out ? R300_ALU_ALPHA_OMASK(R300_ALU_ALPHA_MASK_A)
+                                              : R300_ALU_ALPHA_WMASK(R300_ALU_ALPHA_MASK_A)));
+    out(R300_US_ALU_ALPHA_INST(nalu), a_sel | R300_ALU_ALPHA_OP(R300_ALU_ALPHA_OP_MAD) |
+                                      R300_ALU_ALPHA_OMOD(R300_ALU_ALPHA_OMOD_NONE) | R300_ALU_ALPHA_CLAMP);
+    nalu++;
+}
+
+/* MAD's three operands (a * b + c), each a selector (and no modifier) */
+#define RGB3(a, b, c) (R300_ALU_RGB_SEL_A(a) | R300_ALU_RGB_SEL_B(b) | R300_ALU_RGB_SEL_C(c))
+#define ALPHA3(a, b, c) (R300_ALU_ALPHA_SEL_A(a) | R300_ALU_ALPHA_SEL_B(b) | R300_ALU_ALPHA_SEL_C(c))
+
+/* The fragment program for n units: a texture instruction each (unit u at temp u + 1's coordinates into temp u + 1),
+ * then each unit's environment on the colour in temp 0 (GL's: REPLACE takes the texel, MODULATE multiplies, DECAL
+ * mixes by the texel's alpha and keeps the colour's, ADD adds the colours and multiplies the alphas), one MAD each,
+ * the last one to the output. Source 0 is the current colour, source 1 the texel; DECAL's texel minus colour comes
+ * from the presubtract (src1 - src0). */
+void r300_fprog_env(int n, const int *env)
+{
+    int u;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_ENABLE, (1u << n) - 1u);
+    for (u = 0; u < n; u++)
+        out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(u + 1) | R300_TEX_DST_ADDR(u + 1) | R300_TEX_ID(u) |
+                                 R300_TEX_INST(R300_TEX_INST_LD));
+    nalu = 0;
+    if (!n)
+        alu(R300_ALU_RGB_ADDR0(0), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
+            R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
+    for (u = 0; u < n; u++) {
+        const uint32_t ra = R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(u + 1) | R300_ALU_RGB_ADDR2(0);
+        const uint32_t aa = R300_ALU_ALPHA_ADDR0(0) | R300_ALU_ALPHA_ADDR1(u + 1) | R300_ALU_ALPHA_ADDR2(0);
+        const int last = u == n - 1;
+        switch (env[u]) {
+        case R300_ENV_REPLACE:
+            alu(ra, RGB3(R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, last);
+            break;
+        case R300_ENV_DECAL:
+            alu(ra, RGB3(R300_ALU_RGB_SRC1_AAA, R300_ALU_RGB_SRCP_RGB, R300_ALU_RGB_SRC0_RGB) |
+                        R300_ALU_RGB_SRCP_OP(R300_ALU_RGB_SRCP_OP_RGB1_MINUS_RGB0),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, last);
+            break;
+        case R300_ENV_ADD:
+            alu(ra, RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_SRC1_RGB),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), 0, last);
+            break;
+        default:                                            /* MODULATE */
+            alu(ra, RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_0_0),
+                aa, ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), 0, last);
+            break;
+        }
+    }
+    out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
+    out(R300_US_PIXSIZE, (uint32_t)n);                     /* (the highest temp used) */
+    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
+                             R300_TEX_CODE_SIZE(n ? n - 1 : 0));
+    out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(nalu - 1) | R300_TEX_START(0) |
+                             R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
+}
+
+/* n vertices (a multiple of 3) of r300_layout's floats as a triangle list, then flushed (r300_tri0_draw's way) */
+void r300_draw(const float *v, int n)
+{
+    int i;
+    out(R300_VAP_VF_MAX_VTX_INDX, (uint32_t)(n - 1));
+    out(R300_VAP_VF_MIN_VTX_INDX, 0);
+    out(R300_VAP_VTX_SIZE, (uint32_t)lay_floats);   /* (the floats sent below: never otherwise, RX2's hang) */
+    out(RADEON_SE_VF_CNTL, RADEON_VF_PRIM_TYPE_TRIANGLE_LIST | RADEON_VF_PRIM_WALK_DATA |
+                           ((uint32_t)n << RADEON_VF_NUM_VERTICES_SHIFT));
+    for (i = 0; i < n * lay_floats; i++)
+        outf(RADEON_SE_PORT_DATA0, v[i]);
+    out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
+    out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+}
+
 /* n vertices (a multiple of 3) of eight floats as a triangle list, then the 3D cache flushed and the queue held
  * until the 3D engine is idle and clean. */
 void r300_tri0_draw(const float *v, int n)

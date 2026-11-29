@@ -17,6 +17,11 @@
  * 0 to 1) with nearest filtering: each pixel must be texel ((x - 100) / 4, (y - 100) / 4) exactly, outside black.
  * Lines DTRI3-TEX; HX-TEST tex-texels, tex-outside.
  *
+ * env=1 (RX3: the fragment programs from texture environments, r300_fprog_env): four 256x176 quads, REPLACE,
+ * MODULATE, DECAL and ADD, each a colour affine in x and y (red across, green down, blue 0.5, alpha 0.75) and a
+ * texture whose alpha rises across (texel u: alpha 4u), magnified 4x, nearest: every pixel's four channels within 2
+ * of GL's formula. Lines DTRI3-ENV; HX-TEST env-replace, env-modulate, env-decal, env-add.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -24,6 +29,7 @@
 #include "radeon/regs_radeon.h"
 #include "radeon/regs_r300.h"           /* (R300_ZS_*: depth=1) */
 #include "mga/sys.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -82,6 +88,97 @@ static int where(int t, float cx, float cy)
 static uint32_t texel(int u, int v)
 {
     return 0xFF000000u | ((uint32_t)(u * 4) << 16) | ((uint32_t)(v * 4) << 8) | (((u ^ v) & 1) ? 0xF0u : 0x30u);
+}
+
+/* env=1's texel: tex's, with alpha 4u */
+static uint32_t texel_a(int u, int v)
+{
+    return (texel(u, v) & 0xFFFFFFu) | ((uint32_t)(u * 4) << 24);
+}
+
+static int clamp255(float f)
+{
+    int v = (int)(f * 255.0f + 0.5f);
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+/* The environments' scene. Returns 0 when the engine hung. */
+static int env_scene(int pitch)
+{
+    static const char *name[4] = { "replace", "modulate", "decal", "add" };
+    static const int env[4] = { R300_ENV_REPLACE, R300_ENV_MODULATE, R300_ENV_DECAL, R300_ENV_ADD };
+    static const int qx[4] = { 40, 344, 40, 344 }, qy[4] = { 40, 40, 264, 264 };
+    const uint32_t toff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu;
+    volatile uint32_t *tx = (volatile uint32_t *)(radeon.fb + toff);
+    float v[6 * 12];
+    int i, q, x, y, stray = 0;
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++)
+            tx[y * 64 + x] = texel_a(x, y);
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_layout(1);
+    r300_unit(0, toff, 64, 64, 64, 0);
+    for (q = 0; q < 4; q++) {
+        static const float c[6][2] = { { 0, 0 }, { 256, 0 }, { 256, 176 }, { 0, 0 }, { 256, 176 }, { 0, 176 } };
+        r300_fprog_env(1, &env[q]);
+        for (i = 0; i < 6; i++) {
+            float *p = v + i * 12;
+            p[0] = (float)qx[q] + c[i][0], p[1] = (float)qy[q] + c[i][1], p[2] = 0.5f, p[3] = 1.0f;
+            p[4] = c[i][0] / 256.0f, p[5] = c[i][1] / 176.0f, p[6] = 0.5f, p[7] = 0.75f;
+            p[8] = c[i][0] / 256.0f, p[9] = c[i][1] / 256.0f, p[10] = 0.0f, p[11] = 1.0f;
+        }
+        r300_draw(v, 6);
+        if (radeon_sync(1000000) < 0)
+            return 0;
+    }
+    for (q = 0; q < 4; q++) {
+        int bad = 0, n = 0;
+        for (y = qy[q]; y < qy[q] + 176; y++)
+            for (x = qx[q]; x < qx[q] + 256; x++) {
+                uint32_t t = texel_a((x - qx[q]) / 4, (y - qy[q]) / 4), got = px(x, y, pitch);
+                float cr = (x - qx[q] + 0.5f) / 256.0f, cg = (y - qy[q] + 0.5f) / 176.0f, cb = 0.5f, ca = 0.75f;
+                float tr = ((t >> 16) & 0xFF) / 255.0f, tg = ((t >> 8) & 0xFF) / 255.0f, tb = (t & 0xFF) / 255.0f,
+                      ta = (t >> 24) / 255.0f, r, g, b, a;
+                int k, w[4], gc[4];
+                switch (env[q]) {
+                case R300_ENV_REPLACE: r = tr, g = tg, b = tb, a = ta; break;
+                case R300_ENV_MODULATE: r = cr * tr, g = cg * tg, b = cb * tb, a = ca * ta; break;
+                case R300_ENV_DECAL: r = cr + (tr - cr) * ta, g = cg + (tg - cg) * ta, b = cb + (tb - cb) * ta, a = ca;
+                    break;
+                default: r = cr + tr, g = cg + tg, b = cb + tb, a = ca * ta; break;
+                }
+                w[0] = clamp255(r), w[1] = clamp255(g), w[2] = clamp255(b), w[3] = clamp255(a);
+                gc[0] = (int)((got >> 16) & 0xFF), gc[1] = (int)((got >> 8) & 0xFF), gc[2] = (int)(got & 0xFF);
+                gc[3] = (int)(got >> 24);
+                n++;
+                for (k = 0; k < 4; k++)
+                    if (abs(gc[k] - w[k]) > 2)
+                        break;
+                if (k < 4) {
+                    if (bad < 3)
+                        hx_log("DTRI3-ENV %s at %d,%d got %02x%02x%02x%02x want %02x%02x%02x%02x", name[q], x, y,
+                               gc[3], gc[0], gc[1], gc[2], w[3], w[0], w[1], w[2]);
+                    bad++;
+                }
+            }
+        hx_log("DTRI3-ENV %s pixels=%d off=%d", name[q], n, bad);
+        {
+            char t[32];
+            snprintf(t, sizeof t, "env-%s", name[q]);
+            hx_test(t, bad == 0, "%d of %d pixels more than 2 off GL's formula", bad, n);
+        }
+    }
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            int in = 0;
+            for (q = 0; q < 4; q++)
+                in |= x >= qx[q] - 2 && x < qx[q] + 258 && y >= qy[q] - 2 && y < qy[q] + 178;
+            if (!in && (px(x, y, pitch) & 0xFFFFFFu))
+                stray++;
+        }
+    hx_log("DTRI3-ENV stray=%d", stray);
+    return 1;
 }
 
 /* The texture scene. Returns 0 when the engine hung. */
@@ -210,11 +307,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "env=", 4))
+            envs = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "tex=", 4))
             tex = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "depth=", 6))
@@ -247,8 +346,8 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
-    if (depth || tex) {
-        if (!(tex ? tex_scene(pitch) : depth_scene(pitch))) {
+    if (depth || tex || envs) {
+        if (!(envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();
