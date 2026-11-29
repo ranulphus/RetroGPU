@@ -43,6 +43,13 @@
  * bottom) towards a fog colour: MODULATE, the colour alone, DECAL and REPLACE, each then fogged. Every pixel's four
  * channels within 3 of GL's (the alpha unfogged). HX-TEST fog-modulate, fog-colour, fog-decal, fog-replace.
  *
+ * mip=1: a 128x128 texture of 8 levels, each one colour, in r300_mip_offset's layout; quads of 128, 64, 32 and 16
+ * pixels showing all of it (NEAREST_MIPMAP_NEAREST): each its level's colour throughout (levels 0 to 3); then a
+ * 2x2 texture magnified onto 128x128 with LINEAR (wrapped): every pixel within 4 of GL's bilinear (the chip's
+ * filter weights: up to 4 off, never more, on black to white across a texel 64 pixels wide; GL leaves the
+ * sub-texel precision to the implementation). HX-TEST
+ * mip-levels, mip-linear.
+ *
  * Lines: DTRI3-STATUS (the engine before and after), DTRI3-COVER, DTRI3-COLOUR; HX-TEST mode, idle, cover,
  * colour. If the engine never goes idle: its status logged, an engine reset, text mode, FAIL. */
 #include "hx.h"
@@ -564,6 +571,101 @@ static int fog_scene(int pitch)
     return 1;
 }
 
+static uint32_t level_col(int l)
+{
+    static const uint32_t c[8] = { 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFF00FFu, 0xFF00FFFFu,
+                                   0xFF808080u, 0xFFFFFFFFu };
+    return c[l & 7];
+}
+
+static int mip_scene(int pitch)
+{
+    static const int qs[4] = { 128, 64, 32, 16 }, qx[4] = { 20, 170, 260, 320 };
+    static const uint32_t t4[4] = { 0xFF000000u, 0xFFFFFFFFu, 0xFFFF0000u, 0xFF0000FFu };   /* (2x2: rows of 2) */
+    const uint32_t toff = ((uint32_t)pitch * H + 0xFFFFu) & ~0xFFFFu, toff2 = toff + 0x20000u;
+    float v[6 * 12];
+    int i, l, q, x, y, bad = 0, n = 0, badl = 0, nl = 0, maxd = 0, hist[4] = { 0, 0, 0, 0 };
+    for (l = 0; l < 8; l++) {
+        int w = 128 >> l, rowb = (int)(((uint32_t)w * 4u + 31u) & ~31u);
+        volatile uint8_t *b = radeon.fb + toff + r300_mip_offset(128, 128, l);
+        for (y = 0; y < w; y++)
+            for (x = 0; x < w; x++)
+                *(volatile uint32_t *)(b + y * rowb + x * 4) = level_col(l);
+    }
+    for (i = 0; i < 4; i++)                     /* (the 2x2: rows padded to 32 bytes, one level) */
+        *(volatile uint32_t *)(radeon.fb + toff2 + (i / 2) * 32 + (i % 2) * 4) = t4[i];
+    r300_3d_init();
+    r300_tri0_state(0, pitch, W, H);
+    r300_layout(1);
+    {
+        static const int e = R300_ENV_REPLACE;
+        r300_fprog_env(1, &e);
+    }
+    r300_unit_mip(0, toff, 128, 128, 8, 0, 1, 0);
+    for (q = 0; q < 5; q++) {
+        static const float c[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        const float s = q < 4 ? (float)qs[q] : 128.0f, x0 = q < 4 ? (float)qx[q] : 400.0f, y0 = q < 4 ? 40.0f : 200.0f;
+        if (q == 4)
+            r300_unit_mip(0, toff2, 2, 2, 1, 1, 0, 1);
+        for (i = 0; i < 6; i++) {
+            float *p = v + i * 12;
+            p[0] = x0 + c[i][0] * s, p[1] = y0 + c[i][1] * s, p[2] = 0.5f, p[3] = 1.0f;
+            p[4] = p[5] = p[6] = p[7] = 1.0f;
+            p[8] = c[i][0], p[9] = c[i][1], p[10] = 0.0f, p[11] = 1.0f;
+        }
+        r300_draw(v, 6);
+        if (radeon_sync(1000000) < 0)
+            return 0;
+    }
+    for (q = 0; q < 4; q++) {
+        int off = 0;
+        for (y = 40; y < 40 + qs[q]; y++)
+            for (x = qx[q]; x < qx[q] + qs[q]; x++) {
+                nl++;
+                if ((px(x, y, pitch) & 0xFFFFFFu) != (level_col(q) & 0xFFFFFFu)) {
+                    if (off < 2)
+                        hx_log("DTRI3-MIP quad %d (level %d) at %d,%d got %06lx", q, q, x, y,
+                               (unsigned long)(px(x, y, pitch) & 0xFFFFFFu));
+                    off++;
+                }
+            }
+        hx_log("DTRI3-MIP quad %d: %d of %d not level %d's colour", q, off, qs[q] * qs[q], q);
+        badl += off;
+    }
+    hx_test("mip-levels", badl == 0, "%d of %d pixels not their level's colour", badl, nl);
+    for (y = 200; y < 328; y++)
+        for (x = 400; x < 528; x++) {
+            float u = (x - 400 + 0.5f) / 128.0f * 2.0f - 0.5f, vv = (y - 200 + 0.5f) / 128.0f * 2.0f - 0.5f;
+            int i0 = (int)(u + 2.0f) - 2, j0 = (int)(vv + 2.0f) - 2, k, w[3], g[3];
+            float a = u - (float)i0, b = vv - (float)j0;
+            uint32_t got = px(x, y, pitch), t00, t10, t01, t11;
+            t00 = t4[((j0 & 1) * 2) + (i0 & 1)], t10 = t4[((j0 & 1) * 2) + ((i0 + 1) & 1)];
+            t01 = t4[(((j0 + 1) & 1) * 2) + (i0 & 1)], t11 = t4[(((j0 + 1) & 1) * 2) + ((i0 + 1) & 1)];
+            for (k = 0; k < 3; k++) {
+                int sh = 16 - 8 * k;
+                float f = (1 - a) * (1 - b) * ((t00 >> sh) & 0xFF) + a * (1 - b) * ((t10 >> sh) & 0xFF) +
+                          (1 - a) * b * ((t01 >> sh) & 0xFF) + a * b * ((t11 >> sh) & 0xFF);
+                w[k] = (int)(f + 0.5f), g[k] = (int)((got >> sh) & 0xFF);
+            }
+            n++;
+            for (k = 0; k < 3; k++) {
+                int d = abs(w[k] - g[k]);
+                maxd = d > maxd ? d : maxd;
+                hist[d <= 2 ? 0 : d <= 4 ? 1 : d <= 8 ? 2 : 3]++;
+            }
+            if (abs(w[0] - g[0]) > 4 || abs(w[1] - g[1]) > 4 || abs(w[2] - g[2]) > 4) {
+                if (bad < 3)
+                    hx_log("DTRI3-MIP linear at %d,%d got %02x%02x%02x want %02x%02x%02x", x, y, g[0], g[1], g[2],
+                           w[0], w[1], w[2]);
+                bad++;
+            }
+        }
+    hx_log("DTRI3-MIP linear pixels=%d off=%d max=%d (channels off by <=2 %d, 3-4 %d, 5-8 %d, more %d)", n, bad, maxd,
+           hist[0], hist[1], hist[2], hist[3]);
+    hx_test("mip-linear", bad == 0, "%d of %d pixels more than 4 off GL's bilinear", bad, n);
+    return 1;
+}
+
 /* The texture scene. Returns 0 when the engine hung. */
 static int tex_scene(int pitch)
 {
@@ -690,11 +792,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, mip = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "mip=", 4))
+            mip = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "fog=", 4))
             fog = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "stencil=", 8))
@@ -735,8 +839,8 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
-    if (depth || tex || envs || blend || sten || fog) {
-        if (!(fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
+    if (depth || tex || envs || blend || sten || fog || mip) {
+        if (!(mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();

@@ -416,6 +416,39 @@ void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear)
     out(R300_TX_BORDER_COLOR_0 + o, 0);
 }
 
+/* Mipmapped textures, linear (Mesa 7.0.3's r300SetTexImages): each level's rows padded to 32 bytes, the levels one
+ * after another from the base, each at a 32-byte boundary; the size word with the levels - 1 and no TXPITCH_EN. */
+uint32_t r300_mip_offset(int w, int h, int level)
+{
+    uint32_t off = 0;
+    int l;
+    for (l = 0; l < level; l++) {
+        off = (off + 31u) & ~31u;
+        off += (((uint32_t)w * 4u + 31u) & ~31u) * (uint32_t)h;
+        w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+    }
+    return (off + 31u) & ~31u;
+}
+
+void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag)
+{
+    const uint32_t o = 4u * (uint32_t)u;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_INVALTAGS, 0);
+    out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S(R300_TX_CLAMP_WRAP) |
+                               R300_TX_CLAMP_T(R300_TX_CLAMP_WRAP) |
+                               (mag ? R300_TX_MAG_FILTER_LINEAR : R300_TX_MAG_FILTER_NEAREST) |
+                               ((uint32_t)(min ? 2 : 1) << R300_TX_MIN_FILTER_SHIFT) |
+                               ((uint32_t)mip << R300_TX_MIP_FILTER_SHIFT));
+    out(R300_TX_FILTER1_0 + o, 0);
+    out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
+                               ((uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
+    out(R300_TX_FORMAT1_0 + o, R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8));
+    out(R300_TX_FORMAT2_0 + o, 0);
+    out(R300_TX_OFFSET_0 + o, radeon.fb_location + off);
+    out(R300_TX_BORDER_COLOR_0 + o, 0);
+}
+
 /* One ALU instruction, its RGB and alpha halves: sources by address (temps 0-31), the result into temp d, or (out)
  * to the output, clamped. */
 static int nalu, alu_noclamp;            /* (set for one instruction: a difference may be negative) */

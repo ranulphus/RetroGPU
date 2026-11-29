@@ -565,3 +565,10 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   unclamped), then out = f * temp + fog colour, the alpha kept: GL's fog with the factor interpolated per pixel,
   not the triangle splitting the R100, TNT2 and Rage 128 back ends need. DTRI3 fog=1: MODULATE, the colour alone,
   DECAL and REPLACE, each fogged: every pixel's four channels within 3 of GL's, first try.
+- Mipmaps and filters (`r300_unit_mip`, `r300_mip_offset`, after Mesa 7.0.3's r300SetTexImages): linear levels one
+  after another from the base, each row padded to 32 bytes and each level at a 32-byte boundary; TX_FORMAT0 the
+  size and the levels - 1 at bit 26, without TXPITCH_EN (which is for textures of one level at a pitch of their
+  own); TX_FILTER0's min filter bits 11-12 and mip filter 13-14 (1 nearest, 2 linear). DTRI3 mip=1: a 128x128
+  texture of 8 one-colour levels on quads of 128, 64, 32 and 16 pixels (NEAREST_MIPMAP_NEAREST): every pixel its
+  level's colour; a 2x2 texture magnified 64x with LINEAR: within 4 of GL's bilinear everywhere (never more: the
+  chip's filter weights, about a 64th of a texel, on black to white).
