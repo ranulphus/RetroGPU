@@ -322,6 +322,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     out->pitch_px = pitch_px;
     out->double_buffer = st.double_buffer;
     out->depth_bits = st.depth_bits;
+    out->color_bits = st.bpp;                   /* (GL_RED_BITS and the rest: 32-bit colour said 16 before) */
     out->vsync = o->vsync != 0;
     out->mem_start = st.heap_off;
     out->mem_end = st.heap_end;

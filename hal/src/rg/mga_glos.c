@@ -278,6 +278,7 @@ int rg_mga_glos_open(const rg_open *o, rg_opened *out)
     out->pitch_px = rg_mga.pitch_px;
     out->double_buffer = rg_mga.double_buffer;
     out->depth_bits = rg_mga.depth_bits;
+    out->color_bits = 16;                       /* (a GLOS window: the desktop's 16 bits) */
     out->vsync = 0;
     out->mem_start = rg_mga.heap_off;
     out->mem_end = rg_mga.heap_end;

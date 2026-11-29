@@ -22,7 +22,8 @@ static int query(GLenum p, double *v)
     case GL_MAX_TEXTURE_STACK_DEPTH: v[0] = DGL_TEX_DEPTH; return 1;
     case GL_MAX_VIEWPORT_DIMS: v[0] = v[1] = 4096; return 2;
     case GL_RED_BITS: v[0] = dgl_ctx.color_bits == 32 ? 8 : dgl_ctx.color_bits == 8 ? 3 : 5; return 1;
-    case GL_GREEN_BITS: v[0] = dgl_ctx.color_bits == 32 ? 8 : dgl_ctx.color_bits == 8 ? 3 : 6; return 1;
+    case GL_GREEN_BITS: v[0] = dgl_ctx.color_bits == 32 ? 8 : dgl_ctx.color_bits == 8 ? 3 : dgl_ctx.color_bits == 15 ? 5 : 6;
+        return 1;
     case GL_BLUE_BITS: v[0] = dgl_ctx.color_bits == 32 ? 8 : dgl_ctx.color_bits == 8 ? 2 : 5; return 1;
     case GL_ALPHA_BITS: v[0] = 0; return 1;
     case GL_DEPTH_BITS: v[0] = dgl_ctx.depth_bits; return 1;     /* (16 or 24) */

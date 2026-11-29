@@ -276,6 +276,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     out->pitch_px = st.pitch_bytes / bytes_of(bpp);
     out->double_buffer = st.double_buffer;
     out->depth_bits = st.depth_bits;
+    out->color_bits = st.bpp;
     out->vsync = o->vsync != 0;
     out->mem_start = st.heap_off;
     out->mem_end = st.heap_end;
