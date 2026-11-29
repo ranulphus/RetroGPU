@@ -32,24 +32,27 @@ static void caps(rg_caps *c)
     c->max_color_bits = 32;
 }
 
-/* Any size; 8, 16 or 32 bits a pixel. */
+/* Any size; 8, 16 or 32 bits a pixel, each listed (DOS-GL's best fit reads the list: listed at 16 alone, from 69ff125
+ * the software renderer's 8- and 32-bit conformance runs drew at 16). */
 static int modes(rg_mode *out, int max)
 {
     static const int sizes[][2] = { { 320, 200 }, { 320, 240 }, { 400, 300 }, { 512, 384 }, { 640, 480 },
                                     { 800, 600 }, { 1024, 768 } };
-    int n = 0, i;
-    for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++) {
-        if (out && n < max) {
-            memset(&out[n], 0, sizeof out[n]);
-            out[n].width = out[n].display_width = sizes[i][0];
-            out[n].height = out[n].display_height = sizes[i][1];
-            out[n].color_bits = 16;
-            out[n].pitch_px = sizes[i][0];
-            out[n].can_double_buffer = 1;
-            out[n].max_depth_bits = 32;
+    static const int bits[] = { 16, 32, 8 };
+    int n = 0, i, j;
+    for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++)
+        for (j = 0; j < (int)(sizeof bits / sizeof bits[0]); j++) {
+            if (out && n < max) {
+                memset(&out[n], 0, sizeof out[n]);
+                out[n].width = out[n].display_width = sizes[i][0];
+                out[n].height = out[n].display_height = sizes[i][1];
+                out[n].color_bits = bits[j];
+                out[n].pitch_px = sizes[i][0];
+                out[n].can_double_buffer = 1;
+                out[n].max_depth_bits = 32;
+            }
+            n++;
         }
-        n++;
-    }
     return n;
 }
 
@@ -222,8 +225,8 @@ unsigned long rg_mem_blits;             /* frames copied into the window */
 static int window_ok(void) { return (rg_glos_caps() & GLOS_MACHINE_DESKTOP) != 0; }
 
 /* The usual sizes that fit in the desktop's work area with a frame and a title bar, then those up to the screen's
-   size (shown full screen); 8, 16 or 32 bits a pixel
-   (the context's: GLOS converts each frame to the screen's format). */
+   size (shown full screen), listed at 16 bits a pixel: the desktop's depth (GLOS, 2026-11-29; 32 converted for
+   each frame is a later choice). An open asking for 32 gets 16 with a DGL-WARN, through DOS-GL's best fit. */
 static int window_modes(rg_mode *out, int max)
 {
     static const int sizes[][2] = { { 320, 200 }, { 320, 240 }, { 400, 300 }, { 512, 384 }, { 640, 400 },

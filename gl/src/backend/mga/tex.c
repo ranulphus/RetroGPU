@@ -202,6 +202,7 @@ static int sub_iload(dgl_texture *t, int level, const dgl_palette *pal, int x, i
     if (!iload_mode || (iload_mode < 0 && mga_cmd_open) || w > 2048 || MT(t)->hwfmt == DGL_TW32)
         return 0;                       /* (the HAL's ILOAD: 8 and 16 bits a texel) */
     DGL_GPU_ENTER();
+    dgl_mga_planes_all();               /* (ILOAD writes through PLNWT: a colour mask would mask texels) */
     n = engine_iload_begin(MT(t)->level_off[level], L->w, tw8 ? 8 : 16, x, y, w, h);
     if (!n)
         return 0;

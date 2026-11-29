@@ -101,6 +101,8 @@
 #define MGAREG_ALPHAXINC    0x2C74
 #define MGAREG_ALPHAYINC    0x2C78
 #define MGAREG_ALPHACTRL    0x2C7C
+#define MGAREG_STENCIL      0x2CC8   /* G400 family: reference 7:0, test mask 15:8, write mask 23:16 */
+#define MGAREG_STENCILCTL   0x2CCC   /* test 2:0, on stencil fail 5:3, depth fail 8:6, pass 11:9 (Mesa's SC_*) */
 #define MGAREG_SPECRSTART   0x2C80      /* G200+ specular start/xinc/yinc R,G,B */
 #define MGAREG_SPECRXINC    0x2C84
 #define MGAREG_SPECRYINC    0x2C88
@@ -215,6 +217,7 @@
 #define MACCESS_PW32            0x2u
 #define MACCESS_PW24            0x3u
 #define MACCESS_ZW32            (1u << 3)
+#define MACCESS_ZW24            (3u << 3)  /* 24-bit Z with an 8-bit stencil, the G400 family (Mesa's MA_zwidth_24) */
 #define MACCESS_MEMRESET        (1u << 15)
 #define MACCESS_FOGEN           (1u << 26)
 #define MACCESS_TLUTLOAD        (1u << 29)

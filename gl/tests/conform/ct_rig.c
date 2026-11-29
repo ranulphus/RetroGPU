@@ -61,7 +61,7 @@ int main(void)
     c.width = CT_W;
     c.height = CT_H;
     c.double_buffer = 1;
-    c.depth_bits = 16;
+    c.depth_bits = CT_DEPTH;
     c.stencil_bits = CT_STENCIL;
     c.vsync = 0;                               /* no display: nothing to wait for */
     if (getenv("CT_BPP"))                      /* the colour depth (8, 16 or 32: run.py --soft --bpp) */

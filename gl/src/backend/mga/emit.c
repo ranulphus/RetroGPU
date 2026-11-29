@@ -213,9 +213,60 @@ static struct {
     int wt_w0, wt_h0, wt_w1, wt_h1;
     uint32_t wt_ctl2;
     uint32_t alphactrl, plnwt, fogcol;
+    uint32_t stencil, stencilctl;       /* (Z24 with a stencil only) */
 } regs;
 
 static void regs_forget(void) { regs.ok = 0; }
+
+/* PLNWT as this file last wrote it (the HAL's own writes are all planes). Image loads write through it as drawing does,
+ * so a colour mask, a clear's or a GL_NEVER draw's would mask texels: dgl_mga_planes_all before one. */
+static uint32_t plnwt_now = 0xFFFFFFFFu;
+
+static void plnwt_write(uint32_t v)
+{
+    MGA_WR32(MGAREG_PLNWT, v);
+    plnwt_now = v;
+}
+
+void dgl_mga_planes_all(void)
+{
+    if (plnwt_now != 0xFFFFFFFFu) {
+        fifo_reserve(1);
+        plnwt_write(0xFFFFFFFFu);
+        regs.plnwt = 0xFFFFFFFFu;       /* (the next draw's validation writes its own again) */
+        dgl_gl.dirty |= DGL_DIRTY_RASTER;
+    }
+}
+
+/* X5a.3: the G400 family's stencil (Z24 with an 8-bit stencil, at 32-bit colour): STENCIL's reference, test mask and
+ * write mask; STENCILCTL's test (the reference against the stored value, as GL's) and operations on a failed stencil
+ * test, a failed depth test and a pass (Mesa 7.0.3's mgaregs.h and mgaDDStencilFunc/Op, MIT). The increments and
+ * decrements saturate, as GL 1.1's. Off: both words 0 (always, keep, nothing written), as Mesa sends them. */
+static uint32_t smode_for(GLenum f)
+{
+    switch (f) {
+    case GL_NEVER: return 1;
+    case GL_EQUAL: return 2;
+    case GL_NOTEQUAL: return 3;
+    case GL_LESS: return 4;
+    case GL_LEQUAL: return 5;
+    case GL_GREATER: return 6;
+    case GL_GEQUAL: return 7;
+    default: return 0;                  /* GL_ALWAYS */
+    }
+}
+
+static uint32_t sop_for(GLenum o)
+{
+    switch (o) {
+    case GL_ZERO: return 1;
+    case GL_REPLACE: return 2;
+    case GL_INCR: return 3;
+    case GL_DECR: return 4;
+    case GL_INVERT: return 5;
+    default: return 0;                  /* GL_KEEP */
+    }
+}
 
 static uint32_t fogcol_for(void)
 {
@@ -254,7 +305,7 @@ static int alpha_passes(GLenum func, float ref, float a)
 
 static void validate_state(void)
 {
-    int depth, unit0 = 0;
+    int depth, unit0 = 0, stencil, never_z;
     uint32_t alphactrl, zmode, asel;
     dgl_texture *tex, *tex1;
     if (idle.ok && dgl_ctx.active && !(dgl_gl.dirty & (DGL_DIRTY_REGS | DGL_DIRTY_CLIP))) {
@@ -265,6 +316,13 @@ static void validate_state(void)
         return;
     }
     depth = dgl_gl.depth_test && rg_mga.z_off;
+    /* A GL_NEVER depth test draws nothing, but with a stencil its depth-fail operation still happens: the engine has
+     * no "never", so the depth compare goes off, colour and depth writes too, and a pass does the depth fail's
+     * operation (exact). */
+    stencil = rg_mga.zbits == 24 && dgl_gl.stencil_test;
+    never_z = stencil && depth && dgl_gl.depth_func == GL_NEVER;
+    if (never_z)
+        depth = 0;
     zmode = depth ? zmode_for(dgl_gl.depth_func) : DWG_ZMODE_NOZCMP;
     tex = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
     tex1 = dgl_gl.texture_2d1 && dgl_texture_units() > 1 ? dgl_unit_texture(1) : NULL;
@@ -392,7 +450,7 @@ static void validate_state(void)
         }
         tctx.dwgctl = (textured ? DWG_OPCOD_TEXTURE_TRAP : DWG_OPCOD_TRAP) | zmode | DWG_BOP_COPY |
                       ((depth && dgl_gl.depth_mask) ? DWG_ATYPE_ZI : DWG_ATYPE_I);
-        tctx.flags = MGA_S_COLOR | (depth ? MGA_S_Z : 0) | (depth && rg_mga.zbits == 32 ? MGA_S_Z32 : 0) |
+        tctx.flags = MGA_S_COLOR | (depth ? MGA_S_Z : 0) | (depth && rg_mga.zbits >= 24 ? MGA_S_Z32 : 0) |
                      (textured ? MGA_S_TEX : 0) | (dual ? MGA_S_TEX2 : 0);
         tctx.tex_tw = tstate.w_log2;
         tctx.tex_th = tstate.h_log2;
@@ -489,13 +547,30 @@ static void validate_state(void)
             tctx.flags |= MGA_S_FOG;
         engine_set_maccess_flags(((tctx.flags & MGA_S_FOG) ? MACCESS_FOGEN : 0) |
                                  (dgl_gl.dither ? 0 : MACCESS_NODITHER));
-        plnwt = plnwt_for();
+        plnwt = never_z ? 0 : plnwt_for();
         fogcol = (!known || (dgl_gl.dirty & DGL_DIRTY_FOG)) ? fogcol_for() : regs.fogcol;
+        if (rg_mga.zbits == 24) {
+            uint32_t st = 0, sc = 0;
+            if (stencil) {
+                GLint ref = dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref;
+                uint32_t zf = sop_for(dgl_gl.stencil_zfail);
+                st = (uint32_t)ref | (dgl_gl.stencil_mask & 255u) << 8 | (dgl_gl.stencil_writemask & 255u) << 16;
+                sc = smode_for(dgl_gl.stencil_func) | sop_for(dgl_gl.stencil_fail) << 3 | zf << 6 |
+                     (never_z ? zf : sop_for(dgl_gl.stencil_zpass)) << 9;
+            }
+            fifo_reserve(2);
+            if (!known || st != regs.stencil)
+                MGA_WR32(MGAREG_STENCIL, st);
+            if (!known || sc != regs.stencilctl)
+                MGA_WR32(MGAREG_STENCILCTL, sc);
+            regs.stencil = st;
+            regs.stencilctl = sc;
+        }
         fifo_reserve(3);
         if (!known || alphactrl != regs.alphactrl)
             MGA_WR32(MGAREG_ALPHACTRL, alphactrl);
         if (!known || plnwt != regs.plnwt)
-            MGA_WR32(MGAREG_PLNWT, plnwt);
+            plnwt_write(plnwt);
         if (!known || fogcol != regs.fogcol)
             MGA_WR32(MGAREG_FOGCOL, fogcol);
         regs.alphactrl = alphactrl;
@@ -1612,9 +1687,11 @@ static void dgl_emit_no_warp(void)
 void dgl_emit_install(void)
 {
     const char *e = getenv("DGL_WARP");
-    zmax = rg_mga.zbits == 32 ? 4294967295.0 : 65535.0;
+    /* (Z24: the depth in a word's top 24 bits, so 0xFFFFFF00 at the far plane, Mesa's clear scale; a unit of depth is
+     * 256, as Z32's is for the WARP's 24-bit float) */
+    zmax = rg_mga.zbits == 32 ? 4294967295.0 : rg_mga.zbits == 24 ? 4294967040.0 : 65535.0;
     zinv = 1.0 / zmax;
-    zstep = rg_mga.zbits == 32 ? 256.0 : 1.0;
+    zstep = rg_mga.zbits >= 24 ? 256.0 : 1.0;
     if (rg_lock.on)
         dgl_emit_no_warp();                     /* (a GLOS window: the CPU's setup; hal/src/rg/mga_glos.c) */
     warp_on = !(e && *e == '0') && warp_available() && !rg_lock.on;  /* (not in a GLOS window) */
@@ -1677,7 +1754,7 @@ void dgl_mga_clear(GLbitfield mask)
     fifo_reserve(2);
     MGA_WR32(MGAREG_ALPHACTRL, mga.has_alpha_blend ? ALPHACTRL_SRC(BLEND_ONE) | ALPHACTRL_DST(BLEND_ZERO)
                                                    : ALPHACTRL_G100_FIXED);
-    MGA_WR32(MGAREG_PLNWT, plnwt_for());
+    plnwt_write(plnwt_for());
     if (mask & GL_COLOR_BUFFER_BIT) {
         if (rg_mga.bpp == 32) {
             uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 255.0f);
@@ -1692,12 +1769,24 @@ void dgl_mga_clear(GLbitfield mask)
             engine_fill(x0, y0, x1 - x0, y1 - y0, (r << 11) | (g << 5) | b);
         }
     }
-    if ((mask & GL_DEPTH_BUFFER_BIT) && rg_mga.z_off && dgl_gl.depth_mask) {
-        /* (through a double: lrint's long is 32 bits here, and Z32's top values don't fit one) */
-        double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? zmax : dgl_gl.clear_depth * zmax + 0.5;
-        fifo_reserve(1);
-        MGA_WR32(MGAREG_PLNWT, 0xFFFFFFFFu);
-        engine_fill_depth(x0, y0, x1 - x0, y1 - y0, d >= zmax ? (uint32_t)zmax : (uint32_t)d);
+    {
+        /* Depth and (Z24) the stencil in one fill of the depth buffer, each by its plane mask: the depth's top 24 bits,
+         * the stencil's byte under its write mask (GL). */
+        const int zs = rg_mga.zbits == 24 && rg_mga.z_off;
+        const int dz = (mask & GL_DEPTH_BUFFER_BIT) && rg_mga.z_off && dgl_gl.depth_mask;
+        const uint32_t sw = zs && (mask & GL_STENCIL_BUFFER_BIT) ? dgl_gl.stencil_writemask & 255u : 0;
+        if (dz || sw) {
+            /* (through a double: lrint's long is 32 bits here, and Z32's top values don't fit one) */
+            double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? zmax : dgl_gl.clear_depth * zmax + 0.5;
+            uint32_t v = d >= zmax ? (uint32_t)zmax : (uint32_t)d, pw = 0xFFFFFFFFu;
+            if (zs) {
+                v = (v & 0xFFFFFF00u) | ((uint32_t)dgl_gl.clear_stencil & 255u);
+                pw = (dz ? 0xFFFFFF00u : 0) | sw;
+            }
+            fifo_reserve(1);
+            plnwt_write(pw);
+            engine_fill_depth(x0, y0, x1 - x0, y1 - y0, v);
+        }
     }
     dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET;
     DGL_FPU_LEAVE();

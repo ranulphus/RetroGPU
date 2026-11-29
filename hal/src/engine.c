@@ -79,6 +79,8 @@ static uint32_t maccess_for(int bpp, int zbits)
     uint32_t m = (bpp == 32 ? MACCESS_PW32 : bpp == 8 ? MACCESS_PW8 : MACCESS_PW16) | maccess_extra;
     if (zbits == 32)
         m |= MACCESS_ZW32;
+    else if (zbits == 24)
+        m |= MACCESS_ZW24;              /* (four bytes a pixel: the depth on top, the stencil below) */
     return m;
 }
 
@@ -350,7 +352,7 @@ void engine_reset(void)
 
 static void write_origin(uint32_t color_off, int bpp, uint32_t z_off, int zbits)
 {
-    uint32_t bpp_bytes = bpp >= 8 ? (uint32_t)bpp / 8 : 2u, zbytes = (uint32_t)zbits / 8;   /* (no depth known: 16 bits,
+    uint32_t bpp_bytes = bpp >= 8 ? (uint32_t)bpp / 8 : 2u, zbytes = zbits == 24 ? 4u : (uint32_t)zbits / 8;   /* (no depth known: 16 bits,
                                                                  never a divide by zero on the G100: GLOS, 2026-11-18) */
     if (mga.has_dstorg) {
         fifo_reserve(2);
@@ -475,14 +477,14 @@ void engine_fill(int x, int y, int w, int h, uint32_t value)
 
 void engine_fill_depth(int x, int y, int w, int h, uint32_t zvalue)
 {
-    int zb = cur.zbits;
+    int zb = cur.zbits, wide = zb == 32 || zb == 24;    /* (Z24: whole words, the stencil in the low byte) */
     uint32_t fcol = zb == 16 ? ((zvalue & 0xFFFF) | (zvalue << 16)) : zvalue;
     if (!cur.z_off && !mga.has_dstorg)
         return;
     /* Retarget the colour path at the depth buffer, fill, and restore. */
-    write_origin(cur.z_off, zb, cur.z_off, zb);
+    write_origin(cur.z_off, wide ? 32 : zb, cur.z_off, zb);
     fifo_reserve(1);
-    MGA_WR32(MGAREG_MACCESS, (zb == 32 ? MACCESS_PW32 : MACCESS_PW16) | MACCESS_NODITHER);
+    MGA_WR32(MGAREG_MACCESS, (wide ? MACCESS_PW32 : MACCESS_PW16) | MACCESS_NODITHER);
     solid_fill(x, y, w, h, fcol);
     write_origin(cur.color_off, cur.bpp, cur.z_off, cur.zbits);
     fifo_reserve(1);

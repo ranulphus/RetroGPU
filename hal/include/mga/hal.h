@@ -147,7 +147,7 @@ typedef struct {
     uint32_t z_off;        /* byte offset of the depth buffer (0 = none) */
     int      pitch_px;     /* shared by colour and depth */
     int      bpp;          /* 16 or 32 (8 for 2D drawing only) */
-    int      zbits;        /* 16 or 32 */
+    int      zbits;        /* 16, 24 (Z24 with an 8-bit stencil: the G400 family) or 32 */
 } mga_target;
 
 void     engine_init(int pitch_px, int bpp);

@@ -2,8 +2,10 @@
  * a shape written into the stencil only, then colour where it is and is
  * not; overlapping triangles counted with INCR and shown by EQUAL; a depth
  * test's failures marked with INVERT; and the masks: a write mask keeping
- * the upper bits and a compare mask on the lower. Matrox cards report no
- * stencil bits, so this runs on the software renderer only (manifest). */
+ * the upper bits and a compare mask on the lower. Where the context has no
+ * stencil bits (a 16-bit Matrox screen, the G200 at 32: Z32) it skips itself;
+ * the manifest names the renderers it runs on (the software renderer, and
+ * the G400 family at 32 bits since X5a.3). */
 #include "ct.h"
 
 static void quad(float x0, float y0, float x1, float y1, float z)
@@ -23,6 +25,12 @@ static void tri(float x0, float y0, float x1, float y1, float x2, float y2)
 void ct_run(void)
 {
     int i;
+    GLint bits = 0;
+    glGetIntegerv(GL_STENCIL_BITS, &bits);
+    if (bits < 8) {
+        ct_log("CT-SKIP %d stencil bits", (int)bits);
+        return;
+    }
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0, 640, 0, 480, -1, 1);

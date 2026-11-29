@@ -50,3 +50,5 @@ local/0134-mga-g100-stipple-only-when-asked.patch
 local/0135-virge-dx-persp-and-zdx.patch
 local/0136-verr-verw-limit-before-read.patch
 local/0137-mga-tw32-textures.patch
+local/0138-mga-z24-stencil.patch
+local/0139-mga-plnwt.patch

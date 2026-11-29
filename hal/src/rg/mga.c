@@ -521,7 +521,8 @@ void rg_mga_clear_all(void)
     rg_mga.front_is_a = 0; set_target(); engine_fill(0, 0, rg_mga.width, rg_mga.height, 0);
     rg_mga.front_is_a = 1; set_target(); engine_fill(0, 0, rg_mga.width, rg_mga.height, 0);
     if (rg_mga.z_off)
-        engine_fill_depth(0, 0, rg_mga.width, rg_mga.height, rg_mga.zbits == 32 ? 0xFFFFFFFFu : 0xFFFFu);
+        engine_fill_depth(0, 0, rg_mga.width, rg_mga.height,
+                          rg_mga.zbits == 32 ? 0xFFFFFFFFu : rg_mga.zbits == 24 ? 0xFFFFFF00u : 0xFFFFu);
     engine_sync(500000);
 }
 
@@ -533,6 +534,7 @@ static void fill_opened(rg_opened *out, const char *fit)
     out->pitch_px = rg_mga.pitch_px;
     out->double_buffer = rg_mga.double_buffer;
     out->depth_bits = rg_mga.depth_bits;
+    out->stencil_bits = rg_mga.zbits == 24 ? 8 : 0;
     out->color_bits = rg_mga.bpp;
     out->vsync = rg_mga.vsync;
     out->mem_start = rg_mga.heap_off;
@@ -575,8 +577,9 @@ static int open_screen(const rg_open *o, rg_opened *out)
     lag.pend = 0;
     rg_mga.double_buffer = o->double_buffer != 0;
     rg_mga.bpp = bpp;
-    /* (32-bit colour: a 32-bit depth buffer, told as 24 bits: the WARP takes z as a float of 24 bits' precision) */
-    rg_mga.zbits = o->depth_bits ? (bpp == 32 ? 32 : 16) : 0;
+    /* (32-bit colour: 24-bit Z with an 8-bit stencil on the G400 family (X5a.3), a 32-bit depth buffer told as 24
+     * bits on the G200 (the WARP takes z as a float of 24 bits' precision)) */
+    rg_mga.zbits = o->depth_bits ? (bpp == 32 ? (mga.family == MGA_FAMILY_G400 ? 24 : 32) : 16) : 0;
     rg_mga.depth_bits = o->depth_bits ? (bpp == 32 ? 24 : 16) : 0;
     rg_mga.vsync = o->vsync != 0;
     rg_mga.vram_bytes = mga.vram_bytes;
@@ -624,7 +627,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
 #endif
     /* The layout, checked against the VRAM found (the BIOS can under-report). */
     fb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * (uint32_t)bytes;
-    zb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * (rg_mga.zbits == 32 ? 4u : 2u);
+    zb = (uint32_t)rg_mga.pitch_px * (uint32_t)o->height * (rg_mga.zbits >= 24 ? 4u : 2u);
     render = rig_base;
     if (rg_mga.scaled) {
         uint32_t disp = (uint32_t)rg_mga.disp_pitch_px * (uint32_t)pl->disp.height * 2u;    /* (16 bits only) */

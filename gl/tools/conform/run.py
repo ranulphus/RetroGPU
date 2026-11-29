@@ -135,7 +135,8 @@ def check(test, card, pc=None):
     if card in SOFT_DOS:                        # in Loop A and on a bench PC: CARD=vbe for the P3's TNT2)
         rend = "soft" if SOFT_BPP == 16 else "soft%d" % SOFT_BPP
     who = "soft" if card.startswith("soft") or card in SOFT_DOS else (pc or card)  # (soft8, soft32 too)
-    if only and who not in only:                # (a test for some renderers only: t33's stencil)
+    if only and who not in only and card not in only:   # (a test for some renderers only: t33's stencil; a bench
+                                                        # PC by its name or its card's, --card)
         return {"test": test, "card": pc or card, "run": "SKIPPED", "frames": {}, "ok": True}
     if card.startswith("soft") and not pc:
         run_ref(test, ref)

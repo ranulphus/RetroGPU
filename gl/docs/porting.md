@@ -36,8 +36,12 @@ dglShutdown();
   scales 16-bit pictures), a 32-bit depth buffer (told as 24 bits: the
   WARP takes z as a float), and textures at eight bits a component (TW32)
   unless the program asked for few (`GL_RGB5`, `GL_RGBA4` and the like). A
-  16-bit screen draws exactly as before. No stencil yet (G400 to G550, Z24
-  with an 8-bit stencil, is the next step).
+  16-bit screen draws exactly as before.
+- **Matrox stencil** (X5a.3, 2026-11-29; G400 to G550 at 32 bits): Z24
+  with an 8-bit stencil (`GL_STENCIL_BITS` 8): every function and
+  operation, the masks, and clears of the depth and the stencil apart.
+  The G200 keeps its 32-bit depth buffer and has no stencil; a 16-bit
+  screen has none on any Matrox card.
 - **A program chooses its own display settings** (the owner, 2026-11-27): a
   menu lists `dglEnumModes`; a size and depth from a command line go to
   `dglInit` as asked. What the card can't draw comes as its closest (v1.9:
@@ -277,7 +281,7 @@ longer blocks the larger modes; `DGL_VRAM_KB` states the size for
 | Mipmaps | Up to 5 levels in a window starting at level 0 (levels at least 8x8); the chip picks the level per pixel and rounds it |
 | Fog | Per-vertex factor, interpolated linearly across the screen; triangles whose fog varies a lot are subdivided |
 | Lighting, accumulation | Not implemented (normals accepted and ignored) |
-| Stencil | No stencil buffer (`GL_STENCIL_BITS` is 0): the stencil state is kept and the test always passes, as GL specifies for a zero-bit buffer |
+| Stencil | 8 bits at 32-bit colour on the G400 to G550 (Z24 with stencil, X5a.3), the Rage 128 and the Radeon, and the software renderer; elsewhere none (`GL_STENCIL_BITS` 0; the NV cards' back ends draw one at 32 bits, but their device doesn't report it yet): the stencil state is kept and the test always passes, as GL specifies for a zero-bit buffer |
 | Colour buffers | `glDrawBuffer` and `glReadBuffer` choose the front or back buffer; `GL_FRONT_AND_BACK` draws into the back buffer only |
 | Polygon offset | `GL_POLYGON_OFFSET_FILL` only (point and line offset are accepted and ignored) |
 | Display lists | `GL_COMPILE` and `GL_COMPILE_AND_EXECUTE` capture draw calls and immediate-mode blocks only; other calls made while compiling take effect immediately; no nesting |

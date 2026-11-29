@@ -1,0 +1,130 @@
+RetroGPU local patch 0139: the Matrox model's plane write mask (PLNWT) in trapezoid drawing.
+
+PLNWT (0x1C1C) keeps the destination's bits where the mask is clear. The model stored it and never used it, so
+DOS-GL's colour masks drew every channel, and its clears of the depth and the stencil apart (X5a.3: one fill of the
+Z24+S8 buffer, the stencil's byte or the depth's bits masked) cleared both. Mesa's driver uses PLNWT for both. Now
+the trapezoid and textured trapezoid writes (3D, and the solid fills clears use) keep the masked bits, at 8, 16 and
+32 bits a pixel. Lines, blits and image loads still ignore it (DOS-GL loads images with every plane written).
+Found by DOS-GL's conformance t45 (2026-11-29).
+--- a/src/video/vid_mga.c
++++ b/src/video/vid_mga.c
+@@ -5878,6 +5878,30 @@
+ }
+ 
+ 
++/* RetroGPU local patch 0139: PLNWT, the plane write mask (a clear bit keeps the destination's bit), in the trapezoid
++ * and textured trapezoid writes: DOS-GL's colour masks and its clears of the depth and the stencil apart (Mesa's
++ * driver uses it for both). Before: stored, never used. An 8- or 16-bit pixel takes its lane of the word by its
++ * address. */
++static inline uint8_t
++plnwt8(mystique_t *mystique, uint32_t a, uint8_t old, uint8_t v)
++{
++    const uint8_t k = (uint8_t) (mystique->dwgreg.plnwt >> ((a & 3) * 8));
++    return (uint8_t) ((old & ~k) | (v & k));
++}
++
++static inline uint16_t
++plnwt16(mystique_t *mystique, uint32_t a, uint16_t old, uint16_t v)
++{
++    const uint16_t k = (uint16_t) (mystique->dwgreg.plnwt >> ((a & 1) * 16));
++    return (uint16_t) ((old & ~k) | (v & k));
++}
++
++static inline uint32_t
++plnwt32(mystique_t *mystique, uint32_t old, uint32_t v)
++{
++    return (old & ~mystique->dwgreg.plnwt) | (v & mystique->dwgreg.plnwt);
++}
++
+ /* MGA-Glide local patch (WP-3): G200 alpha test and blending (ALPHACTRL
+  * src[3:0] dst[7:4] aten[12] atmode[15:13] atref[23:16]). Returns 0 when
+  * the alpha test rejects the pixel. Destination alpha is 255 in 16 bpp. */
+@@ -6016,12 +6040,12 @@
+                         if (!transc || pattern)
+                         switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
+                             case MACCESS_PWIDTH_8:
+-                                svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = (pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol) & 0xff;
++                                svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = plnwt8(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask, svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask], (pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol) & 0xff);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask) >> 12] = changeframecount;
+                                 break;
+ 
+                             case MACCESS_PWIDTH_16:
+-                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = (pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol) & 0xffff;
++                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = plnwt16(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w, ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w], (pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol) & 0xffff);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w) >> 11] = changeframecount;
+                                 break;
+ 
+@@ -6032,7 +6056,7 @@
+                                 break;
+ 
+                             case MACCESS_PWIDTH_32:
+-                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol;
++                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = plnwt32(mystique, ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l], pattern ? mystique->dwgreg.fcol : mystique->dwgreg.bcol);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l) >> 10] = changeframecount;
+                                 break;
+ 
+@@ -6089,7 +6113,7 @@
+                                 dst = svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask];
+ 
+                                 dst                                                                                = bitop(src, dst, mystique->dwgreg.dwgctrl_running);
+-                                svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = dst;
++                                svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = plnwt8(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask, svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask], dst);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask) >> 12] = changeframecount;
+                                 break;
+ 
+@@ -6097,7 +6121,7 @@
+                                 dst = ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w];
+ 
+                                 dst                                                                                  = bitop(src, dst, mystique->dwgreg.dwgctrl_running);
+-                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = dst;
++                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = plnwt16(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w, ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w], dst);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w) >> 11] = changeframecount;
+                                 break;
+ 
+@@ -6113,7 +6137,7 @@
+                                 dst = ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l];
+ 
+                                 dst                                                                                  = bitop(src, dst, mystique->dwgreg.dwgctrl_running);
+-                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = dst;
++                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = plnwt32(mystique, ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l], dst);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l) >> 10] = changeframecount;
+                                 break;
+ 
+@@ -6223,13 +6247,13 @@
+ 
+                             switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
+                                 case MACCESS_PWIDTH_8:
+-                                    svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = dst;
++                                    svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask]                = plnwt8(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask, svga->vram[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask], dst);
+                                     svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask) >> 12] = changeframecount;
+                                     break;
+ 
+                                 case MACCESS_PWIDTH_16:
+                                     dst                                                                                  = dither(mystique, r, g, b, x_l & 1, mystique->dwgreg.selline & 1);
+-                                    ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = dst;
++                                    ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = plnwt16(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w, ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w], dst);
+                                     svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w) >> 11] = changeframecount;
+                                     break;
+ 
+@@ -6240,7 +6264,7 @@
+                                     break;
+ 
+                                 case MACCESS_PWIDTH_32:
+-                                    ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = b | (g << 8) | (r << 16);
++                                    ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = plnwt32(mystique, ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l], b | (g << 8) | (r << 16));
+                                     svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l) >> 10] = changeframecount;
+                                     break;
+ 
+@@ -7107,10 +7131,10 @@
+                                 goto skip_pixel;
+                             }
+                             if (dest32) {
+-                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = tex_b | (tex_g << 8) | (tex_r << 16);
++                                ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = plnwt32(mystique, ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l], tex_b | (tex_g << 8) | (tex_r << 16));
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l) >> 10] = changeframecount;
+                             } else {
+-                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = dither(mystique, tex_r, tex_g, tex_b, x_l & 1, mystique->dwgreg.selline & 1);
++                                ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = plnwt16(mystique, (mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w, ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w], dither(mystique, tex_r, tex_g, tex_b, x_l & 1, mystique->dwgreg.selline & 1));
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w) >> 11] = changeframecount;
+                             }
+                             if (ZS24(mystique))

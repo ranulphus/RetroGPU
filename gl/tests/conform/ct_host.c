@@ -48,8 +48,8 @@ void ct_check(const char *name, int ok, const char *fmt, ...)
 
 int main(void)
 {
-    /* RGBA8 with a 16-bit depth buffer, as DOS-GL's context. */
-    OSMesaContext ctx = OSMesaCreateContextExt(OSMESA_RGBA, 16, CT_STENCIL, 0, NULL);
+    /* RGBA8 with a 16-bit depth buffer, as DOS-GL's context (a test's own depth bits: CT_DEPTH, t45's 24). */
+    OSMesaContext ctx = OSMesaCreateContextExt(OSMESA_RGBA, CT_DEPTH, CT_STENCIL, 0, NULL);
     if (!ctx || !OSMesaMakeCurrent(ctx, buffer, GL_UNSIGNED_BYTE, CT_W, CT_H)) {
         fprintf(stderr, "ct_host: OSMesa context failed\n");
         return 2;

@@ -1,0 +1,238 @@
+RetroGPU local patch 0138: the Matrox model's Z24 with an 8-bit stencil (G400 and later).
+
+MACCESS's Z width is two bits (3-4): 16, 32, 15 with a stencil bit, 24 with an 8-bit stencil (Mesa 7.0.3's
+mgaregs.h). The model knew bit 3 alone, so Z24+S8 was drawn as 32-bit Z: the stencil compared as depth and
+overwritten by every depth write, and STENCIL (0x2CC8) and STENCILCTL (0x2CCC) ignored. Now Z24+S8 takes the
+stencil test (reference, masks, function) and its three operations, the depth test on the top 24 bits, and writes
+keep the stencil byte, in the line and both trapezoid loops. DOS-GL draws Z24+S8 at 32-bit colour on a G400 and
+later since RetroGPU's X5a.3. A failed test's stencil operation waits for the alpha test, as in GL and on a real
+G400 (bench A, 2026-11-29: DOS-GL's conformance t45_1, which the model failed while it applied it at once). The
+WARP model scales Z24's depth as Mesa does (0xFFFFFF00 at the far plane).
+
+--- a/src/video/vid_mga.c
++++ b/src/video/vid_mga.c
+@@ -274,6 +274,8 @@
+ #define REG_SOFTRAP    0x2c48
+ #define REG_ALPHASTART 0x2c70
+ #define REG_ALPHACTRL  0x2c7c
++#define REG_STENCIL    0x2cc8 /* RetroGPU local patch 0138: the G400's stencil (Mesa's mgaregs.h) */
++#define REG_STENCILCTL 0x2ccc
+ /* MGA-Glide local patch (WP-3): G200 registers. */
+ #define REG_TEXCTL2    0x2c3c
+ #define REG_DWGSYNC    0x2c4c
+@@ -468,6 +470,8 @@
+ #define MACCESS_PWIDTH_32             (2 << 0)
+ #define MACCESS_PWIDTH_24             (3 << 0)
+ #define MACCESS_ZWIDTH                (1 << 3)
++#define MACCESS_ZWIDTH_MASK           (3 << 3) /* (local 0138: 0 Z16, 1 Z32, 2 Z15+S1, 3 Z24+S8) */
++#define ZS24(m)                       (((m)->maccess_running & MACCESS_ZWIDTH_MASK) == MACCESS_ZWIDTH_MASK)
+ #define MACCESS_FOGEN                 (1 << 26)
+ #define MACCESS_TLUTLOAD              (1 << 29)
+ #define MACCESS_NODITHER              (1 << 30)
+@@ -653,7 +657,7 @@
+             src_addr, z_base, iload_rem_data, highv_data,
+             fogcol, fogxinc : 24, fogyinc : 24, fogstart : 24,
+             alphactrl, alphaxinc : 24, alphayinc : 24, alphastart : 24,
+-            texfilter;
++            texfilter, stencil, stencilctl;
+ 
+         /* MGA-Glide local patch (WP-3): G200 state. dstorg_px is DSTORG in
+          * pixels, folded into the effective ydstorg/ytop/ybot so the
+@@ -3006,6 +3010,14 @@
+             mystique->dwgreg.alphactrl = val;
+             break;
+ 
++        case REG_STENCIL:
++            mystique->dwgreg.stencil = val;
++            break;
++
++        case REG_STENCILCTL:
++            mystique->dwgreg.stencilctl = val;
++            break;
++
+         /* MGA-Glide local patch (WP-3): G200 registers. */
+         case REG_DSTORG:
+             mystique->dwgreg.dstorg = val;
+@@ -5478,6 +5490,81 @@
+     }
+ }
+ 
++/* RetroGPU local patch 0138: Z24 with an 8-bit stencil (MACCESS zwidth 3, the G400 and later): the depth in a word's
++ * top 24 bits, the stencil in its low 8. STENCIL holds the reference (bits 0-7), the test's mask (8-15) and the write
++ * mask (16-23); STENCILCTL the test (bits 0-2: always, never, =, !=, <, <=, >, >=, reference against the stencil) and
++ * the operations on a failed stencil test (3-5), a failed depth test (6-8) and a pass (9-11): keep, zero, replace,
++ * increment saturating, decrement saturating, invert, increment, decrement (Mesa 7.0.3's mgaregs.h, MIT). Before:
++ * zwidth 3 was taken for 32-bit Z, the stencil compared and overwritten as depth. */
++static int
++stencil_cmp(uint32_t mode, uint8_t ref, uint8_t s)
++{
++    switch (mode & 7) {
++        case 0: return 1;
++        case 1: return 0;
++        case 2: return ref == s;
++        case 3: return ref != s;
++        case 4: return ref < s;
++        case 5: return ref <= s;
++        case 6: return ref > s;
++        default: return ref >= s;
++    }
++}
++
++static uint8_t
++stencil_op(uint32_t op, uint8_t s, uint8_t ref)
++{
++    switch (op & 7) {
++        case 0: return s;
++        case 1: return 0;
++        case 2: return ref;
++        case 3: return s == 255 ? 255 : s + 1;
++        case 4: return s ? s - 1 : 0;
++        case 5: return (uint8_t) ~s;
++        case 6: return (uint8_t) (s + 1);
++        default: return (uint8_t) (s - 1);
++    }
++}
++
++static void
++stencil_store(mystique_t *mystique, uint32_t *zs, uint8_t s)
++{
++    uint32_t wm = (mystique->dwgreg.stencil >> 16) & 0xff;
++    *zs = (*zs & ~wm) | (s & wm);
++}
++
++/* The stencil test, then the depth test on the top 24 bits: 0 both passed, 1 the stencil test failed, 2 the depth
++ * test failed. A failure's operation (zs24_fail) waits for the alpha test where one is on: a pixel the alpha test
++ * rejects changes no stencil, as in GL and on a real G400 (bench A, 2026-11-29: DOS-GL's conformance t45_1). */
++static int
++zs24_test(mystique_t *mystique, const uint32_t *zs, uint32_t z)
++{
++    const uint32_t ctl = mystique->dwgreg.stencilctl, old = *zs;
++    const uint8_t  ref = mystique->dwgreg.stencil & 0xff, msk = (mystique->dwgreg.stencil >> 8) & 0xff, s = old & 0xff;
++    if (!stencil_cmp(ctl, ref & msk, s & msk))
++        return 1;
++    if (!z_check_32(z >> 8, old >> 8, mystique->dwgreg.dwgctrl_running & DWGCTRL_ZMODE_MASK))
++        return 2;
++    return 0;
++}
++
++static void
++zs24_fail(mystique_t *mystique, uint32_t *zs, int failed)
++{
++    const uint8_t ref = mystique->dwgreg.stencil & 0xff, s = *zs & 0xff;
++    stencil_store(mystique, zs, stencil_op(mystique->dwgreg.stencilctl >> (failed == 1 ? 3 : 6), s, ref));
++}
++
++/* ... and once the pixel is drawn: the new depth (when written), the pass operation on the stencil. */
++static void
++zs24_pass(mystique_t *mystique, uint32_t *zs, uint32_t z, int z_write)
++{
++    const uint8_t ref = mystique->dwgreg.stencil & 0xff, s = *zs & 0xff;
++    if (z_write)
++        *zs = (z & 0xffffff00u) | (*zs & 0xffu);
++    stencil_store(mystique, zs, stencil_op(mystique->dwgreg.stencilctl >> 9, s, ref));
++}
++
+ static void
+ blit_line(mystique_t *mystique, int closed, int autoline)
+ {
+@@ -5604,7 +5691,16 @@
+             while (mystique->dwgreg.length > 0) {
+                 if (x >= mystique->dwgreg.cxleft && x <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot) {
+                     bool z_check_pass = false;
+-                    if (mystique->maccess_running & MACCESS_ZWIDTH) {
++                    if (ZS24(mystique)) {
++                        uint32_t  z   = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
++                        uint32_t *z_p = (uint32_t *) &svga->vram[((mystique->dwgreg.ydst_lin - mystique->dwgreg.dstorg_px) * 4 + mystique->dwgreg.zorg) & mystique->vram_mask];
++                        const int zs_c = zs24_test(mystique, &z_p[x], z);
++                        z_check_pass   = !zs_c;     /* (lines: no alpha test here, the operation at once) */
++                        if (zs_c)
++                            zs24_fail(mystique, &z_p[x], zs_c);
++                        else
++                            zs24_pass(mystique, &z_p[x], z, z_write);
++                    } else if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                         uint32_t  z     = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
+                         uint32_t *z_p   = (uint32_t *) &svga->vram[((mystique->dwgreg.ydst_lin - mystique->dwgreg.dstorg_px) * 4 + mystique->dwgreg.zorg) & mystique->vram_mask];
+                         uint32_t  old_z = z_p[x];
+@@ -6072,7 +6168,14 @@
+                 while (x_l < x_r) { /* MGA-Glide local: crossed edges draw nothing, as on a G200eR2 */
+                     if (x_l >= mystique->dwgreg.cxleft && x_l <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot && trans[x_l & 3]) {
+                         bool z_check_pass = false;
+-                        if (mystique->maccess_running & MACCESS_ZWIDTH) {
++                        int  zs_c         = 0;
++                        if (ZS24(mystique)) {
++                            uint32_t z = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
++                            zs_c         = zs24_test(mystique, (uint32_t *) &z_p[x_l * 2], z);
++                            z_check_pass = !zs_c || (mystique->dwgreg.alphactrl & ALPHACTRL_ATEN);  /* (a failure: after the alpha test) */
++                            if (!z_check_pass)
++                                zs24_fail(mystique, (uint32_t *) &z_p[x_l * 2], zs_c);
++                        } else if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                             uint32_t z     = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
+                             uint32_t old_z = *(uint32_t*)&z_p[x_l * 2];
+                             z_check_pass = z_check_32(z, old_z, mystique->dwgreg.dwgctrl_running & DWGCTRL_ZMODE_MASK);
+@@ -6103,7 +6206,14 @@
+                                     goto trap_next_g200;
+                             }
+ 
+-                            if (z_write) {
++                            if (zs_c) {            /* (the alpha test passed: the failed test's operation, nothing drawn) */
++                                zs24_fail(mystique, (uint32_t *) &z_p[x_l * 2], zs_c);
++                                goto trap_next_g200;
++                            }
++                            if (ZS24(mystique))
++                                zs24_pass(mystique, (uint32_t *) &z_p[x_l * 2],
++                                          (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull), z_write);
++                            else if (z_write) {
+                                 if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                                     *(uint32_t*)(&z_p[x_l * 2]) = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
+                                 }
+@@ -6772,7 +6882,14 @@
+                 while (x_l < x_r) { /* MGA-Glide local: crossed edges draw nothing, as on a G200eR2 */
+                     if (x_l >= mystique->dwgreg.cxleft && x_l <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot && trans[x_l & 3]) {
+                         bool z_check_pass = false;
+-                        if (mystique->maccess_running & MACCESS_ZWIDTH) {
++                        int  zs_c         = 0;
++                        if (ZS24(mystique)) {
++                            uint32_t z = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
++                            zs_c         = zs24_test(mystique, (uint32_t *) &z_p[x_l * 2], z);
++                            z_check_pass = !zs_c || (mystique->dwgreg.alphactrl & ALPHACTRL_ATEN);  /* (a failure: after the alpha test) */
++                            if (!z_check_pass)
++                                zs24_fail(mystique, (uint32_t *) &z_p[x_l * 2], zs_c);
++                        } else if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                             uint32_t z     = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
+                             uint32_t old_z = *(uint32_t*)&z_p[x_l * 2];
+                             z_check_pass = z_check_32(z, old_z, mystique->dwgreg.dwgctrl_running & DWGCTRL_ZMODE_MASK);
+@@ -6985,6 +7102,10 @@
+                                 }
+                             }
+ 
++                            if (zs_c) {            /* (the alpha test passed: the failed test's operation, nothing drawn) */
++                                zs24_fail(mystique, (uint32_t *) &z_p[x_l * 2], zs_c);
++                                goto skip_pixel;
++                            }
+                             if (dest32) {
+                                 ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l] = tex_b | (tex_g << 8) | (tex_r << 16);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_l) >> 10] = changeframecount;
+@@ -6992,7 +7113,10 @@
+                                 ((uint16_t *) svga->vram)[(mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w] = dither(mystique, tex_r, tex_g, tex_b, x_l & 1, mystique->dwgreg.selline & 1);
+                                 svga->changedvram[((mystique->dwgreg.ydst_lin + x_l) & mystique->vram_mask_w) >> 11] = changeframecount;
+                             }
+-                            if (z_write) {
++                            if (ZS24(mystique))
++                                zs24_pass(mystique, (uint32_t *) &z_p[x_l * 2],
++                                          (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull), z_write);
++                            else if (z_write) {
+                                 if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                                     *(uint32_t*)(&z_p[x_l * 2]) = (mystique->dwgreg.extended_dr[0] & (1ull << 47ull)) ? 0 : (mystique->dwgreg.extended_dr[0] >> 15ull);
+                                 }
+--- a/src/video/vid_mga_warp.c
++++ b/src/video/vid_mga_warp.c
+@@ -208,7 +208,8 @@
+     const int    textured = (r->dwgctl & 0xf) == DWG_OPCOD_TEXTURE_TRAP;
+     const int    atype    = (int) ((r->dwgctl >> 4) & 7);
+     const int    zmode    = (int) ((r->dwgctl >> 8) & 7);
+-    const double zmax     = (r->maccess & MACCESS_ZW32) ? 4294967295.0 : 65535.0;
++    /* (RetroGPU local patch 0138: Z24 with a stencil, MACCESS zwidth 3, has its depth in the top 24 bits: Mesa's scale) */
++    const double zmax     = ((r->maccess >> 3) & 3) == 3 ? 4294967040.0 : (r->maccess & MACCESS_ZW32) ? 4294967295.0 : 65535.0;
+     mga_svtx     v[3];
+     mga_tri_ctx  ctx;
+ 

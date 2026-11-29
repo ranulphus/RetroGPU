@@ -17,6 +17,10 @@
 #define CT_STENCIL 0
 #endif
 
+#ifndef CT_DEPTH
+#define CT_DEPTH 16                             /* (a test's depth bits: gl/Makefile's ct_flags) */
+#endif
+
 void ct_run(void);                      /* the test */
 void ct_frame(const char *name);        /* read back the frame being drawn and save <name>.ppm */
 void ct_log(const char *fmt, ...);      /* free-form result line */

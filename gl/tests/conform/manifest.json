@@ -21,9 +21,21 @@
  },
  "t33": {
   "only": [
-   "soft"
+   "soft",
+   "g400",
+   "g450",
+   "g550"
   ],
-  "_why": "Stencil: the software renderer's (8 bits). Matrox cards report none, so their frames would differ from Mesa's by design."
+  "_why": "Stencil (8 bits): the software renderer's, and the G400 family's Z24+S8 at 32 bits (X5a.3; it skips itself where there is no stencil, as at 16 bits). The other cards with a stencil at 32 bits are to be added as each is checked."
+ },
+ "t45": {
+  "only": [
+   "soft",
+   "g400",
+   "g450",
+   "g550"
+  ],
+  "_why": "More stencil (GL_NEVER with a depth-fail operation, saturation, clears by plane), 24-bit depth, and the alpha test before the stencil's operations (t45_1): where t33 runs, skipping itself without 8 stencil and 24 depth bits."
  },
  "t34": {
   "only": [

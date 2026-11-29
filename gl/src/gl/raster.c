@@ -325,6 +325,7 @@ void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask)
     dgl_gl.stencil_func = func;
     dgl_gl.stencil_ref = ref;
     dgl_gl.stencil_mask = mask;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;   /* (before X5a.3 none of the three said so: a change alone was missed) */
 }
 
 void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
@@ -333,9 +334,10 @@ void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
     dgl_gl.stencil_fail = fail;
     dgl_gl.stencil_zfail = zfail;
     dgl_gl.stencil_zpass = zpass;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 
-void APIENTRY glStencilMask(GLuint mask) { dgl_gl.stencil_writemask = mask; }
+void APIENTRY glStencilMask(GLuint mask) { dgl_gl.stencil_writemask = mask; dgl_gl.dirty |= DGL_DIRTY_RASTER; }
 void APIENTRY glClearStencil(GLint s) { dgl_gl.clear_stencil = s; }
 
 /* ---- Accepted, no effect (PRD §2.2, §6.2) ------------------------------ */

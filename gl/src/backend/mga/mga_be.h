@@ -54,5 +54,6 @@ int dgl_env_needs_combiner(GLenum env, const dgl_texture *t);
 /* emit.c */
 void dgl_emit_install(void);
 void dgl_mga_clear(GLbitfield mask);
+void dgl_mga_planes_all(void);         /* every plane written before an image load (emit.c) */
 
 #endif
