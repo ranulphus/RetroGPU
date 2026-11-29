@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -821,7 +822,8 @@ def run(a):
 def main():
     if os.environ.get("LOOPA_ARGS_OUT"):        # (its arguments written for a caller that runs them its own way: GLOS's
         with open(os.environ["LOOPA_ARGS_OUT"], "w") as f:     # census gate natively, a game's runner's run.py
-            json.dump({"cwd": os.getcwd(), "args": sys.argv[1:]}, f)   # call converted to a native disk; N7)
+            json.dump({"cwd": os.getcwd(), "args": sys.argv[1:] + shlex.split(os.environ.get("LOOPA_EXTRA_ARGS", ""))},
+                      f)                        # call converted to a native disk; N7; LOOPA_EXTRA_ARGS too, below)
         return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", required=True)
@@ -914,7 +916,6 @@ def main():
                     help="print the generated 86box.cfg, RUN.BAT and golden key, and exit (tools/loopa/cfgcheck.py)")
     # LOOPA_EXTRA_ARGS: more options for every job, whoever starts it (GLOS's
     # survey loads a DPMI host this way into other repos' jobs).
-    import shlex
     a = ap.parse_args(sys.argv[1:] + shlex.split(os.environ.get("LOOPA_EXTRA_ARGS", "")))
     if a.ssh_steps and not (a.ssh_key and a.net):
         ap.error("--ssh-steps needs --ssh-key and --net")
