@@ -16,7 +16,8 @@ typedef struct {
     uint32_t fb_usable;         /* below the 128 KB the layer keeps at the top: the command ring (32 KB), then the
                                    images' scratch (64 KB); on the NV1x, below the instance memory too (PRAMIN lies
                                    reversed over the top 512 KB there, NPRAMIN on bench E: docs/nv10.md) */
-    int      arch;              /* 4: the NV4 family (TNT, TNT2); 10: the NV1x (the NV11: GeForce2 MX, Quadro2 MXR) */
+    int      arch;              /* 4: the NV4 family (TNT, TNT2); 10: the NV1x (the NV11: GeForce2 MX, Quadro2 MXR);
+                                   30: the NV34 (GeForce FX 5200: docs/nv30.md, the FX plan) */
     const char *name;
 } tnt2_chip;
 

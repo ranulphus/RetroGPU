@@ -72,7 +72,7 @@ static void caps(rg_caps *c)
     memset(c, 0, sizeof *c);
     c->vram_bytes = info.vram_bytes;
     c->max_color_bits = 32;
-    c->cursor = tnt2.arch != 10;       /* (the NV1x's cursor: not yet, docs/nv10.md) */
+    c->cursor = tnt2.arch == 4;        /* (the NV1x's and the NV34's cursors: not yet, docs/nv10.md, docs/nv30.md) */
 }
 
 /* Whether double buffering and a depth buffer fit, with room for textures. */
@@ -270,7 +270,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
         rg_set_error("the %s's engine didn't start (its command ring was never read)", tnt2.name);
         return -1;
     }
-    if (tnt2_3d_init() != 0) {              /* (the 3D objects, for the drawing back end) */
+    if (tnt2.arch != 30 && tnt2_3d_init() != 0) {   /* (the 3D objects, for the drawing back end; the NV34's
+                                                     * Rankine is its back end's to start: docs/nv30.md, FX3) */
         rg_set_error("the %s's 3D objects didn't start", tnt2.name);
         return -1;
     }

@@ -248,9 +248,9 @@ static void cursor_and_start(void)
     int i, bad = -1, x, y;
     uint8_t cr31;
     uint32_t pos, start0 = tnt2_regs[0x600800 / 4];
-    if (tnt2.arch == 10) {
-        /* (the NV1x: no cursor yet, its CRTC not written: docs/nv10.md; the start register still checked) */
-        hx_log("NTWOD cursor skipped on the %s (arch NV10: the layer refuses it)", tnt2.name);
+    if (tnt2.arch != 4) {
+        /* (the NV1x and the NV34: no cursor yet, docs/nv10.md, docs/nv30.md; the start register still checked) */
+        hx_log("NTWOD cursor skipped on the %s (arch %d: the layer refuses it)", tnt2.name, tnt2.arch);
         goto start_only;
     }
     for (i = 0; i < 512; i++)

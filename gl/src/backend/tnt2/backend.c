@@ -1108,6 +1108,9 @@ static void stats(dgl_be_stats *s)
     s->mem_used = dgl_vram_used();
 }
 
+/* (the NV34 has none of the TNT's 3D classes: the software renderer there until its own back end, docs/nv30.md) */
+int dgl_tnt2_drawn(void) { return tnt2.arch != 30; }
+
 const dgl_backend dgl_tnt2_backend = {
     .name = "tnt2",
     .dev = &rg_tnt2_device,
