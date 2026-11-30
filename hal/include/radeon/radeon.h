@@ -227,6 +227,9 @@ void radeon_depth_surface_off(void);
  * register writes). While it runs, every drawing-engine register goes as a packet (radeon_out), and radeon_sync
  * waits for the ring. */
 extern const uint32_t radeon_cp_microcode[256 * 2];
+extern const uint32_t radeon_cp_microcode_r300[256 * 2];   /* (the R300 family's: radeon_cp_init's default there) */
+/* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
+uint32_t radeon_pci_bus_master(void);
 extern uint32_t radeon_cp_gart_start;
 int  radeon_cp_init(const uint32_t *pairs, uint32_t bytes);
 int  radeon_cp_running(void);

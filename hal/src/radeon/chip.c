@@ -18,6 +18,16 @@ static uint32_t pci_read32(int bus, int dev, int reg)
     return sys_inl(0xCFC);
 }
 
+uint32_t radeon_pci_bus_master(void)
+{
+    uint32_t cmd = pci_read32(radeon.bus, radeon.dev, 0x04);
+    if (!(cmd & 4u)) {
+        sys_outl(0xCF8, 0x80000000u | ((uint32_t)radeon.bus << 16) | ((uint32_t)radeon.dev << 11) | 0x04u);
+        sys_outl(0xCFC, (cmd & 0xFFFFu) | 4u);              /* (the status half left: its bits clear on a write of 1) */
+    }
+    return cmd;
+}
+
 int radeon_dead;
 int radeon_stalled;
 

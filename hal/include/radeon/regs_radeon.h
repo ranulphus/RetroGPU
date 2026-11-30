@@ -149,6 +149,22 @@ enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_D
 #define     RADEON_CRTC_EXT_DISP_EN (1u << 24)
 #define     RADEON_CRTC_DISP_REQ_EN_B (1u << 26)
 #define RADEON_MC_AGP_LOCATION      0x014C
+/* The PCIe GART (RV370 and the like; RX4): its registers by index through PCIE_INDEX and PCIE_DATA (Linux 2.6.29's
+ * radeon_drv.h) */
+#define RADEON_PCIE_INDEX           0x0030
+#define RADEON_PCIE_DATA            0x0034
+#define RADEON_PCIE_TX_GART_CNTL    0x10
+#define   RADEON_PCIE_TX_GART_EN                      (1u << 0)
+#define   RADEON_PCIE_TX_GART_UNMAPPED_ACCESS_DISCARD (3u << 1)
+#define   RADEON_PCIE_TX_GART_INVALIDATE_TLB          (1u << 8)
+#define RADEON_PCIE_TX_DISCARD_RD_ADDR_LO 0x11
+#define RADEON_PCIE_TX_DISCARD_RD_ADDR_HI 0x12
+#define RADEON_PCIE_TX_GART_BASE    0x13
+#define RADEON_PCIE_TX_GART_START_LO 0x14
+#define RADEON_PCIE_TX_GART_START_HI 0x15
+#define RADEON_PCIE_TX_GART_END_LO  0x16
+#define RADEON_PCIE_TX_GART_END_HI  0x17
+#define RADEON_PCIE_TX_GART_ERROR   0x18
 #define RADEON_MC_STATUS            0x0150
 #define     RADEON_MC_IDLE          (1u << 2)
 #define RADEON_AIC_CNTL             0x01D0

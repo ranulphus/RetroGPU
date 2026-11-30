@@ -572,3 +572,18 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   texture of 8 one-colour levels on quads of 128, 64, 32 and 16 pixels (NEAREST_MIPMAP_NEAREST): every pixel its
   level's colour; a 2x2 texture magnified 64x with LINEAR: within 4 of GL's bilinear everywhere (never more: the
   chip's filter weights, about a 64th of a texel, on black to white).
+
+### RX4: the command processor through the PCIe GART (bench F, 2026-11-30)
+
+- cp.c serves the R300 family beside the R100's: the R300 microcode (Linux 2.6.29's R300_cp_microcode, MIT, in
+  cp_ucode.c); no AIC but the PCIe GART, its registers by index (PCIE_INDEX 0x30, PCIE_DATA 0x34), its table in video
+  memory near the aperture's top (Linux 2.6.29 refuses PCIe otherwise), each entry the page's physical address >> 8
+  with 0xC (readable, writable); the GART's range right after the frame buffer's in the chip's address space
+  (MC_FB_LOCATION 1FFF0000 left as it is: 0x20000000, 4 MB), the AGP aperture (27FF2000: the same addresses) moved to
+  FFFFFFC0 as the DRM's radeon_set_pciegart does, and put back at the stop; enabled as Linux's later
+  rv370_pcie_gart_enable (unmapped accesses discarded, the TLB invalidated twice); bus mastering by the PCI command
+  register (already on: 0x00100007); the caches purged in the stream by the R300's registers (0x4E4C, 0x4F18).
+  r300tri.c's writes go through radeon_out: packets while the ring runs.
+- DTRI3 ring=64: the first fetch within the check, first try (table at chip address 0x03FF0000, ring at physical
+  0x2E000); the plain triangle and every RX2/RX3 scene drawn through the ring with the same results as by register
+  writes; runs with and without the ring alternated cleanly (the GART and the AGP aperture restored at the stop).

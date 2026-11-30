@@ -7,6 +7,10 @@
  *
  *   DTRI3 [hold=SECS] [depth=1] (hold: the picture left on the screen that long before text mode, for a watcher)
  *
+ * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
+ * PCIe GART, every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST ring; stopped before
+ * text mode.
+ *
  * depth=1 (RX2's second part): a 16-bit depth buffer, linear, the CPU clearing it to the far plane; three flat
  * triangles in one list with the test LESS and writes on: red at z 0.3, green at 0.6 (hidden where the red is),
  * blue at 0.1 (over both). Every pixel further than 1.5 from every edge must show the nearest triangle's colour (or
@@ -83,6 +87,11 @@ static float elen(int a, int b)
 }
 
 static uint32_t px(int x, int y, int pitch) { return *(volatile uint32_t *)(radeon.fb + (uint32_t)y * pitch + x * 4u); }
+
+static void cp_log(const char *stage, uint32_t a, uint32_t b)
+{
+    hx_log("DTRI3-CP %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
 
 /* depth=1: three triangles, their z and flat colours, nearest last but one (blue drawn after green, nearer than
  * both). */
@@ -792,11 +801,13 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, mip = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, mip = 0, ring_kb = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "ring=", 5))
+            ring_kb = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "mip=", 4))
             mip = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "fog=", 4))
@@ -839,6 +850,16 @@ int main(int argc, char **argv)
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
     hx_log("DTRI3-STATUS before rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
+    if (ring_kb) {
+        radeon_cp_trace = cp_log;
+        if (radeon_cp_init(NULL, (uint32_t)ring_kb * 1024u) != 0) {
+            hx_test("ring", 0, "the command processor didn't start (DTRI3-CP lines)");
+            radeon_cp_stop();
+    radeon_text_mode();
+            hx_done(1);
+        }
+        hx_test("ring", 1, "a %d KB ring fetched through the PCIe GART", ring_kb);
+    }
     if (depth || tex || envs || blend || sten || fog || mip) {
         if (!(mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
@@ -846,13 +867,15 @@ int main(int argc, char **argv)
             radeon_engine_reset();
             hx_log("DTRI3-STATUS after the reset rbbm=%08lx%s", (unsigned long)radeon_rd(RADEON_RBBM_STATUS),
                    (radeon_rd(RADEON_RBBM_STATUS) & RADEON_RBBM_ACTIVE) ? ": STILL BUSY, the card wants a power cycle" : "");
-            radeon_text_mode();
+            radeon_cp_stop();
+    radeon_text_mode();
             hx_done(1);
         }
         hx_test("idle", 1, "idle after the draws");
         if (hold > 0)
             sys_delay_us((uint32_t)hold * 1000000u);
-        radeon_text_mode();
+        radeon_cp_stop();
+    radeon_text_mode();
         hx_done(0);
     }
 
@@ -871,7 +894,8 @@ int main(int argc, char **argv)
         radeon_engine_reset();
         hx_log("DTRI3-STATUS after the reset rbbm=%08lx%s", (unsigned long)radeon_rd(RADEON_RBBM_STATUS),
                (radeon_rd(RADEON_RBBM_STATUS) & RADEON_RBBM_ACTIVE) ? ": STILL BUSY, the card wants a power cycle" : "");
-        radeon_text_mode();
+        radeon_cp_stop();
+    radeon_text_mode();
         hx_done(1);
     }
     hx_log("DTRI3-STATUS after rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
@@ -916,6 +940,7 @@ int main(int argc, char **argv)
     hx_test("colour", ok_col, ok_col ? "the centroid and the corners within 6" : "a colour off by more than 6");
     if (hold > 0)
         sys_delay_us((uint32_t)hold * 1000000u);
+    radeon_cp_stop();
     radeon_text_mode();
     hx_done(0);
 }

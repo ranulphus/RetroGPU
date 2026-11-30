@@ -14,13 +14,11 @@
 #include "mga/sys.h"
 #include <string.h>
 
-/* (a register write through the engine's FIFO: room for it first, bounded) */
+/* (a register write: a packet in the ring while the command processor runs (RX4), else through the engine's FIFO
+ * with room for it first, bounded: radeon_out) */
 static void out(uint32_t reg, uint32_t v)
 {
-    uint32_t t0 = sys_time_us();
-    while ((radeon_rd(RADEON_RBBM_STATUS) & RADEON_RBBM_FIFOCNT_MASK) < 1 && sys_time_us() - t0 < 200000u)
-        ;
-    radeon_wr(reg, v);
+    radeon_out(reg, v);
 }
 
 static void outf(uint32_t reg, float f)
@@ -393,7 +391,8 @@ void r300_layout(int n) { r300_layout_fog(n, 0); }
 /* GL_FOG_COLOR: fragment constant 7 */
 void r300_fog_color(const float *rgb)
 {
-    const float c[4] = { rgb[0], rgb[1], rgb[2], 1.0f };
+    float c[4];
+    c[0] = rgb[0], c[1] = rgb[1], c[2] = rgb[2], c[3] = 1.0f;     /* (no initialiser from variables: Open Watcom's C89) */
     r300_env_color(7, c);
 }
 
