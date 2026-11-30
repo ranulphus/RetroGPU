@@ -611,3 +611,35 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
 - Texels in the stream (`radeon_upload`: host-data blits, as the RV100's): on the R300 family the 2D cache flushed
   by DSTCACHE_CTLSTAT (0x1714, RX1's), the engine waited for, then TX_INVALTAGS so the next draw samples the new
   texels. DTRI3 ring=64 tex=1, env=1 and env=2 upload their textures that way (logged): all pass.
+
+### RX5: DOS-GL's back end on the R300 family (bench F, 2026-11-30)
+
+`gl/src/backend/r300/backend.c` (chosen on the Radeon device when the chip is an R300: `dgl_r300_wanted`), made from
+the Rage 128's: clip-space vertices clipped (a guard band), projected, culled and offset by the CPU, then batched as
+3D_DRAW_IMMD_2 packets through the ring; GL's state as the chip's (`r300_target`, `r300_fprog`, `r300_blend`,
+`r300_alpha_test`, `r300_depth`, `r300_stencil`, `r300_color_mask4`); textures as ARGB8888 in the device's heap at
+`r300_mip_offset`'s places; clears by the 2D engine (`radeon_fill_masked`: the depth's and the stencil's bits apart,
+a colour mask). **DOS-GL's conformance on bench F: 45 of 45 at 16 bits and at 32** (t33 and t45, the stencil, at 32;
+t38, dot3, skips itself: not advertised).
+
+- **Perspective**: the vertices homogeneous, (x w, y w, z w, w), VAP_VTE_CNTL `VTX_W0_FMT` alone (the VTE divides;
+  W0_FMT: it takes 1/W of the W given, as Mesa's hardware-T&L path). Window coordinates with 1/w as W and W0_FMT
+  interpolated by the inverse (t07's floor in stripes); homogeneous without W0_FMT divided nothing (every triangle
+  with w != 1 off the screen).
+- **The ALU's read ports**: an RGB operand (SRCn_RGB, _RRR...) comes through RGB port n (the RGB address n); an RGB
+  operand's alpha (SRCn_AAA) through alpha port n; an alpha operand (SRCn_A) through alpha port n; an alpha operand's
+  r, g or b (SRCn_R...) through RGB port n. (Found by fog's factor reading the colour's red.)
+- **Fog per pixel**: the eye distance a vertex set of its own, the factor computed in the program (`r300_fog`):
+  LINEAR one MAD clamped, EXP and EXP2 by the alpha half's EX2 (log2 e folded into the constant); t10 exact, where
+  the other cards split triangles.
+- **Texture environments** from GL 1.3's table of environments and base formats (`r300_fprog`'s `stage_ops`), every
+  mix as two plain instructions (a difference into a spare temp, unclamped); **GL_COMBINE_ARB** general (every
+  source, TEXTUREn among them; the four operands, one-minus ones into temps first; REPLACE, MODULATE, ADD,
+  ADD_SIGNED, INTERPOLATE, SUBTRACT; x2 and x4 by the output modifier), colour and alpha each its own instruction
+  (so their ports never collide); DOT3 not yet (not advertised). `alu()`'s clamp per half (it clamped alpha always,
+  a negative alpha difference with it).
+- **GL_CLAMP as clamp to the edge** (CLAMP_LAST), as DOS-GL's other back ends: the chip's GL clamp drew the border
+  colour beyond the edge even with nearest sampling (t06).
+- Not yet: 16-bit texture formats (all ARGB8888), DOT3, textures not a power of two.
+- The bench: `tools/bench/run.py` gains a PC's `base` (bench F: C:\BENCH\TEST and C:\BENCH\OUT, the agreed area;
+  its D: isn't visible over SFTP), with `sersay = "test"` and `card = "r300"` there.

@@ -31,7 +31,9 @@ PCs and their serial ports, SSH addresses, capture devices and reset hooks
 come from tools/bench/bench.toml and bench.local.toml. A PC's `drive` (default
 C) holds TEST and OUT: where C: isn't ours (bench G, GLOS native beside the
 owner's Windows 98 on C:), drive = "D" moves them, and a job naming C:
-anywhere else is refused. Results:
+anywhere else is refused. A PC's `base` (none by default) is the folder on
+that drive that holds them: base = "BENCH" (bench F, whose agreed area is
+C:\\BENCH) gives C:\\BENCH\\TEST and C:\\BENCH\\OUT. Results:
 out/bench/<pc>/<job>/ (serial.log, files/ = the PC's C:\\OUT, *.png,
 capture-*.png, result.json; over ssh also stdout.txt, what the job printed).
 
@@ -149,18 +151,38 @@ def drive_of(pc):
     return d
 
 
+def base_of(pc):
+    """The folder on the PC's drive that holds TEST and OUT: bench.toml's `base` ("" for the drive's root)."""
+    b = str(pc.get("base", "")).strip("\\/").upper()
+    if b and not re.fullmatch(r"[A-Z0-9_]{1,8}(\\[A-Z0-9_]{1,8})*", b):
+        sys.exit("bench: base = %r in bench.toml is not a DOS folder" % pc.get("base"))
+    return b
+
+
+def dos_dir(pc, name):
+    """TEST or OUT as the PC's DOS names it (C:\\TEST; D:\\TEST; C:\\BENCH\\TEST)."""
+    b = base_of(pc)
+    return "%s:\\%s%s" % (drive_of(pc), b + "\\" if b else "", name)
+
+
+def sftp_dir(pc, name):
+    """... and as GLOS's SFTP names it (/C/TEST; /C/BENCH/TEST)."""
+    b = base_of(pc)
+    return "/%s/%s%s" % (drive_of(pc), b.replace("\\", "/") + "/" if b else "", name)
+
+
 def on_drive(pc, run):
-    """RUN.BAT's lines with C:\\TEST, C:\\OUT and the bare "C:" moved to the PC's drive (callers' --cmd lines too, so
-    their scripts run unchanged); on a PC whose drive isn't C, a line that still names C: stops the job."""
+    """RUN.BAT's lines with C:\\TEST, C:\\OUT and the bare "C:" moved to the PC's drive and base (callers' --cmd lines
+    too, so their scripts run unchanged); on a PC whose drive isn't C, a line that still names C: stops the job."""
     d = drive_of(pc)
-    if d == "C":
+    if d == "C" and not base_of(pc):
         return run
     out = []
     for line in run:
-        line = DRIVE_PATH.sub(lambda m: "%s:\\%s" % (d, m.group(1).upper()), line)
+        line = DRIVE_PATH.sub(lambda m: dos_dir(pc, m.group(1).upper()), line)
         if line.strip().upper() == "C:":
             line = d + ":"
-        if re.search(r"(?i)(^|[^A-Z0-9])C:", line):
+        if d != "C" and re.search(r"(?i)(^|[^A-Z0-9])C:", line):
             sys.exit("bench: this PC's drive is %s: and nothing on C: is ours; RUN.BAT would name C: in: %s" % (d, line))
         out.append(line)
     return out
@@ -169,7 +191,7 @@ def on_drive(pc, run):
 def build_job(a, pc, cfg, job, token, jd, upload=True):
     """Write the job directory, RUN.BAT and (for the poller, which uploads by FTP) UP.TXT; return the file
     names."""
-    if upload and drive_of(pc) != "C":
+    if upload and (drive_of(pc) != "C" or base_of(pc)):
         sys.exit("bench: the poller's jobs use C:\\HX and C:\\TEST; a PC with drive = \"%s\" runs over ssh only"
                  % drive_of(pc))
     shutil.rmtree(jd, ignore_errors=True)
@@ -200,11 +222,11 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
         add(os.path.join(ROOT, "build/ow/dos/SERSAY.COM"))
     host = cfg["host"]
     addr = pc.get("address", host["address"])
-    run = ["C:", "CD \\TEST", "IF NOT EXIST C:\\OUT\\NUL MD C:\\OUT",
+    run = ["C:", "CD C:\\TEST", "IF NOT EXIST C:\\OUT\\NUL MD C:\\OUT",
            "ECHO Y| DEL C:\\OUT\\*.* > NUL", "SET HX_CAPWAIT=%d" % a.capwait]
-    if drive_of(pc) != "C":
+    if drive_of(pc) != "C" or base_of(pc):
         # (the hx shim's frames and files: C:\OUT unless HX_OUT says otherwise; programs' own paths are theirs)
-        run += ["SET HX_OUT=%s:\\OUT" % drive_of(pc)]
+        run += ["SET HX_OUT=%s" % dos_dir(pc, "OUT")]
     for spec in a.set:
         name, _, value = spec.partition("=")
         if "=" not in value:
@@ -228,7 +250,7 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
         if a.ovl:
             run += ["COPY C:\\TEST\\GLIDE2X.OVL %s > NUL" % ovl]
         run += [l + (" " + a.args if a.args else "") for l in game["run"]]
-        run += ["COPY %s.MGB %s > NUL" % (ovl[:-4], ovl), "C:", "CD \\TEST"]
+        run += ["COPY %s.MGB %s > NUL" % (ovl[:-4], ovl), "C:", "CD C:\\TEST"]
     elif a.cmd:
         run += a.cmd
     else:
@@ -309,15 +331,15 @@ def main():
         jd = os.path.join(pub, "job")
         names = build_job(a, pc, cfg, job, token, jd, upload=False)
         drive = drive_of(pc)
-        rc, said = glos.put([(os.path.join(jd, n), n) for n in names], "/%s/TEST" % drive)
+        rc, said = glos.put([(os.path.join(jd, n), n) for n in names], sftp_dir(pc, "TEST"))
         if rc != 0:
             sys.exit("bench: sftp to %s failed: %s" % (pc["ssh"], said.strip()[-200:]))
         lines = glos.follow()
         if a.direct:
             # (glos run --direct posts the job and may return at once: the job's end from its HX lines alone)
-            direct_job = glos.start("glos run --direct %s:\\TEST\\RUN.BAT" % drive)
+            direct_job = glos.start("glos run --direct %s\\RUN.BAT" % dos_dir(pc, "TEST"))
         else:
-            runner = glos.start("%s:\\TEST\\RUN.BAT" % drive)
+            runner = glos.start("%s\\RUN.BAT" % dos_dir(pc, "TEST"))
         print("bench: started %s on %s (%s) over ssh (%s)" % (job, a.pc, pc["card"], pc["ssh"]), flush=True)
     else:
         names = build_job(a, pc, cfg, job, token, os.path.join(pub, "job"))
@@ -416,7 +438,7 @@ def main():
         open(os.path.join(out, "stdout.txt"), "wb").write(said)
         # (after a hang the PC may have gone down at the kill: fetching from a dead host waited out sftp's whole
         # time-out, and no result was written; Echoes, 2026-11-25)
-        received = [] if stuck or (status in ("HANG", "TIMEOUT") and not glos.up()) else glos.get_dir("/%s/OUT" % drive_of(pc), files)
+        received = [] if stuck or (status in ("HANG", "TIMEOUT") and not glos.up()) else glos.get_dir(sftp_dir(pc, "OUT"), files)
         upload_end = upload_end or (not stuck and time.time())
         glos.close()
     if stuck and pc.get("reset"):

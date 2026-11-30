@@ -162,7 +162,9 @@ static uint32_t file_pairs[512];
 
 static const uint32_t *microcode(void)
 {
-    char path[160] = "R100_CP.BIN";
+    /* (the R300 family's: R300_CP.BIN, linux-firmware's radeon/R300_cp.bin, RX4) */
+    const char *name = (radeon.flags & RADEON_R300) ? "R300_CP.BIN" : "R100_CP.BIN";
+    char path[160];
     unsigned char b[2048 + 1];
     size_t n;
     FILE *f;
@@ -174,12 +176,13 @@ static const uint32_t *microcode(void)
         e = strrchr(path, '\\');
         if (!e || (strrchr(path, '/') && strrchr(path, '/') > e))
             e = strrchr(path, '/');
-        strcpy(e ? e + 1 : path, "R100_CP.BIN");
-    }
+        strcpy(e ? e + 1 : path, name);
+    } else
 #endif
+        strcpy(path, name);
     f = fopen(path, "rb");
-    if (!f && strcmp(path, "R100_CP.BIN") != 0)
-        f = fopen(strcpy(path, "R100_CP.BIN"), "rb");
+    if (!f && strcmp(path, name) != 0)
+        f = fopen(strcpy(path, name), "rb");
     if (!f)
         return NULL;
     n = fread(b, 1, sizeof b, f);

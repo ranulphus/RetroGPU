@@ -277,6 +277,11 @@
 #define R300_RB3D_COLOROFFSET0 0x4e28
 #define R300_RB3D_COLORPITCH0 0x4e38
 #define R300_COLORFORMAT_ARGB8888 (6 << 21)
+#define R300_COLORFORMAT_RGB565 (4 << 21)       /* (RX5: X.org's) */
+#define R300_VTX_W0_FMT (1 << 10)               /* (VAP_VTE_CNTL: the vertex's w is 1/w: perspective-correct varyings) */
+#define R300_TX_CLAMP_MIRROR 1
+#define R300_TX_CLAMP_CLAMP_GL 6                /* (GL_CLAMP: the border colour's share at the edge under linear) */
+#define R300_ALU_ALPHA_MOD_NEG 1
 #define R300_RB3D_BLENDCNTL 0x4e04
 #define R300_SC_SCISSOR0 0x43e0
 #define R300_SCISSOR_X_SHIFT 0
@@ -389,6 +394,15 @@
 #define R300_ALU_ALPHA_SRC2_A 11
 #define R300_ALU_RGB_MOD_NEG 1                  /* (an operand negated) */
 #define R300_ALU_RGB_SRC0_RRR 1
+#define R300_ALU_RGB_SRC0_AAA 12
+#define R300_ALU_ALPHA_SRC0_R 0                 /* (the alpha half's operands may take a source's r, g or b) */
+#define R300_ALU_ALPHA_SRC1_R 3
+#define R300_ALU_ALPHA_SRC1_G 4
+#define R300_ALU_ALPHA_SRC2_R 6
+#define R300_ALU_RGB_0_5 22
+#define R300_ALU_ALPHA_0_5 18
+#define R300_ALU_RGB_SRC2_AAA 14
+#define R300_ALU_ALPHA_OP_EX2 8
 /* Blending and the alpha test (Mesa 7.0.3's r300_reg.h; X.org names BLENDCNTL's bits 0-2) */
 #define R300_BLEND_ENABLE_BITS 7u               /* (BLENDCNTL: enable, separate alpha, read: Mesa's ENABLE | UNKNOWN) */
 #define R300_COMB_FCN_ADD_CLAMP (0 << 12)
@@ -401,8 +415,8 @@
 #define R300_BLEND_GL_SRC_ALPHA 38
 #define R300_BLEND_GL_ONE_MINUS_SRC_ALPHA 39
 #define R300_ALPHA_TEST_ENABLE (1 << 11)        /* FG_ALPHA_FUNC: the reference 7:0, the function 10:8 (GL's order) */
-#define R300_ALU_RGB_CONST(x) ((x) | (1 << 5))  /* (an ALU address of a constant, not a temp) */
-#define R300_ALU_ALPHA_CONST(x) ((x) | (1 << 5))
+#define R300_ALU_RGB_CONST(x) ((uint32_t)(x) | (1u << 5))  /* (an ALU address of a constant, not a temp) */
+#define R300_ALU_ALPHA_CONST(x) ((uint32_t)(x) | (1u << 5))
 #define R300_PFS_PARAM_0_X 0x4c00               /* (Mesa's: fragment constant k's x at + 16 k, then y, z, w; 24-bit floats) */
 
 #endif

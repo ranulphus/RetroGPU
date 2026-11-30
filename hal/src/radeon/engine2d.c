@@ -269,6 +269,22 @@ void radeon_fill(int x, int y, int w, int h, uint32_t value)
     eng_wr(RADEON_DST_WIDTH_HEIGHT, ((uint32_t)w << 16) | (uint32_t)h);
 }
 
+/* A fill writing only mask's bits (DP_WRITE_MASK, all ones otherwise: chip.c): a Z24S8 buffer's depth or stencil
+ * alone, a colour mask's channels (RX5). */
+void radeon_fill_masked(int x, int y, int w, int h, uint32_t value, uint32_t mask)
+{
+    if (mask == 0xFFFFFFFFu) {
+        radeon_fill(x, y, w, h, value);
+        return;
+    }
+    settle();
+    fifo_wait(1);
+    eng_wr(RADEON_DP_WRITE_MASK, mask);
+    radeon_fill(x, y, w, h, value);
+    fifo_wait(1);
+    eng_wr(RADEON_DP_WRITE_MASK, 0xFFFFFFFFu);
+}
+
 /* A copy from (sx, sy) of src to (x, y) of the target, already trimmed; the direction chosen so an overlap reads
  * before it writes (RADEONCopy: a right-to-left or bottom-to-top copy starts at its far corner). */
 static void blt(uint32_t src_off, int src_pitch, int sx, int sy, int x, int y, int w, int h)

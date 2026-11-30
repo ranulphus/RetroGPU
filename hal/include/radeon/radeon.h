@@ -230,6 +230,7 @@ extern const uint32_t radeon_cp_microcode[256 * 2];
 extern const uint32_t radeon_cp_microcode_r300[256 * 2];   /* (the R300 family's: radeon_cp_init's default there) */
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);
+void radeon_fill_masked(int x, int y, int w, int h, uint32_t value, uint32_t mask);    /* (only mask's bits written) */
 extern uint32_t radeon_cp_gart_start;
 int  radeon_cp_init(const uint32_t *pairs, uint32_t bytes);
 int  radeon_cp_running(void);
@@ -289,6 +290,8 @@ void r300_layout_fog(int n, int fog);
 void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag);
 uint32_t r300_mip_offset(int w, int h, int level);         /* (bytes from level 0's start; 32-bit texels) */       /* (fog: one more set after them, its s the fog factor, 1 no fog) */
 void r300_fog_color(const float *rgb);
+void r300_fog(int mode, float start, float end, float density);    /* 1 LINEAR, 2 EXP, 3 EXP2 per pixel from the
+                                                                        distance in the fog set; 0: the set's factor */
 /* Texture unit u: ARGB8888, linear, at off; w x h texels, pitch_px a row; linear or nearest; wrapped. */
 void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear);
 /* The fragment program for n units (0-2) whose environments are env[] (GL's, in turn on the colour), unit u sampled
@@ -316,5 +319,35 @@ void r300_alpha_test(int on, int func, int ref);
 #define R300_SOP_INVERT  5
 void r300_stencil(int on, int func, int ref, int mask, int wmask, int fail, int zfail, int zpass);
 void r300_color_mask(int on);
+/* RX5, for DOS-GL's back end: the colour buffer (ARGB8888 at 32 bits, RGB565 at 16) and the scissor [x0, x1) x
+ * [y0, y1); the channels written (bit 0 red, 1 green, 2 blue, 3 alpha); the vertices' w as 1/w (perspective-correct
+ * varyings) or 1; a texture unit with its wraps (R300_TX_CLAMP_*) and filters. */
+void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1, int y1);
+void r300_color_mask4(unsigned rgba);
+void r300_perspective(int on);
+void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t);
+/* The fragment program for n stages (texture units 0 to n - 1 in turn) by GL's texture environments and the textures'
+ * base formats (GL 1.3's table; a texel stored as RGBA with an RGB or luminance texture's alpha 1, an intensity's
+ * every channel I), then fog when r300_layout_fog asked for it. */
+#define R300_FAM_RGBA  0
+#define R300_FAM_RGB   1
+#define R300_FAM_ALPHA 2
+#define R300_FAM_LUM   3
+#define R300_FAM_LA    4
+#define R300_FAM_INT   5
+/* A stage's GL_COMBINE_ARB (env R300_ENV_COMBINE): per half the function (R300_CMB_*), three arguments (a source,
+ * R300_CSRC_*: TEX(u) a unit's texel; an operand, R300_COP_*: the colour, 1 - it, the alpha, 1 - it) and the scale
+ * (1, 2 or 4). */
+#define R300_ENV_COMBINE  5
+enum { R300_CMB_REPLACE, R300_CMB_MODULATE, R300_CMB_ADD, R300_CMB_ADD_SIGNED, R300_CMB_INTERPOLATE, R300_CMB_SUBTRACT };
+enum { R300_CSRC_PREVIOUS = -1, R300_CSRC_PRIMARY = -2, R300_CSRC_CONSTANT = -3 };   /* (0 .. 7: TEX(u) = u) */
+enum { R300_COP_COLOR, R300_COP_ONE_MINUS_COLOR, R300_COP_ALPHA, R300_COP_ONE_MINUS_ALPHA };
+typedef struct { int src, op; } r300_arg;
+typedef struct {
+    int env, family;
+    int fn[2], scale[2];                    /* [0] colour, [1] alpha */
+    r300_arg arg[2][3];
+} r300_stage;
+void r300_fprog(int n, const r300_stage *st);
 
 #endif
