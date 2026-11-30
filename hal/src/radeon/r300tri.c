@@ -614,16 +614,40 @@ void r300_alpha_test(int on, int func, int ref)
 }
 
 /* n vertices (a multiple of 3) of r300_layout's floats as a triangle list, then flushed (r300_tri0_draw's way) */
+int r300_immd = 1;
+
 void r300_draw(const float *v, int n)
 {
     int i;
-    out(R300_VAP_VF_MAX_VTX_INDX, (uint32_t)(n - 1));
-    out(R300_VAP_VF_MIN_VTX_INDX, 0);
-    out(R300_VAP_VTX_SIZE, (uint32_t)lay_floats);   /* (the floats sent below: never otherwise, RX2's hang) */
-    out(RADEON_SE_VF_CNTL, RADEON_VF_PRIM_TYPE_TRIANGLE_LIST | RADEON_VF_PRIM_WALK_DATA |
-                           ((uint32_t)n << RADEON_VF_NUM_VERTICES_SHIFT));
-    for (i = 0; i < n * lay_floats; i++)
-        outf(RADEON_SE_PORT_DATA0, v[i]);
+    if (radeon_cp_running() && r300_immd) {
+        /* RX4: the vertices in 3D_DRAW_IMMD_2 packets (Mesa 7.0.3's r300_emit.h: 0xC0003500, its count the payload's
+         * dwords - 1; the payload the draw's VF_CNTL word, the vertices embedded, then their floats), whole
+         * triangles, about 4000 dwords a packet; the index range and the vertex size before each */
+        const int per = (4000 / (3 * lay_floats)) * 3;
+        for (i = 0; i < n; i += per) {
+            const int k = n - i < per ? n - i : per, dw = k * lay_floats;
+            uint32_t *p;
+            out(R300_VAP_VF_MAX_VTX_INDX, (uint32_t)(k - 1));
+            out(R300_VAP_VF_MIN_VTX_INDX, 0);
+            out(R300_VAP_VTX_SIZE, (uint32_t)lay_floats);   /* (the floats sent: never otherwise, RX2's hang) */
+            p = radeon_cp_reserve(dw + 2);
+            if (!p)
+                return;
+            p[0] = 0xC0003500u | ((uint32_t)dw << 16);
+            p[1] = RADEON_VF_PRIM_TYPE_TRIANGLE_LIST | RADEON_VF_PRIM_WALK_DATA |
+                   ((uint32_t)k << RADEON_VF_NUM_VERTICES_SHIFT);
+            memcpy(p + 2, v + (size_t)i * (size_t)lay_floats, (size_t)dw * 4u);
+            radeon_cp_advance(dw + 2);
+        }
+    } else {
+        out(R300_VAP_VF_MAX_VTX_INDX, (uint32_t)(n - 1));
+        out(R300_VAP_VF_MIN_VTX_INDX, 0);
+        out(R300_VAP_VTX_SIZE, (uint32_t)lay_floats);   /* (the floats sent below: never otherwise, RX2's hang) */
+        out(RADEON_SE_VF_CNTL, RADEON_VF_PRIM_TYPE_TRIANGLE_LIST | RADEON_VF_PRIM_WALK_DATA |
+                               ((uint32_t)n << RADEON_VF_NUM_VERTICES_SHIFT));
+        for (i = 0; i < n * lay_floats; i++)
+            outf(RADEON_SE_PORT_DATA0, v[i]);
+    }
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);

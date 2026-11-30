@@ -587,3 +587,14 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
 - DTRI3 ring=64: the first fetch within the check, first try (table at chip address 0x03FF0000, ring at physical
   0x2E000); the plain triangle and every RX2/RX3 scene drawn through the ring with the same results as by register
   writes; runs with and without the ring alternated cleanly (the GART and the AGP aperture restored at the stop).
+- Vertices in the stream: while the ring runs `r300_draw` sends 3D_DRAW_IMMD_2 packets (Mesa 7.0.3's r300_emit.h:
+  0xC0003500 with the count the payload's dwords - 1; the payload the draw's VF_CNTL word, the vertices embedded,
+  then their floats), whole triangles, about 4000 dwords a packet, the index range and VAP_VTX_SIZE written before
+  each. Every scene passes through the ring that way too.
+- DTRI3 speed=1, 20,000 triangles of 8 pixels (colour only), timed to idle on bench F's P4 3.06:
+
+  | Way | Triangles/s |
+  |---|---|
+  | register writes (each after a read of the FIFO's room, over PCIe) | 9,023 |
+  | the ring, a register packet a dword | 1,490,757 |
+  | the ring, 3D_DRAW_IMMD_2 | 5,558,644 |

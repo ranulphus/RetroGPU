@@ -7,6 +7,10 @@
  *
  *   DTRI3 [hold=SECS] [depth=1] (hold: the picture left on the screen that long before text mode, for a watcher)
  *
+ * speed=1 (RX4): 20,000 triangles of 8 pixels (a grid, colour only) drawn three ways and timed to idle: register
+ * writes, then the ring with a register packet a dword, then the ring with 3D_DRAW_IMMD_2 packets; the last drawing
+ * checked. Lines DTRI3-SPEED; HX-TEST speed.
+ *
  * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
  * PCIe GART, every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST ring; stopped before
  * text mode.
@@ -675,6 +679,53 @@ static int mip_scene(int pitch)
     return 1;
 }
 
+static int speed_scene(int pitch)
+{
+    enum { NT = 20000 };
+    static float v[NT * 3 * 8];
+    const char *how[3] = { "registers", "ring, a packet a dword", "ring, 3D_DRAW_IMMD_2" };
+    double us[3];
+    int i, m, x, y, bad = 0;
+    for (i = 0; i < NT; i++) {                  /* (a 200 x 100 grid of 3x3-pixel cells, a triangle each) */
+        float x0 = 20.0f + (float)(i % 200) * 3.0f, y0 = 20.0f + (float)(i / 200) * 3.0f;
+        float *p = v + i * 24;
+        int k;
+        for (k = 0; k < 3; k++) {
+            p[k * 8 + 0] = x0 + (k == 1 ? 3.0f : 0.0f), p[k * 8 + 1] = y0 + (k == 2 ? 3.0f : 0.0f);
+            p[k * 8 + 2] = 0.5f, p[k * 8 + 3] = 1.0f;
+            p[k * 8 + 4] = 0.2f, p[k * 8 + 5] = 0.8f, p[k * 8 + 6] = 0.4f, p[k * 8 + 7] = 1.0f;
+        }
+    }
+    for (m = 0; m < 3; m++) {
+        uint32_t t0;
+        if (m == 1 && radeon_cp_init(NULL, 65536u) != 0) {
+            hx_test("speed", 0, "the command processor didn't start");
+            return 1;
+        }
+        r300_immd = m == 2;
+        r300_3d_init();
+        r300_tri0_state(0, pitch, W, H);
+        r300_layout(0);
+        r300_fprog_env(0, NULL);
+        if (radeon_sync(1000000) < 0)
+            return 0;
+        t0 = sys_time_us();
+        r300_draw(v, NT * 3);
+        if (radeon_sync(5000000) < 0)
+            return 0;
+        us[m] = (double)(sys_time_us() - t0);
+        hx_log("DTRI3-SPEED %s: %.0f us, %.0f triangles/s", how[m], us[m], NT * 1e6 / us[m]);
+    }
+    for (y = 20; y < 20 + 300; y += 3)              /* (each cell's pixel (0,0) is inside its triangle: drawn) */
+        for (x = 20; x < 20 + 600; x += 3)
+            bad += (px(x, y, pitch) & 0xFFFFFFu) != 0x33CC66u;
+    hx_log("DTRI3-SPEED cells not drawn: %d of 20000 (the last way)", bad);
+    hx_test("speed", bad == 0, "registers %.0f, ring packets %.0f, ring IMMD_2 %.0f triangles/s", NT * 1e6 / us[0],
+            NT * 1e6 / us[1], NT * 1e6 / us[2]);
+    r300_immd = 1;
+    return 1;
+}
+
 /* The texture scene. Returns 0 when the engine hung. */
 static int tex_scene(int pitch)
 {
@@ -801,11 +852,14 @@ int main(int argc, char **argv)
     radeon_mode m;
     float v[24], area, l[3];
     float zq = 0.5f;
-    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, mip = 0, ring_kb = 0, pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
+    int i, x, y, hold = 0, depth = 0, tex = 0, envs = 0, blend = 0, sten = 0, fog = 0, mip = 0, ring_kb = 0, speed = 0,
+        pitch, inside = 0, lit = 0, outside = 0, stray = 0, ok_col = 1;
     uint32_t t0;
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "hold=", 5))
             hold = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "speed=", 6))
+            speed = atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "ring=", 5))
             ring_kb = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "mip=", 4))
@@ -860,8 +914,8 @@ int main(int argc, char **argv)
         }
         hx_test("ring", 1, "a %d KB ring fetched through the PCIe GART", ring_kb);
     }
-    if (depth || tex || envs || blend || sten || fog || mip) {
-        if (!(mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
+    if (depth || tex || envs || blend || sten || fog || mip || speed) {
+        if (!(speed ? speed_scene(pitch) : mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
             hx_log("DTRI3-STATUS hung rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
             hx_test("idle", 0, "the engine never went idle");
             radeon_engine_reset();
