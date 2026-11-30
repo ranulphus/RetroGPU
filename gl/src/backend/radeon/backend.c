@@ -34,7 +34,7 @@
 #define GUARD 2.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
 
 /* The chip's texture formats used (PP_TXFORMAT's codes). */
-enum { TX_1555 = 3, TX_565 = 4, TX_4444 = 5, TX_8888 = 6 };
+enum { TX_1555 = 3, TX_565 = 4, TX_4444 = 5, TX_8888 = 6, TX_DXT1 = 12, TX_DXT23 = 14, TX_DXT45 = 15 };
 
 /* The texture families GL's environments treat differently. */
 enum { FAM_RGBA, FAM_RGB, FAM_ALPHA, FAM_INTENSITY };
@@ -50,6 +50,7 @@ typedef struct {
     unsigned palgen;                    /* colour-index levels: the palette's generation expanded through */
     const dgl_palette *pal;
     int      cube;                      /* a cube map: one level, lvoff[0..5] its faces (+X .. -Z) */
+    int      opaque;                    /* (DXT1 without alpha: no ALPHA_IN_MAP, the texels' alpha 1) */
 } rtex;
 
 static unsigned stamp;
@@ -141,6 +142,67 @@ static void put_texels(volatile uint8_t *d, const uint8_t *s, int n, int dt)
 static uint32_t row_bytes(const dgl_level *l, int cpp) { return ((uint32_t)(l->w * cpp) + 31u) & ~31u; }
 static uint32_t level_bytes(const dgl_level *l, int cpp) { return row_bytes(l, cpp) * (uint32_t)l->h; }
 
+/* S3TC (DXT1, 3, 5) drawn from the program's blocks (texcomp.c keeps them beside the decoded copy) when every level
+ * of the texture has them in one format: a quarter or an eighth of the memory. A level as Mesa 7.0.3's
+ * radeonSetTexImages lays it out: a row of 4x4 blocks at least 32 bytes (one block of DXT1 four times over, two
+ * twice), the levels 32-byte aligned one after another. DGL_DXT=0: decoded, as on the cards without them. */
+static int is_dxt(int dt) { return dt == TX_DXT1 || dt == TX_DXT23 || dt == TX_DXT45; }
+
+static uint32_t dxt_row(const dgl_level *l, int dt)
+{
+    const uint32_t n = (uint32_t)((l->w + 3) / 4) * (dt == TX_DXT1 ? 8u : 16u);
+    return (n + 31u) & ~31u;
+}
+
+static uint32_t dxt_level_bytes(const dgl_level *l, int dt) { return dxt_row(l, dt) * (uint32_t)((l->h + 3) / 4); }
+
+static int dxt_format(const dgl_texture *t, int n, int *opaque)
+{
+    static int off = -1;
+    const GLint f = t->level[0].ifmt;
+    int i;
+    if (off < 0) {
+        const char *e = getenv("DGL_DXT");
+        off = e && e[0] == '0';
+    }
+    if (off || t->target == GL_TEXTURE_CUBE_MAP_ARB || !dgl_s3tc_format((GLenum)f))
+        return -1;
+    for (i = 0; i < n; i++)
+        if (!t->level[i].comp || t->level[i].ifmt != f ||
+            t->level[i].comp_size != dgl_s3tc_size((GLenum)f, t->level[i].w, t->level[i].h))
+            return -1;
+    *opaque = f == GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+    return f == GL_COMPRESSED_RGB_S3TC_DXT1_EXT || f == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ? TX_DXT1
+         : f == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT ? TX_DXT23 : TX_DXT45;
+}
+
+/* A DXT level's blocks to its place at off, each row of blocks padded to dxt_row: through the command stream when
+ * the command processor runs, else written by the CPU with the engine idle (as send_rows). */
+static void send_blocks(const dgl_level *l, uint32_t off, int dt)
+{
+    static uint32_t up[16384];          /* 64 KB */
+    const uint32_t stride = dxt_row(l, dt), src = (uint32_t)((l->w + 3) / 4) * (dt == TX_DXT1 ? 8u : 16u);
+    const int rows = (l->h + 3) / 4, per = (int)(sizeof up / stride), stream = radeon_cp_running();
+    int y, j;
+    if (!stream)
+        radeon_sync(1000000);
+    for (y = 0; y < rows; y += per) {
+        const int k = rows - y < per ? rows - y : per;
+        if (src != stride)
+            memset(up, 0, stride * (uint32_t)k);
+        for (j = 0; j < k; j++)
+            memcpy((uint8_t *)up + (uint32_t)j * stride, l->comp + (size_t)(y + j) * src, src);
+        if (!stream || radeon_upload(off + (uint32_t)y * stride, up, stride * (uint32_t)k) != 0) {
+            volatile uint32_t *v = (volatile uint32_t *)(radeon.fb + off + (uint32_t)y * stride);
+            uint32_t n = stride * (uint32_t)k / 4u, i;
+            if (stream)
+                radeon_sync(1000000);
+            for (i = 0; i < n; i++)
+                v[i] = up[i];
+        }
+    }
+}
+
 /* Rows y0 to y1 of a level, converted, to its place at off: through the command stream when the command processor
  * runs (radeon_upload: ordered with the drawing, no sync), else written by the CPU with the engine idle (the
  * caller flushes the chip's caches after the last). */
@@ -228,7 +290,7 @@ MGA_HOT static rtex *prepare(dgl_texture *t)
     rtex *x = (rtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     uint32_t size = 0, o;
-    int cpp, family, dt, n, i, lw, lh;
+    int cpp, family, dt, n, i, lw, lh, dxt_opaque;
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
     if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen))) {
         x->stamp = ++stamp;
@@ -258,6 +320,17 @@ MGA_HOT static rtex *prepare(dgl_texture *t)
     }
     if (n > 12)
         n = 12;
+    {
+        int dd, opq = 0;
+        static int said;
+        if (!pal && (dd = dxt_format(t, n, &opq)) >= 0) {
+            dt = dd, dxt_opaque = opq, family = opq ? FAM_RGB : FAM_RGBA;
+            if (!said++)
+                DGL_WARN("DGL-RADEON S3TC textures drawn from their blocks (the first: DXT%d, %dx%d, %d levels)",
+                         dd == TX_DXT1 ? 1 : dd == TX_DXT23 ? 3 : 5, l0->w, l0->h, n);
+        } else
+            dxt_opaque = 0;
+    }
     if (t->target == GL_TEXTURE_CUBE_MAP_ARB) {
         /* A cube map: its six faces' base levels, one after the other (Mesa's radeonSetTexImages: the R100 family
          * can't mipmap a cube map). */
@@ -265,7 +338,7 @@ MGA_HOT static rtex *prepare(dgl_texture *t)
         size = 6u * ((level_bytes(l0, cpp) + 31u) & ~31u);
     } else
         for (i = 0; i < n; i++)
-            size += level_bytes(&t->level[i], cpp);
+            size += is_dxt(dt) ? dxt_level_bytes(&t->level[i], dt) : level_bytes(&t->level[i], cpp);
     {
         /* Made again (its levels or palette changed): into a new block, the old one retired until the next sync,
          * so the chip need not drain first. */
@@ -303,14 +376,19 @@ MGA_HOT static rtex *prepare(dgl_texture *t)
     } else
         for (i = 0; i < n; i++) {
             x->lvoff[i] = o;
-            send_rows(t, &t->level[i], pal, o, 0, t->level[i].h, dt, cpp);
-            o += level_bytes(&t->level[i], cpp);
+            if (is_dxt(dt)) {
+                send_blocks(&t->level[i], o, dt);
+                o += dxt_level_bytes(&t->level[i], dt);
+            } else {
+                send_rows(t, &t->level[i], pal, o, 0, t->level[i].h, dt, cpp);
+                o += level_bytes(&t->level[i], cpp);
+            }
         }
     if (!radeon_cp_running())
         radeon_vram_written(o - 4u);
     radeon_3d_tex_written();
     x->levels = n;
-    x->dt = dt, x->cpp = cpp, x->family = family, x->lw = lw, x->lh = lh;
+    x->dt = dt, x->cpp = cpp, x->family = family, x->lw = lw, x->lh = lh, x->opaque = dxt_opaque;
     x->stamp = ++stamp;
     x->pal = pal;
     x->palgen = pal ? pal->gen : 0;
@@ -689,7 +767,7 @@ MGA_HOT static rtex *unit_words(dgl_texture *t, int hw, int gl_unit)
     radeon_3d.tex[hw].txfilter = mag | min | (uint32_t)(n - 1) << RADEON_MAX_MIP_LEVEL_SHIFT |
         (t->wrap_s == GL_REPEAT ? RADEON_CLAMP_S_WRAP : RADEON_CLAMP_S_CLAMP_LAST) |   /* (GL_CLAMP as clamp to the edge) */
         (t->wrap_t == GL_REPEAT ? RADEON_CLAMP_T_WRAP : RADEON_CLAMP_T_CLAMP_LAST);
-    radeon_3d.tex[hw].txformat = (uint32_t)x->dt | (x->dt == TX_565 ? 0u : RADEON_TXFORMAT_ALPHA_IN_MAP) |
+    radeon_3d.tex[hw].txformat = (uint32_t)x->dt | (x->dt == TX_565 || x->opaque ? 0u : RADEON_TXFORMAT_ALPHA_IN_MAP) |
         (uint32_t)x->lw << RADEON_TXFORMAT_WIDTH_SHIFT | (uint32_t)x->lh << RADEON_TXFORMAT_HEIGHT_SHIFT |
         (uint32_t)hw << 24 | RADEON_TXFORMAT_PERSPECTIVE_ENABLE;       /* (its own coordinates: ST_ROUTE_STQn) */
     radeon_3d.tex[hw].txoffset = radeon.fb_location + x->lvoff[0];
@@ -2521,8 +2599,8 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
     rtex *tx = (rtex *)t->be;
     const dgl_level *l = &t->level[level];
     if (!tx || level != 0 || tx->levels != 1 || tx->pal || !l->rgba || t->dirty || l->w != (1 << tx->lw) ||
-        l->h != (1 << tx->lh) || x < 0 || y < 0 || x + w > l->w || y + h > l->h)
-        return 0;
+        l->h != (1 << tx->lh) || x < 0 || y < 0 || x + w > l->w || y + h > l->h || is_dxt(tx->dt))
+        return 0;           /* (DXT's blocks: made again from the program's, glCompressedTexSubImage2DARB's included) */
     if (!radeon_cp_running()) {
         int o = PROF_SWITCH(PROF_D_DRAIN), r = radeon_sync(1000000);
         PROF_BACK(o);

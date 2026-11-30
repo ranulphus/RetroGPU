@@ -271,6 +271,12 @@ static xtex *prepare(dgl_texture *t)
     fmt = pal ? -1 : dxt_format(t, n);
     if (fmt < 0)
         fmt = chip_format(l0, pal != NULL);
+    else {
+        static int said;
+        if (!said++)
+            DGL_WARN("DGL-RADEON S3TC textures drawn from their blocks (the first: DXT%d, %dx%d, %d levels)",
+                     fmt <= R300_TEXF_DXT1A ? 1 : fmt == R300_TEXF_DXT3 ? 3 : 5, l0->w, l0->h, n);
+    }
     cpp = r300_tex_cpp(fmt);
     size = r300_mip_offset_fmt(fmt, l0->w, l0->h, n);
     {

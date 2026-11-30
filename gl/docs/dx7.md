@@ -25,8 +25,20 @@ file; this file records what is built and what the cards showed.
 
 Compressed textures (DXT1, DXT3, DXT5) are decoded by the CPU into the level's RGBA8 copy (`src/gl/texcomp.c`),
 so every card takes them; the blocks are kept for `glGetCompressedTexImageARB`. Compressed internal formats given
-uncompressed texels stay uncompressed (`GL_TEXTURE_COMPRESSED_ARB` false), as the extension allows. The Radeons
-could take the blocks as they are (less memory, less bus); not done yet.
+uncompressed texels stay uncompressed (`GL_TEXTURE_COMPRESSED_ARB` false), as the extension allows.
+
+**Hardware S3TC (2026-11-30):** where the chip has DXT formats, a texture whose every level keeps the program's
+blocks (in one format) is drawn from them: a quarter (DXT3, DXT5) or an eighth (DXT1) of the video memory of its
+ARGB8888 copy, and as much less sent to the card. Said once in the log ("S3TC textures drawn from their blocks");
+`DGL_DXT=0` turns it off (decoded, as on the other cards). A sub-image (glTexSubImage2D, or
+glCompressedTexSubImage2DARB through it) makes the texture again from its blocks, not in place. The decoded system
+copy is still kept (for the other paths: the blocks as the only copy is a second step).
+
+| Card | Formats | Layout | Checked |
+|---|---|---|---|
+| Radeon R100 family (7500 in the P3) | TXFORMAT 12, 14, 15 (opaque DXT1 without ALPHA_IN_MAP) | rows of blocks at least 32 bytes, levels 32-byte aligned (Mesa 7.0.3's radeonSetTexImages) | P3's 7500: t39 from the blocks, the suite 45/45 at 16 and 32 bits |
+| NV10 family (Quadro2 MXR in bench E) | TEX_FORMAT 0x600, 0x700, 0x780 | linear (not swizzled), rows unpadded, a level 64-byte aligned when over 16 bytes (nouveau's relayout_texture, Mesa 20.3.5) | bench E: t39 from the blocks, the suite 45/45 at 16 and 32 bits |
+| R300 family (X550 in bench F) | TX_FORMAT 0xF, 0x10, 0x11, red and blue as Mesa's S3TC swizzle | rows of blocks 32-byte aligned, levels one after another (Mesa 20.3.5's r300_texture_desc.c) | not yet: bench F down |
 
 The settings `DGL_TRILINEAR`, `DGL_ANISO` and `DGL_LODBIAS` (`docs/porting.md`) apply these to every texture, for
 programs (GLQuake) that never ask.

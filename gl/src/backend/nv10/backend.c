@@ -106,6 +106,9 @@ static float guard_x = 1.0f, guard_y = 1.0f;
 #define TF_A4R4G4B4  0x00000200u
 #define TF_R5G6B5    0x00000280u
 #define TF_A8R8G8B8  0x00000300u
+#define TF_DXT1      0x00000600u                /* (S3TC: Mesa 20.3.5's nv10_3d.xml.h; linear, not swizzled) */
+#define TF_DXT3      0x00000700u
+#define TF_DXT5      0x00000780u
 #define TF_MIPMAP    0x00008000u
 #define TE_ENABLE    0x40000000u
 
@@ -316,6 +319,37 @@ static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
 }
 
 /* The texture's copy, made or made again when its levels changed (the TNT2 back end's, Celsius's words). */
+/* S3TC (DXT1, 3, 5) drawn from the program's blocks (texcomp.c keeps them beside the decoded copy) when every level
+ * of the texture has them in one format: a quarter or an eighth of the memory. Laid out as nouveau's
+ * relayout_texture (Mesa 20.3.5, MIT) does: linear, rows of 4x4 blocks unpadded, each level after the one before,
+ * 64-byte aligned when it is over 16 bytes. DGL_DXT=0: decoded, as on the cards without them. */
+static int is_dxt(uint32_t f) { return f == TF_DXT1 || f == TF_DXT3 || f == TF_DXT5; }
+
+static uint32_t dxt_level_bytes(const dgl_level *l, uint32_t f)
+{
+    return (uint32_t)((l->w + 3) / 4) * (uint32_t)((l->h + 3) / 4) * (f == TF_DXT1 ? 8u : 16u);
+}
+
+static uint32_t dxt_format(const dgl_texture *t, int n, int *family)
+{
+    static int off = -1;
+    const GLint f = t->level[0].ifmt;
+    int i;
+    if (off < 0) {
+        const char *e = getenv("DGL_DXT");
+        off = e && e[0] == '0';
+    }
+    if (off || !dgl_s3tc_format((GLenum)f))
+        return 0;
+    for (i = 0; i < n; i++)
+        if (!t->level[i].comp || t->level[i].ifmt != f ||
+            t->level[i].comp_size != dgl_s3tc_size((GLenum)f, t->level[i].w, t->level[i].h))
+            return 0;
+    *family = f == GL_COMPRESSED_RGB_S3TC_DXT1_EXT ? FAM_RGB : FAM_RGBA;
+    return f == GL_COMPRESSED_RGB_S3TC_DXT1_EXT || f == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ? TF_DXT1
+         : f == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT ? TF_DXT3 : TF_DXT5;
+}
+
 static ctex *prepare(dgl_texture *t)
 {
     PROF_SCOPE(PROF_D_TEX);
@@ -348,8 +382,23 @@ static ctex *prepare(dgl_texture *t)
             break;
         }
     }
+    if (!pal) {
+        int fam = family;
+        uint32_t d = dxt_format(t, n, &fam);
+        if (d) {
+            static int said;
+            fmt = d, family = fam;
+            if (!said++)
+                DGL_WARN("DGL-NV10 S3TC textures drawn from their blocks (the first: DXT%d, %dx%d, %d levels)",
+                         d == TF_DXT1 ? 1 : d == TF_DXT3 ? 3 : 5, l0->w, l0->h, n);
+        }
+    }
     for (i = 0; i < n; i++)
-        size += (uint32_t)(t->level[i].w * t->level[i].h * cpp);
+        if (is_dxt(fmt)) {
+            const uint32_t b = dxt_level_bytes(&t->level[i], fmt);
+            size = (b > 16u ? (size + 63u) & ~63u : size) + b;
+        } else
+            size += (uint32_t)(t->level[i].w * t->level[i].h * cpp);
     {
         ctex *old = (ctex *)t->be;
         uint32_t oldblock = old ? old->block : 0;
@@ -374,7 +423,23 @@ static ctex *prepare(dgl_texture *t)
         }
     }
     x->off = (x->block + 255u) & ~255u;
-    {
+    if (is_dxt(fmt)) {
+        uint32_t o = 0;
+        for (i = 0; i < n; i++) {
+            const uint32_t b = dxt_level_bytes(&t->level[i], fmt);
+            const uint8_t *s = t->level[i].comp;
+            volatile uint8_t *d;
+            uint32_t k;
+            if (b > 16u)
+                o = (o + 63u) & ~63u;
+            d = tnt2_fb + x->off + o;
+            for (k = 0; k + 4u <= b; k += 4u)
+                *(volatile uint32_t *)(d + k) = (uint32_t)s[k] | (uint32_t)s[k + 1] << 8 | (uint32_t)s[k + 2] << 16 |
+                                                (uint32_t)s[k + 3] << 24;
+            o += b;
+        }
+        x->code = -1, x->lw = lw, x->lh = lh;
+    } else {
         const uint8_t *src[DGL_MAX_LEVELS];
         int code = fmt == TF_A8R8G8B8 ? TNT2_TEX_A8R8G8B8 : fmt == TF_R5G6B5 ? TNT2_TEX_R5G6B5
                  : fmt == TF_A1R5G5B5 ? TNT2_TEX_A1R5G5B5 : TNT2_TEX_A4R4G4B4;
@@ -1953,8 +2018,8 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
     const dgl_level *l = &t->level[level];
     const unsigned char *rgba;
     if (!tx || level != 0 || tx->levels != 1 || tx->pal || !DGL_LEVEL_TEXELS(l) || t->dirty || l->w != (1 << tx->lw) ||
-        l->h != (1 << tx->lh) || x < 0 || y < 0 || x + w > l->w || y + h > l->h)
-        return 0;
+        l->h != (1 << tx->lh) || x < 0 || y < 0 || x + w > l->w || y + h > l->h || tx->code < 0)
+        return 0;           /* (DXT's blocks: made again from the program's, glCompressedTexSubImage2DARB's included) */
     flush();
     {
         int o = PROF_SWITCH(PROF_D_DRAIN), r = tnt2_mark_wait(tx->mark, 1000000);
