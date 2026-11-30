@@ -34,8 +34,10 @@ int main(int argc, char **argv)
                 did = (uint16_t)(id >> 16);
             }
         }
-    hx_test("nv1x", found && ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110), "10de:%04x", did);
-    if (!found || !((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110))
+    /* (the NV34 too: its instance memory's reversal unit is the NV1x's 16 bytes, envytools' ssot/gpu.py) */
+    hx_test("nv1x", found && ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320),
+            "10de:%04x", did);
+    if (!found || !((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320))
         hx_done(1);
     bar0 = mga_pci_read32(bx, dx, 0, 0x10) & ~0xFu;
     bar1 = mga_pci_read32(bx, dx, 0, 0x14) & ~0xFu;
