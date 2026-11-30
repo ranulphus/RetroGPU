@@ -29,6 +29,7 @@ extern int radeon_dead;
  * engine is stuck, though its registers still answer. The layer's user deals with it (DOS-GL: the recovery reset at
  * its next clear) and clears it. A program that only waited, its frames crawling, left the card stuck once. */
 extern int radeon_stalled;
+extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a second: nothing more queued) */
 
 /* The R100 family's chips differ in these (Mesa's radeon_screen.c, the DRM's radeon_cp.c, X.org's radeon_driver.c):
  *   - the first Radeon (R100, the 7200: 5144-5147) and the RV200 (the 7500: 5157, 5158) have a transform and
@@ -358,6 +359,7 @@ typedef struct {
     r300_arg arg[2][3];
 } r300_stage;
 void r300_fprog(int n, const r300_stage *st);
+void r300_trace_dump(void (*say)(const char *line));   /* the layer's last 32 calls, a DGL-R300TRACE line each */
 /* Glide's colour and alpha combines (RX6) as the fragment program, exactly (differences unclamped until the end): per
  * half the function (R300_GF_*, Glide's GR_COMBINE_FUNCTION_ numbering), local, other, the local alpha and the factor
  * (each a source, R300_GS_*, its colour or alpha), the factor complemented, the result inverted. Sources: the

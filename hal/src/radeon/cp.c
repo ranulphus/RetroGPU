@@ -146,6 +146,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     volatile uint32_t *t;
     uint8_t *blk;
     uint32_t tbl_off = 0;
+    radeon_cp_stuck = 0;
     if (!radeon.mmio || (bytes & (bytes - 1)) || bytes < 4096u || bytes > (1u << 18))
         return -1;
     if (running)
@@ -321,10 +322,17 @@ MGA_HOT void radeon_cp_flush(void)
 
 /* Room for n dwords (and the one that keeps the write index off the read index); given up only when the read index
  * stops moving for half a second (the engine stuck: the next sync's time-out reports it). */
-static void room(int n)
+/* Room for n dwords: 0, or -1 when the command processor fetched nothing for half a second. Then the ring is stuck
+ * (radeon_cp_stuck, radeon_stalled): nothing more is queued (writing over commands it hasn't fetched, as before,
+ * left a program crawling half a second a packet: bench F's X550, 2026-11-30) and no wait again. */
+int radeon_cp_stuck;
+
+static int room(int n)
 {
     uint32_t t0 = 0, last = rptr_seen;
     int spins = 0;
+    if (radeon_cp_stuck)
+        return -1;
     while ((int)((rptr_seen - wptr - 1u) & ring_mask) < n) {
         radeon_cp_flush();
         rptr_seen = radeon_rd(RADEON_CP_RB_RPTR) & ring_mask;
@@ -335,10 +343,13 @@ static void room(int n)
         if ((++spins & 255) == 0) {
             if (!t0)
                 t0 = sys_time_us();
-            else if (sys_time_us() - t0 > 500000u)
-                break;
+            else if (sys_time_us() - t0 > 500000u) {
+                radeon_cp_stuck = radeon_stalled = 1;
+                return -1;
+            }
         }
     }
+    return 0;
 }
 
 void radeon_cp_out(const uint32_t *d, int n)
@@ -347,7 +358,8 @@ void radeon_cp_out(const uint32_t *d, int n)
         return;
     if (n > (int)ring_dw / 2)
         n = (int)ring_dw / 2;
-    room(n);
+    if (room(n) != 0)
+        return;
     while (n-- > 0) {
         ring[wptr] = *d++;
         wptr = (wptr + 1u) & ring_mask;
@@ -364,13 +376,15 @@ MGA_HOT uint32_t *radeon_cp_reserve(int n)
         return NULL;
     if (ring_dw - wptr < (uint32_t)n) {
         int pad = (int)(ring_dw - wptr);
-        room(pad);
+        if (room(pad) != 0)
+            return NULL;
         while (pad-- > 0) {
             ring[wptr] = RADEON_CP_PACKET2;
             wptr = (wptr + 1u) & ring_mask;
         }
     }
-    room(n);
+    if (room(n) != 0)
+        return NULL;
     return (uint32_t *)&ring[wptr];
 }
 

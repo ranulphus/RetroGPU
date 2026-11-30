@@ -57,17 +57,40 @@ static float bias_x, bias_y;            /* (MGAGLIDE radeon_bias=X,Y, in 256ths:
 static float batch[BATCH_VERTS * MAX_FLOATS];
 static int nbatch, vfloats = 8;
 
+/* A stuck engine (the ring fetched nothing for half a second, or a wait ran out): said once with the layer's last
+ * calls, the ring's queue off and no more engine writes (radeon_dead: drawing dropped, the game left to finish). No
+ * reset: a hung R300 3D engine stayed hung through one and the next writes froze bench F (docs/radeon.md, RX2). */
+static void trace_say(const char *line) { mg_line("%s", line); }
+
+static void stuck_check(void)
+{
+    if (!(radeon_cp_stuck || radeon_stalled) || radeon_dead)
+        return;
+    mg_line("MGL-E r300: the engine stopped (%s; RBBM_STATUS %08lx, CP_RB_RPTR %08lx, CP_RB_WPTR %08lx): drawing "
+            "stops, the engine not reset; switch the PC off and on to clear the card",
+            radeon_cp_stuck ? "the ring not fetched for half a second" : "a wait for it ran out",
+            (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_CP_RB_RPTR),
+            (unsigned long)radeon_rd(RADEON_CP_RB_WPTR));
+    r300_trace_dump(trace_say);
+    radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
+    radeon_cp_forget();
+    radeon_dead = 1;
+}
+
 static void flush(void)
 {
     if (nbatch) {
         r300_draw(batch, nbatch);
         nbatch = 0;
     }
+    stuck_check();
 }
 
 static void sync_said(const char *where)
 {
     flush();
+    if (radeon_dead)
+        return;
     if (radeon_sync(500000) != 0 && ++sync_timeouts <= 8)
         mg_line("MGL-W r300 sync timed out (%s, frame %u): RBBM_STATUS=%08lx CP_RB_RPTR=%08lx", where, mg.frame,
                 (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_CP_RB_RPTR));

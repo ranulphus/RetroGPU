@@ -514,6 +514,26 @@ static void validate(void)
 static float batch[BATCH_VERTS * MAX_FLOATS];
 static int nbatch;                      /* vertices in it */
 
+/* A stuck engine (the ring fetched nothing for half a second, or a wait for the engine ran out): the program ends
+ * here with what was last sent. No reset: on bench F's X550 a reset didn't clear a hung 3D engine and the next
+ * program's register writes froze the PC (2026-11-25); the ring's queue off, no more engine writes (radeon_dead), the
+ * PC to be switched off and on. */
+static void trace_say(const char *line) { DGL_ERR("%s", line); }
+
+static void stuck_end(void)
+{
+    DGL_ERR("DGL-ERR r300: the engine stopped (%s; RBBM_STATUS %08lx, CP_RB_RPTR %08lx, CP_RB_WPTR %08lx); the "
+            "program ends here, the engine not reset. Switch the PC off and on to clear the card.",
+            radeon_cp_stuck ? "the ring not fetched for half a second" : "a wait for it ran out",
+            (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_CP_RB_RPTR),
+            (unsigned long)radeon_rd(RADEON_CP_RB_WPTR));
+    r300_trace_dump(trace_say);
+    radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
+    radeon_cp_forget();
+    radeon_dead = 1;
+    exit(3);
+}
+
 static void flush(void)
 {
     if (nbatch) {
@@ -521,12 +541,16 @@ static void flush(void)
         r300_draw(batch, nbatch);
         nbatch = 0;
     }
+    if (radeon_cp_stuck || radeon_stalled)
+        stuck_end();
 }
 
 static int rb_begin(void)
 {
     if (!dgl_ctx.active || !rg_radeon.active)
         return 0;
+    if (radeon_cp_stuck || radeon_stalled)
+        stuck_end();
     validate();
     return 1;
 }

@@ -30,6 +30,39 @@ static void outf(uint32_t reg, float f)
 
 /* The engine's defaults: RADEONInit3DEngine's R300 part, without its preloaded vertex programs (RX2 loads its
  * own) and with one quad pipe (an RV3xx). */
+/* The last 32 of the layer's calls (an op letter and three numbers), for a stall's report (r300_trace_dump). */
+static uint32_t trace_v[32][4];
+static unsigned trace_n;
+#define TR(op, a, b, c) do { uint32_t *t_ = trace_v[trace_n++ & 31u]; t_[0] = (op), t_[1] = (uint32_t)(a), \
+                             t_[2] = (uint32_t)(b), t_[3] = (uint32_t)(c); } while (0)
+
+static char *hex8(char *d, uint32_t v)
+{
+    int i;
+    for (i = 7; i >= 0; i--)
+        *d++ = "0123456789abcdef"[(v >> (4 * i)) & 15u];
+    return d;
+}
+
+/* (no C library here: the OVL links none) */
+void r300_trace_dump(void (*say)(const char *line))
+{
+    static const char head[] = "DGL-R300TRACE ";
+    char line[64], *d;
+    unsigned i, j, k = trace_n > 32u ? trace_n - 32u : 0u;
+    for (i = k; i < trace_n; i++) {
+        const uint32_t *t = trace_v[i & 31u];
+        d = line;
+        for (j = 0; head[j]; j++)
+            *d++ = head[j];
+        d = hex8(d, i), *d++ = ' ', *d++ = (char)t[0];
+        for (j = 1; j < 4; j++)
+            *d++ = ' ', d = hex8(d, t[j]);
+        *d = 0;
+        say(line);
+    }
+}
+
 void r300_3d_init(void)
 {
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
@@ -257,6 +290,7 @@ static void zb_emit(void)
 
 void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
 {
+    TR('Z', off, bits | pitch_px << 8, (uint32_t)func << 4 | (uint32_t)write);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     if (func < 0) {
@@ -281,6 +315,7 @@ void r300_stencil(int on, int func, int ref, int mask, int wmask, int fail, int 
 {
     const uint32_t s = ((uint32_t)func << R300_ZB_SFUNC_SHIFT) | ((uint32_t)fail << R300_ZB_SFAIL_SHIFT) |
                        ((uint32_t)zpass << R300_ZB_SZPASS_SHIFT) | ((uint32_t)zfail << R300_ZB_SZFAIL_SHIFT);
+    TR('s', on, func, ref);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     zb_cntl_s = on ? R300_ZB_STENCIL_ENABLE : 0;
@@ -341,6 +376,7 @@ void r300_layout_fog(int n, int fog)
 {
     int k, ns = n + 2 + (fog != 0);
     uint32_t cntl[2] = { 0, 0 }, ext[2] = { 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
+    TR('L', n, fog, 4 * (n + 2 + (fog != 0)));
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
@@ -392,6 +428,7 @@ void r300_layout(int n) { r300_layout_fog(n, 0); }
 
 void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1, int y1)
 {
+    TR('S', off, (uint32_t)x0 | (uint32_t)y0 << 16, (uint32_t)x1 | (uint32_t)y1 << 16);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_COLOROFFSET0, radeon.fb_location + off);
     out(R300_RB3D_COLORPITCH0, (uint32_t)(pitch_bytes / (bpp == 32 ? 4 : 2)) |
@@ -425,6 +462,7 @@ void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int m
                    int fmt)
 {
     const uint32_t o = 4u * (uint32_t)u;
+    TR('T', off, (uint32_t)w | (uint32_t)h << 16, (uint32_t)u | (uint32_t)levels << 4 | (uint32_t)fmt << 8 | (uint32_t)mip << 12);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_INVALTAGS, 0);
     out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S((uint32_t)wrap_s) |
@@ -701,6 +739,7 @@ void r300_blend(int on, int src, int dst)
     const uint32_t f = on ? ((uint32_t)src << R300_SRC_BLEND_SHIFT) | ((uint32_t)dst << R300_DST_BLEND_SHIFT)
                           : ((uint32_t)R300_BLEND_GL_ONE << R300_SRC_BLEND_SHIFT) |
                                 ((uint32_t)R300_BLEND_GL_ZERO << R300_DST_BLEND_SHIFT);
+    TR('B', on, src, dst);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_BLENDCNTL, f | R300_COMB_FCN_ADD_CLAMP | (on ? R300_BLEND_ENABLE_BITS : 0u));
     out(R300_RB3D_ABLENDCNTL, f | R300_COMB_FCN_ADD_CLAMP);
@@ -923,6 +962,7 @@ void r300_fprog(int n, const r300_stage *st)
     int u;
     const int k = n + 1 + lay_fog;                          /* (the spare temp for a difference) */
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    TR('P', n, lay_fog, st && n ? st[0].env | st[n - 1].env << 4 : 0);
     out(R300_TX_ENABLE, (1u << n) - 1u);
     for (u = 0; u < n; u++)
         out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(u + 1) | R300_TEX_DST_ADDR(u + 1) | R300_TEX_ID(u) |
@@ -1094,6 +1134,7 @@ static void glide_half(int half, const r300_ghalf *g, int base, int tr)
 void r300_fprog_glide(int textured, const r300_ghalf *c, const r300_ghalf *a, int alpha_times_texel)
 {
     const int n = textured ? 1 : 0, base = n + 3 + lay_fog, tr = base + 2;
+    TR('G', textured, c->func | a->func << 8, lay_fog);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_ENABLE, (1u << n) - 1u);
     if (n)
@@ -1121,6 +1162,7 @@ int r300_immd = 1;
 void r300_draw(const float *v, int n)
 {
     int i;
+    TR('D', n, lay_floats, radeon_cp_running() && r300_immd);
     if (radeon_cp_running() && r300_immd) {
         /* RX4: the vertices in 3D_DRAW_IMMD_2 packets (Mesa 7.0.3's r300_emit.h: 0xC0003500, its count the payload's
          * dwords - 1; the payload the draw's VF_CNTL word, the vertices embedded, then their floats), whole
