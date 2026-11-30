@@ -598,3 +598,13 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   | register writes (each after a read of the FIFO's room, over PCIe) | 9,023 |
   | the ring, a register packet a dword | 1,490,757 |
   | the ring, 3D_DRAW_IMMD_2 | 5,558,644 |
+- Flips in the stream (`radeon_flip_queue`, DFLIP ring): starts written through the ring are taken exactly as by
+  register (FLIP_CNTL clear: at the end of the vertical blank, pending 1.4, 15.1, 10.1 and 5.1 ms for writes 0, 3, 8
+  and 13 ms into a frame; set: at the next line, 15-24 us), as on the RV100. **But WAIT_CRTC_PFLIP right after the
+  start sometimes passes at once** (the start not yet pending where the wait looks): the waited stream ran two flips
+  a refresh (8,351 us a frame), and DFLIP's probe, a start, the wait and a scratch write queued at four points of a
+  frame, saw the scratch 4-6 us later with the start still pending in 6 of 8. With 4 register writes between the
+  start and the wait, 8 of 8 held until the start was taken; with 32, 8 of 8. `radeon_flip_queue` puts 8 scratch
+  writes between on the R300 family: one flip a refresh (16,562 us, 182 in 3 s, every one seen; the RV100's was
+  16,495). DFLIP's bound tightened to within a tenth of a refresh (a quarter let the half rate through). The flips
+  watched for flashes: owed to the owner.

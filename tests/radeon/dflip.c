@@ -12,6 +12,7 @@
  * Lines: DFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds). */
 #include "hx.h"
 #include "radeon/radeon.h"
+#include "radeon/regs_radeon.h"
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>
@@ -169,11 +170,43 @@ int main(int argc, char **argv)
                 }
                 radeon_flip_at_line(0);
             }
+            /* (RX4: when WAIT_CRTC_PFLIP lets the stream go on: a start, the wait and a scratch write queued
+             * 0, 3, 8 and 13 ms after a retrace; the time the scratch value shows against the time the start's
+             * pending bit clears. On the P3's RV100 the wait held a frame; bench F's RV370 ran two a refresh.) */
+            radeon_cp_reg(0x15E0, 0);
+            radeon_sync(500000);
+            for (i = 0; i < 24; i++) {
+                static const int at_ms[4] = { 0, 3, 8, 13 };
+                const int filler = i < 8 ? 0 : i < 16 ? 4 : 32;    /* (register writes between the start and the wait) */
+                int k;
+                uint32_t t, t_scr = 0, t_pend = 0, pend_at_scr = 0, now;
+                radeon_vsync_wait(50000);
+                t = sys_time_us();
+                while (sys_time_us() - t < (uint32_t)(1000 * at_ms[i % 4]))
+                    ;
+                radeon_cp_reg(0x0224, off[i & 1]);
+                for (k = 0; k < filler; k++)
+                    radeon_cp_reg(0x15E8, (uint32_t)k);         /* (GUI_SCRATCH_REG2) */
+                radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_CRTC_PFLIP);
+                radeon_cp_reg(0x15E0, (uint32_t)(i + 1));
+                radeon_cp_flush();
+                t = sys_time_us();
+                while ((!t_scr || !t_pend) && (now = sys_time_us()) - t < 100000u) {
+                    uint32_t crtc = radeon_rd(0x0224), scr = radeon_rd(0x15E0);
+                    if (!t_scr && scr == (uint32_t)(i + 1))
+                        t_scr = now - t + 1, pend_at_scr = crtc & 0x40000000u;
+                    if (!t_pend && !(crtc & 0x40000000u) && (crtc & 0x0FFFFFFFu) == off[i & 1])
+                        t_pend = now - t + 1;
+                }
+                hx_log("DFLIP-PFLIP filler %2d, queued %2d ms after a retrace: the scratch at %lu us (the start %s then), "
+                       "the start taken at %lu us", filler, at_ms[i % 4], (unsigned long)t_scr, pend_at_scr ? "still pending" : "taken",
+                       (unsigned long)t_pend);
+            }
             us_wait = stream_phase("red", 1, 0xF800, off, m.pitch_bytes, secs);
             us_free = stream_phase("white", 0, 0xFFFF, off, m.pitch_bytes, secs);
-            /* (with the wait a frame is one refresh: the retrace-waited phase's frame was one too, plus its 8 ms
-             * hold and syncs, so between half of it and all of it) */
-            hx_test("stream-flip", us_wait && us_wait * 2 >= us_cpu / 2 && us_wait <= us_cpu + 2000,
+            /* (with the wait a frame is one refresh, as the retrace-waited phase's: within a tenth of it. Half a
+             * refresh was the X550's wait passing too early, RX4: the old bound, a quarter, let it through) */
+            hx_test("stream-flip", us_wait && us_wait >= us_cpu * 9 / 10 && us_wait <= us_cpu + 2000,
                     "a frame with the stream waiting for the display: %lu us; without the wait %lu us; by the CPU's "
                     "retrace wait %lu us", us_wait, us_free, us_cpu);
         }

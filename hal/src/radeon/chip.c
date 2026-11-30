@@ -388,7 +388,11 @@ int radeon_set_start(uint32_t byte_off)
  *
  * A flip in the command stream (the DRM's radeon_cp_dispatch_flip): after the 3D drawing before it, the new start;
  * then (wait) the stream held while the start is pending (WAIT_CRTC_PFLIP), so nothing after it draws into a
- * buffer still shown; then seq into a scratch register, which radeon_flip_seen reads. */
+ * buffer still shown; then seq into a scratch register, which radeon_flip_seen reads.
+ *
+ * The R300 family (bench F's RV370, RX4): right after the start, the wait sometimes passed at once, the start not yet
+ * pending where the wait looks (DFLIP's probe, 2026-11-30: 6 of 8 without anything between; with 4 register writes
+ * between, 8 of 8 held until the start was taken; with 32, 8 of 8). Eight writes of a scratch register go between. */
 static uint32_t flip_saved;
 static int flip_line;
 
@@ -410,8 +414,14 @@ int radeon_flip_queue(uint32_t byte_off, uint32_t seq, int wait)
         return -1;
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_cp_reg(RADEON_CRTC_OFFSET, byte_off);
-    if (wait)
+    if (wait) {
+        if (radeon.flags & RADEON_R300) {
+            int k;
+            for (k = 0; k < 8; k++)
+                radeon_cp_reg(RADEON_GUI_SCRATCH_REG0 + 8u, (uint32_t)k);     /* (GUI_SCRATCH_REG2) */
+        }
         radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_CRTC_PFLIP);
+    }
     radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, seq);
     radeon_cp_flush();
     return 0;
