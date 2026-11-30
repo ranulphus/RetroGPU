@@ -687,10 +687,15 @@ t38, dot3, skips itself: not advertised).
   and Screamer Rally's 250, 300, 340, 380 all within, every swap a flip in the stream, no time-out. But 0.73-1.0% of
   pixels are past 40 levels (the R100 had almost none): in GTA mostly on a building's side at the screen's left
   edge, magnified and point-sampled, where every other column matches the reference one pixel over (a texel chosen
-  differently), and on the trees' outlines. Not a texture-space bias of 1/256, 1/64 or half a texel (no better, or
-  worse), nor the guard band. GTA's state (from its trace): DECAL_TEXTURE, the alpha the texel's, the alpha test
-  GREATER 128, every texture ARGB1555 with bilinear filtering (the strip's a 64x64 one at about a texel a pixel,
-  w 256 to 320 across it, clipped at x = 0 by the core as for every card): the cut-outs fall where the filtered
-  one-bit alpha crosses a half, so the filter's weights decide them; the R300's aren't the Voodoo's (nor, it seems,
-  the R100's). Open: to measure on the card (the weights' steps, nearest filtering for alpha-tested 1555).
+  differently), and on the trees' outlines. **The X550 is the exact one there.** GTA's state (from its trace):
+  DECAL_TEXTURE, the alpha the texel's, the alpha test GREATER 128, every texture ARGB1555 with bilinear filtering;
+  the strip is a 64x64 one at about a texel a pixel (w 256 to 320 across it), whose corner at x = -14 the core clips
+  at x = 0 (attributes interpolated linearly in the screen: exact for s/w, t/w and 1/w). Row 260 rendered in Python
+  from the trace's vertices and texels, with exact perspective and 86Box's own bilinear (half a texel off, weights in
+  sixteenths): it matches the X550's row to a few levels, not the reference. The reference matches a model whose
+  clipped vertex takes its attributes one pixel further in (x = 1): 86Box's Voodoo steps a span's parameters from a
+  start adjusted by whole pixels, and the reference (the retail OVL on 86Box's Voodoo) is a pixel off where spans meet
+  the left clip. Experiments on the card agree that nothing of the back end's is off: nearest filtering, the alpha
+  test off, w 1, half a texel either way, all worse (2-6% of pixels past 40 instead of 0.8%). Left as it is: the
+  replays are within their tolerance, and the difference is the reference's.
 - DOS-GL's conformance again after the fog tail moved: 45/45 at 16 and 32 bits.
