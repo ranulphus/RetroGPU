@@ -428,6 +428,14 @@ int radeon_upload(uint32_t off, const uint32_t *data, uint32_t bytes)
      * "this ensures the texture data is written out to memory before rendering continues"): without the flush a
      * small update stayed in the cache and the triangles after it sampled the old texels (DOS-GL's conformance t18
      * and t32 on the P3: a 16 x 16 lightmap's rectangles never showed; larger uploads push themselves out). */
+    if (radeon.flags & RADEON_R300) {
+        /* (the R300's: its 2D cache flushed by DSTCACHE_CTLSTAT, as RX1 found, then the engine waited for; and the
+         * texture cache's tags invalidated, so the next draw samples the new texels: RX4) */
+        radeon_cp_reg(RADEON_DSTCACHE_CTLSTAT, R300_DC_FLUSH_ALL_2D);
+        radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
+        radeon_cp_reg(0x4100u, 0);                          /* R300_TX_INVALTAGS */
+        return 0;
+    }
     radeon_cp_reg(RADEON_RB3D_DSTCACHE_CTLSTAT, RADEON_RB3D_DC_FLUSH);
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_3d_tex_written();

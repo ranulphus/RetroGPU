@@ -13,7 +13,8 @@
  *
  * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
  * PCIe GART, every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST ring; stopped before
- * text mode.
+ * text mode. With the ring, tex=1, env=1 and env=2 write their textures through it (radeon_upload: host-data blits in
+ * the stream) instead of by the CPU.
  *
  * depth=1 (RX2's second part): a 16-bit depth buffer, linear, the CPU clearing it to the far plane; three flat
  * triangles in one list with the test LESS and writes on: red at z 0.3, green at 0.6 (hidden where the red is),
@@ -125,6 +126,22 @@ static int where(int t, float cx, float cy)
     return out ? -1 : near ? 0 : 1;
 }
 
+/* A 64x64 ARGB8888 texture into video memory: through the ring when it runs (radeon_upload: host-data blits in the
+ * stream, RX4), else by the CPU */
+static uint32_t img[64 * 64], img2[64 * 64];
+
+static void put_tex(volatile uint32_t *tx, uint32_t off, const uint32_t *im)
+{
+    int i;
+    if (radeon_cp_running() && radeon_upload(off, im, sizeof img) == 0) {
+        hx_log("DTRI3-UPLOAD %lx: through the ring", (unsigned long)off);
+        return;
+    }
+    hx_log("DTRI3-UPLOAD %lx: by the CPU", (unsigned long)off);
+    for (i = 0; i < 64 * 64; i++)
+        tx[i] = im[i];
+}
+
 /* tex=1's texel at (u, v): every one different */
 static uint32_t texel(int u, int v)
 {
@@ -155,7 +172,8 @@ static int env_scene(int pitch)
     int i, q, x, y, stray = 0;
     for (y = 0; y < 64; y++)
         for (x = 0; x < 64; x++)
-            tx[y * 64 + x] = texel_a(x, y);
+            img[y * 64 + x] = texel_a(x, y);
+    put_tex(tx, toff, img);
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);
     r300_layout(1);
@@ -255,9 +273,11 @@ static int env2_scene(int pitch)
     int i, q, x, y;
     for (y = 0; y < 64; y++)
         for (x = 0; x < 64; x++) {
-            tx[y * 64 + x] = texel_a(x, y);
-            tx2[y * 64 + x] = texel_b(x, y);
+            img[y * 64 + x] = texel_a(x, y);
+            img2[y * 64 + x] = texel_b(x, y);
         }
+    put_tex(tx, toff, img);
+    put_tex(tx2, toff2, img2);
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);
     r300_unit(0, toff, 64, 64, 64, 0);
@@ -737,7 +757,8 @@ static int tex_scene(int pitch)
     int i, x, y, inside = 0, bad = 0, stray = 0;
     for (y = 0; y < 64; y++)
         for (x = 0; x < 64; x++)
-            tx[y * 64 + x] = texel(x, y);
+            img[y * 64 + x] = texel(x, y);
+    put_tex(tx, toff, img);
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);
     r300_tex0(toff, 64, 64, 64, 0);

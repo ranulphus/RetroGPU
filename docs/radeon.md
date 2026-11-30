@@ -608,3 +608,6 @@ R300_cp_microcode under AMD's 2007 notice; the PCIe GART in radeon_cp.c), Mesa 7
   writes between on the R300 family: one flip a refresh (16,562 us, 182 in 3 s, every one seen; the RV100's was
   16,495). DFLIP's bound tightened to within a tenth of a refresh (a quarter let the half rate through). The flips
   watched for flashes: owed to the owner.
+- Texels in the stream (`radeon_upload`: host-data blits, as the RV100's): on the R300 family the 2D cache flushed
+  by DSTCACHE_CTLSTAT (0x1714, RX1's), the engine waited for, then TX_INVALTAGS so the next draw samples the new
+  texels. DTRI3 ring=64 tex=1, env=1 and env=2 upload their textures that way (logged): all pass.
