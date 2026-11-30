@@ -865,6 +865,59 @@ static void combine_half(int alpha, const r300_stage *s, int u, int prim, int tm
         alu(addr, ins, addr, 0, 0, 0);
 }
 
+/* Fog after the colour in temp src (n units: the fog set in temp n + 1), to the output. */
+static void fog_tail(int n, int src)
+{
+    /* Fog: temp kf's RGB the colour less the fog colour (constant 7), unclamped, its alpha the factor from the fog
+     * set's first component d (temp f, read by the alpha half through RGB port 2): given, or LINEAR's d a + b
+     * clamped, or EXP's 2^(d a), EXP2's 2^(d d a) (EX2 on the alpha half; a and b the alphas of constants 6 and 5
+     * through alpha ports 0 and 1); then out = factor * that + the fog colour, the colour's alpha kept. Plain
+     * operands only. */
+    const int f = n + 1, kf = n + 2;
+    const uint32_t ra0 = R300_ALU_RGB_ADDR0((uint32_t)src) | R300_ALU_RGB_ADDR1(R300_ALU_RGB_CONST(7)) | R300_ALU_RGB_ADDR2(f);
+    const uint32_t rdiff = RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_SRC1_RGB) |
+                           R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG);
+    const uint32_t rkeep_a = R300_ALU_RGB_ADDR0(kf), rkeep = RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0);
+    const uint32_t af = R300_ALU_ALPHA_ADDR0(R300_ALU_ALPHA_CONST(6)) | R300_ALU_ALPHA_ADDR1(R300_ALU_ALPHA_CONST(5));
+    if (fog_mode == 1) {                    /* LINEAR: d a + b, clamped */
+        alu_cl = 2;
+        alu(ra0, rdiff, af, ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A), kf, 0);
+    } else if (fog_mode == 2 || fog_mode == 3) {
+        alu_cl = 0;                         /* d a (EXP) or d d (EXP2) */
+        alu(ra0, rdiff, af, fog_mode == 2 ? ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_0_0)
+                                          : ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_0_0), kf, 0);
+        if (fog_mode == 3) {                /* ... times a */
+            alu_cl = 0;
+            alu(rkeep_a, rkeep, R300_ALU_ALPHA_ADDR0(kf) | R300_ALU_ALPHA_ADDR1(R300_ALU_ALPHA_CONST(6)),
+                ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), kf, 0);
+        }
+        alu_cl = 2, alu_aop = R300_ALU_ALPHA_OP_EX2;    /* 2^that, clamped */
+        alu(rkeep_a, rkeep, R300_ALU_ALPHA_ADDR0(kf),
+            ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), kf, 0);
+    } else {                                /* the factor given, clamped */
+        alu_cl = 2;
+        alu(ra0, rdiff, af, ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), kf, 0);
+    }
+    alu(R300_ALU_RGB_ADDR0(kf) | R300_ALU_RGB_ADDR2(R300_ALU_RGB_CONST(7)),
+        RGB3(R300_ALU_RGB_SRC0_AAA, R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_SRC2_RGB),
+        R300_ALU_ALPHA_ADDR0(kf) | R300_ALU_ALPHA_ADDR1((uint32_t)src),
+        ALPHA3(R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
+}
+
+/* The program's control words: n texture instructions, the ALU's nalu, temps up to pixsize. */
+static void fprog_finish(int n, int pixsize)
+{
+    out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
+    out(R300_US_PIXSIZE, (uint32_t)pixsize);
+    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
+                             R300_TEX_CODE_SIZE(n ? n - 1 : 0));
+    out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
+    out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(nalu - 1) | R300_TEX_START(0) |
+                             R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
+}
+
 void r300_fprog(int n, const r300_stage *st)
 {
     int u;
@@ -937,51 +990,129 @@ void r300_fprog(int n, const r300_stage *st)
         }
         alu(ra, rs, aa, as, 0, last);
     }
-    if (lay_fog) {
-        /* Fog: temp kf's RGB the colour less the fog colour (constant 7), unclamped, its alpha the factor from the fog
-         * set's first component d (temp f, read by the alpha half through RGB port 2): given, or LINEAR's d a + b
-         * clamped, or EXP's 2^(d a), EXP2's 2^(d d a) (EX2 on the alpha half; a and b the alphas of constants 6 and 5
-         * through alpha ports 0 and 1); then out = factor * that + the fog colour, the colour's alpha kept. Plain
-         * operands only. */
-        const int f = n + 1, kf = n + 2;
-        const uint32_t ra0 = R300_ALU_RGB_ADDR0(0) | R300_ALU_RGB_ADDR1(R300_ALU_RGB_CONST(7)) | R300_ALU_RGB_ADDR2(f);
-        const uint32_t rdiff = RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_SRC1_RGB) |
-                               R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG);
-        const uint32_t rkeep_a = R300_ALU_RGB_ADDR0(kf), rkeep = RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0);
-        const uint32_t af = R300_ALU_ALPHA_ADDR0(R300_ALU_ALPHA_CONST(6)) | R300_ALU_ALPHA_ADDR1(R300_ALU_ALPHA_CONST(5));
-        if (fog_mode == 1) {                    /* LINEAR: d a + b, clamped */
-            alu_cl = 2;
-            alu(ra0, rdiff, af, ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A), kf, 0);
-        } else if (fog_mode == 2 || fog_mode == 3) {
-            alu_cl = 0;                         /* d a (EXP) or d d (EXP2) */
-            alu(ra0, rdiff, af, fog_mode == 2 ? ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_0_0)
-                                              : ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_0_0), kf, 0);
-            if (fog_mode == 3) {                /* ... times a */
-                alu_cl = 0;
-                alu(rkeep_a, rkeep, R300_ALU_ALPHA_ADDR0(kf) | R300_ALU_ALPHA_ADDR1(R300_ALU_ALPHA_CONST(6)),
-                    ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_0_0), kf, 0);
-            }
-            alu_cl = 2, alu_aop = R300_ALU_ALPHA_OP_EX2;    /* 2^that, clamped */
-            alu(rkeep_a, rkeep, R300_ALU_ALPHA_ADDR0(kf),
-                ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), kf, 0);
-        } else {                                /* the factor given, clamped */
-            alu_cl = 2;
-            alu(ra0, rdiff, af, ALPHA3(R300_ALU_ALPHA_SRC2_R, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), kf, 0);
-        }
-        alu(R300_ALU_RGB_ADDR0(kf) | R300_ALU_RGB_ADDR2(R300_ALU_RGB_CONST(7)),
-            RGB3(R300_ALU_RGB_SRC0_AAA, R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_SRC2_RGB),
-            R300_ALU_ALPHA_ADDR0(kf) | R300_ALU_ALPHA_ADDR1(0),
-            ALPHA3(R300_ALU_ALPHA_SRC1_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
+    if (lay_fog)
+        fog_tail(n, 0);
+    fprog_finish(n, n + 6 + lay_fog);       /* (the highest temp: GL_COMBINE_ARB's prim) */
+}
+
+/* ---- RX6: Glide's combines ------------------------------------------------------------------------------------
+ * A half (the colour's or the alpha's) as up to four MADs on temps, unclamped until the last: 1 - f into tf when the
+ * factor is complemented, other - local into td for the forms that subtract, the form (r300_ghalf's func, Glide's
+ * numbering) into tr, its complement when inverted. Each instruction writes its half only; its operands on ports 0
+ * to 2 in turn, the RGB and alpha ports alike (an RGB operand's alpha comes through the alpha port of its number). */
+typedef struct { uint32_t reg; int kind, alpha, neg; } gop;       /* kind: 0 a register, 1 zero, 2 one */
+
+static gop gop_of(const r300_gsrc *s, int half)
+{
+    gop o;
+    o.reg = 0, o.kind = 0, o.alpha = half || s->alpha, o.neg = 0;
+    switch (s->src) {
+    case R300_GS_ZERO: o.kind = 1; break;
+    case R300_GS_ONE: o.kind = 2; break;
+    case R300_GS_CONST: o.reg = R300_ALU_RGB_CONST(0); break;
+    case R300_GS_TEX: o.reg = 1; break;
+    default: o.reg = 0; break;                              /* (ITER: the rasteriser's colour) */
     }
-    out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
-    out(R300_US_PIXSIZE, (uint32_t)(n + 6 + lay_fog));     /* (the highest temp: GL_COMBINE_ARB's prim) */
-    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
-                             R300_TEX_CODE_SIZE(n ? n - 1 : 0));
-    out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(nalu - 1) | R300_TEX_START(0) |
-                             R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
+    return o;
+}
+
+static gop gop_tmp(int t, int half) { gop o; o.reg = (uint32_t)t, o.kind = 0, o.alpha = half, o.neg = 0; return o; }
+
+static void gmad(int half, gop A, gop B, gop C, int d, int clamp)
+{
+    const gop *op[3];
+    uint32_t addr = 0, sel[3];
+    int i, port = 0;
+    op[0] = &A, op[1] = &B, op[2] = &C;
+    for (i = 0; i < 3; i++) {
+        const gop *o = op[i];
+        if (o->kind == 1)
+            sel[i] = half ? R300_ALU_ALPHA_0_0 : R300_ALU_RGB_0_0;
+        else if (o->kind == 2)
+            sel[i] = half ? R300_ALU_ALPHA_1_0 : R300_ALU_RGB_1_0;
+        else {
+            addr |= o->reg << (6 * port);
+            sel[i] = half ? R300_ALU_ALPHA_SRC0_A + (uint32_t)port
+                   : o->alpha ? R300_ALU_RGB_SRC0_AAA + (uint32_t)port : R300_ALU_RGB_SRC0_RGB + 4u * (uint32_t)port;
+            port++;
+        }
+    }
+    alu_cl = clamp ? (half ? 2 : 1) : 0, alu_wm = half ? 2 : 1;
+    if (half)
+        alu(0, 0, addr, ALPHA3(sel[0], sel[1], sel[2]) | (A.neg ? R300_ALU_ALPHA_MOD_A(R300_ALU_ALPHA_MOD_NEG) : 0u) |
+                            (B.neg ? R300_ALU_ALPHA_MOD_B(R300_ALU_ALPHA_MOD_NEG) : 0u) |
+                            (C.neg ? R300_ALU_ALPHA_MOD_C(R300_ALU_ALPHA_MOD_NEG) : 0u), d, 0);
+    else
+        alu(addr, RGB3(sel[0], sel[1], sel[2]) | (A.neg ? R300_ALU_RGB_MOD_A(R300_ALU_RGB_MOD_NEG) : 0u) |
+                      (B.neg ? R300_ALU_RGB_MOD_B(R300_ALU_RGB_MOD_NEG) : 0u) |
+                      (C.neg ? R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG) : 0u), addr, 0, d, 0);
+}
+
+static gop neg(gop o) { o.neg ^= 1; return o; }
+
+static void glide_half(int half, const r300_ghalf *g, int base, int tr)
+{
+    const int tf = base, td = base + 1;
+    gop zero, one, L = gop_of(&g->local, half), O = gop_of(&g->other, half), AL = gop_of(&g->alocal, half), F;
+    zero.reg = 0, zero.kind = 1, zero.alpha = half, zero.neg = 0;
+    one = zero, one.kind = 2;
+    AL.alpha = 1;
+    F = gop_of(&g->factor, half);
+    if (g->factor_inv) {
+        if (F.kind == 1)
+            F = one;
+        else if (F.kind == 2)
+            F = zero;
+        else {
+            gmad(half, neg(F), one, one, tf, 0);            /* tf = 1 - f */
+            F = gop_tmp(tf, half);
+        }
+    }
+    switch (g->func) {
+    case R300_GF_ZERO: gmad(half, zero, zero, zero, tr, 1); break;
+    case R300_GF_LOCAL: gmad(half, L, one, zero, tr, 1); break;
+    case R300_GF_LOCAL_ALPHA: gmad(half, AL, one, zero, tr, 1); break;
+    case R300_GF_SCALE_OTHER: gmad(half, F, O, zero, tr, 1); break;
+    case R300_GF_SCALE_OTHER_ADD_LOCAL: gmad(half, F, O, L, tr, 1); break;
+    case R300_GF_SCALE_OTHER_ADD_LOCAL_ALPHA: gmad(half, F, O, AL, tr, 1); break;
+    case R300_GF_SCALE_OTHER_MINUS_LOCAL:
+    case R300_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL:
+    case R300_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA:
+        gmad(half, O, one, neg(L), td, 0);                  /* td = other - local */
+        gmad(half, F, gop_tmp(td, half),
+             g->func == R300_GF_SCALE_OTHER_MINUS_LOCAL ? zero : g->func == R300_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL ? L : AL,
+             tr, 1);
+        break;
+    case R300_GF_SCALE_MINUS_LOCAL_ADD_LOCAL: gmad(half, F, neg(L), L, tr, 1); break;
+    case R300_GF_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA: gmad(half, F, neg(L), AL, tr, 1); break;
+    default: gmad(half, F, O, zero, tr, 1); break;
+    }
+    if (g->invert)
+        gmad(half, neg(gop_tmp(tr, half)), one, one, tr, 1);   /* 1 - it */
+}
+
+void r300_fprog_glide(int textured, const r300_ghalf *c, const r300_ghalf *a, int alpha_times_texel)
+{
+    const int n = textured ? 1 : 0, base = n + 3 + lay_fog, tr = base + 2;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_ENABLE, (1u << n) - 1u);
+    if (n)
+        out(R300_US_TEX_INST(0), R300_TEX_SRC_ADDR(1) | R300_TEX_DST_ADDR(1) | R300_TEX_ID(0) |
+                                 R300_TEX_INST(R300_TEX_INST_LD));
+    nalu = 0;
+    glide_half(0, c, base, tr);
+    glide_half(1, a, base, tr);
+    if (alpha_times_texel && n) {                           /* (keyed texels' alpha 0 into the alpha: for the test) */
+        gop t = gop_tmp(1, 1), zero;
+        zero = t, zero.kind = 1;
+        gmad(1, gop_tmp(tr, 1), t, zero, tr, 1);
+    }
+    if (lay_fog)
+        fog_tail(n, tr);
+    else
+        alu(R300_ALU_RGB_ADDR0((uint32_t)tr), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
+            R300_ALU_ALPHA_ADDR0((uint32_t)tr), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
+    fprog_finish(n, tr);
 }
 
 /* n vertices (a multiple of 3) of r300_layout's floats as a triangle list, then flushed (r300_tri0_draw's way) */

@@ -44,6 +44,10 @@ int mg_device_open(void)
         mg_be = &mg_radeon_backend;
         return 0;
     }
+    if (mg_r300_backend.probe() == 0) {
+        mg_be = &mg_r300_backend;
+        return 0;
+    }
     return -1;
 }
 

@@ -62,5 +62,6 @@ extern const mg_backend mg_tnt2_backend; /* the Riva TNT and TNT2 (backend/tnt2)
 extern const mg_backend mg_virge_backend; /* the S3 ViRGE/DX and /GX (backend/virge) */
 extern const mg_backend mg_r128_backend; /* the ATI Rage 128 (backend/r128) */
 extern const mg_backend mg_radeon_backend; /* the ATI Radeon, R100 family (backend/radeon) */
+extern const mg_backend mg_r300_backend; /* the ATI Radeon, R300 family (backend/r300) */
 
 #endif

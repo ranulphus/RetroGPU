@@ -658,3 +658,35 @@ t38, dot3, skips itself: not advertised).
   | vsync off, `-mtex` (both units in one pass) | 219.71 | 4.17 / 13.50 |
 - The bench: `tools/bench/run.py` gains a PC's `base` (bench F: C:\BENCH\TEST and C:\BENCH\OUT, the agreed area;
   its D: isn't visible over SFTP), with `sersay = "test"` and `card = "r300"` there.
+
+### RX6: Glide's back end on the R300 family (bench F, 2026-11-30)
+
+- `glide/src/backend/r300/r300.c`, made from the R100's (`backend/radeon`): the same window (the BIOS's 16-bit mode at
+  a 1024-pixel pitch, double buffered, Z16), clears by the 2D engine, flips in the command stream and texture uploads
+  in it (`radeon_upload`). Chosen after the R100's back end, which now refuses the R300 family (`sst.c`).
+- **The combines exactly, on the fragment program** (`r300_fprog_glide`): each of Glide's colour and alpha functions
+  as the Voodoo computes it, over the iterated colour, the constant colour (fragment constant 0) and the texel, up to
+  four MADs a half: 1 - f into a temp when the factor is complemented, other - local unclamped for the forms that
+  subtract, the form, its complement when inverted; each instruction writes its half only, its operands on ports 0
+  to 2 (an RGB operand's alpha through the alpha port of its number). Untextured combines too (the R100 worked them
+  out at the vertices and split triangles); the CPU's only when a combine wants the texel and none is bound.
+- **Fog** by the same tail as DOS-GL's (`fog_tail`, factored out of `r300_fprog`): the factor per vertex
+  (1 - Glide's), the colour mixed towards the fog colour; MULT2 as a black colour, ADD2 as a black fog colour.
+- **Vertices** homogeneous with the texture's w when textured (the chip interpolates the coordinates with
+  perspective), w 1 untextured (the iterated colours linear in the screen, as the Voodoo's); before grTexCombine the
+  coordinates don't step (texel 0, 0: the Voodoo's, t25). Triangles in batches, sent when the state changes (each
+  setter only on a change) and before a clear, a swap, a texture upload or a sync.
+- Not drawn: dithering (said once; the chip's 565 writes round).
+- `tools/bench/run.py`: on a PC whose drive or base isn't C:'s root, the program is told where the OVL is
+  (`--glide=C:\TEST\GLIDE2X.OVL`, moved to `C:\BENCH\TEST` there): the hx shim's programs load C:\TEST's
+  otherwise.
+- **Glide's conformance on bench F:** 26 of 27, most exact. t04 and t07 under an `r300` class as the R100's (the
+  chip's own edge rule, 0.08%; W-buffering in Z16). t22 (gamma) needs a capture device, which bench F hasn't: its
+  frames are missing, the ramp unchecked.
+- **The replays** (GLPLAY, the frames against the emulated Voodoo's at 40 levels and 5%): GTA's 60, 150, 240, 295
+  and Screamer Rally's 250, 300, 340, 380 all within, every swap a flip in the stream, no time-out. But 0.73-1.0% of
+  pixels are past 40 levels (the R100 had almost none): in GTA mostly on a building's side at the screen's left
+  edge, magnified and point-sampled, where every other column matches the reference one pixel over (a texel chosen
+  differently), and on chroma-keyed edges. Not a whole-texel or half-texel bias (both tried: no better, or worse),
+  nor the guard band. Open.
+- DOS-GL's conformance again after the fog tail moved: 45/45 at 16 and 32 bits.

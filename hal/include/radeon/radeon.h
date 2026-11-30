@@ -358,5 +358,23 @@ typedef struct {
     r300_arg arg[2][3];
 } r300_stage;
 void r300_fprog(int n, const r300_stage *st);
+/* Glide's colour and alpha combines (RX6) as the fragment program, exactly (differences unclamped until the end): per
+ * half the function (R300_GF_*, Glide's GR_COMBINE_FUNCTION_ numbering), local, other, the local alpha and the factor
+ * (each a source, R300_GS_*, its colour or alpha), the factor complemented, the result inverted. Sources: the
+ * rasteriser's colour, the constant colour (fragment constant 0: r300_env_color(0, ..)), unit 0's texel when textured.
+ * alpha_times_texel: the alpha times the texel's alpha after it (chroma-keyed texels' alpha 0 for the alpha test).
+ * Then fog when r300_layout_fog asked for it (r300_fog's mode 0: the factor given in the fog set). */
+enum { R300_GS_ZERO, R300_GS_ONE, R300_GS_ITER, R300_GS_CONST, R300_GS_TEX };
+enum { R300_GF_ZERO = 0, R300_GF_LOCAL = 1, R300_GF_LOCAL_ALPHA = 2, R300_GF_SCALE_OTHER = 3,
+       R300_GF_SCALE_OTHER_ADD_LOCAL = 4, R300_GF_SCALE_OTHER_ADD_LOCAL_ALPHA = 5, R300_GF_SCALE_OTHER_MINUS_LOCAL = 6,
+       R300_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL = 7, R300_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA = 8,
+       R300_GF_SCALE_MINUS_LOCAL_ADD_LOCAL = 9, R300_GF_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA = 0x10 };
+typedef struct { int src, alpha; } r300_gsrc;
+typedef struct {
+    int func;
+    r300_gsrc local, other, alocal, factor;
+    int factor_inv, invert;
+} r300_ghalf;
+void r300_fprog_glide(int textured, const r300_ghalf *c, const r300_ghalf *a, int alpha_times_texel);
 
 #endif

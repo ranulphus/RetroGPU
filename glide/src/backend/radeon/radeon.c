@@ -68,7 +68,7 @@ static int probe(void)
         bias_x = (float)mg_config.radeon_bias[0] / 256.0f, bias_y = (float)mg_config.radeon_bias[1] / 256.0f;
     if (mg_config.radeon_vram[1] > mg_config.radeon_vram[0])    /* (MGAGLIDE radeon_vram=A-B: megabytes of the card) */
         rg_radeon_vram_mb[0] = mg_config.radeon_vram[0], rg_radeon_vram_mb[1] = mg_config.radeon_vram[1];
-    if (rg_radeon_device.probe() != 0)
+    if (rg_radeon_device.probe() != 0 || (radeon.flags & RADEON_R300))   /* (the R300 family: backend/r300) */
         return -1;
     if (!said) {
         said = 1;

@@ -254,7 +254,11 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
     elif a.cmd:
         run += a.cmd
     else:
-        run += ["%s %s" % (add(a.exe), a.args)]
+        args = a.args or ""
+        if a.ovl and (drive_of(pc) != "C" or base_of(pc)) and "--glide=" not in args:
+            # (the hx shim's programs load C:\TEST\GLIDE2X.OVL unless told: told where it is, on_drive moving it)
+            args = ("--glide=C:\\TEST\\GLIDE2X.OVL " + args).strip()
+        run += ["%s %s" % (add(a.exe), args)]
     if not upload:                              # (over ssh the host fetches C:\OUT itself)
         run += ["SERSAY HX-EXIT", "SERSAY HX-JOB-END"]
         open(os.path.join(jd, "RUN.BAT"), "wb").write(dos_lines(on_drive(pc, with_sersay(pc, run))))
