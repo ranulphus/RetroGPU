@@ -641,5 +641,14 @@ t38, dot3, skips itself: not advertised).
 - **GL_CLAMP as clamp to the edge** (CLAMP_LAST), as DOS-GL's other back ends: the chip's GL clamp drew the border
   colour beyond the edge even with nearest sampling (t06).
 - Not yet: 16-bit texture formats (all ARGB8888), DOT3, textures not a power of two.
+- **GLQuake** (QDOSDGL linked with this back end, the retail data in C:\BENCH\QUAKE; DOSBench's Q1D1 arguments, 640x480
+  16-bit) on bench F's P4 3.06: demo1 drawn right (the last frame checked by eye: lightmaps, textures, particles, the
+  status bar), the same final-frame CRC with vsync on and off:
+
+  | Run | fps | median / p99 ms |
+  |---|---|---|
+  | vsync on | 59.49 | (the 60 Hz refresh) |
+  | vsync off | 200.34 | 4.74 / 14.00 |
+  | vsync off, `-mtex` (both units in one pass) | 219.71 | 4.17 / 13.50 |
 - The bench: `tools/bench/run.py` gains a PC's `base` (bench F: C:\BENCH\TEST and C:\BENCH\OUT, the agreed area;
   its D: isn't visible over SFTP), with `sersay = "test"` and `card = "r300"` there.
