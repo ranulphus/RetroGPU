@@ -640,7 +640,13 @@ t38, dot3, skips itself: not advertised).
   a negative alpha difference with it).
 - **GL_CLAMP as clamp to the edge** (CLAMP_LAST), as DOS-GL's other back ends: the chip's GL clamp drew the border
   colour beyond the edge even with nearest sampling (t06).
-- Not yet: 16-bit texture formats (all ARGB8888), DOT3, textures not a power of two.
+- **Texture formats** (`r300_tex_format`, `r300_mip_offset_cpp`) by GL's internal format: RGB 565 on a 16-bit screen
+  unless eight bits were asked for (ARGB8888 at 32), RGBA4 and RGBA2 4444, RGB5_A1 1555, luminance, intensity and alpha
+  a byte (X8, its swizzle L L L 1, I I I I, 0 0 0 A), luminance-alpha two (Y8X8: L L L A), the rest ARGB8888; rows
+  32-byte aligned at every size; converted with rounding. **DOT3** (GL_ARB_texture_env_dot3, advertised): each
+  argument's 2a - 1 (a - 0.5 with the output doubled), then the RGB half's DP3, DOT3_RGBA's alpha by the alpha half's
+  DP. Conformance still 45/45 at 16 and 32 bits, t38 (dot3) running and passing.
+- Not yet: textures not a power of two.
 - **GLQuake** (QDOSDGL linked with this back end, the retail data in C:\BENCH\QUAKE; DOSBench's Q1D1 arguments, 640x480
   16-bit) on bench F's P4 3.06: demo1 drawn right (the last frame checked by eye: lightmaps, textures, particles, the
   status bar), the same final-frame CRC with vsync on and off:

@@ -352,6 +352,11 @@
 #define R300_TXPITCH_EN (1u << 31)
 #define R300_TX_FORMAT1_0 0x44c0
 #define R300_TX_FORMAT_W8Z8Y8X8 0xC
+#define R300_TX_FORMAT_X8 0x0                   /* (RX5's further formats, X.org's) */
+#define R300_TX_FORMAT_Y8X8 0x3
+#define R300_TX_FORMAT_Z5Y6X5 0x6
+#define R300_TX_FORMAT_W4Z4Y4X4 0xA
+#define R300_TX_FORMAT_W1Z5Y5X5 0xB
 #define R300_TX_FORMAT_X 0
 #define R300_TX_FORMAT_Y 1
 #define R300_TX_FORMAT_Z 2
@@ -403,6 +408,8 @@
 #define R300_ALU_ALPHA_0_5 18
 #define R300_ALU_RGB_SRC2_AAA 14
 #define R300_ALU_ALPHA_OP_EX2 8
+#define R300_ALU_ALPHA_OP_DP 1                  /* (the alpha half takes the RGB half's dot product) */
+#define R300_ALU_RGB_OP_DP3 1
 /* Blending and the alpha test (Mesa 7.0.3's r300_reg.h; X.org names BLENDCNTL's bits 0-2) */
 #define R300_BLEND_ENABLE_BITS 7u               /* (BLENDCNTL: enable, separate alpha, read: Mesa's ENABLE | UNKNOWN) */
 #define R300_COMB_FCN_ADD_CLAMP (0 << 12)

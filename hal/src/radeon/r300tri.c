@@ -421,7 +421,8 @@ void r300_perspective(int on)
     out(R300_VAP_VTE_CNTL, on ? R300_VTX_W0_FMT : R300_VTX_XY_FMT | R300_VTX_Z_FMT);
 }
 
-void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t)
+void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                   int fmt)
 {
     const uint32_t o = 4u * (uint32_t)u;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
@@ -434,7 +435,7 @@ void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int m
     out(R300_TX_FILTER1_0 + o, 0);
     out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
                                ((uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
-    out(R300_TX_FORMAT1_0 + o, R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8));
+    out(R300_TX_FORMAT1_0 + o, r300_tex_format(fmt));
     out(R300_TX_FORMAT2_0 + o, 0);
     out(R300_TX_OFFSET_0 + o, radeon.fb_location + off);
     out(R300_TX_BORDER_COLOR_0 + o, 0);
@@ -493,16 +494,37 @@ void r300_unit(int u, uint32_t off, int w, int h, int pitch_px, int linear)
 
 /* Mipmapped textures, linear (Mesa 7.0.3's r300SetTexImages): each level's rows padded to 32 bytes, the levels one
  * after another from the base, each at a 32-byte boundary; the size word with the levels - 1 and no TXPITCH_EN. */
-uint32_t r300_mip_offset(int w, int h, int level)
+uint32_t r300_mip_offset_cpp(int w, int h, int level, int cpp)
 {
     uint32_t off = 0;
     int l;
     for (l = 0; l < level; l++) {
         off = (off + 31u) & ~31u;
-        off += (((uint32_t)w * 4u + 31u) & ~31u) * (uint32_t)h;
+        off += (((uint32_t)w * (uint32_t)cpp + 31u) & ~31u) * (uint32_t)h;
         w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
     }
     return (off + 31u) & ~31u;
+}
+
+uint32_t r300_mip_offset(int w, int h, int level) { return r300_mip_offset_cpp(w, h, level, 4); }
+
+uint32_t r300_tex_format(int f)
+{
+    switch (f) {
+    case R300_TEXF_RGB565: return R300_EASY_TX_FORMAT(X, Y, Z, ONE, Z5Y6X5);
+    case R300_TEXF_ARGB1555: return R300_EASY_TX_FORMAT(X, Y, Z, W, W1Z5Y5X5);
+    case R300_TEXF_ARGB4444: return R300_EASY_TX_FORMAT(X, Y, Z, W, W4Z4Y4X4);
+    case R300_TEXF_L8: return R300_EASY_TX_FORMAT(X, X, X, ONE, X8);
+    case R300_TEXF_I8: return R300_EASY_TX_FORMAT(X, X, X, X, X8);
+    case R300_TEXF_A8: return R300_EASY_TX_FORMAT(ZERO, ZERO, ZERO, X, X8);
+    case R300_TEXF_LA88: return R300_EASY_TX_FORMAT(X, X, X, Y, Y8X8);
+    default: return R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8);
+    }
+}
+
+int r300_tex_cpp(int f)
+{
+    return f == R300_TEXF_ARGB8888 ? 4 : f == R300_TEXF_L8 || f == R300_TEXF_I8 || f == R300_TEXF_A8 ? 1 : 2;
 }
 
 void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag)
@@ -528,17 +550,18 @@ void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int m
  * to the output, clamped. */
 /* (set for one instruction: alu_cl the halves clamped, bit 0 RGB, bit 1 alpha (a difference may be negative: 0); alu_aop
  * the alpha half's operation, 0 MAD (8 EX2: fog)) */
-static int nalu, alu_cl = 3, alu_aop, alu_wm = 3, alu_omod[2];
+static int nalu, alu_cl = 3, alu_aop, alu_rop, alu_wm = 3, alu_omod[2];
 static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_sel, int d, int to_out)
 {
     /* (alu_wm: the halves written, bit 0 RGB, bit 1 alpha; alu_omod: each half's output modifier, 1 x2, 2 x4) */
     const uint32_t clamp = (alu_cl & 1) ? R300_ALU_RGB_CLAMP : 0u, aclamp = (alu_cl & 2) ? R300_ALU_ALPHA_CLAMP : 0u;
-    const uint32_t aop = (uint32_t)alu_aop, wm = (uint32_t)alu_wm, om0 = (uint32_t)alu_omod[0], om1 = (uint32_t)alu_omod[1];
-    alu_cl = 3, alu_aop = 0, alu_wm = 3, alu_omod[0] = alu_omod[1] = 0;
+    const uint32_t aop = (uint32_t)alu_aop, rop = (uint32_t)alu_rop, wm = (uint32_t)alu_wm;
+    const uint32_t om0 = (uint32_t)alu_omod[0], om1 = (uint32_t)alu_omod[1];
+    alu_cl = 3, alu_aop = alu_rop = 0, alu_wm = 3, alu_omod[0] = alu_omod[1] = 0;
     out(R300_US_ALU_RGB_ADDR(nalu), rgb_src | R300_ALU_RGB_ADDRD(d) | R300_ALU_RGB_TARGET_A |
                                     (!(wm & 1u) ? 0u : to_out ? R300_ALU_RGB_OMASK(R300_ALU_RGB_MASK_RGB)
                                                                : R300_ALU_RGB_WMASK(R300_ALU_RGB_MASK_RGB)));
-    out(R300_US_ALU_RGB_INST(nalu), rgb_sel | R300_ALU_RGB_OP(R300_ALU_RGB_OP_MAD) | R300_ALU_RGB_OMOD(om0) | clamp);
+    out(R300_US_ALU_RGB_INST(nalu), rgb_sel | R300_ALU_RGB_OP(rop) | R300_ALU_RGB_OMOD(om0) | clamp);
     out(R300_US_ALU_ALPHA_ADDR(nalu), a_src | R300_ALU_ALPHA_ADDRD(d) | R300_ALU_ALPHA_TARGET_A |
                                       R300_ALU_ALPHA_OMASK_W(R300_ALU_ALPHA_MASK_NONE) |
                                       (!(wm & 2u) ? 0u : to_out ? R300_ALU_ALPHA_OMASK(R300_ALU_ALPHA_MASK_A)
@@ -744,6 +767,8 @@ static void combine_half(int alpha, const r300_stage *s, int u, int prim, int tm
     uint32_t reg[3], sel[3], addr = 0, ins;
     int i, fn = s->fn[alpha];
     const int nargs = fn == R300_CMB_REPLACE ? 1 : fn == R300_CMB_INTERPOLATE ? 3 : 2;
+    if (alpha && s->fn[0] == R300_CMB_DOT3_RGBA)
+        return;                             /* (DOT3_RGBA's colour instruction wrote the alpha too) */
     for (i = 0; i < nargs; i++) {
         const r300_arg *a = &s->arg[alpha][i];
         const int use_alpha = alpha || a->op == R300_COP_ALPHA || a->op == R300_COP_ONE_MINUS_ALPHA;
@@ -768,6 +793,25 @@ static void combine_half(int alpha, const r300_stage *s, int u, int prim, int tm
     /* (ports: argument i on port i, RGB's and alpha's alike, so an RGB operand's alpha reads the same register) */
     for (i = 0; i < nargs; i++)
         addr |= alpha ? reg[i] << (6 * i) : reg[i] << (6 * i);
+    if (!alpha && (fn == R300_CMB_DOT3_RGB || fn == R300_CMB_DOT3_RGBA)) {
+        /* GL_ARB_texture_env_dot3: 4 ((a0 - 0.5) . (a1 - 0.5)) = (2 a0 - 1) . (2 a1 - 1): each argument's 2 a - 1 into
+         * tmp + i (a - 0.5, the output doubled, unclamped), then DP3 (the dot on every channel; DOT3_RGBA's alpha the
+         * same, by the alpha half's DP) */
+        for (i = 0; i < 2; i++) {
+            alu_cl = 0, alu_wm = 1, alu_omod[0] = 1;
+            alu(addr, RGB3(sel[i], R300_ALU_RGB_1_0, R300_ALU_RGB_0_5) | R300_ALU_RGB_MOD_C(R300_ALU_RGB_MOD_NEG), addr, 0,
+                tmp + i, 0);
+        }
+        alu_rop = R300_ALU_RGB_OP_DP3;
+        alu_omod[0] = alu_omod[1] = s->scale[0] >= 4 ? 2 : s->scale[0] >= 2 ? 1 : 0;
+        if (fn == R300_CMB_DOT3_RGBA)
+            alu_aop = R300_ALU_ALPHA_OP_DP;
+        else
+            alu_wm = 1;
+        alu((uint32_t)tmp | (uint32_t)(tmp + 1) << 6, RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_0_0),
+            (uint32_t)tmp | (uint32_t)(tmp + 1) << 6, 0, 0, 0);
+        return;
+    }
     if (fn == R300_CMB_INTERPOLATE || fn == R300_CMB_ADD_SIGNED) {
         /* temp tmp + 3 = a0 - a1 (INTERPOLATE) or a0 + a1 (ADD_SIGNED), unclamped */
         const uint32_t neg1 = fn == R300_CMB_INTERPOLATE ? 1u : 0u;

@@ -8,11 +8,14 @@
  * factor) in 3D_DRAW_IMMD_2 packets, batched until the state changes or the drawing ends. GL's state becomes the chip's: a
  * fragment program made from the texture environments and the textures' base formats (r300_fprog: GL 1.3's table),
  * fog per pixel in it (the eye distance interpolated, the factor computed per pixel: LINEAR, EXP and EXP2 exact), blending, the alpha, depth and stencil tests,
- * the colour mask, the scissor. Textures as ARGB8888 in the device's heap (the Matrox back end's allocator, vram.c),
- * their levels where the chip looks for them (r300_mip_offset: Mesa 7.0.3's layout), written by the CPU. Clears by the
+ * the colour mask, the scissor. Textures in the chip's formats by GL's internal format (RGB 565 on a 16-bit screen
+ * unless eight bits were asked for, RGBA4 4444, RGB5_A1 1555, luminance, intensity and alpha a byte, luminance-alpha
+ * two, the rest ARGB8888; converted with rounding, as the Matrox and NV back ends) in the device's heap (the Matrox
+ * back end's allocator, vram.c), their levels where the chip looks for them (r300_mip_offset_cpp: Mesa 7.0.3's
+ * layout), written by the CPU. Clears by the
  * 2D engine, the depth's and the stencil's bits apart by its write mask.
  *
- * Not yet (said once, DGL-WARN): GL_COMBINE_ARB (drawn as GL_MODULATE), textures not a power of two or over 2048,
+ * Not yet (said once, DGL-WARN): textures not a power of two or over 2048,
  * the second unit alone (drawn on the first's slot). Lines and points are drawn as triangles. */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
@@ -34,8 +37,9 @@
 
 typedef struct {
     uint32_t block;                     /* the heap's block */
-    uint32_t base;                      /* level 0's offset (32-byte aligned); the rest at r300_mip_offset's */
+    uint32_t base;                      /* level 0's offset (32-byte aligned); the rest at r300_mip_offset_cpp's */
     int      levels, w, h, family;
+    int      fmt, cpp;                  /* R300_TEXF_*, its bytes a texel */
     unsigned stamp;
     unsigned palgen;                    /* colour-index levels: the palette's generation expanded through */
     const dgl_palette *pal;
@@ -73,16 +77,67 @@ static int family_of(const dgl_level *l)
     }
 }
 
-/* RGBA8 texels to ARGB8888 as the family wants them read: an RGB texture's alpha 1, an intensity's every channel I. */
-static void put_texels(volatile uint32_t *q, const uint8_t *s, int n, int family)
+/* The chip's format for a level (a palette's: ARGB8888). */
+static int chip_format(const dgl_level *l, int pal)
+{
+    if (pal)
+        return R300_TEXF_ARGB8888;
+    switch (l->ifc) {
+    case DGL_IF_RGB5_A1: return R300_TEXF_ARGB1555;
+    case DGL_IF_RGB:
+        return rg_radeon.bpp == 32 || l->ifmt == GL_RGB8 || l->ifmt == GL_RGB10 || l->ifmt == GL_RGB12 ||
+               l->ifmt == GL_RGB16 ? R300_TEXF_ARGB8888 : R300_TEXF_RGB565;
+    case DGL_IF_RGBA: return l->ifmt == GL_RGBA4 || l->ifmt == GL_RGBA2 ? R300_TEXF_ARGB4444 : R300_TEXF_ARGB8888;
+    case DGL_IF_LUMINANCE: return R300_TEXF_L8;
+    case DGL_IF_INTENSITY: return R300_TEXF_I8;
+    case DGL_IF_ALPHA: return R300_TEXF_A8;
+    case DGL_IF_LUMINANCE_ALPHA: return R300_TEXF_LA88;
+    default: return R300_TEXF_ARGB8888;
+    }
+}
+
+/* v (0-255) to b bits, rounded (the NV and Matrox back ends' q(v, b)) */
+static uint32_t q(uint32_t v, unsigned b) { return (v * ((1u << b) - 1u) + 127u) / 255u; }
+
+/* RGBA8 texels to the chip's format, n of them at d; ARGB8888 as the family wants it read (an RGB texture's alpha 1,
+ * an intensity's every channel I: a palette's). */
+static void put_texels(volatile uint8_t *d, const uint8_t *s, int n, int fmt, int family)
 {
     int i;
-    for (i = 0; i < n; i++, s += 4) {
-        uint32_t a = family == R300_FAM_RGB ? 255u : s[3];
-        if (family == R300_FAM_INT)
-            q[i] = (uint32_t)s[0] * 0x01010101u;
-        else
-            q[i] = a << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
+    switch (fmt) {
+    case R300_TEXF_RGB565:
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint16_t *)d)[i] = (uint16_t)(q(s[0], 5) << 11 | q(s[1], 6) << 5 | q(s[2], 5));
+        break;
+    case R300_TEXF_ARGB1555:
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint16_t *)d)[i] = (uint16_t)((s[3] >= 128 ? 0x8000u : 0u) | q(s[0], 5) << 10 | q(s[1], 5) << 5 |
+                                                     q(s[2], 5));
+        break;
+    case R300_TEXF_ARGB4444:
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint16_t *)d)[i] = (uint16_t)(q(s[3], 4) << 12 | q(s[0], 4) << 8 | q(s[1], 4) << 4 | q(s[2], 4));
+        break;
+    case R300_TEXF_L8:
+    case R300_TEXF_I8:
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = s[0];
+        break;
+    case R300_TEXF_A8:
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = s[3];
+        break;
+    case R300_TEXF_LA88:
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint16_t *)d)[i] = (uint16_t)(s[0] | s[3] << 8);
+        break;
+    default:
+        for (i = 0; i < n; i++, s += 4) {
+            uint32_t a = family == R300_FAM_RGB ? 255u : s[3];
+            ((volatile uint32_t *)d)[i] = family == R300_FAM_INT ? (uint32_t)s[0] * 0x01010101u
+                                                                  : a << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
+        }
+        break;
     }
 }
 
@@ -130,21 +185,21 @@ static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
     return 0;
 }
 
-/* A level's texels into VRAM at off, its rows 32-byte aligned (r300_mip_offset's pitch). */
-static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal, int family)
+/* A level's texels into VRAM at off, its rows 32-byte aligned (r300_mip_offset_cpp's pitch). */
+static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal, int fmt, int family)
 {
-    const uint32_t pitch = ((uint32_t)l->w * 4u + 31u) & ~31u;
+    const uint32_t pitch = ((uint32_t)l->w * (uint32_t)r300_tex_cpp(fmt) + 31u) & ~31u;
     int y;
     for (y = 0; y < l->h; y++) {
-        volatile uint32_t *q = (volatile uint32_t *)(radeon.fb + off + (uint32_t)y * pitch);
+        volatile uint8_t *d = radeon.fb + off + (uint32_t)y * pitch;
         if (pal) {
             uint8_t row[2048 * 4];
             int k;
             for (k = 0; k < l->w; k++)
                 memcpy(row + 4 * k, dgl_palette_texel(pal, l->idx[y * l->w + k]), 4);
-            put_texels(q, row, l->w, family);
+            put_texels(d, row, l->w, fmt, family);
         } else
-            put_texels(q, l->rgba + (size_t)y * (size_t)l->w * 4u, l->w, family);
+            put_texels(d, l->rgba + (size_t)y * (size_t)l->w * 4u, l->w, fmt, family);
     }
 }
 
@@ -155,7 +210,7 @@ static xtex *prepare(dgl_texture *t)
     xtex *x = (xtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     uint32_t size, o;
-    int family, n, i, lw, lh;
+    int family, fmt, cpp, n, i, lw, lh;
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
     if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen))) {
         x->stamp = ++stamp;
@@ -182,7 +237,8 @@ static xtex *prepare(dgl_texture *t)
     }
     if (n > 12)
         n = 12;
-    size = r300_mip_offset(l0->w, l0->h, n);
+    fmt = chip_format(l0, pal != NULL), cpp = r300_tex_cpp(fmt);
+    size = r300_mip_offset_cpp(l0->w, l0->h, n, cpp);
     {
         /* Made again (its levels or palette changed): into a new block, the old one retired until the next sync. */
         xtex *old = (xtex *)t->be;
@@ -214,10 +270,10 @@ static xtex *prepare(dgl_texture *t)
     flush();
     radeon_sync(1000000);
     for (i = 0; i < n; i++)
-        write_level(o + r300_mip_offset(l0->w, l0->h, i), &t->level[i], pal, family);
+        write_level(o + r300_mip_offset_cpp(l0->w, l0->h, i, cpp), &t->level[i], pal, fmt, family);
     x->base = o;
     x->levels = n;
-    x->w = l0->w, x->h = l0->h, x->family = family;
+    x->w = l0->w, x->h = l0->h, x->family = family, x->fmt = fmt, x->cpp = cpp;
     x->stamp = ++stamp;
     x->pal = pal;
     x->palgen = pal ? pal->gen : 0;
@@ -301,8 +357,10 @@ static void combine_of(r300_stage *s, const dgl_texenv *e, int self)
         case GL_INTERPOLATE_ARB: s->fn[h] = R300_CMB_INTERPOLATE; break;
         case GL_SUBTRACT_ARB: s->fn[h] = R300_CMB_SUBTRACT; break;
         case GL_MODULATE: s->fn[h] = R300_CMB_MODULATE; break;
+        case GL_DOT3_RGB_ARB: s->fn[h] = h ? R300_CMB_MODULATE : R300_CMB_DOT3_RGB; break;
+        case GL_DOT3_RGBA_ARB: s->fn[h] = h ? R300_CMB_MODULATE : R300_CMB_DOT3_RGBA; break;
         default:
-            warn_once(6, "a GL_COMBINE_ARB function not yet drawn (DOT3): drawn as GL_MODULATE");
+            warn_once(6, "a GL_COMBINE_ARB function this back end doesn't know: drawn as GL_MODULATE");
             s->fn[h] = R300_CMB_MODULATE;
             break;
         }
@@ -371,7 +429,7 @@ static xtex *unit_tex(int hw, dgl_texture *t)
     min = t->min_filter == GL_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_NEAREST || t->min_filter == GL_LINEAR_MIPMAP_LINEAR;
     mipf = !mip ? 0 : (t->min_filter == GL_NEAREST_MIPMAP_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_LINEAR) ? 2 : 1;
     r300_unit_tex(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
-                  wrap_of(t->wrap_s), wrap_of(t->wrap_t));
+                  wrap_of(t->wrap_s), wrap_of(t->wrap_t), x->fmt);
     return x;
 }
 
@@ -781,6 +839,7 @@ static void caps(dgl_caps *c)
     c->texture_units = 2;
     c->sub_narrow = 1;
     c->max_texture_size = 2048;
+    c->dot3 = 1;                                /* (GL_ARB_texture_env_dot3: the RGB unit's DP3) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
@@ -791,17 +850,18 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
     xtex *tx = (xtex *)t->be;
     const dgl_level *l = &t->level[level];
-    const uint32_t pitch = ((uint32_t)l->w * 4u + 31u) & ~31u;
+    uint32_t pitch;
     int j;
     if (!tx || level != 0 || tx->levels != 1 || tx->pal || !l->rgba || t->dirty || l->w != tx->w || l->h != tx->h ||
         x < 0 || y < 0 || x + w > l->w || y + h > l->h)
         return 0;
+    pitch = ((uint32_t)l->w * (uint32_t)tx->cpp + 31u) & ~31u;
     flush();
     if (radeon_sync(1000000) != 0)
         return 0;
     for (j = 0; j < h; j++)
-        put_texels((volatile uint32_t *)(radeon.fb + tx->base + (uint32_t)(y + j) * pitch + (uint32_t)x * 4u),
-                   l->rgba + ((size_t)(y + j) * (size_t)l->w + (size_t)x) * 4u, w, tx->family);
+        put_texels(radeon.fb + tx->base + (uint32_t)(y + j) * pitch + (uint32_t)x * (uint32_t)tx->cpp,
+                   l->rgba + ((size_t)(y + j) * (size_t)l->w + (size_t)x) * 4u, w, tx->fmt, tx->family);
     valid_ok = 0;                               /* (the unit set again: its texture cache invalidated) */
     dgl_texc.sub_fast++;
     dgl_texc.sub_sync++;
@@ -812,9 +872,15 @@ static void tex_free(dgl_texture *t) { tex_drop(t); }
 
 static int tex_info(const dgl_texture *t, int rgba[4])
 {
-    if (!t->be)
+    const xtex *x = (const xtex *)t->be;
+    if (!x)
         return 0;
-    rgba[0] = rgba[1] = rgba[2] = rgba[3] = 8;
+    switch (x->fmt) {
+    case R300_TEXF_RGB565: rgba[0] = 5, rgba[1] = 6, rgba[2] = 5, rgba[3] = 0; break;
+    case R300_TEXF_ARGB1555: rgba[0] = rgba[1] = rgba[2] = 5, rgba[3] = 1; break;
+    case R300_TEXF_ARGB4444: rgba[0] = rgba[1] = rgba[2] = rgba[3] = 4; break;
+    default: rgba[0] = rgba[1] = rgba[2] = rgba[3] = 8; break;
+    }
     return 1;
 }
 

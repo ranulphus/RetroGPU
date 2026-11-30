@@ -288,7 +288,8 @@ void r300_layout_fog(int n, int fog);
 /* Texture unit u mipmapped: ARGB8888 levels from w x h (powers of two) down to levels of them, each at
  * r300_mip_offset's place from off; min 0 nearest 1 linear; mip 0 none 1 nearest 2 linear; mag 0 nearest 1 linear. */
 void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag);
-uint32_t r300_mip_offset(int w, int h, int level);         /* (bytes from level 0's start; 32-bit texels) */       /* (fog: one more set after them, its s the fog factor, 1 no fog) */
+uint32_t r300_mip_offset(int w, int h, int level);         /* (bytes from level 0's start; 32-bit texels) */
+uint32_t r300_mip_offset_cpp(int w, int h, int level, int cpp);   /* (... texels of cpp bytes; rows 32-byte aligned) */       /* (fog: one more set after them, its s the fog factor, 1 no fog) */
 void r300_fog_color(const float *rgb);
 void r300_fog(int mode, float start, float end, float density);    /* 1 LINEAR, 2 EXP, 3 EXP2 per pixel from the
                                                                         distance in the fog set; 0: the set's factor */
@@ -325,7 +326,14 @@ void r300_color_mask(int on);
 void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1, int y1);
 void r300_color_mask4(unsigned rgba);
 void r300_perspective(int on);
-void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t);
+/* A texture format (RX5): its TX_FORMAT1 word (the layout and the channels' swizzle: luminance read as L, L, L, 1,
+ * intensity as I, I, I, I, alpha as 0, 0, 0, A, luminance-alpha as L, L, L, A) and its bytes a texel. */
+enum { R300_TEXF_ARGB8888, R300_TEXF_RGB565, R300_TEXF_ARGB1555, R300_TEXF_ARGB4444, R300_TEXF_L8, R300_TEXF_I8,
+       R300_TEXF_A8, R300_TEXF_LA88 };
+uint32_t r300_tex_format(int f);
+int r300_tex_cpp(int f);
+void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                   int fmt);
 /* The fragment program for n stages (texture units 0 to n - 1 in turn) by GL's texture environments and the textures'
  * base formats (GL 1.3's table; a texel stored as RGBA with an RGB or luminance texture's alpha 1, an intensity's
  * every channel I), then fog when r300_layout_fog asked for it. */
@@ -339,7 +347,8 @@ void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int m
  * R300_CSRC_*: TEX(u) a unit's texel; an operand, R300_COP_*: the colour, 1 - it, the alpha, 1 - it) and the scale
  * (1, 2 or 4). */
 #define R300_ENV_COMBINE  5
-enum { R300_CMB_REPLACE, R300_CMB_MODULATE, R300_CMB_ADD, R300_CMB_ADD_SIGNED, R300_CMB_INTERPOLATE, R300_CMB_SUBTRACT };
+enum { R300_CMB_REPLACE, R300_CMB_MODULATE, R300_CMB_ADD, R300_CMB_ADD_SIGNED, R300_CMB_INTERPOLATE, R300_CMB_SUBTRACT,
+       R300_CMB_DOT3_RGB, R300_CMB_DOT3_RGBA };
 enum { R300_CSRC_PREVIOUS = -1, R300_CSRC_PRIMARY = -2, R300_CSRC_CONSTANT = -3 };   /* (0 .. 7: TEX(u) = u) */
 enum { R300_COP_COLOR, R300_COP_ONE_MINUS_COLOR, R300_COP_ALPHA, R300_COP_ONE_MINUS_ALPHA };
 typedef struct { int src, op; } r300_arg;
