@@ -546,6 +546,28 @@ uint32_t r300_mip_offset_cpp(int w, int h, int level, int cpp)
 
 uint32_t r300_mip_offset(int w, int h, int level) { return r300_mip_offset_cpp(w, h, level, 4); }
 
+static int dxt_of(int f) { return f == R300_TEXF_DXT1 || f == R300_TEXF_DXT1A ? 8 : f == R300_TEXF_DXT3 || f == R300_TEXF_DXT5 ? 16 : 0; }
+
+uint32_t r300_level_pitch(int f, int w)
+{
+    const int b = dxt_of(f);
+    const uint32_t n = b ? (uint32_t)((w + 3) / 4) * (uint32_t)b : (uint32_t)w * (uint32_t)r300_tex_cpp(f);
+    return (n + 31u) & ~31u;
+}
+
+int r300_level_rows(int f, int h) { return dxt_of(f) ? (h + 3) / 4 : h; }
+
+uint32_t r300_mip_offset_fmt(int f, int w, int h, int level)
+{
+    uint32_t off = 0;
+    int l;
+    for (l = 0; l < level; l++) {
+        off += r300_level_pitch(f, w) * (uint32_t)r300_level_rows(f, h);
+        w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+    }
+    return off;
+}
+
 uint32_t r300_tex_format(int f)
 {
     switch (f) {
@@ -556,6 +578,12 @@ uint32_t r300_tex_format(int f)
     case R300_TEXF_I8: return R300_EASY_TX_FORMAT(X, X, X, X, X8);
     case R300_TEXF_A8: return R300_EASY_TX_FORMAT(ZERO, ZERO, ZERO, X, X8);
     case R300_TEXF_LA88: return R300_EASY_TX_FORMAT(X, X, X, Y, Y8X8);
+    /* (DXT: Mesa's swizzle for S3TC, red and blue the other way round from the plain formats' in its terms: here,
+     * whose arguments are blue, green, red, alpha, the same as ARGB8888's; DXT1 without alpha, one) */
+    case R300_TEXF_DXT1: return R300_EASY_TX_FORMAT(X, Y, Z, ONE, DXT1);
+    case R300_TEXF_DXT1A: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT1);
+    case R300_TEXF_DXT3: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT3);
+    case R300_TEXF_DXT5: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT5);
     default: return R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8);
     }
 }

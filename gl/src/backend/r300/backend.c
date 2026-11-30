@@ -11,8 +11,9 @@
  * the colour mask, the scissor. Textures in the chip's formats by GL's internal format (RGB 565 on a 16-bit screen
  * unless eight bits were asked for, RGBA4 4444, RGB5_A1 1555, luminance, intensity and alpha a byte, luminance-alpha
  * two, the rest ARGB8888; converted with rounding, as the Matrox and NV back ends) in the device's heap (the Matrox
- * back end's allocator, vram.c), their levels where the chip looks for them (r300_mip_offset_cpp: Mesa 7.0.3's
- * layout), written by the CPU. Clears by the
+ * back end's allocator, vram.c), their levels where the chip looks for them (r300_mip_offset_fmt: Mesa's layout),
+ * written by the CPU. S3TC textures whose every level keeps the program's blocks are drawn from those blocks in the
+ * chip's DXT1, DXT3 and DXT5 formats (DGL_DXT=0: decoded, as on the cards without them). Clears by the
  * 2D engine, the depth's and the stencil's bits apart by its write mask.
  *
  * Not yet (said once, DGL-WARN): textures not a power of two or over 2048,
@@ -185,11 +186,41 @@ static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
     return 0;
 }
 
-/* A level's texels into VRAM at off, its rows 32-byte aligned (r300_mip_offset_cpp's pitch). */
+static int is_dxt(int fmt) { return fmt >= R300_TEXF_DXT1 && fmt <= R300_TEXF_DXT5; }
+
+/* The chip's DXT format for a texture whose n levels all keep the program's S3TC blocks (texcomp.c), in one format:
+ * the blocks drawn as they are (a quarter or an eighth of the memory). -1 otherwise, or with DGL_DXT=0. */
+static int dxt_format(const dgl_texture *t, int n)
+{
+    static int off = -1;
+    const GLint f = t->level[0].ifmt;
+    int i;
+    if (off < 0) {
+        const char *e = getenv("DGL_DXT");
+        off = e && e[0] == '0';
+    }
+    if (off || !dgl_s3tc_format((GLenum)f))
+        return -1;
+    for (i = 0; i < n; i++)
+        if (!t->level[i].comp || t->level[i].ifmt != f ||
+            t->level[i].comp_size != dgl_s3tc_size((GLenum)f, t->level[i].w, t->level[i].h))
+            return -1;
+    return f == GL_COMPRESSED_RGB_S3TC_DXT1_EXT ? R300_TEXF_DXT1 : f == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ? R300_TEXF_DXT1A
+         : f == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT ? R300_TEXF_DXT3 : R300_TEXF_DXT5;
+}
+
+/* A level's texels into VRAM at off, its rows 32-byte aligned (r300_level_pitch); DXT's blocks as they are, a row of
+ * blocks a row. */
 static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal, int fmt, int family)
 {
-    const uint32_t pitch = ((uint32_t)l->w * (uint32_t)r300_tex_cpp(fmt) + 31u) & ~31u;
+    const uint32_t pitch = r300_level_pitch(fmt, l->w);
     int y;
+    if (is_dxt(fmt)) {
+        const size_t row = (size_t)((l->w + 3) / 4) * (fmt == R300_TEXF_DXT1 || fmt == R300_TEXF_DXT1A ? 8u : 16u);
+        for (y = 0; y < (l->h + 3) / 4; y++)
+            memcpy((void *)(radeon.fb + off + (uint32_t)y * pitch), l->comp + (size_t)y * row, row);
+        return;
+    }
     for (y = 0; y < l->h; y++) {
         volatile uint8_t *d = radeon.fb + off + (uint32_t)y * pitch;
         if (pal) {
@@ -237,8 +268,11 @@ static xtex *prepare(dgl_texture *t)
     }
     if (n > 12)
         n = 12;
-    fmt = chip_format(l0, pal != NULL), cpp = r300_tex_cpp(fmt);
-    size = r300_mip_offset_cpp(l0->w, l0->h, n, cpp);
+    fmt = pal ? -1 : dxt_format(t, n);
+    if (fmt < 0)
+        fmt = chip_format(l0, pal != NULL);
+    cpp = r300_tex_cpp(fmt);
+    size = r300_mip_offset_fmt(fmt, l0->w, l0->h, n);
     {
         /* Made again (its levels or palette changed): into a new block, the old one retired until the next sync. */
         xtex *old = (xtex *)t->be;
@@ -270,7 +304,7 @@ static xtex *prepare(dgl_texture *t)
     flush();
     radeon_sync(1000000);
     for (i = 0; i < n; i++)
-        write_level(o + r300_mip_offset_cpp(l0->w, l0->h, i, cpp), &t->level[i], pal, fmt, family);
+        write_level(o + r300_mip_offset_fmt(fmt, l0->w, l0->h, i), &t->level[i], pal, fmt, family);
     x->base = o;
     x->levels = n;
     x->w = l0->w, x->h = l0->h, x->family = family, x->fmt = fmt, x->cpp = cpp;
@@ -877,8 +911,8 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
     uint32_t pitch;
     int j;
     if (!tx || level != 0 || tx->levels != 1 || tx->pal || !l->rgba || t->dirty || l->w != tx->w || l->h != tx->h ||
-        x < 0 || y < 0 || x + w > l->w || y + h > l->h)
-        return 0;
+        x < 0 || y < 0 || x + w > l->w || y + h > l->h || is_dxt(tx->fmt))
+        return 0;           /* (DXT's blocks: made again from the program's, glCompressedTexSubImage2DARB's included) */
     pitch = ((uint32_t)l->w * (uint32_t)tx->cpp + 31u) & ~31u;
     flush();
     if (radeon_sync(1000000) != 0)

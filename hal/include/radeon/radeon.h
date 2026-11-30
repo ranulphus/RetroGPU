@@ -330,7 +330,12 @@ void r300_perspective(int on);
 /* A texture format (RX5): its TX_FORMAT1 word (the layout and the channels' swizzle: luminance read as L, L, L, 1,
  * intensity as I, I, I, I, alpha as 0, 0, 0, A, luminance-alpha as L, L, L, A) and its bytes a texel. */
 enum { R300_TEXF_ARGB8888, R300_TEXF_RGB565, R300_TEXF_ARGB1555, R300_TEXF_ARGB4444, R300_TEXF_L8, R300_TEXF_I8,
-       R300_TEXF_A8, R300_TEXF_LA88 };
+       R300_TEXF_A8, R300_TEXF_LA88, R300_TEXF_DXT1, R300_TEXF_DXT1A, R300_TEXF_DXT3, R300_TEXF_DXT5 };
+/* A level's layout in format f (Mesa 20.3.5's r300_texture_desc.c): rows (of texels, or of 4x4 blocks for DXT) each
+ * 32-byte aligned, levels one after another from the base. */
+uint32_t r300_level_pitch(int f, int w);                    /* bytes a row */
+int r300_level_rows(int f, int h);
+uint32_t r300_mip_offset_fmt(int f, int w, int h, int level);   /* bytes from level 0's start */
 uint32_t r300_tex_format(int f);
 int r300_tex_cpp(int f);
 void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,

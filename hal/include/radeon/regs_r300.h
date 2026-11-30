@@ -357,6 +357,9 @@
 #define R300_TX_FORMAT_Z5Y6X5 0x6
 #define R300_TX_FORMAT_W4Z4Y4X4 0xA
 #define R300_TX_FORMAT_W1Z5Y5X5 0xB
+#define R300_TX_FORMAT_DXT1 0xF                 /* (S3TC: Mesa 20.3.5's r300_texture.c, MIT) */
+#define R300_TX_FORMAT_DXT3 0x10
+#define R300_TX_FORMAT_DXT5 0x11
 #define R300_TX_FORMAT_X 0
 #define R300_TX_FORMAT_Y 1
 #define R300_TX_FORMAT_Z 2
