@@ -203,6 +203,14 @@
 #define R300_NLEVEL_SHIFT 0
 #define R300_US_PIXSIZE 0x4604
 #define R300_US_CODE_OFFSET 0x4608
+/* (the R400 family's extended fragment program store, Mesa 20.3.5's Gallium r300_reg.h and r300_fs.c: the bank the
+ * instructions go to and the offsets' high bits; 0 for programs of the R300's size, "even if r390_mode is disabled") */
+#define R400_US_CODE_BANK 0x46B8
+#define R400_US_CODE_EXT 0x46BC
+/* (which pipes take the register writes, Mesa's r300_emit.c: 0xF every pipe; it reset it to that after its per-pipe
+ * query writes. A one-pipe RV3xx never cares; the X700's two do) */
+#define R300_SU_REG_DEST 0x42C8
+#define R300_RASTER_PIPE_SELECT_ALL 0xFu
 #define R300_ALU_CODE_OFFSET(x) ((x) << 0)
 #define R300_ALU_CODE_SIZE(x) ((x) << 6)
 #define R300_TEX_CODE_OFFSET(x) ((x) << 13)

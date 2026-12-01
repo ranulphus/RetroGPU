@@ -91,7 +91,18 @@ static float elen(int a, int b)
     return s;
 }
 
-static uint32_t px(int x, int y, int pitch) { return *(volatile uint32_t *)(radeon.fb + (uint32_t)y * pitch + x * 4u); }
+static int bpp16;                       /* (bpp=16, XR2: the screen RGB565, the first triangle only) */
+static int immd;                        /* (immd=1, XR2: the first triangle by r300_draw: 3D_DRAW_IMMD_2 with the ring) */
+static uint32_t draw_off;               /* (off=KB, XR2: the first triangle drawn at that offset, read back from it) */
+static uint32_t px(int x, int y, int pitch)
+{
+    if (bpp16) {                        /* (565 widened to 888, as DOS-GL's snapshot does: the top bits repeated) */
+        uint32_t v = *(volatile uint16_t *)(radeon.fb + draw_off + (uint32_t)y * pitch + x * 2u);
+        uint32_t r = (v >> 11) & 31u, g = (v >> 5) & 63u, b = v & 31u;
+        return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+    }
+    return *(volatile uint32_t *)(radeon.fb + draw_off + (uint32_t)y * pitch + x * 4u);
+}
 
 static void cp_log(const char *stage, uint32_t a, uint32_t b)
 {
@@ -881,6 +892,12 @@ int main(int argc, char **argv)
             hold = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "speed=", 6))
             speed = atoi(argv[i] + 6);
+        else if (!strcmp(argv[i], "bpp=16"))
+            bpp16 = 1;
+        else if (!strcmp(argv[i], "immd=1"))
+            immd = 1;
+        else if (!strncmp(argv[i], "off=", 4))
+            draw_off = (uint32_t)atoi(argv[i] + 4) * 1024u;
         else if (!strncmp(argv[i], "ring=", 5))
             ring_kb = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "mip=", 4))
@@ -914,13 +931,13 @@ int main(int argc, char **argv)
         hx_test("idle-before", 0, "the engine was busy before the test");
         hx_done(1);
     }
-    if (radeon_find_mode(W, H, 32, &m) < 0 || radeon_set_mode(&m) < 0) {
-        hx_test("mode", 0, "no %dx%dx32 mode", W, H);
+    if (radeon_find_mode(W, H, bpp16 ? 16 : 32, &m) < 0 || radeon_set_mode(&m) < 0) {
+        hx_test("mode", 0, "no %dx%dx%d mode", W, H, bpp16 ? 16 : 32);
         hx_done(1);
     }
     pitch = m.pitch_bytes;
     hx_test("mode", 1, "mode %03x, pitch %d", m.mode, pitch);
-    radeon_set_target(0, pitch, 32);
+    radeon_set_target(draw_off, pitch, bpp16 ? 16 : 32);
     radeon_set_clip(0, 0, W, H);
     radeon_fill(0, 0, W, H, 0);
     radeon_sync(500000);
@@ -956,11 +973,16 @@ int main(int argc, char **argv)
 
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);
+    if (bpp16 || draw_off)
+        r300_target(draw_off, pitch, bpp16 ? 16 : 32, 0, 0, W, H);
     for (i = 0; i < 3; i++) {
         v[i * 8 + 0] = vx[i], v[i * 8 + 1] = vy[i], v[i * 8 + 2] = zq, v[i * 8 + 3] = 1.0f;
         v[i * 8 + 4] = col[i][0], v[i * 8 + 5] = col[i][1], v[i * 8 + 6] = col[i][2], v[i * 8 + 7] = 1.0f;
     }
-    r300_tri0_draw(v, 3);
+    if (immd)
+        r300_draw(v, 3);
+    else
+        r300_tri0_draw(v, 3);
     t0 = sys_time_us();
     if (radeon_sync(1000000) < 0) {
         hx_log("DTRI3-STATUS hung rbbm=%08lx after %lu us", (unsigned long)radeon_rd(RADEON_RBBM_STATUS),
@@ -1006,13 +1028,22 @@ int main(int argc, char **argv)
             l[0] = edge(1, 2, (float)(int)fx + 0.5f, (float)(int)fy + 0.5f) / area;
             l[1] = edge(2, 0, (float)(int)fx + 0.5f, (float)(int)fy + 0.5f) / area;
             l[2] = 1.0f - l[0] - l[1];
-            ok = near_ok(px((int)fx, (int)fy, pitch), l[0], l[1], l[2], 6, &r, &g, &b);
+            ok = near_ok(px((int)fx, (int)fy, pitch), l[0], l[1], l[2], bpp16 ? 10 : 6, &r, &g, &b);
             ok_col &= ok;
             hx_log("DTRI3-COLOUR at %d,%d got %d,%d,%d want %.0f,%.0f,%.0f %s", (int)fx, (int)fy, r, g, b,
                    255.0f * l[0], 255.0f * l[1], 255.0f * l[2], ok ? "ok" : "OFF");
         }
     }
-    hx_test("colour", ok_col, ok_col ? "the centroid and the corners within 6" : "a colour off by more than 6");
+    hx_test("colour", ok_col, ok_col ? "the centroid and the corners within the tolerance" : "a colour off");
+    if (bpp16) {                        /* the raw words of the 16x16 tiles round the centroid: one pipe's, the other's */
+        int tx, ty;
+        for (ty = 0; ty < 2; ty++)
+            for (tx = 0; tx < 4; tx++) {
+                const int x0 = 288 + tx * 16 + 8, y0 = 192 + ty * 16 + 8;
+                hx_log("DTRI3-RAW16 tile %d,%d at %d,%d: %04x", 18 + tx, 12 + ty, x0, y0,
+                       (unsigned)*(volatile uint16_t *)(radeon.fb + draw_off + (uint32_t)y0 * pitch + x0 * 2u));
+            }
+    }
     if (hold > 0)
         sys_delay_us((uint32_t)hold * 1000000u);
     radeon_cp_stop();

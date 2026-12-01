@@ -830,6 +830,11 @@ static void install(void)
 {
     valid_ok = 0;
     nbatch = 0;
+    {
+        const char *e = getenv("DGL_R300_IMMD");        /* (0: the ring's vertices as register packets; XR2's test) */
+        if (e)
+            r300_immd = e[0] != '0';
+    }
     r300_3d_init();
     r300_perspective(1);
     dgl_sink.begin = rb_begin;

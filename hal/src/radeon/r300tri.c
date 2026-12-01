@@ -63,12 +63,28 @@ void r300_trace_dump(void (*say)(const char *line))
     }
 }
 
+/* US_CODE_OFFSET, and on the R400 family its extension cleared first: Mesa writes R400_US_CODE_EXT 0 for every program
+ * that isn't in r390 mode ("appears to affect shaders even if r390_mode is disabled"); left as the chip came up, the
+ * X700 ran something else (XR2's first conformance run: flat triangles drawn as an 8-pixel checkerboard) */
+static void code_offset(uint32_t v)
+{
+    if (radeon.flags & RADEON_R420)
+        out(R400_US_CODE_EXT, 0);
+    out(R300_US_CODE_OFFSET, v);
+}
+
 void r300_3d_init(void)
 {
+    if (radeon.flags & RADEON_R420)                     /* (every pipe takes the state that follows) */
+        out(R300_SU_REG_DEST, R300_RASTER_PIPE_SELECT_ALL);
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
     out(R300_GB_TILE_CONFIG, radeon_r300_tile_config());
+    if (radeon.flags & RADEON_R420) {                   /* (the R400's program bank 0, its offsets' high bits 0) */
+        out(R400_US_CODE_BANK, 0);
+        out(R400_US_CODE_EXT, 0);
+    }
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
     out(R300_GB_SELECT, 0);
     out(R300_GB_ENABLE, 0);
@@ -234,8 +250,8 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
     /* the fragment program: no texture, one ALU instruction, out = temp 0 * 1 + 0 (RGB and alpha), clamped */
     out(R300_US_CONFIG, 0u << R300_NLEVEL_SHIFT);
     out(R300_US_PIXSIZE, 0);
-    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
-                             R300_TEX_CODE_SIZE(0));
+    code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
+                R300_TEX_CODE_SIZE(0));
     out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
@@ -353,8 +369,8 @@ void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear)
     out(R300_TX_BORDER_COLOR_0, 0);
     out(R300_TX_ENABLE, 1);
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | R300_FIRST_TEX);
-    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
-                             R300_TEX_CODE_SIZE(0));
+    code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
+                R300_TEX_CODE_SIZE(0));
     out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0) |
                              R300_RGBA_OUT);
     out(R300_US_TEX_INST(0), R300_TEX_SRC_ADDR(0) | R300_TEX_DST_ADDR(0) | R300_TEX_ID(0) |
@@ -730,8 +746,8 @@ void r300_fprog_env(int n, const int *env)
     }
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
     out(R300_US_PIXSIZE, (uint32_t)(n + 1 + lay_fog));     /* (the highest temp used: the spare for a difference) */
-    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
-                             R300_TEX_CODE_SIZE(n ? n - 1 : 0));
+    code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
+                R300_TEX_CODE_SIZE(n ? n - 1 : 0));
     out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
@@ -976,8 +992,8 @@ static void fprog_finish(int n, int pixsize)
 {
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
     out(R300_US_PIXSIZE, (uint32_t)pixsize);
-    out(R300_US_CODE_OFFSET, R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
-                             R300_TEX_CODE_SIZE(n ? n - 1 : 0));
+    code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
+                R300_TEX_CODE_SIZE(n ? n - 1 : 0));
     out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
     out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));

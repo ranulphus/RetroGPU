@@ -79,6 +79,12 @@ static int probe(void)
     info.mmio_phys = radeon.mmio_phys;
     info.fifo_depth = 64;
     win_start = 0, win_end = radeon.vram_bytes;
+    /* (the R400 family: nothing of ours in the card's first megabyte. Athlon64's X700, XR2: with the vertices in
+     * 3D_DRAW_IMMD_2 packets and 16-bit colour, a back buffer at 600 KB drew each 16x16 tile of one pipe 0xFFFF and the
+     * other's wrong; the same at 1, 2, 4 or 8 MB, by register writes, or at 32 bits, right. DTRI3 drew right at 0 and
+     * 600 KB: the cause isn't known yet, the first megabyte left alone) */
+    if (radeon.flags & RADEON_R420)
+        win_start = 1u << 20;
 #if !defined(__WATCOMC__)
     {
         const char *e = getenv("DGL_RADEON_VRAM");
