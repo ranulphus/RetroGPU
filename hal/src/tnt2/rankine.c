@@ -305,6 +305,42 @@ void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels,
 
 void tnt2_rankine_unit_off(int u) { m1(0x1a0c + 0x20u * (uint32_t)u, 0); }
 
+void tnt2_rankine_depth(int test, uint32_t func, int write)
+{
+    uint32_t v[3];
+    v[0] = func, v[1] = write ? 1u : 0u, v[2] = test ? 1u : 0u;  /* DEPTH_FUNC, DEPTH_WRITE_ENABLE, DEPTH_TEST_ENABLE */
+    tnt2_methods(RK, 0x0a6c, v, 3);
+}
+
+void tnt2_rankine_stencil(int on, uint32_t func, int ref, int mask, int wmask, uint32_t fail, uint32_t zfail,
+                          uint32_t zpass)
+{
+    uint32_t v[8];
+    v[0] = on ? 1u : 0u, v[1] = (uint32_t)wmask & 0xFFu, v[2] = func, v[3] = (uint32_t)ref & 0xFFu;
+    v[4] = (uint32_t)mask & 0xFFu, v[5] = fail, v[6] = zfail, v[7] = zpass;
+    tnt2_methods(RK, 0x0328, v, 8);                     /* the front stencil, 0x328-0x344 in order */
+}
+
+void tnt2_rankine_blend(int on, uint32_t src, uint32_t dst)
+{
+    m1(0x0310, on ? 1u : 0u);
+    m1(0x0314, src << 16 | src);                        /* (alpha's factor high, colour's low) */
+    m1(0x0318, dst << 16 | dst);
+    m1(0x0320, 0x8006);                                 /* FUNC_ADD */
+}
+
+void tnt2_rankine_alpha_test(int on, uint32_t func, int ref)
+{
+    uint32_t v[3];
+    v[0] = on ? 1u : 0u, v[1] = func, v[2] = (uint32_t)ref & 0xFFu;
+    tnt2_methods(RK, 0x0304, v, 3);
+}
+
+void tnt2_rankine_color_mask(unsigned rgba)
+{
+    m1(0x0324, ((rgba >> 3) & 1u) << 24 | (rgba & 1u) << 16 | ((rgba >> 1) & 1u) << 8 | ((rgba >> 2) & 1u));
+}
+
 void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask)
 {
     uint32_t v[3];

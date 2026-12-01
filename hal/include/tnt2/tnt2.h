@@ -102,6 +102,15 @@ enum { TNT2_RK_565, TNT2_RK_1555, TNT2_RK_4444, TNT2_RK_8888, TNT2_RK_X888, TNT2
 void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
                        int wrap_t);
 void tnt2_rankine_unit_off(int u);
+/* The per-fragment state after the program (Mesa's nv30_state.c; the functions, factors and operations GL's enums):
+ * depth (func GL_NEVER..GL_ALWAYS), the front stencil, blending (one equation, add), the alpha test, the colour mask
+ * (bit 0 R, 1 G, 2 B, 3 A) */
+void tnt2_rankine_depth(int test, uint32_t func, int write);
+void tnt2_rankine_stencil(int on, uint32_t func, int ref, int mask, int wmask, uint32_t fail, uint32_t zfail,
+                          uint32_t zpass);
+void tnt2_rankine_blend(int on, uint32_t src, uint32_t dst);
+void tnt2_rankine_alpha_test(int on, uint32_t func, int ref);
+void tnt2_rankine_color_mask(unsigned rgba);
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
 void tnt2_set_ramp(const uint8_t ramp[256]);
