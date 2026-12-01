@@ -368,10 +368,25 @@ unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const 
     return tex;
 }
 
+unsigned tnt2_rankine_fprog_glide(uint32_t off, int textured, const tnt2_ghalf *c, const tnt2_ghalf *a,
+                                  int alpha_times_texel, int fog, const float *fogc)
+{
+    static uint32_t w[TNT2_FPROG_WORDS];
+    unsigned tex;
+    const int nw = tnt2_rankine_fprog_glide_build(w, &tex, textured, c, a, alpha_times_texel, fog, fogc);
+    volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
+    int i;
+    for (i = 0; i < nw; i++)
+        d[i] = w[i];
+    (void)d[0];
+    tnt2_rankine_fprog_use(off, tex);
+    return tex;
+}
+
 void tnt2_rankine_fprog_use(uint32_t off, unsigned tex_units)
 {
     m1(0x08e4, off | 1u);
-    m1(0x1d60, (11u - 1u) / 2u);                        /* (R0-R10) */
+    m1(0x1d60, (12u - 1u) / 2u);                        /* (R0-R11: the used registers less one, halved) */
     m1(0x1450, 0x00010004);
     m1(0x023c, tex_units);
 }

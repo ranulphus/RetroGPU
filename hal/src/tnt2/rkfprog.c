@@ -14,7 +14,8 @@ static uint32_t f2u(float f) { union { float f; uint32_t u; } c; c.f = f; return
  * input and one constant an instruction; a constant's four words right after its instruction.
  * Temps: R1 and R2 the units' texels, R3 the colour as it goes (fp32: no rounding between the stages), R4 the primary
  * colour (GL_COMBINE_ARB's PRIMARY_COLOR), R5-R7 an argument's 1 - x or a difference, R8 fog's factor, R9 ones, R10
- * halves; H0 written at the end. */
+ * halves, R11 a result before its scale; H0 written at the end. No destination scale (word 2's bits 28-30): the
+ * NV30 ignores it. */
 enum { OP_MOV = 0x01, OP_MUL = 0x02, OP_ADD = 0x03, OP_MAD = 0x04, OP_DP3 = 0x05, OP_TEX = 0x17, OP_EX2 = 0x1C,
        OP_LRP = 0x1F };
 #define SWZ_XYZW 0xE4u
@@ -97,12 +98,26 @@ static void stage_ops(int env, int fam, int *r, int *a)
     }
 }
 
+/* op into R3's masked components, saturated, times scale: the NV30 has no destination scale (Mesa sets the field on
+ * the NV40 only; t25 and t38 on bench G drew unscaled with it), so the result unsaturated into R11, then a multiply */
+static void scaled(int op, unsigned mask, int scale, fs a, fs b, fs c, const float *k)
+{
+    float s4[4];
+    if (scale <= 1) {
+        emit(op, 3, mask, 1, 0, -1, 0, a, b, c, k);
+        return;
+    }
+    emit(op, 11, mask, 0, 0, -1, 0, a, b, c, k);
+    s4[0] = s4[1] = s4[2] = s4[3] = (float)scale;
+    emit(OP_MUL, 3, mask, 1, 0, -1, 0, T(11, SWZ_XYZW), K(SWZ_XYZW), NONE(), s4);
+}
+
 /* GL_COMBINE_ARB's half (0 colour, 1 alpha) of stage u into R3 */
 static void combine_half(int alpha, const tnt2_stage *s, const float *env)
 {
     fs arg[3];
     const unsigned mask = alpha ? M_A : M_RGB;
-    const int fn = s->fn[alpha], sc = s->scale[alpha] >= 4 ? 2 : s->scale[alpha] >= 2 ? 1 : 0;
+    const int fn = s->fn[alpha], scale = s->scale[alpha] >= 4 ? 4 : s->scale[alpha] >= 2 ? 2 : 1;
     const int nargs = fn == TNT2_CMB_REPLACE ? 1 : fn == TNT2_CMB_INTERPOLATE ? 3 : 2;
     const float *k;
     int i;
@@ -131,37 +146,30 @@ static void combine_half(int alpha, const tnt2_stage *s, const float *env)
     k = arg[0].type == 2 || arg[1].type == 2 || arg[2].type == 2 ? env : NULL;
     switch (fn) {
     case TNT2_CMB_REPLACE:
-        emit(OP_MOV, 3, mask, 1, sc, -1, 0, arg[0], NONE(), NONE(), k);
+        scaled(OP_MOV, mask, scale, arg[0], NONE(), NONE(), k);
         break;
     case TNT2_CMB_ADD:
-        emit(OP_ADD, 3, mask, 1, sc, -1, 0, arg[0], arg[1], NONE(), k);
+        scaled(OP_ADD, mask, scale, arg[0], arg[1], NONE(), k);
         break;
     case TNT2_CMB_SUBTRACT:
-        emit(OP_ADD, 3, mask, 1, sc, -1, 0, arg[0], NEG(arg[1]), NONE(), k);
+        scaled(OP_ADD, mask, scale, arg[0], NEG(arg[1]), NONE(), k);
         break;
     case TNT2_CMB_ADD_SIGNED:                           /* a0 + a1 - 0.5 */
         emit(OP_ADD, 8, mask, 0, 0, -1, 0, arg[0], arg[1], NONE(), k);
-        emit(OP_ADD, 3, mask, 1, sc, -1, 0, T(8, SWZ_XYZW), NEG(T(10, SWZ_XYZW)), NONE(), NULL);
+        scaled(OP_ADD, mask, scale, T(8, SWZ_XYZW), NEG(T(10, SWZ_XYZW)), NONE(), NULL);
         break;
     case TNT2_CMB_INTERPOLATE:                          /* a0 a2 + a1 (1 - a2): LRP a2, a0, a1 */
-        emit(OP_LRP, 3, mask, 1, sc, -1, 0, arg[2], arg[0], arg[1], k);
+        scaled(OP_LRP, mask, scale, arg[2], arg[0], arg[1], k);
         break;
     case TNT2_CMB_DOT3_RGB:
-    case TNT2_CMB_DOT3_RGBA:                            /* 4 ((a0 - 0.5) . (a1 - 0.5)) */
+    case TNT2_CMB_DOT3_RGBA:                            /* 4 ((a0 - 0.5) . (a1 - 0.5)) times the scale */
         emit(OP_ADD, 6, M_ALL, 0, 0, -1, 0, arg[0], NEG(T(10, SWZ_XYZW)), NONE(), arg[0].type == 2 ? env : NULL);
         emit(OP_ADD, 7, M_ALL, 0, 0, -1, 0, arg[1], NEG(T(10, SWZ_XYZW)), NONE(), arg[1].type == 2 ? env : NULL);
-        /* (DOT3's own 4 times the stage's scale: x4 and x8 in the DP3; x16 by a second x4) */
-        if (sc < 2)
-            emit(OP_DP3, 3, fn == TNT2_CMB_DOT3_RGBA ? M_ALL : M_RGB, 1, sc + 2, -1, 0, T(6, SWZ_XYZW),
-                 T(7, SWZ_XYZW), NONE(), NULL);
-        else {
-            emit(OP_DP3, 8, M_ALL, 0, 2, -1, 0, T(6, SWZ_XYZW), T(7, SWZ_XYZW), NONE(), NULL);
-            emit(OP_MOV, 3, fn == TNT2_CMB_DOT3_RGBA ? M_ALL : M_RGB, 1, 2, -1, 0, T(8, SWZ_XYZW), NONE(), NONE(),
-                 NULL);
-        }
+        scaled(OP_DP3, fn == TNT2_CMB_DOT3_RGBA ? M_ALL : M_RGB, 4 * scale, T(6, SWZ_XYZW), T(7, SWZ_XYZW), NONE(),
+               NULL);
         break;
     default:                                            /* MODULATE */
-        emit(OP_MUL, 3, mask, 1, sc, -1, 0, arg[0], arg[1], NONE(), k);
+        scaled(OP_MUL, mask, scale, arg[0], arg[1], NONE(), k);
         break;
     }
 }
@@ -242,5 +250,101 @@ int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int n, const tn
         nfw += 4;
     }
     *tex_units = tex;
+    return nfw;
+}
+
+/* ---- FX5: Glide's combines ---------------------------------------------------------------------------------------
+ * R2 the rasteriser's colour, R3 the constant colour (its set), R1 the texel, R9 (0, 1, 0, 0) for zero and one; per half
+ * R4 1 - f when the factor is complemented, R5 other - local for the forms that subtract, R6 the result (each half
+ * writes its own components). */
+#define G_TF 4
+#define G_TD 5
+#define G_TR 6
+
+static fs gsrc(const tnt2_gsrc *s, int half)
+{
+    const unsigned swz = half || s->alpha ? SWZ_WWWW : SWZ_XYZW;
+    switch (s->src) {
+    case TNT2_GS_ZERO: return T(9, SWZ_XXXX);
+    case TNT2_GS_ONE: return T(9, SWZ_YYYY);
+    case TNT2_GS_CONST: return T(3, swz);
+    case TNT2_GS_TEX: return T(1, swz);
+    default: return T(2, swz);                          /* (ITER) */
+    }
+}
+
+static void gmad(int half, fs a, fs b, fs c, int d, int sat)
+{
+    emit(OP_MAD, d, half ? M_A : M_RGB, sat, 0, -1, 0, a, b, c, NULL);
+}
+
+static void glide_half(int half, const tnt2_ghalf *g)
+{
+    const fs zero = T(9, SWZ_XXXX), one = T(9, SWZ_YYYY);
+    const unsigned sw = half ? SWZ_WWWW : SWZ_XYZW;
+    fs L = gsrc(&g->local, half), O = gsrc(&g->other, half), AL, F = gsrc(&g->factor, half);
+    {
+        tnt2_gsrc la = g->alocal;
+        la.alpha = 1;
+        AL = gsrc(&la, half);
+    }
+    if (g->factor_inv) {
+        if (g->factor.src == TNT2_GS_ZERO)
+            F = one;
+        else if (g->factor.src == TNT2_GS_ONE)
+            F = zero;
+        else {
+            gmad(half, NEG(F), one, one, G_TF, 0);      /* R4 = 1 - f */
+            F = T(G_TF, sw);
+        }
+    }
+    switch (g->func) {
+    case TNT2_GF_ZERO: gmad(half, zero, zero, zero, G_TR, 1); break;
+    case TNT2_GF_LOCAL: gmad(half, L, one, zero, G_TR, 1); break;
+    case TNT2_GF_LOCAL_ALPHA: gmad(half, AL, one, zero, G_TR, 1); break;
+    case TNT2_GF_SCALE_OTHER: gmad(half, F, O, zero, G_TR, 1); break;
+    case TNT2_GF_SCALE_OTHER_ADD_LOCAL: gmad(half, F, O, L, G_TR, 1); break;
+    case TNT2_GF_SCALE_OTHER_ADD_LOCAL_ALPHA: gmad(half, F, O, AL, G_TR, 1); break;
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL:
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL:
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA:
+        gmad(half, O, one, NEG(L), G_TD, 0);            /* R5 = other - local */
+        gmad(half, F, T(G_TD, sw), g->func == TNT2_GF_SCALE_OTHER_MINUS_LOCAL ? zero
+             : g->func == TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL ? L : AL, G_TR, 1);
+        break;
+    case TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL: gmad(half, F, NEG(L), L, G_TR, 1); break;
+    case TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA: gmad(half, F, NEG(L), AL, G_TR, 1); break;
+    default: gmad(half, F, O, zero, G_TR, 1); break;
+    }
+    if (g->invert)
+        gmad(half, NEG(T(G_TR, sw)), one, one, G_TR, 1);   /* 1 - it */
+}
+
+int tnt2_rankine_fprog_glide_build(uint32_t *out, unsigned *tex_units, int textured, const tnt2_ghalf *c,
+                                   const tnt2_ghalf *a, int alpha_times_texel, int fog, const float *fogc)
+{
+    static const float zero_one[4] = { 0, 1, 0, 0 };
+    const int kset = textured ? 1 : 0;
+    fpw = out, nfw = 0;
+    mov(2, M_ALL, 0, IN(SWZ_XYZW), 1, NULL);            /* R2 = f[COL0] */
+    mov(3, M_ALL, 0, IN(SWZ_XYZW), 4 + kset, NULL);     /* R3 = the constant colour's set */
+    mov(9, M_ALL, 0, K(SWZ_XYZW), -1, zero_one);
+    if (textured)
+        emit(OP_TEX, 1, M_ALL, 0, 0, 4, 0, IN(SWZ_XYZW), NONE(), NONE(), NULL);
+    glide_half(0, c);
+    glide_half(1, a);
+    if (alpha_times_texel && textured)
+        emit(OP_MUL, G_TR, M_A, 1, 0, -1, 0, T(G_TR, SWZ_WWWW), T(1, SWZ_WWWW), NONE(), NULL);
+    if (fog) {
+        float fc[4];
+        emit(OP_MOV, 8, M_A, 1, 0, 4 + kset + 1, 0, IN(SWZ_XXXX), NONE(), NONE(), NULL);
+        fc[0] = fogc[0], fc[1] = fogc[1], fc[2] = fogc[2], fc[3] = 0;
+        emit(OP_LRP, G_TR, M_RGB, 1, 0, -1, 0, T(8, SWZ_WWWW), T(G_TR, SWZ_XYZW), K(SWZ_XYZW), fc);
+    }
+    emit(OP_MOV, -1, M_ALL, 0, 0, -1, 0, T(G_TR, SWZ_XYZW), NONE(), NONE(), NULL);   /* H0 */
+    fpw[nfw - 4] |= 1u;
+    fpw[nfw] = 1, fpw[nfw + 1] = 0, fpw[nfw + 2] = 0, fpw[nfw + 3] = 0;
+    nfw += 4;
+    *tex_units = (1u << (kset + 1 + (fog ? 1 : 0))) - 1u;
     return nfw;
 }

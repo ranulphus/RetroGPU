@@ -92,7 +92,9 @@ static int run(const uint32_t *w, int nw)
         case 0x1F: for (i = 0; i < 4; i++) r.v[i] = a.v[i] * b.v[i] + (1.0f - a.v[i]) * c.v[i]; break;
         default: bad++; memset(&r, 0, sizeof r); break;
         }
-        f = scale == 0 ? 1.0f : scale == 1 ? 2.0f : scale == 2 ? 4.0f : scale == 3 ? 8.0f : (bad++, 1.0f);
+        if (scale != 0)
+            bad++;                                      /* (the NV30 has no destination scale: t25, t38) */
+        f = 1.0f;
         for (i = 0; i < 4; i++) {
             r.v[i] *= f;
             if (sat)
@@ -396,11 +398,122 @@ static void test_fog(void)
         }
 }
 
+/* ---- Glide's combines (FX5) ----------------------------------------------------------------------------------- */
+
+static vec g_iter, g_const, g_tex;
+
+static float gval(const tnt2_gsrc *s, int half, int c, int force_alpha)
+{
+    const vec x = s->src == TNT2_GS_ITER ? g_iter : s->src == TNT2_GS_CONST ? g_const : g_tex;
+    if (s->src == TNT2_GS_ZERO) return 0;
+    if (s->src == TNT2_GS_ONE) return 1;
+    return half || s->alpha || force_alpha ? x.v[3] : x.v[c];
+}
+
+/* The Voodoo's combine unit (the Glide 2.4 reference's grColorCombine table) */
+static float voodoo_half(const tnt2_ghalf *g, int half, int c)
+{
+    const float L = gval(&g->local, half, c, 0), O = gval(&g->other, half, c, 0), AL = gval(&g->alocal, half, c, 1);
+    float f = gval(&g->factor, half, c, 0), r;
+    if (g->factor_inv)
+        f = 1 - f;
+    switch (g->func) {
+    case TNT2_GF_ZERO: r = 0; break;
+    case TNT2_GF_LOCAL: r = L; break;
+    case TNT2_GF_LOCAL_ALPHA: r = AL; break;
+    case TNT2_GF_SCALE_OTHER: r = f * O; break;
+    case TNT2_GF_SCALE_OTHER_ADD_LOCAL: r = f * O + L; break;
+    case TNT2_GF_SCALE_OTHER_ADD_LOCAL_ALPHA: r = f * O + AL; break;
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL: r = f * (O - L); break;
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL: r = f * (O - L) + L; break;
+    case TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA: r = f * (O - L) + AL; break;
+    case TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL: r = -f * L + L; break;
+    case TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA: r = -f * L + AL; break;
+    default: r = 0; break;
+    }
+    r = clampf(r);
+    return g->invert ? 1 - r : r;
+}
+
+static void check_glide(const char *what, int textured, const tnt2_ghalf *c, const tnt2_ghalf *a, int att, int fog)
+{
+    static const float fogc[3] = { 0.3f, 0.35f, 0.9f };
+    uint32_t w[TNT2_FPROG_WORDS];
+    unsigned tex;
+    const int kset = textured ? 1 : 0;
+    const float ff = 0.375f;
+    vec want;
+    int nw, ran, i;
+    memset(in, 0, sizeof in);
+    in[1] = g_iter;
+    in[4 + kset] = g_const;
+    in[5 + kset] = V(ff, 0, 0, 1);
+    texel[0] = g_tex;
+    nw = tnt2_rankine_fprog_glide_build(w, &tex, textured, c, a, att, fog, fogc);
+    bad = 0;
+    ran = run(w, nw);
+    cases++;
+    for (i = 0; i < 3; i++)
+        want.v[i] = voodoo_half(c, 0, i);
+    want.v[3] = voodoo_half(a, 1, 3);
+    if (att && textured)
+        want.v[3] *= g_tex.v[3];
+    if (fog)
+        for (i = 0; i < 3; i++)
+            want.v[i] = ff * want.v[i] + (1 - ff) * fogc[i];
+    CHECK(tex == (1u << (kset + 1 + (fog ? 1 : 0))) - 1u);
+    CHECK(!textured || tex_reads[0] == 4);
+    if (!close4(H0, want, 1e-4f) || bad || !ran) {
+        unit_failures++;
+        fprintf(stderr, "%s: got %.4f %.4f %.4f %.4f, want %.4f %.4f %.4f %.4f (bad %d, %d words)\n", what,
+                H0.v[0], H0.v[1], H0.v[2], H0.v[3], want.v[0], want.v[1], want.v[2], want.v[3], bad, nw);
+    }
+}
+
+static tnt2_gsrc GS(int src, int alpha) { tnt2_gsrc g; g.src = src, g.alpha = alpha; return g; }
+
+static void test_glide(void)
+{
+    static const int funcs[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x10 };
+    const int srcs[4][4] = {                    /* local, other, local alpha, factor */
+        { TNT2_GS_ITER, TNT2_GS_TEX, TNT2_GS_CONST, TNT2_GS_TEX },
+        { TNT2_GS_CONST, TNT2_GS_ITER, TNT2_GS_ITER, TNT2_GS_CONST },
+        { TNT2_GS_ITER, TNT2_GS_CONST, TNT2_GS_TEX, TNT2_GS_ONE },
+        { TNT2_GS_TEX, TNT2_GS_ITER, TNT2_GS_ITER, TNT2_GS_ZERO },
+    };
+    int fi, si, var, textured;
+    char what[96];
+    g_iter = V(0.8f, 0.45f, 0.2f, 0.6f);
+    g_const = V(0.3f, 0.9f, 0.55f, 0.35f);
+    g_tex = V(0.65f, 0.25f, 0.95f, 0.7f);
+    for (textured = 0; textured < 2; textured++)
+        for (fi = 0; fi < 11; fi++)
+            for (si = 0; si < 4; si++)
+                for (var = 0; var < 8; var++) {
+                    tnt2_ghalf c, a;
+                    const int *sr = srcs[si];
+                    if (!textured && (sr[0] == TNT2_GS_TEX || sr[1] == TNT2_GS_TEX || sr[2] == TNT2_GS_TEX ||
+                                      sr[3] == TNT2_GS_TEX))
+                        continue;
+                    memset(&c, 0, sizeof c);
+                    c.func = funcs[fi];
+                    c.local = GS(sr[0], 0), c.other = GS(sr[1], 0), c.alocal = GS(sr[2], 1);
+                    c.factor = GS(sr[3], (var & 4) != 0);        /* (the factor: a colour or an alpha) */
+                    c.factor_inv = var & 1, c.invert = (var & 2) != 0;
+                    a = c;
+                    a.func = funcs[(fi + 3) % 11], a.factor_inv = !(var & 1), a.invert = (var & 4) != 0;
+                    snprintf(what, sizeof what, "glide func %d/%d sources %d variant %d%s", c.func, a.func, si, var,
+                             textured ? " textured" : "");
+                    check_glide(what, textured, &c, &a, var == 5, var == 6 || var == 7);
+                }
+}
+
 void unit_run(void)
 {
     test_untextured();
     test_env();
     test_combine();
     test_fog();
-    CHECK(cases > 200);
+    test_glide();
+    CHECK(cases > 500);
 }

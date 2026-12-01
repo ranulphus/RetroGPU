@@ -150,6 +150,29 @@ int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int n, const tn
 void tnt2_rankine_scissor(int x0, int y0, int x1, int y1);      /* (exclusive; nothing when empty) */
 /* The vertex program and layout for it: position, colour, n units' sets, then the fog set when fog (4 floats each) */
 void tnt2_rankine_layout_gl(int n, int fog);
+/* Glide's colour and alpha combines (FX5) as a fragment program, exactly, as the R300's r300_fprog_glide (differences
+ * unclamped until the end): per half the function (TNT2_GF_*, Glide's GR_COMBINE_FUNCTION_ numbering), local, other,
+ * the local alpha and the factor (each a source, TNT2_GS_*, its colour or alpha), the factor complemented, the result
+ * inverted. Sources: the rasteriser's colour, the constant colour, unit 0's texel when textured. The constant colour
+ * comes in a set of its own (the same at every vertex: the program doesn't change with it): the set after the
+ * texture's (set 0 untextured, 1 textured); then the fog set when fog, its first component the factor (1 no fog),
+ * mixed towards fogc. alpha_times_texel: the alpha times the texel's alpha after it (chroma-keyed texels' alpha 0, for
+ * the alpha test). The layout: tnt2_rankine_layout_gl(textured + 1, fog). */
+enum { TNT2_GS_ZERO, TNT2_GS_ONE, TNT2_GS_ITER, TNT2_GS_CONST, TNT2_GS_TEX };
+enum { TNT2_GF_ZERO = 0, TNT2_GF_LOCAL = 1, TNT2_GF_LOCAL_ALPHA = 2, TNT2_GF_SCALE_OTHER = 3,
+       TNT2_GF_SCALE_OTHER_ADD_LOCAL = 4, TNT2_GF_SCALE_OTHER_ADD_LOCAL_ALPHA = 5, TNT2_GF_SCALE_OTHER_MINUS_LOCAL = 6,
+       TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL = 7, TNT2_GF_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA = 8,
+       TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL = 9, TNT2_GF_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA = 0x10 };
+typedef struct { int src, alpha; } tnt2_gsrc;
+typedef struct {
+    int func;
+    tnt2_gsrc local, other, alocal, factor;
+    int factor_inv, invert;
+} tnt2_ghalf;
+int tnt2_rankine_fprog_glide_build(uint32_t *out, unsigned *tex_units, int textured, const tnt2_ghalf *c,
+                                   const tnt2_ghalf *a, int alpha_times_texel, int fog, const float *fogc);
+unsigned tnt2_rankine_fprog_glide(uint32_t off, int textured, const tnt2_ghalf *c, const tnt2_ghalf *a,
+                                  int alpha_times_texel, int fog, const float *fogc);   /* written at off, made active */
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
 void tnt2_set_ramp(const uint8_t ramp[256]);
