@@ -48,4 +48,21 @@ static inline uint32_t hal_timing_hz_line(const struct hal_timing *t)
     return h ? (t->pclk_khz * 1000u + h / 2) / h : 0;
 }
 
+/* ---- the formulas (hal/src/mode/timing.c; display modes M2): integers only (GLOS's kernel has no FPU state of its
+   own and links no libgcc). Each: 0, or -1 (a size or rate out of its reach). */
+
+enum { HAL_CVT = 0, HAL_CVT_RB = 1, HAL_CVT_RB2 = 2 };
+
+/* VESA CVT 1.2 at an integer rate: HAL_CVT (a CRT's blanking: hsync -, vsync +), HAL_CVT_RB (reduced blanking v1:
+   160 pixels, 460 us; hsync +, vsync -), HAL_CVT_RB2 (v2: 80 pixels, a 1 kHz clock step). The width in cells of 8
+   (1366 is 1360, as CVT has it); no margins, not interlaced. */
+int hal_timing_cvt(unsigned w, unsigned h, unsigned hz, int kind, struct hal_timing *t);
+/* VESA GTF 1.1 (its default M, C, K, J), the line period made exact for the rate: the pixel clock pixels x lines x
+   rate (GLOS's [display] refresh's, 2026-11-25, moved here). */
+int hal_timing_gtf(unsigned w, unsigned h, unsigned hz, struct hal_timing *t);
+/* VESA DMT's own timing for a standard mode (rb: its reduced-blanking one, where DMT has one). */
+int hal_timing_dmt(unsigned w, unsigned h, unsigned hz, int rb, struct hal_timing *t);
+/* n / d for a 64-bit n, a 32-bit quotient (shift and subtract: no libgcc). */
+uint32_t hal_div64(uint64_t n, uint32_t d);
+
 #endif
