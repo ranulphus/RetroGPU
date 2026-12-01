@@ -607,9 +607,28 @@ static void cursor_build(void)
 
 /* The NV34's (docs/nv30.md): 64 x 64 pixels of ARGB8888 in video memory 32 KB above fb_usable (after the ring:
  * X.org's CursorStart), CR30 0x80 | its address >> 17, CR31 its address >> 11 in bits 7-2, CR2F its address >> 24
- * (nv_hw.c's NV10+ cursor words; PCRTC 0x600810's configuration left as the BIOS set it, as X.org leaves it);
- * transparent 0, the colours opaque (nv_cursor.c's ConvertCursor8888). The masks' 64 x 64 bits, all of them. */
+ * (nv_hw.c's NV10+ cursor words); transparent 0, the colours opaque (nv_cursor.c's ConvertCursor8888). The masks'
+ * 64 x 64 bits, all of them. Shown, PCRTC 0x600810 is the alpha cursor's configuration (nv_dac.c for every NV10+
+ * chip but the NV11: 0x00000100 | 0x04011000, 64 lines of 64 pixels, 32 bits, in video memory; the BIOS's
+ * 02000000 is a 32 x 32 16-bit cursor: the owner saw stripes on m925g, 2026-12-01) and PRAMDAC 0x680600's bit 29
+ * set (nv_dac.c's general |= 1 << 29); hidden, both as they were. */
 static uint32_t cursor_c0_32 = 0xFF000000u, cursor_c1_32 = 0xFFFFFFFFu;
+static uint32_t cursor_cfg_saved, cursor_gen_saved;
+static int cursor_cfg_set;
+
+static void cursor_cfg32(int on)
+{
+    if (on && !cursor_cfg_set) {
+        cursor_cfg_saved = tnt2_regs[0x600810 / 4], cursor_gen_saved = tnt2_regs[0x680600 / 4];
+        tnt2_regs[0x600810 / 4] = (cursor_cfg_saved & 0x10u) | 0x04011100u;
+        tnt2_regs[0x680600 / 4] = cursor_gen_saved | (1u << 29);
+        cursor_cfg_set = 1;
+    } else if (!on && cursor_cfg_set) {
+        tnt2_regs[0x600810 / 4] = cursor_cfg_saved;
+        tnt2_regs[0x680600 / 4] = cursor_gen_saved;
+        cursor_cfg_set = 0;
+    }
+}
 
 uint32_t tnt2_cursor_off(void) { return tnt2.fb_usable + (32u << 10); }
 
@@ -667,6 +686,8 @@ void tnt2_cursor_show(int on)
 {
     if (tnt2.arch == 10)
         return;
+    if (tnt2.arch == 30)
+        cursor_cfg32(on);
     crtc_w(0x1F, 0x57);
     crtc_w(0x31, (uint8_t)((crtc_r(0x31) & 0xFE) | (on ? 1 : 0)));
 }
