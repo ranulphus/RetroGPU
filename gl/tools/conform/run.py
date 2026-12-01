@@ -182,7 +182,7 @@ def check(test, card, pc=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*")
-    ap.add_argument("--card", default=os.environ.get("CARD", "g450"))
+    ap.add_argument("--card", default=os.environ.get("CARD"))
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("LOOPA_JOBS", "4")))
     ap.add_argument("--pre", action="append", default=[], help="RUN.BAT line before every test (SET DGL_...)")
     ap.add_argument("--bench", metavar="PC", help="run on this bench PC (on the host; references from --refs)")
@@ -191,6 +191,18 @@ def main():
     ap.add_argument("--bpp", type=int, default=16, choices=(8, 16, 32),
                     help="--soft, or a card of SOFT_DOS: the colour depth (results as soft, soft8, soft32)")
     a = ap.parse_args()
+    if a.card is None:
+        # (a bench PC's own card, as Glide's runner takes it: its tolerances and excuses are the manifest's for that
+        # card; t38's Radeon excuse was missed on the P3 when g450's were used, 2026-12-01)
+        a.card = "g450"
+        if a.bench:
+            import tomllib
+            cfg = tomllib.load(open(os.path.join(MGAHAL, "tools", "bench", "bench.toml"), "rb"))
+            local = os.path.join(MGAHAL, "tools", "bench", "bench.local.toml")
+            if os.path.exists(local):
+                for pc, v in tomllib.load(open(local, "rb")).get("pc", {}).items():
+                    cfg["pc"].setdefault(pc, {}).update(v)
+            a.card = cfg["pc"].get(a.bench, {}).get("card", a.card)
     if a.card in SOFT_DOS and a.bpp != 16 and not a.soft:
         global SOFT_BPP
         SOFT_BPP = a.bpp
