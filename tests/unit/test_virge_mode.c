@@ -1,0 +1,192 @@
+/* The ViRGE mode setter's register values (hal/src/virge/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz
+ * against VGA's own registers for it (mode 12h's CR0 5Fh, CR7 3Eh, CR9 40h, CR10 EAh), the same at 16 bits (two
+ * DCLKs a pixel: the horizontal counts and the clock twice), 1280x1024's quarter (half the clock across, double
+ * scan, the monitor's line rate), the limits; the DCLK PLL against 86Box's decoding of SR12/SR13; the writes to a
+ * card of registers. */
+#include "unit.h"
+#include "virge/mode.h"
+#include "mga/sys.h"
+
+/* A card of VGA ports alone: the CRTC's and the sequencer's indexed registers, MISC. */
+static uint8_t cr[256], sr[256], misc, ci, si;
+static int sr15_writes, dclk_loaded;
+
+void sys_outb(uint16_t port, uint8_t v)
+{
+    switch (port) {
+    case 0x3D4: ci = v; break;
+    case 0x3D5:
+        if (ci <= 7 && (cr[0x11] & 0x80))
+            break;                              /* (CR0-7 protected) */
+        cr[ci] = v;
+        break;
+    case 0x3C4: si = v; break;
+    case 0x3C5:
+        if (si == 0x15) {
+            sr15_writes++;
+            if ((v & 0x02) && (v & 0x20))
+                dclk_loaded = 1;
+        }
+        sr[si] = v;
+        break;
+    case 0x3C2: misc = v; break;
+    }
+}
+
+uint8_t sys_inb(uint16_t port)
+{
+    switch (port) {
+    case 0x3D5: return cr[ci];
+    case 0x3C5: return sr[si];
+    }
+    return 0;
+}
+
+static struct hal_timing T(uint32_t khz, int ha, int hf, int hs, int hb, int va, int vf, int vs, int vb, int fl)
+{
+    struct hal_timing t;
+    memset(&t, 0, sizeof t);
+    t.pclk_khz = khz;
+    t.h_active = (uint16_t)ha, t.h_front = (uint16_t)hf, t.h_sync = (uint16_t)hs, t.h_back = (uint16_t)hb;
+    t.v_active = (uint16_t)va, t.v_front = (uint16_t)vf, t.v_sync = (uint16_t)vs, t.v_back = (uint16_t)vb;
+    t.flags = (uint8_t)fl;
+    return t;
+}
+
+static void test_640(void)
+{
+    struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
+    struct virge_crtc_set s;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 640, 1, &s), 0);
+    CHECK_EQ(s.crtc[0x00], 0x5F);               /* 800 / 8 - 5 */
+    CHECK_EQ(s.crtc[0x01], 0x4F);
+    CHECK_EQ(s.crtc[0x02], 0x4F);
+    CHECK_EQ(s.crtc[0x03], 0x83);
+    CHECK_EQ(s.crtc[0x04], 0x52);               /* 656 / 8 */
+    CHECK_EQ(s.crtc[0x05], 0x9E);
+    CHECK_EQ(s.crtc[0x06], 0x0B);
+    CHECK_EQ(s.crtc[0x07], 0x3E);
+    CHECK_EQ(s.crtc[0x09], 0x40);
+    CHECK_EQ(s.crtc[0x10], 0xEA);
+    CHECK_EQ(s.crtc[0x11], 0x2C);
+    CHECK_EQ(s.crtc[0x12], 0xDF);
+    CHECK_EQ(s.crtc[0x13], 80);                 /* 640 bytes / 8 */
+    CHECK_EQ(s.crtc[0x15], 0xDF);
+    CHECK_EQ(s.crtc[0x16], 0x0C);
+    CHECK_EQ(s.cr5d, 0x08);                     /* (the blank's end, 99: its bit 6) */
+    CHECK_EQ(s.cr5e, 0x40);                     /* (the line compare's bit 10) */
+    CHECK_EQ(s.cr51, 0);
+    CHECK_EQ(s.misc, 0xEF);
+    CHECK_EQ(s.dclk_khz, 25175);
+}
+
+static void test_640_16(void)
+{
+    struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
+    struct virge_crtc_set s;
+    unsigned off;
+    CHECK_EQ(virge_crtc_compute(&t, 16, 640, 1, &s), 0);
+    CHECK_EQ(s.crtc[0x00], 195);                /* 1600 / 8 - 5 */
+    CHECK_EQ(s.crtc[0x01], 159);                /* 1280 / 8 - 1 */
+    CHECK_EQ(s.crtc[0x04], 164);                /* 1312 / 8 */
+    off = s.crtc[0x13] | (unsigned)(s.cr51 & 0x30) << 4;
+    CHECK_EQ(off, 160);                         /* 1280 bytes / 8 */
+    CHECK_EQ(s.dclk_khz, 50350);
+    CHECK_EQ(s.crtc[0x06], 0x0B);               /* (the vertical as at 8 bits) */
+}
+
+static void test_quarter(void)
+{
+    struct hal_timing t = T(108000, 1280, 48, 112, 248, 1024, 1, 3, 38, HAL_T_HPOS | HAL_T_VPOS);
+    struct virge_crtc_set s;
+    unsigned ht, vt, vd;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 640, 2, &s), 0);         /* 640x512 at 1280x1024's line and frame rates */
+    ht = (s.crtc[0x00] | (unsigned)(s.cr5d & 1) << 8) + 5;
+    CHECK_EQ(ht, 106);                          /* 844 / 8, rounded */
+    CHECK_EQ(s.crtc[0x01], 79);                 /* 640 / 8 - 1 */
+    CHECK_EQ(s.crtc[0x09] & 0x80, 0x80);        /* double scan */
+    vt = s.crtc[0x06] | (unsigned)(s.crtc[0x07] & 1) << 8 | (unsigned)(s.crtc[0x07] & 0x20) << 4
+        | (unsigned)(s.cr5e & 1) << 10;
+    vd = s.crtc[0x12] | (unsigned)(s.crtc[0x07] & 2) << 7 | (unsigned)(s.crtc[0x07] & 0x40) << 3
+        | (unsigned)(s.cr5e & 2) << 9;
+    CHECK_EQ(vt + 2, 1066);                     /* the monitor's lines */
+    CHECK_EQ(vd + 1, 1024);
+    CHECK_EQ(s.dclk_khz, 54255);                /* 108 MHz x 848 / 1688: the line rate 1280x1024's */
+    CHECK_EQ(s.misc & 0xC0, 0);
+}
+
+static void test_limits(void)
+{
+    struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
+    struct hal_timing big = T(148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 0);
+    struct virge_crtc_set s;
+    CHECK_EQ(virge_crtc_compute(&t, 32, 640, 1, &s), -1);       /* (8 and 16 bits only) */
+    CHECK_EQ(virge_crtc_compute(&t, 8, 640, 4, &s), -1);
+    CHECK_EQ(virge_crtc_compute(&t, 8, 0, 1, &s), -1);
+    CHECK_EQ(virge_crtc_compute(&big, 16, 1920, 1, &s), -1);    /* (4400 DCLKs a line: past the CRTC's 9 bits) */
+    CHECK_EQ(virge_crtc_compute(&big, 8, 1920, 1, &s), 0);      /* (2200: within; the clock is the caller's) */
+    t.flags = HAL_T_INTERLACE;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 640, 1, &s), -1);
+}
+
+static void test_pll(void)
+{
+    struct virge_pll p;
+    CHECK_EQ(virge_pll_compute(25175, 14318, 270000, 3, &p), 0);
+    CHECK(p.khz >= 25050 && p.khz <= 25300);
+    CHECK_EQ(virge_pll_khz(p.m, p.n, p.r, 14318), p.khz);
+    CHECK(p.m >= 1 && p.m <= 127 && p.n >= 1 && p.n <= 31 && p.r <= 3);
+    CHECK_EQ(virge_pll_compute(54255, 14318, 270000, 3, &p), 0);
+    CHECK(p.khz >= 53985 && p.khz <= 54527);
+    CHECK_EQ(virge_pll_compute(135000, 14318, 270000, 3, &p), 0);
+    CHECK_EQ(p.r, 0);
+    CHECK_EQ(virge_pll_compute(300000, 14318, 270000, 3, &p), -1);  /* (past the VCO) */
+    CHECK_EQ(virge_pll_compute(12000, 14318, 270000, 3, &p), -1);   /* (needs R 4: the ViRGE's 2 bits stop at 3) */
+    CHECK_EQ(virge_pll_compute(12000, 14318, 270000, 7, &p), 0);    /* (the ViRGE/DX's 3) */
+    CHECK_EQ(virge_pll_khz(0x3E, 0x0D, 0, 14318), 14318 * 64 / 15); /* (86Box: (M+2) / ((N+2) 2^R) x 14.318) */
+}
+
+static void test_set(void)
+{
+    struct hal_timing t = T(108000, 1280, 48, 112, 248, 1024, 1, 3, 38, HAL_T_HPOS | HAL_T_VPOS);
+    struct virge_crtc_set s;
+    struct virge_pll p;
+    unsigned i, same = 1;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 640, 2, &s), 0);
+    CHECK_EQ(virge_pll_compute(s.dclk_khz, 14318, 270000, 7, &p), 0);
+    memset(cr, 0, sizeof cr), memset(sr, 0, sizeof sr);
+    cr[0x11] = 0x80;                            /* (as a BIOS leaves it: CR0-7 protected) */
+    cr[0x14] = 0x40, cr[0x17] = 0xE3;           /* (the BIOS's addressing) */
+    cr[0x51] = 0x81, cr[0x5E] = 0x80;
+    CHECK_EQ(virge_mode_set(&s, &p), 0);
+    for (i = 0; i < 0x19; i++)
+        if (i != 0x0B && i != 0x0E && i != 0x0F && i != 0x0C && i != 0x0D && i != 0x14 && i != 0x17
+            && cr[i] != s.crtc[i])
+            same = 0;
+    CHECK(same);
+    CHECK_EQ(cr[0x14], 0x40);                   /* (the BIOS's, kept) */
+    CHECK_EQ(cr[0x17], 0xE3);
+    CHECK_EQ(cr[0x5D], s.cr5d);
+    CHECK_EQ(cr[0x5E], 0x80 | s.cr5e);          /* (its bit 7 kept) */
+    CHECK_EQ(cr[0x51], (0x81 & ~0x30) | s.cr51);
+    CHECK_EQ(cr[0x3B], s.cr3b);
+    CHECK_EQ(cr[0x38], 0x48);
+    CHECK_EQ(cr[0x39], 0xA5);
+    CHECK_EQ(sr[0x12], p.n | p.r << 5);
+    CHECK_EQ(sr[0x13], p.m);
+    CHECK(dclk_loaded);
+    CHECK_EQ(sr[0x15] & 0x22, 0);               /* (the load's bits down again) */
+    CHECK_EQ(misc, s.misc);
+    CHECK_EQ(sr[0x01] & 0x20, 0);               /* (the screen on) */
+}
+
+int unit_main(void)
+{
+    test_640();
+    test_640_16();
+    test_quarter();
+    test_limits();
+    test_pll();
+    test_set();
+    return 0;
+}
