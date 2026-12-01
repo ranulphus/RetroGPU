@@ -69,6 +69,23 @@ written, so its entry says `drive = "D"`. run.py then writes `D:\TEST` and `D:\O
 `C:\TEST`, `C:\OUT` and a bare `C:` in RUN.BAT (callers' `--cmd` lines included), and refuses a job
 in which any other `C:` remains. Such a PC runs over ssh only; the poller's jobs use `C:\HX`.
 
+**The PCs by machine** (the owner, 2026-12-01: named from the machine, never from the card, since cards move between
+them; the names are on labels on the cases and are `bench.local.toml`'s keys; the old keys, letters and card names stay
+as aliases until every session has moved):
+
+| Name | Was | Machine | Card (2026-12-01) |
+|---|---|---|---|
+| ibm300pl | bench A, `bench-g400` | IBM PC 300PL, Pentium II, 440BX | Matrox G400 |
+| p3 | bench B, `bench-p3` | Pentium III | Radeon 7500 (RV200) |
+| 486 | bench C, `bench-486` | 486DX4-100 | S3 ViRGE/DX and a PCI G450 |
+| mmx | bench D | Pentium MMX, ESS ES1887 | (no GLOS yet) |
+| tualatin | bench E, `bench-e` | Pentium III-S 1133 (Tualatin), i815 | Quadro2 MXR (NV11) |
+| p4cuda | bench F, `bench-g450`, `p4cuda` | the P4-CUDA PC | a GeForce 6200 coming (the X550 died 2026-12-01) |
+| m925g | bench G, `bench-g` | PCChips M925G, Pentium 4 1.8 | GeForce FX 5200 (NV34) |
+| (by its CPU) | bench H | new 2026-12-01 | Radeon X700 Pro (RV410) |
+
+The milestone-era table (Matrox cards, serial ports):
+
 | PC | Card | Serial port (default) | Notes |
 |---|---|---|---|
 | bench-g100 | Productiva G100 | /dev/ttyS0 | milestone S |
