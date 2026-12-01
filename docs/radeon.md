@@ -737,3 +737,25 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   cursor, close). The layer maps 32 MB of the 256.
 - GLOS-WARN: `vif-stuck at=00af:3023` around each VBE mode set (three a DTWOD run; GLOS's stub, GLOS looking at it),
   `agent-start cfg=unsettled` once after a reboot. Extracts sent to GLOS.
+
+### XR2: the back ends on the RV410 (athlon64, 2026-12-01)
+
+- **The first run** through the R300 back ends unchanged: DOS-GL 7/45, Glide 4/27, the replays far off. Every
+  triangle's coverage exact, but its 16x16 tiles (GB_TILE_CONFIG's tile size: the two pipes' share of the screen)
+  in two wrong colours, one pipe's 0xFFFF and the other's depending on the triangle.
+- **Narrowed on the card:** DTRI3 (new options `bpp=16`, `immd=1`, `off=KB`) drew right at 16 and 32 bits, by register
+  writes, through the ring's register packets or in 3D_DRAW_IMMD_2 packets, at offsets 0 and 600 KB. DOS-GL drew
+  right at 32 bits; without the ring (`DGL_RADEON_RING=0`); with the ring's register packets (new `DGL_R300_IMMD=0`);
+  or with its buffers 1, 2, 4 or 8 MB up (`DGL_RADEON_VRAM`). Wrong only with IMMD_2 packets, 16-bit colour and the
+  buffers from the card's offset 0 (the back buffer at 600 KB). **The cause isn't known:** the device keeps the R400
+  family's buffers above the first megabyte (one of 256).
+- Also set, after Mesa 20.3.5's Gallium r300 (MIT): `R400_US_CODE_EXT` 0 with every program and `R400_US_CODE_BANK` 0
+  ("appears to affect shaders even if r390_mode is disabled"), `SU_REG_DEST` every pipe. Neither changed the picture;
+  kept as Mesa's.
+- **Then:** DOS-GL's conformance 45/45 at 16 bits and 45/45 at 32 (the stencil tests t33 and t45 included); **t39's
+  S3TC textures drawn from their blocks in the chip's DXT formats** (written for the X550, untried there: the R300
+  family's DXT confirmed); Glide's 26/27 (t22 needs a capture device); the replays: GTA's four frames with no pixel
+  past the tolerance (worst 36 levels), Screamer Rally's at most 0.22% past; every swap a flip in the stream, no
+  time-out.
+- GLOS-WARN: `vif-stuck` about every VBE mode set (004b:0031 most, 00af:*): GLOS's stub waiting on the X700's BIOS,
+  not a fault (GLOS, 2026-12-01: to be quietened for BIOS video calls). The logs in ~/bench-archive/athlon64.
