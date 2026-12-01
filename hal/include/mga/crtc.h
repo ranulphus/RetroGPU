@@ -29,8 +29,9 @@ struct mga_pll {
 int mga_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, unsigned zoom, uint32_t mclk_khz,
                      struct mga_crtc_set *out);
 /* M, N, P and S for khz from a reference of ref_khz (the G100-G400's PLL: Fvco = Fref (N + 1) / (M + 1), Fo =
-   Fvco / (P + 1), the VCO 50 to vco_max_khz): the nearest. 0, or -1 (out of reach). */
-int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, struct mga_pll *out);
+   Fvco / (P + 1), the VCO 50 to vco_max_khz; M up to 31 on the G400 (g400), 6 on the G100 and G200; N from 7; S's
+   bands by family): the nearest, within 0.5%. 0, or -1 (out of reach). */
+int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, int g400, struct mga_pll *out);
 /* The clock a set C makes (XPIXPLLC* as read), for the reference's measure (docs/matrox-modes.md). */
 uint32_t mga_pll_khz(uint8_t m, uint8_t n, uint8_t ps, uint32_t ref_khz);
 

@@ -27,13 +27,19 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
         return -1;
     if (he <= hs || hs <= hd + 2 || ht <= hd || ht < he)   /* (the sync after the display; the blank's end past it) */
         return -1;
+    if (he - hs >= 64)                          /* (CR05's 5 bits and CR5D's 32 more: 63 characters at most) */
+        return -1;
     /* The row: CR13 with CR51 <5:4> above it, in 8 bytes. */
     if (!pitch_px || (pitch_px * (bpp / 8u)) % 8)
         return -1;
     offset = pitch_px * (bpp / 8u) / 8;
     if (offset > 0x3FF)
         return -1;
-    fetch = ((ht - 4) + hs) / 2;                /* (between the total - 5 and the sync's start, as BIOSes put it) */
+    /* (between the total - 5 and the sync's start, as BIOSes put it; at least 4 past the sync's start, else the
+       total - 4: X.org's s3virge, DOS-GL's review) */
+    fetch = ((ht - 4) + hs) / 2;
+    if (fetch < hs + 4)
+        fetch = ht - 4 + 1;
     out->crtc[0x00] = (uint8_t)(ht - 4);
     out->crtc[0x01] = (uint8_t)hd;
     out->crtc[0x02] = (uint8_t)hd;              /* (no overscan: the blank begins where the display ends) */
@@ -53,8 +59,9 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
     out->crtc[0x15] = (uint8_t)vd;
     out->crtc[0x16] = (uint8_t)(vt + 1);
     out->crtc[0x18] = (uint8_t)lc;
+    /* (bit 5: 32 more characters of sync, past CR05's 5-bit end: a sync of 32 or more, X.org's rule) */
     out->cr5d = (uint8_t)((((ht - 4) & 0x100) >> 8) | ((hd & 0x100) >> 7) | ((hd & 0x100) >> 6) | ((ht & 0x40) >> 3)
-                          | ((hs & 0x100) >> 4) | ((fetch & 0x100) >> 2));
+                          | ((hs & 0x100) >> 4) | (he - hs >= 32 ? 0x20 : 0) | ((fetch & 0x100) >> 2));
     out->cr5e = (uint8_t)(((vt & 0x400) >> 10) | ((vd & 0x400) >> 9) | ((vd & 0x400) >> 8) | ((vs & 0x400) >> 6)
                           | ((lc & 0x400) >> 4));
     out->cr51 = (uint8_t)((offset & 0x300) >> 4);

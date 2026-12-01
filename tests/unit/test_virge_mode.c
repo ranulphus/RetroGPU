@@ -115,6 +115,38 @@ static void test_quarter(void)
     CHECK_EQ(s.misc & 0xC0, 0);
 }
 
+static void test_wide_sync(void)
+{
+    /* DMT 1024x768 at 60 Hz at 16 bits: its 136-pixel sync is 272 DCLKs, 34 characters: CR5D bit 5, CR05's end the
+       low 5 bits (the 5-bit match at 2, then 32 more). */
+    struct hal_timing t = T(65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0);
+    struct virge_crtc_set s;
+    unsigned hs, he;
+    CHECK_EQ(virge_crtc_compute(&t, 16, 1024, 1, &s), 0);
+    hs = s.crtc[0x04] | (unsigned)(s.cr5d & 0x10) << 4;
+    he = hs + 34;
+    CHECK_EQ(s.cr5d & 0x20, 0x20);
+    CHECK_EQ(s.crtc[0x05] & 0x1F, he & 0x1F);
+    CHECK_EQ(virge_crtc_compute(&t, 8, 1024, 1, &s), 0);
+    CHECK_EQ(s.cr5d & 0x20, 0);                 /* (17 characters at 8 bits) */
+    t.h_sync = 520;                             /* (65 characters: past 63) */
+    t.h_back = 24;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 1024, 1, &s), -1);
+}
+
+static void test_fetch(void)
+{
+    /* Narrow blanking (80 pixels in all, 1280 wide: the sync 2 characters after the display): the midpoint would
+       be 1 past the sync's start; at least 4 past it, else the total - 4 (X.org's rule). */
+    struct hal_timing t = T(68250, 1280, 16, 32, 32, 768, 3, 7, 12, 0);
+    struct virge_crtc_set s;
+    unsigned hs, cr00;
+    CHECK_EQ(virge_crtc_compute(&t, 8, 1280, 1, &s), 0);
+    hs = s.crtc[0x04] | (unsigned)(s.cr5d & 0x10) << 4;
+    cr00 = s.crtc[0x00] | (unsigned)(s.cr5d & 1) << 8;
+    CHECK((s.cr3b | (unsigned)(s.cr5d & 0x40) << 2) >= hs + 4 || (s.cr3b | (unsigned)(s.cr5d & 0x40) << 2) == cr00 + 1);
+}
+
 static void test_limits(void)
 {
     struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
@@ -186,6 +218,8 @@ int unit_main(void)
     test_640_16();
     test_quarter();
     test_limits();
+    test_wide_sync();
+    test_fetch();
     test_pll();
     test_set();
     return 0;

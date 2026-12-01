@@ -136,7 +136,12 @@ static void test_quarter(void)
 static void test_limits(void)
 {
     struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
+    struct hal_timing wide = T(268500, 2560, 48, 32, 80, 1600, 3, 6, 37, 0);
     struct mga_crtc_set s;
+    CHECK_EQ(mga_crtc_compute(&wide, 16, 2560, 1, 0, &s), -1);  /* (CRTC1 has 8 bits: 2048 wide at most) */
+    t.flags = HAL_T_DBLSCAN;
+    CHECK_EQ(mga_crtc_compute(&t, 16, 640, 1, 0, &s), -1);      /* (double scan: refused, not set single) */
+    t.flags = 0;
     CHECK_EQ(mga_crtc_compute(&t, 24, 640, 1, 0, &s), -1);      /* (24 bpp: not offered) */
     CHECK_EQ(mga_crtc_compute(&t, 16, 636, 1, 0, &s), -1);      /* (a pitch not in 128 bits) */
     t.h_front = 8, t.h_sync = 8;                /* (the sync too close to the display's end) */
@@ -165,19 +170,29 @@ static void test_pll(void)
     struct mga_pll p;
     CHECK_EQ(mga_pll_khz(0x06, 0x33, 0x1F, 27000), 25071);     /* bench A's BIOS: 27 x 52 / 7 / 8 */
     CHECK_EQ(mga_pll_khz(0x01, 0x1B, 0x17, 14318), 25056);     /* 86Box's G400 BIOS: 14.318 x 28 / 2 / 8 */
-    CHECK_EQ(mga_pll_compute(25175, 27000, 310000, &p), 0);
+    CHECK_EQ(mga_pll_compute(25175, 27000, 310000, 1, &p), 0);
     CHECK(p.khz > 25050 && p.khz < 25300);
     CHECK(p.m >= 1 && p.m <= 31 && p.n >= 1 && p.n <= 127);
     CHECK_EQ(mga_pll_khz(p.m, p.n, p.ps, 27000), p.khz);
     CHECK(vco_ok(&p));
-    CHECK_EQ(mga_pll_compute(148500, 27000, 310000, &p), 0);
+    CHECK_EQ(mga_pll_compute(148500, 27000, 310000, 1, &p), 0);
     CHECK(p.khz > 147800 && p.khz < 149200);
     CHECK(vco_ok(&p));
-    CHECK_EQ(mga_pll_compute(148500, 14318, 310000, &p), 0);
+    CHECK_EQ(mga_pll_compute(148500, 14318, 310000, 1, &p), 0);
     CHECK(p.khz > 147800 && p.khz < 149200);
-    CHECK_EQ(mga_pll_compute(400000, 27000, 310000, &p), -1);  /* (beyond the VCO) */
-    CHECK_EQ(mga_pll_compute(193250, 27000, 250000, &p), 0);   /* (a lower VCO limit: P 0 within it) */
+    CHECK_EQ(mga_pll_compute(400000, 27000, 310000, 1, &p), -1);  /* (beyond the VCO) */
+    CHECK_EQ(mga_pll_compute(193250, 27000, 250000, 1, &p), 0);   /* (a lower VCO limit: P 0 within it) */
     CHECK(p.khz > 192300 && p.khz < 194200);
+    /* The G100 and G200 (X.org's MGAGCalcClock): M 1-6, N from 7, the VCO's bands 100/140/180 MHz. */
+    CHECK_EQ(mga_pll_compute(25175, 27000, 250000, 0, &p), 0);
+    CHECK(p.khz > 25050 && p.khz < 25300);
+    CHECK(p.m >= 1 && p.m <= 6 && p.n >= 7);
+    CHECK_EQ(mga_pll_compute(108000, 14318, 250000, 0, &p), 0);
+    CHECK(p.m <= 6 && p.n >= 7);
+    {                                           /* (108 MHz: its VCO 108 x (P + 1); X.org's band for it) */
+        uint32_t f = mga_pll_khz(p.m, p.n, p.ps & 7u, 14318) * ((p.ps & 7u) + 1u), s = (p.ps >> 3) & 3u;
+        CHECK_EQ(s, f < 100000u ? 0u : f < 140000u ? 1u : f < 180000u ? 2u : 3u);
+    }
 }
 
 /* On the fake card: what mode_set wrote is what compute made; the PLL written with the pixel clock stopped,
@@ -192,7 +207,7 @@ static void test_set(void)
     memset(&mga, 0, sizeof mga);
     mga.family = MGA_FAMILY_G400, mga.device_id = 0x0525, mga.revision = 3;
     CHECK_EQ(mga_crtc_compute(&t, 32, 1920, 1, 0, &s), 0);
-    CHECK_EQ(mga_pll_compute(t.pclk_khz, 27000, 310000, &p), 0);
+    CHECK_EQ(mga_pll_compute(t.pclk_khz, 27000, 310000, 1, &p), 0);
     seq[1] = 0x01;
     CHECK_EQ(mga_mode_set(&s, &p), 0);
     for (i = 0; i < sizeof s.crtc; i++)

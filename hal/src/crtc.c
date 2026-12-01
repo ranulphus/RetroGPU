@@ -31,10 +31,11 @@ int mga_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_px
     unsigned ve = t->v_active + t->v_front + t->v_sync, vt = hal_timing_vtotal(t) - 2u;
     unsigned offset, lc = 0x7FF, depth = bpp / 8;
     memset(out, 0, sizeof *out);
-    if ((bpp != 8 && bpp != 16 && bpp != 32) || (zoom != 1 && zoom != 2 && zoom != 4) || (t->flags & HAL_T_INTERLACE)
-        || !t->h_active || !t->v_active)
-        return -1;
-    if (ht - 4 > 0x1FF || hs > 0x1FF || hd > 0xFF + 0x100 || vt > 0xFFF || vd > 0x7FF || vs > 0xFFF)
+    if ((bpp != 8 && bpp != 16 && bpp != 32) || (zoom != 1 && zoom != 2 && zoom != 4)
+        || (t->flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN)) || !t->h_active || !t->v_active)
+        return -1;                              /* (a double-scan timing would be set single-scanned: refused) */
+    /* (hdispend, CRTC1, has no bit 8: CRTCEXT1's bit 1 is the blank start's, which hd fills too, as X.org's does) */
+    if (ht - 4 > 0x1FF || hs > 0x1FF || hd > 0xFF || vt > 0xFFF || vd > 0x7FF || vs > 0xFFF)
         return -1;
     if (he <= hs || hs <= hd + 2 || ht <= hd || ht < he)   /* (hsyncstr > hdispend + 2; the blank's end past the sync) */
         return -1;
@@ -96,20 +97,23 @@ int mga_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_px
     return 0;
 }
 
-int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, struct mga_pll *out)
+int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, int g400, struct mga_pll *out)
 {
     static const uint8_t ps[4] = { 0, 1, 3, 7 };
-    uint32_t best_err = 0xFFFFFFFFu, m, n, i;
+    /* (M: 1-31 on the G400, 1-6 on the G100 and G200; N from 7 on every G chip: X.org's MGAGCalcClock. The VCO's
+       S bands: the G400 specification's, X.org's for the others: DOS-GL's review, 2026-12-01) */
+    uint32_t best_err = 0xFFFFFFFFu, m, n, i, m_max = g400 ? 31 : 6;
+    uint32_t b1 = g400 ? 110000u : 100000u, b2 = g400 ? 170000u : 140000u, b3 = g400 ? 240000u : 180000u;
     if (!khz || !ref_khz)
         return -1;
     for (i = 0; i < 4; i++) {
         uint32_t vco = khz * (ps[i] + 1u);
         if (vco < 50000u || vco > vco_max_khz)
             continue;
-        for (m = 1; m <= 31; m++) {
+        for (m = 1; m <= m_max; m++) {
             uint32_t got, err;
             n = hal_div64((uint64_t)vco * (m + 1) + ref_khz / 2, ref_khz);  /* (no libgcc: GLOS's kernel) */
-            if (n < 2 || n > 128)
+            if (n < 8 || n > 128)
                 continue;
             n -= 1;                             /* (Fvco = Fref (n + 1) / (m + 1)) */
             got = hal_div64((uint64_t)ref_khz * (n + 1), m + 1) / (ps[i] + 1u);
@@ -118,7 +122,7 @@ int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, struct
                 uint32_t f = got * (ps[i] + 1u);
                 best_err = err;
                 out->m = (uint8_t)m, out->n = (uint8_t)n;
-                out->ps = (uint8_t)(ps[i] | ((f < 110000u ? 0 : f < 170000u ? 1 : f < 240000u ? 2 : 3) << 3));
+                out->ps = (uint8_t)(ps[i] | ((f < b1 ? 0 : f < b2 ? 1 : f < b3 ? 2 : 3) << 3));
                 out->khz = got;
             }
         }
@@ -189,7 +193,7 @@ int mga_mode_set(const struct mga_crtc_set *s, const struct mga_pll *p)
     seq_screen(0);
     /* The pixel clock (spec 4-93): stopped, set C written, its lock waited for, started again. */
     clk = dac_r(XPIXCLKCTRL);
-    dac_w(XPIXCLKCTRL, (uint8_t)(clk | 0x04));
+    dac_w(XPIXCLKCTRL, (uint8_t)(clk | 0x04 | 0x08));  /* (stopped; the PLL powered, whatever the BIOS's mode left) */
     dac_w(XPIXPLLCM, p->m);
     dac_w(XPIXPLLCN, p->n);
     dac_w(XPIXPLLCP, p->ps);
