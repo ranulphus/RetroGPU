@@ -722,3 +722,18 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
 - **The job's lines:** on bench H, GLOS's `glos follow` (which run.py reads over ssh) gave nothing while COM1 carried
   GLOS's SLIP fallback; the program's lines reached only the job's stdout (run.py judged it CRASH although it ended
   HX-DONE 0). Asked GLOS.
+- The job's lines came back through `glos log --follow` once GLOS's cable link was off on athlon64 (`glos config set
+  net cable off`, a reboot: GLOS mirrors a program's COM1 lines into its log only when COM1 isn't a cable link's).
+
+### XR1: the layer on the RV410 (athlon64, 2026-12-01)
+
+- `RADEON_R420` with `RADEON_R300` for the RV410 IDs; the CP's microcode Linux 2.6.29's `R420_cp_microcode` (MIT, the
+  same file as the R300's: taken by the method that reproduces the committed R300 table word for word);
+  `GB_TILE_CONFIG` through `radeon_r300_tile_config` (two pipes here: 3<<1), `DST_PIPE_CONFIG`'s automatic
+  configuration kept.
+- **DTWOD** (the 2D engine against the software model): every case byte-exact at 16 and 32 bits by register writes,
+  and again through the CP (`ring`: the R420 microcode running from a 64 KB ring through the PCIe GART). **RGDEV**: all
+  eight (modes, open at 640x480 with a double buffer, clears, 200 operations the same as the model, the swap, the
+  cursor, close). The layer maps 32 MB of the 256.
+- GLOS-WARN: `vif-stuck at=00af:3023` around each VBE mode set (three a DTWOD run; GLOS's stub, GLOS looking at it),
+  `agent-start cfg=unsettled` once after a reboot. Extracts sent to GLOS.
