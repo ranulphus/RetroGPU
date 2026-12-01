@@ -28,6 +28,10 @@
    "r300": {
     "edge": true,
     "why": "the R300 family sets triangles up itself, as the R100's: its rule for a centre exactly on an edge isn't the Voodoo's (0.08% of t04 on bench F's X550)"
+   },
+   "nv30": {
+    "edge": true,
+    "why": "Rankine sets triangles up itself from float window coordinates: its rule for a centre exactly on an edge isn't the Voodoo's (237 pixels, 0.08% of t04 on bench G's FX 5200, every one on an edge)"
    }
   }
  },
@@ -59,6 +63,10 @@
    "nv11": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): Glide's aux buffer is 16-bit"
+   },
+   "nv30": {
+    "gate": false,
+    "why": "W-buffering in Z16 (a linear 1/w, as the R300's): Glide's aux buffer is 16-bit, and Rankine's depth matches the colour's size"
    }
   }
  },
