@@ -700,7 +700,7 @@ t38, dot3, skips itself: not advertised).
   replays are within their tolerance, and the difference is the reference's.
 - DOS-GL's conformance again after the fog tail moved: 45/45 at 16 and 32 bits.
 
-## The R400 family: bench H's X700 Pro (RV410)
+## The R400 family: athlon64's X700 Pro (RV410)
 
 The X550 (bench F) died on 2026-12-01. The R300 family's back ends continue on bench H's Radeon X700 Pro, an RV410 of
 the R400 family: the R300's 3D engine, programs, registers, PCIe GART and engine reset (the DRM treats every chip up to
@@ -709,7 +709,7 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
 
 ### XR0: DPROBE on bench H (2026-12-01)
 
-- **The PC:** an AMD Athlon 64 X2 Dual Core 5200+ (family 15, model 107) on a VIA K8 chipset (1106:0336; the
+- **The PC** (athlon64, once bench H): an AMD Athlon 64 X2 Dual Core 5200+ (family 15, model 107) on a VIA K8 chipset (1106:0336; the
   processor's own northbridge functions 1022:1100-1103), PCIe; GLOS from its SSD (GLOS's branch benchh: the RTL8110SC
   LAN, 192.168.1.48); ours E:\BENCH on GLOS's own partition (D: without ROSS's USB stick in), C: the owner's.
 - **The card:** 1002:5E4B rev 00 (X700 Pro; subsystem 174B:0530), and its second function 5E6B; PCIe x16 gen 1;

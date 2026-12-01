@@ -82,7 +82,7 @@ as aliases until every session has moved):
 | tualatin | bench E, `bench-e` | Pentium III-S 1133 (Tualatin), i815 | Quadro2 MXR (NV11) |
 | p4cuda | bench F, `bench-g450`, `p4cuda` | the P4-CUDA PC | a GeForce 6200 coming (the X550 died 2026-12-01) |
 | m925g | bench G, `bench-g` | PCChips M925G, Pentium 4 1.8 | GeForce FX 5200 (NV34) |
-| (by its CPU) | bench H | new 2026-12-01 | Radeon X700 Pro (RV410) |
+| athlon64 | bench H | AMD Athlon 64 X2 5200+, VIA K8 chipset | Radeon X700 Pro (RV410) |
 
 The milestone-era table (Matrox cards, serial ports):
 
