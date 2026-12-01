@@ -699,3 +699,26 @@ t38, dot3, skips itself: not advertised).
   test off, w 1, half a texel either way, all worse (2-6% of pixels past 40 instead of 0.8%). Left as it is: the
   replays are within their tolerance, and the difference is the reference's.
 - DOS-GL's conformance again after the fog tail moved: 45/45 at 16 and 32 bits.
+
+## The R400 family: bench H's X700 Pro (RV410)
+
+The X550 (bench F) died on 2026-12-01. The R300 family's back ends continue on bench H's Radeon X700 Pro, an RV410 of
+the R400 family: the R300's 3D engine, programs, registers, PCIe GART and engine reset (the DRM treats every chip up to
+the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): the layer's `RADEON_R420` beside
+`RADEON_R300`, then the existing back ends unchanged unless the card shows otherwise.
+
+### XR0: DPROBE on bench H (2026-12-01)
+
+- **The PC:** an AMD Athlon 64 X2 Dual Core 5200+ (family 15, model 107) on a VIA K8 chipset (1106:0336; the
+  processor's own northbridge functions 1022:1100-1103), PCIe; GLOS from its SSD (GLOS's branch benchh: the RTL8110SC
+  LAN, 192.168.1.48); ours E:\BENCH on GLOS's own partition (D: without ROSS's USB stick in), C: the owner's.
+- **The card:** 1002:5E4B rev 00 (X700 Pro; subsystem 174B:0530), and its second function 5E6B; PCIe x16 gen 1;
+  256 MB (CONFIG_MEMSIZE 10000000), two 128 MB apertures at c0000000 and c8000000 (the X550 had two of 64 MB); the
+  registers at fbdf0000 (reg1 fbdf8000), the ROM at fbdc0000; VBE 3.0 ("RV410", OEM V7100), 76 modes.
+- **The pipes:** R400_GB_PIPE_SELECT 00031344: bits 12-13 = 1, two quad pipes, so GB_TILE_CONFIG's field is 3<<1
+  (the DRM's value for two pipes, and Mesa's for the RV410: the two sources agree on this card). GB_TILE_CONFIG read
+  df87ada8 before anything set it; DST_PIPE_CONFIG already 80000000 (the automatic configuration, set by the BIOS).
+- **The engine:** RBBM_STATUS 00000140 (idle), the CP off (CSQ_CNTL 0).
+- **The job's lines:** on bench H, GLOS's `glos follow` (which run.py reads over ssh) gave nothing while COM1 carried
+  GLOS's SLIP fallback; the program's lines reached only the job's stdout (run.py judged it CRASH although it ended
+  HX-DONE 0). Asked GLOS.

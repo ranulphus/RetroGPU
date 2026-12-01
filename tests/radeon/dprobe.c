@@ -134,6 +134,25 @@ static uint32_t rd_pll(int idx)
 
 static unsigned rom16(const uint8_t *rom, unsigned off) { return (unsigned)(rom[off] | (rom[off + 1] << 8)); }
 
+/* The CPU's brand string (CPUID 0x80000002-4) and family/model/stepping: the bench's machine name (the owner names the
+ * PCs by machine, 2026-12-01) */
+static void cpu_line(void)
+{
+    uint32_t r[4], brand[13], max, sig;
+    int i;
+    __asm__ __volatile__("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(1u));
+    sig = r[0];
+    __asm__ __volatile__("cpuid" : "=a"(max), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(0x80000000u));
+    memset(brand, 0, sizeof brand);
+    if (max >= 0x80000004u)
+        for (i = 0; i < 3; i++)
+            __asm__ __volatile__("cpuid" : "=a"(brand[4 * i]), "=b"(brand[4 * i + 1]), "=c"(brand[4 * i + 2]),
+                                 "=d"(brand[4 * i + 3]) : "a"(0x80000002u + (uint32_t)i));
+    hx_log("DPROBE-CPU signature=%08lx family=%lu model=%lu stepping=%lu brand=\"%s\"", (unsigned long)sig,
+           (unsigned long)(((sig >> 8) & 15u) + ((sig >> 20) & 255u)), (unsigned long)(((sig >> 4) & 15u) | ((sig >> 12) & 0xF0u)),
+           (unsigned long)(sig & 15u), (const char *)brand);
+}
+
 int main(int argc, char **argv)
 {
     int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0;
@@ -148,6 +167,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "pll"))
             nopll = -1;
     hx_init(1, argv, "dprobe");                 /* (its own arguments only) */
+    cpu_line();
     for (bus = 0; bus < 8 && !found; bus++)       /* (an AGP card sits behind the AGP bridge, bus 1; a PCIe one
                                                      behind its root port, wherever the BIOS numbered it) */
         for (dev = 0; dev < 32 && !found; dev++) {
