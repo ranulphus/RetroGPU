@@ -759,3 +759,33 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   time-out.
 - GLOS-WARN: `vif-stuck` about every VBE mode set (004b:0031 most, 00af:*): GLOS's stub waiting on the X700's BIOS,
   not a fault (GLOS, 2026-12-01: to be quietened for BIOS video calls). The logs in ~/bench-archive/athlon64.
+
+### XR3: games on the RV410 (athlon64, 2026-12-01)
+
+- **GLQuake** (QDOSDGL from this branch, the retail paks in E:\BENCH\QUAKE; DOSBench's Q1D1 arguments, 640x480 16-bit),
+  the last frame drawn right (lightmaps, textures, particles, the status bar), the same final-frame CRC every way:
+
+  | Run | fps | median / p99 ms |
+  |---|---|---|
+  | vsync off | 429.9 | 2.15 / 4.77 |
+  | vsync on | 59.84 | 16.72 / 16.73 |
+  | vsync off, `-mtex` | 337.5 | 2.73 / 6.56 |
+- **No pending start on the R400:** DFLIP showed CRTC_OFFSET's pending bit 30 never set after a new start (by
+  register or through the ring), so the queued flip's WAIT_CRTC_PFLIP held nothing: the first vsync run went 429 fps.
+  `radeon_flip_queue` refuses a waiting flip on the R400 family; the device's and Glide's fallback waits for the
+  retrace and writes the start inside the blank. Flips without the vertical sync stay in the stream.
+- **Fifth Wheel** (FWHEEL.EXE built against this branch in a private clone; WORLD.PAK, WORLDHI.PAK, BUDGET.CFG beside
+  it; `DGK_SERIAL=1` so its records come over COM1, since dgk writes them to C:\OUT, the owner's drive there):
+
+  | Test | fps | median / p99 ms |
+  |---|---|---|
+  | FW1 | 413.0 | 2.27 / 4.02 |
+  | FW1H (HIGH, the camera far) | 399.5 | 2.28 / 4.21 |
+- **The idle test with the ring:** before the fix FW1 ran 4.9 fps, each frame waiting out the 200 ms DOS-GL's wait
+  hook polls the device's idle() for (Fifth Wheel is an SDL program: the hook). With the ring running, RBBM_STATUS
+  stays active while the 3D caches hold drawing, until a purge and a wait come through the stream; the polling
+  idle() never queued them. `radeon_cp_idle_poll` queues the purge once after the last thing sent and reports the
+  ring fetched and the engine idle without waiting (the device's idle() and the R300 Glide back end's busy() use it).
+- **The X550's FW1 "wedge"** (bench F, 2026-11-30, RBBM_STATUS 84000140) was most likely this and a killed run, not a
+  hang: here a run that run.py's time-out killed in the slow FW1H left the CP enabled, and the next open refused the
+  engine with exactly 84000140; a reboot (GLOS stops the bus masters first) cleared it.
