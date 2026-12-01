@@ -357,15 +357,16 @@ unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const 
 {
     static uint32_t w[TNT2_FPROG_WORDS];
     unsigned tex;
-    const int nw = tnt2_rankine_fprog_build(w, &tex, n, st, env, fog, fa, fb, fogc);
+    int regs;
+    const int nw = tnt2_rankine_fprog_build(w, &tex, &regs, n, st, env, fog, fa, fb, fogc);
     /* written (the caller keeps the engine off memory it may be reading: the back end's slots), then used */
     volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
     int i;
     for (i = 0; i < nw; i++)
         d[i] = w[i];
     (void)d[0];
-    tnt2_rankine_fprog_use(off, tex);
-    return tex;
+    tnt2_rankine_fprog_use(off, tex | (unsigned)regs << 16);
+    return tex | (unsigned)regs << 16;
 }
 
 unsigned tnt2_rankine_fprog_glide(uint32_t off, int textured, const tnt2_ghalf *c, const tnt2_ghalf *a,
@@ -373,22 +374,24 @@ unsigned tnt2_rankine_fprog_glide(uint32_t off, int textured, const tnt2_ghalf *
 {
     static uint32_t w[TNT2_FPROG_WORDS];
     unsigned tex;
-    const int nw = tnt2_rankine_fprog_glide_build(w, &tex, textured, c, a, alpha_times_texel, fog, fogc);
+    int regs;
+    const int nw = tnt2_rankine_fprog_glide_build(w, &tex, &regs, textured, c, a, alpha_times_texel, fog, fogc);
     volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
     int i;
     for (i = 0; i < nw; i++)
         d[i] = w[i];
     (void)d[0];
-    tnt2_rankine_fprog_use(off, tex);
-    return tex;
+    tnt2_rankine_fprog_use(off, tex | (unsigned)regs << 16);
+    return tex | (unsigned)regs << 16;
 }
 
-void tnt2_rankine_fprog_use(uint32_t off, unsigned tex_units)
+void tnt2_rankine_fprog_use(uint32_t off, unsigned use)
 {
+    const unsigned regs = use >> 16 < 2 ? 2u : use >> 16;
     m1(0x08e4, off | 1u);
-    m1(0x1d60, (12u - 1u) / 2u);                        /* (R0-R11: the used registers less one, halved) */
+    m1(0x1d60, (regs - 1u) / 2u);                       /* (the registers used less one, halved: Mesa's count) */
     m1(0x1450, 0x00010004);
-    m1(0x023c, tex_units);
+    m1(0x023c, use & 0xFFFFu);
 }
 
 void tnt2_rankine_scissor(int x0, int y0, int x1, int y1)

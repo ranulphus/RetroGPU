@@ -16,6 +16,7 @@ static vec in[16];                      /* COL0 1, TEX n 4 + n */
 static vec texel[16];                   /* what unit u samples (one texel: the test's textures are flat) */
 static int tex_reads[16];               /* the input each unit's TEX read */
 static int bad;                         /* a rule broken (one input per instruction, an unknown opcode...) */
+static int reg_limit = 64;              /* the registers the program declares: none at or past it touched */
 
 static float u2f(uint32_t u) { union { float f; uint32_t u; } c; c.u = u; return c.f; }
 static float clampf(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -27,7 +28,11 @@ static vec src(uint32_t s, int input, const uint32_t *k)
     const int type = (int)(s & 3), idx = (int)(s >> 2 & 63), neg = (int)(s >> 17 & 1);
     const unsigned swz = s >> 9 & 0xFFu;
     switch (type) {
-    case 0: v = R[idx]; break;
+    case 0:
+        if (idx >= reg_limit)
+            bad++;
+        v = R[idx];
+        break;
     case 1:
         if (input < 0) { bad++; memset(&v, 0, sizeof v); break; }
         v = in[input];
@@ -106,8 +111,11 @@ static int run(const uint32_t *w, int nw)
                     if (half) {
                         if (dst != 0) bad++;
                         H0.v[i] = r.v[i];
-                    } else
+                    } else {
+                        if (dst >= reg_limit)
+                            bad++;
                         R[dst].v[i] = r.v[i];
+                    }
                 }
         ran++;
         pc += has_k ? 8 : 4;
@@ -239,10 +247,13 @@ static void check_prog(const char *what, int n, const tnt2_stage *st, const floa
 {
     uint32_t w[TNT2_FPROG_WORDS];
     unsigned tex;
-    int nw, ran, u;
+    int nw, ran, u, regs;
     memset(w, 0, sizeof w);
-    nw = tnt2_rankine_fprog_build(w, &tex, n, st, env, fog, fa, fb, fogc);
+    nw = tnt2_rankine_fprog_build(w, &tex, &regs, n, st, env, fog, fa, fb, fogc);
     bad = 0;
+    reg_limit = regs;
+    if (n <= 2 && (n == 0 || st[0].env != TNT2_ENV_COMBINE) && (n < 2 || st[1].env != TNT2_ENV_COMBINE))
+        CHECK(regs <= 2 + n);                           /* (GL 1.1's: the colour and the texels, fog in a texel's) */
     CHECK(nw > 0 && nw <= TNT2_FPROG_WORDS);
     ran = run(w, nw);
     cases++;
@@ -443,14 +454,16 @@ static void check_glide(const char *what, int textured, const tnt2_ghalf *c, con
     const int kset = textured ? 1 : 0;
     const float ff = 0.375f;
     vec want;
-    int nw, ran, i;
+    int nw, ran, i, regs;
     memset(in, 0, sizeof in);
     in[1] = g_iter;
     in[4 + kset] = g_const;
     in[5 + kset] = V(ff, 0, 0, 1);
     texel[0] = g_tex;
-    nw = tnt2_rankine_fprog_glide_build(w, &tex, textured, c, a, att, fog, fogc);
+    nw = tnt2_rankine_fprog_glide_build(w, &tex, &regs, textured, c, a, att, fog, fogc);
     bad = 0;
+    reg_limit = regs;
+    CHECK(regs <= 8);
     ran = run(w, nw);
     cases++;
     for (i = 0; i < 3; i++)

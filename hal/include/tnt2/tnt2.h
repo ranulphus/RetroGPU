@@ -141,12 +141,14 @@ typedef struct {
 } tnt2_stage;
 #define TNT2_FPROG_WORDS 512
 unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const float env[2][4], int fog, float fa,
-                               float fb, const float *fogc);    /* (no sync: the caller's; the sets it reads, back) */
-void tnt2_rankine_fprog_use(uint32_t off, unsigned tex_units);   /* a program written before made the active one */
-/* The words alone (rkfprog.c: no chip): into out (TNT2_FPROG_WORDS), the texture coordinate sets read into *tex_units;
- * returns the words */
-int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int n, const tnt2_stage *st, const float env[2][4],
-                             int fog, float fa, float fb, const float *fogc);
+                               float fb, const float *fogc);    /* (no sync: the caller's; returns its use word) */
+/* A program written before made the active one: its use word, the texture coordinate sets it reads (bits 0-15) and
+ * the registers it uses << 16 (FP_CONTROL's count: the NV3x slows with every register a program declares) */
+void tnt2_rankine_fprog_use(uint32_t off, unsigned use);
+/* The words alone (rkfprog.c: no chip): into out (TNT2_FPROG_WORDS), the texture coordinate sets read into *tex_units,
+ * the registers used (R0, H0's, counted) into *regs; returns the words */
+int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int n, const tnt2_stage *st,
+                             const float env[2][4], int fog, float fa, float fb, const float *fogc);
 void tnt2_rankine_scissor(int x0, int y0, int x1, int y1);      /* (exclusive; nothing when empty) */
 /* The vertex program and layout for it: position, colour, n units' sets, then the fog set when fog (4 floats each) */
 void tnt2_rankine_layout_gl(int n, int fog);
@@ -169,10 +171,11 @@ typedef struct {
     tnt2_gsrc local, other, alocal, factor;
     int factor_inv, invert;
 } tnt2_ghalf;
-int tnt2_rankine_fprog_glide_build(uint32_t *out, unsigned *tex_units, int textured, const tnt2_ghalf *c,
+int tnt2_rankine_fprog_glide_build(uint32_t *out, unsigned *tex_units, int *regs, int textured, const tnt2_ghalf *c,
                                    const tnt2_ghalf *a, int alpha_times_texel, int fog, const float *fogc);
 unsigned tnt2_rankine_fprog_glide(uint32_t off, int textured, const tnt2_ghalf *c, const tnt2_ghalf *a,
-                                  int alpha_times_texel, int fog, const float *fogc);   /* written at off, made active */
+                                  int alpha_times_texel, int fog, const float *fogc);   /* written at off, made active;
+                                                                                           returns its use word */
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
 void tnt2_set_ramp(const uint8_t ramp[256]);

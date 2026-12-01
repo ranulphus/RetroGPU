@@ -13,8 +13,10 @@
  * (linear); levels one after another (Mesa's nv30_miptree.c). Clears by Rankine's clear (sent twice; it ignores the
  * colour mask, DRK2: a masked colour clear is drawn).
  *
- * Not yet (said once, DGL-WARN): textures not a power of two or over 2048; sub-images written in place (made again
- * whole: the NV30 has no texture cache flush known); the second unit alone (drawn on the first's slot). */
+ * Sub-images of single-level textures written in place after a sync (the unit's state sent again: Mesa's way).
+ *
+ * Not yet (said once, DGL-WARN): textures not a power of two or over 2048; the second unit alone (drawn on the first's
+ * slot). */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
@@ -934,10 +936,53 @@ static void caps(dgl_caps *c)
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
 
+/* A rectangle of a single-level texture (GLQuake's lightmaps) written in place into its swizzled texels once the engine
+ * is idle, then the unit set again before the next triangle (Mesa's way on the NV30: the texture's state sent again,
+ * no cache flush); anything else is made again whole at its next use (t->dirty). */
 static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
-    (void)t, (void)level, (void)x, (void)y, (void)w, (void)h;
-    return 0;                   /* (made again whole: no texture cache flush is known on the NV30, docs/nv30.md) */
+    xtex *tx = (xtex *)t->be;
+    const dgl_level *l = &t->level[level];
+    int i, j;
+    if (!tx || level != 0 || tx->levels != 1 || tx->pal || !l->rgba || t->dirty || l->w != tx->w || l->h != tx->h ||
+        x < 0 || y < 0 || x + w > l->w || y + h > l->h || is_dxt(tx->fmt))
+        return 0;
+    flush();
+    {
+        int o = PROF_SWITCH(PROF_D_DRAIN), r = tnt2_sync(1000000);
+        PROF_BACK(o);
+        if (r != 0)
+            return 0;
+    }
+    switch (tx->fmt) {
+    case TNT2_RK_L8: case TNT2_RK_I8: case TNT2_RK_A8: {
+        volatile uint8_t *d = tnt2_fb + tx->base;
+        const int c = tx->fmt == TNT2_RK_A8 ? 3 : 0;
+        for (j = y; j < y + h; j++)
+            for (i = x; i < x + w; i++)
+                d[swz(i, j, tx->lw, tx->lh)] = l->rgba[4 * (j * l->w + i) + c];
+        break;
+    }
+    case TNT2_RK_L8A8: {
+        volatile uint16_t *d = (volatile uint16_t *)(tnt2_fb + tx->base);
+        for (j = y; j < y + h; j++)
+            for (i = x; i < x + w; i++) {
+                const uint8_t *q = l->rgba + 4 * (j * l->w + i);
+                d[swz(i, j, tx->lw, tx->lh)] = (uint16_t)(q[0] | q[3] << 8);
+            }
+        break;
+    }
+    default:
+        tnt2_tex_sub_rgba8(tx->base, tx->fmt == TNT2_RK_565 ? TNT2_TEX_R5G6B5 : tx->fmt == TNT2_RK_1555 ? TNT2_TEX_A1R5G5B5
+                           : tx->fmt == TNT2_RK_4444 ? TNT2_TEX_A4R4G4B4 : TNT2_TEX_A8R8G8B8, tx->lw, tx->lh, x, y, w, h,
+                           l->rgba, l->w);
+        break;
+    }
+    (void)tnt2_fb[tx->base];
+    valid_ok = 0;                               /* (the unit set again) */
+    dgl_texc.sub_fast++;
+    dgl_texc.sub_sync++;
+    return 1;
 }
 
 static void tex_free(dgl_texture *t) { tex_drop(t); }
