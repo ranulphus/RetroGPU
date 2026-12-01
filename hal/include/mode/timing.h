@@ -28,22 +28,24 @@ static inline uint32_t hal_timing_vtotal(const struct hal_timing *t)
 }
 
 /* The refresh in thousandths of a hertz: the frame's, or an interlaced mode's field rate (its v_* are a field's:
-   "1080i 60 Hz" is 60 fields a second); 0 if the timing is empty. */
+   "1080i 60 Hz" is 60 fields a second); 0 if the timing is empty. In 32 bits (GLOS's kernel has no 64-bit
+   division): the line rate's quotient and remainder, then the lines. */
 static inline uint32_t hal_timing_mhz(const struct hal_timing *t)
 {
-    uint64_t total = (uint64_t)hal_timing_htotal(t) * hal_timing_vtotal(t);
-    if (!total)
+    uint32_t h = hal_timing_htotal(t), v = hal_timing_vtotal(t), hz = t->pclk_khz * 1000u, x;
+    if (!h || !v)
         return 0;
     if (t->flags & HAL_T_DBLSCAN)
-        total *= 2;
-    return (uint32_t)(((uint64_t)t->pclk_khz * 1000000u + total / 2) / total);
+        v *= 2;
+    x = hz / h * 1000u + (hz % h) * 1000u / h;  /* (the line rate in thousandths of a hertz) */
+    return (x + v / 2) / v;
 }
 
 /* The line rate in hertz. */
 static inline uint32_t hal_timing_hz_line(const struct hal_timing *t)
 {
     uint32_t h = hal_timing_htotal(t);
-    return h ? (uint32_t)(((uint64_t)t->pclk_khz * 1000u + h / 2) / h) : 0;
+    return h ? (t->pclk_khz * 1000u + h / 2) / h : 0;
 }
 
 #endif
