@@ -83,6 +83,13 @@ static const struct {
     { 0x5B65, RADEON_R300, "FireMV 2200 (RV370)" },
     { 0x3E50, RADEON_R300, "Radeon X600 (RV380)" },
     { 0x3E54, RADEON_R300, "FireGL V3200 (RV380)" },
+    /* (the R400 family's PCIe RV410, xf86-video-ati's list: bench H's X700 Pro, its own ID confirmed by DPROBE) */
+    { 0x5E48, RADEON_R300 | RADEON_R420, "FireGL V5000 (RV410)" },
+    { 0x5E4A, RADEON_R300 | RADEON_R420, "Radeon X700 XT (RV410)" },
+    { 0x5E4B, RADEON_R300 | RADEON_R420, "Radeon X700 Pro (RV410)" },
+    { 0x5E4C, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
+    { 0x5E4D, RADEON_R300 | RADEON_R420, "Radeon X700 (RV410)" },
+    { 0x5E4F, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
 };
 
 int radeon_find(void)
@@ -235,6 +242,19 @@ int radeon_find_mode(int w, int h, int bpp, radeon_mode *out)
 
 static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 32 ? 4 : 2; }
 
+uint32_t radeon_r300_tile_config(void)
+{
+    uint32_t pipes = R300_PIPE_COUNT_RV350;
+    if (radeon.flags & RADEON_R420)
+        switch ((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) {
+        case 1: pipes = R300_PIPE_COUNT_R300; break;
+        case 2: pipes = R300_PIPE_COUNT_R420_3P; break;
+        case 3: pipes = R300_PIPE_COUNT_R420; break;
+        default: break;
+        }
+    return R300_ENABLE_TILING | R300_TILE_SIZE_16 | pipes;
+}
+
 /* The 2D engine for the mode (radeon_accel.c's RADEONEngineInit and RADEONEngineRestore): a soft reset, the
  * surface, the widest scissors, the master control's defaults, the colour registers, every plane written, host
  * data little-endian. */
@@ -244,10 +264,12 @@ static void engine_init(int bpp, int pitch_bytes)
                 : RADEON_DT_ARGB8888;
     uint32_t po = ((uint32_t)(pitch_bytes / 64) << 22) | (radeon.fb_location >> 10);
     if (radeon.flags & RADEON_R300) {
-        /* RADEONEngineInit's R300 part: tiling of 16 and the pipes (one on an RV3xx), the queue held until both
-         * engines are idle, the 2D cache flushing itself */
-        radeon_wr(R300_GB_TILE_CONFIG, R300_ENABLE_TILING | R300_TILE_SIZE_16 | R300_PIPE_COUNT_RV350);
+        /* RADEONEngineInit's R300 part: tiling of 16 and the pipes (one on an RV3xx; the R400 family's counted), the
+         * queue held until both engines are idle, the 2D cache flushing itself */
+        radeon_wr(R300_GB_TILE_CONFIG, radeon_r300_tile_config());
         radeon_wr(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
+        if (radeon.flags & RADEON_R420)                 /* (the DRM's radeon_init_pipes, after the tile set-up) */
+            radeon_wr(R300_DST_PIPE_CONFIG, radeon_rd(R300_DST_PIPE_CONFIG) | R300_PIPE_AUTO_CONFIG);
         radeon_wr(R300_RB2D_DSTCACHE_MODE, radeon_rd(R300_RB2D_DSTCACHE_MODE) | R300_DC_AUTOFLUSH_ENABLE |
                                            R300_DC_DC_DISABLE_IGNORE_PE);
     }

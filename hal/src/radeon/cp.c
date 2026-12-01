@@ -194,7 +194,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         t[i] = r300 ? (pg >> 8) | 0xCu : pg;
     }
     if (!pairs)
-        pairs = r300 ? radeon_cp_microcode_r300 : radeon_cp_microcode;
+        pairs = (radeon.flags & RADEON_R420) ? radeon_cp_microcode_r420 : r300 ? radeon_cp_microcode_r300
+              : radeon_cp_microcode;
     TRACE("microcode: table, ring (physical)", tbl, rb);
     radeon_wr(RADEON_CP_ME_RAM_ADDR, 0);
     for (i = 0; i < 256; i++) {

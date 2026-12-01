@@ -86,6 +86,8 @@ static const char *radeon_name(uint16_t id)
     /* (the R300 family's PCIe RV370 and RV380, by xf86-video-ati's list: X300, X550, X600, X1050) */
     case 0x5B60: case 0x5B62: case 0x5B63: case 0x5B64: case 0x5B65: return "Radeon RV370 (X300/X550/X1050)";
     case 0x3E50: case 0x3E54: return "Radeon RV380 (X600)";
+    /* (the R400 family's PCIe RV410, by xf86-video-ati's list: X700, FireGL V5000; bench H's X700 Pro) */
+    case 0x5E48: case 0x5E4A: case 0x5E4B: case 0x5E4C: case 0x5E4D: case 0x5E4F: return "Radeon RV410 (X700)";
     default: return "not a Radeon known here";
     }
 }
@@ -237,6 +239,10 @@ int main(int argc, char **argv)
            (unsigned long)rd(RADEON_RBBM_SOFT_RESET), (unsigned long)rd(RADEON_CP_CSQ_CNTL),
            (unsigned long)rd(RADEON_CP_CSQ_STAT), (unsigned long)rd(RADEON_CP_RB_CNTL),
            (unsigned long)rd(RADEON_SE_CNTL_STATUS), (unsigned long)rd(RADEON_RB3D_DSTCACHE_CTLSTAT));
+    if (strstr(radeon_name(did), "RV410"))   /* (the R400 family: its quad pipes, bits 12-13 + 1; XR0) */
+        hx_log("DPROBE-R400 gb_pipe_select=%08lx pipes=%lu gb_tile_config=%08lx dst_pipe_config=%08lx",
+               (unsigned long)rd(0x402C), (unsigned long)(((rd(0x402C) >> 12) & 3u) + 1u), (unsigned long)rd(0x4018),
+               (unsigned long)rd(0x170C));
     if (nopll == 0 && !strstr(radeon_name(did), "R100") && !strstr(radeon_name(did), "RV100")
         && !strstr(radeon_name(did), "RV200") && !strstr(radeon_name(did), "RS1") && !strstr(radeon_name(did), "RS2")
         && !strstr(radeon_name(did), "M6") && !strstr(radeon_name(did), "M7")) {

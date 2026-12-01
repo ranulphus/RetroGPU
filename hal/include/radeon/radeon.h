@@ -51,6 +51,9 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
                                          * and its reset are the R300's (xf86-video-ati's RADEONEngineInit, -Flush,
                                          * -Reset); no 3D engine of the R100's: radeon_3d_* and the CP are not for it
                                          * yet (RX2 onwards) */
+#define RADEON_R420             128u    /* with RADEON_R300: the R400 family (bench H's X700 Pro, an RV410: docs/radeon.md's
+                                         * R400 part): the R300's engine, programs and GART; its own CP microcode
+                                         * (R420_cp_microcode), its pipes counted in R400_GB_PIPE_SELECT */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
@@ -229,6 +232,10 @@ void radeon_depth_surface_off(void);
  * waits for the ring. */
 extern const uint32_t radeon_cp_microcode[256 * 2];
 extern const uint32_t radeon_cp_microcode_r300[256 * 2];   /* (the R300 family's: radeon_cp_init's default there) */
+extern const uint32_t radeon_cp_microcode_r420[256 * 2];   /* (the R400 family's) */
+/* GB_TILE_CONFIG for the chip (16-pixel tiles; the pipe count: one on the RV3xx, the R400 family's from
+ * R400_GB_PIPE_SELECT, the DRM's radeon_init_pipes) */
+uint32_t radeon_r300_tile_config(void);
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);
 void radeon_fill_masked(int x, int y, int w, int h, uint32_t value, uint32_t mask);    /* (only mask's bits written) */

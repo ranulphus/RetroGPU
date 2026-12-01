@@ -66,6 +66,12 @@
 #define R300_GB_TILE_CONFIG         0x4018
 #define     R300_ENABLE_TILING      (1u << 0)
 #define     R300_PIPE_COUNT_RV350   (0u << 1)       /* (one quad pipe: the RV3xx chips; the R300 and R350 have two) */
+#define     R300_PIPE_COUNT_R300    (3u << 1)       /* (two: the R300, R350; the DRM's for a two-pipe R400 too) */
+#define     R300_PIPE_COUNT_R420_3P (6u << 1)
+#define     R300_PIPE_COUNT_R420    (7u << 1)
+#define R400_GB_PIPE_SELECT         0x402C          /* (the R400 family: bits 12-13 the quad pipes less one) */
+#define R300_DST_PIPE_CONFIG        0x170C
+#define     R300_PIPE_AUTO_CONFIG   (1u << 31)
 #define     R300_TILE_SIZE_16       (1u << 4)
 #define R300_RB2D_DSTCACHE_MODE     0x3428
 #define     R300_DC_AUTOFLUSH_ENABLE (1u << 8)
