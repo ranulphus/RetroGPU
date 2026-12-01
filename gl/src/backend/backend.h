@@ -71,10 +71,11 @@ typedef struct dgl_backend {
 } dgl_backend;
 
 extern const dgl_backend dgl_mga_backend, dgl_soft_backend, dgl_tnt2_backend, dgl_r128_backend, dgl_radeon_backend,
-                         dgl_nv10_backend, dgl_r300_backend;
+                         dgl_nv10_backend, dgl_r300_backend, dgl_nv30_backend;
 int dgl_r300_wanted(void);           /* the Radeon device found an R300-family chip: its own back end (RX5) */
 int dgl_nv10_wanted(void);           /* the TNT2 device found an NV1x: Celsius's back end (DGL_NV_CLASS=95: not) */
-int dgl_tnt2_drawn(void);            /* the TNT2 device's chip has the TNT classes (not the NV34's: no back end yet, FX4) */
+int dgl_tnt2_drawn(void);            /* the TNT2 device's chip has the TNT classes (not the NV34's: Rankine, below) */
+int dgl_nv30_wanted(void);           /* the TNT2 device found an NV34: Rankine's back end (FX4) */
 extern const dgl_backend *dgl_be;   /* the one in use (the Matrox one until a context opens on another device) */
 
 #endif

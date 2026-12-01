@@ -111,6 +111,45 @@ void tnt2_rankine_stencil(int on, uint32_t func, int ref, int mask, int wmask, u
 void tnt2_rankine_blend(int on, uint32_t src, uint32_t dst);
 void tnt2_rankine_alpha_test(int on, uint32_t func, int ref);
 void tnt2_rankine_color_mask(unsigned rgba);
+/* GL's texture environments as a fragment program (FX4): the R300's description (hal/include/radeon/radeon.h's
+ * r300_stage), the same numbers: n stages (units 0 to n - 1), each GL 1.1's environment by its texture's family, or
+ * GL_COMBINE_ARB's functions and arguments; env the stages' GL_TEXTURE_ENV_COLOR; fog 0 none, 1 LINEAR, 2 EXP, 3 EXP2
+ * from the eye distance in the set after the units' (fa, fb: LINEAR's d a + b, EXP's and EXP2's coefficient of d or
+ * d^2 in log2 terms), 4 the factor given there (1 no fog); fogc the fog colour. Written at off in video memory (the
+ * words: tnt2_rankine_fprog_size's at most) and made the active program. */
+#define TNT2_ENV_REPLACE  0
+#define TNT2_ENV_MODULATE 1
+#define TNT2_ENV_DECAL    2
+#define TNT2_ENV_ADD      3
+#define TNT2_ENV_BLEND    4
+#define TNT2_ENV_COMBINE  5
+#define TNT2_FAM_RGBA  0
+#define TNT2_FAM_RGB   1
+#define TNT2_FAM_ALPHA 2
+#define TNT2_FAM_LUM   3
+#define TNT2_FAM_LA    4
+#define TNT2_FAM_INT   5
+enum { TNT2_CMB_REPLACE, TNT2_CMB_MODULATE, TNT2_CMB_ADD, TNT2_CMB_ADD_SIGNED, TNT2_CMB_INTERPOLATE, TNT2_CMB_SUBTRACT,
+       TNT2_CMB_DOT3_RGB, TNT2_CMB_DOT3_RGBA };
+enum { TNT2_CSRC_PREVIOUS = -1, TNT2_CSRC_PRIMARY = -2, TNT2_CSRC_CONSTANT = -3 };   /* (0 .. 1: TEX(u) = u) */
+enum { TNT2_COP_COLOR, TNT2_COP_ONE_MINUS_COLOR, TNT2_COP_ALPHA, TNT2_COP_ONE_MINUS_ALPHA };
+typedef struct { int src, op; } tnt2_arg;
+typedef struct {
+    int env, family;
+    int fn[2], scale[2];
+    tnt2_arg arg[2][3];
+} tnt2_stage;
+#define TNT2_FPROG_WORDS 512
+unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const float env[2][4], int fog, float fa,
+                               float fb, const float *fogc);    /* (no sync: the caller's; the sets it reads, back) */
+void tnt2_rankine_fprog_use(uint32_t off, unsigned tex_units);   /* a program written before made the active one */
+/* The words alone (rkfprog.c: no chip): into out (TNT2_FPROG_WORDS), the texture coordinate sets read into *tex_units;
+ * returns the words */
+int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int n, const tnt2_stage *st, const float env[2][4],
+                             int fog, float fa, float fb, const float *fogc);
+void tnt2_rankine_scissor(int x0, int y0, int x1, int y1);      /* (exclusive; nothing when empty) */
+/* The vertex program and layout for it: position, colour, n units' sets, then the fog set when fog (4 floats each) */
+void tnt2_rankine_layout_gl(int n, int fog);
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
 void tnt2_set_ramp(const uint8_t ramp[256]);

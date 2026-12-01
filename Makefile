@@ -20,7 +20,7 @@ HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
 # layers: Glide's back ends in glide/src/backend/tnt2 and virge); rg/device.c's list and the Matrox and memory devices
 # stay DJGPP's.
-HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c \
+HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c \
               hal/src/rg/virge.c hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c \
               hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
               hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
@@ -119,7 +119,7 @@ build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 # The Riva TNT2 (docs/tnt2.md): its register layer, a library of its own as the ViRGE's is.
-TNT2_SRCS := hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c
+TNT2_SRCS := hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c
 build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^

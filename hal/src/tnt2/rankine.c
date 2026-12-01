@@ -350,3 +350,52 @@ void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask)
         tnt2_methods(RK, 0x1d8c, v, 3);
     tnt2_kick();
 }
+
+/* ---- FX4: GL's texture environments as a fragment program (the words: rkfprog.c) ------------------------------- */
+unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const float env[2][4], int fog, float fa,
+                               float fb, const float *fogc)
+{
+    static uint32_t w[TNT2_FPROG_WORDS];
+    unsigned tex;
+    const int nw = tnt2_rankine_fprog_build(w, &tex, n, st, env, fog, fa, fb, fogc);
+    /* written (the caller keeps the engine off memory it may be reading: the back end's slots), then used */
+    volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
+    int i;
+    for (i = 0; i < nw; i++)
+        d[i] = w[i];
+    (void)d[0];
+    tnt2_rankine_fprog_use(off, tex);
+    return tex;
+}
+
+void tnt2_rankine_fprog_use(uint32_t off, unsigned tex_units)
+{
+    m1(0x08e4, off | 1u);
+    m1(0x1d60, (11u - 1u) / 2u);                        /* (R0-R10) */
+    m1(0x1450, 0x00010004);
+    m1(0x023c, tex_units);
+}
+
+void tnt2_rankine_scissor(int x0, int y0, int x1, int y1)
+{
+    uint32_t v[2];
+    if (x1 <= x0 || y1 <= y0)
+        x0 = y0 = 4000, x1 = y1 = 4001;                 /* (nothing: off the screen) */
+    v[0] = (uint32_t)(x1 - x0) << 16 | (uint32_t)x0, v[1] = (uint32_t)(y1 - y0) << 16 | (uint32_t)y0;
+    tnt2_methods(RK, 0x08c0, v, 2);
+}
+
+void tnt2_rankine_layout_gl(int n, int fog)
+{
+    uint32_t vp[4 * 6];
+    int comps[6], i, k = 0;
+    const int na = 2 + n + (fog != 0);
+    for (i = 0; i < na; i++) {
+        const uint32_t out = i == 0 ? 0u : i == 1 ? 3u : 8u + (uint32_t)(i - 2);   /* HPOS, COL0, TEX0.. */
+        vp[k++] = 0x001f38d8, vp[k++] = 0x0080001bu | (uint32_t)i << 9, vp[k++] = 0x0836106c;
+        vp[k++] = 0x2000f800u | out << 2 | (i == na - 1 ? 1u : 0u);
+        comps[i] = 4;
+    }
+    tnt2_rankine_vprog(vp, na, 0x103);
+    tnt2_rankine_layout(na, comps);
+}
