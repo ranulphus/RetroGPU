@@ -35,11 +35,11 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
     offset = pitch_px * (bpp / 8u) / 8;
     if (offset > 0x3FF)
         return -1;
-    /* (between the total - 5 and the sync's start, as BIOSes put it; at least 4 past the sync's start, else the
-       total - 4: X.org's s3virge, DOS-GL's review) */
+    /* (between the total - 5 and the sync's start, as BIOSes put it; at least 4 past the sync's start where that is
+       within the total - 5 (CR00), else CR00 + 1: X.org's s3virge, DOS-GL's review) */
     fetch = ((ht - 4) + hs) / 2;
     if (fetch < hs + 4)
-        fetch = ht - 4 + 1;
+        fetch = hs + 4 <= ht - 4 ? hs + 4 : ht - 4 + 1;
     out->crtc[0x00] = (uint8_t)(ht - 4);
     out->crtc[0x01] = (uint8_t)hd;
     out->crtc[0x02] = (uint8_t)hd;              /* (no overscan: the blank begins where the display ends) */
