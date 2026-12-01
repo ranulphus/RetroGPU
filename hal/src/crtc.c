@@ -108,11 +108,11 @@ int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, struct
             continue;
         for (m = 1; m <= 31; m++) {
             uint32_t got, err;
-            n = (uint32_t)((((uint64_t)vco * (m + 1) + ref_khz / 2) / ref_khz));
+            n = hal_div64((uint64_t)vco * (m + 1) + ref_khz / 2, ref_khz);  /* (no libgcc: GLOS's kernel) */
             if (n < 2 || n > 128)
                 continue;
             n -= 1;                             /* (Fvco = Fref (n + 1) / (m + 1)) */
-            got = (uint32_t)(((uint64_t)ref_khz * (n + 1) / (m + 1)) / (ps[i] + 1u));
+            got = hal_div64((uint64_t)ref_khz * (n + 1), m + 1) / (ps[i] + 1u);
             err = got > khz ? got - khz : khz - got;
             if (err < best_err) {
                 uint32_t f = got * (ps[i] + 1u);
@@ -128,7 +128,7 @@ int mga_pll_compute(uint32_t khz, uint32_t ref_khz, uint32_t vco_max_khz, struct
 
 uint32_t mga_pll_khz(uint8_t m, uint8_t n, uint8_t ps, uint32_t ref_khz)
 {
-    return (uint32_t)(((uint64_t)ref_khz * ((n & 0x7Fu) + 1) / ((m & 0x1Fu) + 1)) / ((ps & 7u) + 1));
+    return hal_div64((uint64_t)ref_khz * ((n & 0x7Fu) + 1), (m & 0x1Fu) + 1) / ((ps & 7u) + 1);
 }
 
 /* ---- on the card */
