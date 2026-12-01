@@ -285,6 +285,18 @@ static int swap(int vsync)
      * the end of the vertical blank) */
     if (radeon_sync(500000) != 0)
         timeouts++;
+    if (vsync && (radeon.flags & RADEON_R420)) {
+        /* (the R400 family: no pending start to wait on (radeon_flip_queue), so the retrace first and the start
+         * written inside the blank: shown from there whether the chip takes it at once or at the next blank) */
+        uint32_t t0 = sys_time_us();
+        if (st_hooks.wait)
+            st_hooks.wait();
+        radeon_vsync_wait(50000);
+        retrace_us += sys_time_us() - t0;
+        radeon_set_start(show);
+        st.front_is_a = !st.front_is_a;
+        return RG_SWAP_TARGET;
+    }
     radeon_set_start(show);
     if (vsync) {
         uint32_t t0 = sys_time_us();

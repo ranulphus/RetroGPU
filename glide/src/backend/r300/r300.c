@@ -292,13 +292,18 @@ static void swap(int swap_interval)
         }
     }
     sync_said("swap");
-    radeon_set_start(mg.buf_off[mg.back]);
+    if (!(radeon.flags & RADEON_R420))                  /* (the R400 family has no pending start: the retraces first,
+                                                         * the start in the blank; radeon_flip_queue refuses a
+                                                         * waiting flip there) */
+        radeon_set_start(mg.buf_off[mg.back]);
     PROF_BACK(PROF_G_VSYNC);
     for (i = 0; i < swap_interval; i++) {
         if (radeon_vsync_wait(50000) != 0)
             vs_fails++;
         vs_waits++;
     }
+    if (radeon.flags & RADEON_R420)
+        radeon_set_start(mg.buf_off[mg.back]);
     PROF_BACK(PROF_G_SWAP);
 }
 

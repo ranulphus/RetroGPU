@@ -434,6 +434,11 @@ int radeon_flip_queue(uint32_t byte_off, uint32_t seq, int wait)
 {
     if (byte_off & 7u || byte_off >= radeon.vram_bytes || !radeon_cp_running())
         return -1;
+    /* (the R400 family: athlon64's X700 never sets CRTC_OFFSET's pending bit 30 after a new start, by register or by
+     * the ring (DFLIP, XR3), so WAIT_CRTC_PFLIP holds nothing: GLQuake ran 429 fps with the vertical sync asked for.
+     * A flip with the wait refused: the caller's way, the start after a sync, then the CPU's retrace wait) */
+    if (wait && (radeon.flags & RADEON_R420))
+        return -1;
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_cp_reg(RADEON_CRTC_OFFSET, byte_off);
     if (wait) {
