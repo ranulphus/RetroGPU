@@ -789,3 +789,6 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
 - **The X550's FW1 "wedge"** (bench F, 2026-11-30, RBBM_STATUS 84000140) was most likely this and a killed run, not a
   hang: here a run that run.py's time-out killed in the slow FW1H left the CP enabled, and the next open refused the
   engine with exactly 84000140; a reboot (GLOS stops the bus masters first) cleared it.
+- **Watched on athlon64's screen** (the owner, 2026-12-01): DFLIP's two phases (the retrace then the start, the start
+  then the retrace) both steady, so the X700 takes a new start at the vertical blank although it never shows it
+  pending; DCURSOR's arrow right.
