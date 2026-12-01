@@ -303,6 +303,9 @@ def config_text(a, serial, cimg, bootimg, extra_hdd, tail=""):
         "@TAIL@": tail,
         "@RENDERER@": "sdl_software",
         "@VOODOO@": "1" if a.voodoo else "0",
+        # --edid FILE: the monitor 86Box's DDC answers with (128 or 256 bytes; GLOS's display modes, M1); none: its own
+        "@MONITOR_EDID@": ("monitor_edid = 1\nmonitor_edid_path = %s\n" % os.path.abspath(a.edid))
+                          if getattr(a, "edid", None) else "",
         "@VOODOO_RECOMPILER@": str(a.voodoo_recompiler),
         "@VOODOO_THREADS@": str(a.voodoo_threads),
         "@G100_MB@": str(4 if a.card in ("vbe", "virge") else max(a.g100_mb, 16) if a.card in ("g400", "g450", "g400pci", "g450pci")
@@ -868,6 +871,8 @@ def main():
     ap.add_argument("--voodoo-threads", type=int, default=int(os.environ.get("VOODOO_THREADS", "1")))
     ap.add_argument("--voodoo-recompiler", type=int, default=int(os.environ.get("VOODOO_RECOMPILER", "0")))
     ap.add_argument("--g100-mb", type=int, default=8)
+    ap.add_argument("--edid", metavar="FILE", help="the monitor's EDID that 86Box's DDC gives the card (128 or 256 "
+                    "bytes; GLOS's display modes); default 86Box's own (\"BOX\", 800x600 preferred)")
     ap.add_argument("--mem", type=int, default=64, help="the PC's RAM in MB (default 64; the BF6 takes up to 768)")
     ap.add_argument("--card", choices=sorted(CARDS), default=None,
                     help="video card: a Matrox g100/g200/g400/g450 (AGP: BF6 only; default $MGA_CARD or g100), "

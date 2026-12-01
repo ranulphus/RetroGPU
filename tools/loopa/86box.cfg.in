@@ -17,7 +17,7 @@ time_sync = disabled
 @MACHINE_EXTRA@[Video]
 gfxcard = @GFXCARD@
 voodoo = @VOODOO@
-
+@MONITOR_EDID@
 [@GFXNAME@]
 memory = @G100_MB@
 
