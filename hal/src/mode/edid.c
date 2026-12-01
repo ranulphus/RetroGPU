@@ -1,6 +1,6 @@
-/* A monitor's EDID, parsed (mode/edid.h; GLOS's docs/v1/display-modes.md, M1). From VESA E-EDID 1.4's layout
- * (and 1.3's, which it extends) and CEA-861's extension block; no C library beyond memset and memcpy, as GLOS's
- * kernel links it. */
+/* A monitor's EDID, parsed (mode/edid.h; GLOS's docs/v1/display-modes.md, M1), and edited (M5). From VESA
+ * E-EDID 1.4's layout (and 1.3's, which it extends) and CEA-861's extension block; no C library beyond memset,
+ * memcpy, memcmp and memmove, as GLOS's kernel links it. */
 #include <string.h>
 
 #include "mode/edid.h"
@@ -321,6 +321,15 @@ int edid_parse(const uint8_t *data, unsigned len, struct edid_info *out)
     return 0;
 }
 
+int edid_dtd_read(const uint8_t *p, struct hal_timing *t)
+{
+    struct edid_mode m;
+    if ((!p[0] && !p[1]) || dtd(p, EDID_SRC_DTD, &m) != 0)
+        return -1;
+    *t = m.t;
+    return 0;
+}
+
 int edid_dtd_write(uint8_t *p, const struct hal_timing *t)
 {
     unsigned pclk = (t->pclk_khz + 5) / 10, hbl = (unsigned)t->h_front + t->h_sync + t->h_back;
@@ -344,3 +353,439 @@ int edid_dtd_write(uint8_t *p, const struct hal_timing *t)
     return 0;
 }
 
+
+/* ---- editing (display modes M5: mode/edid.h's edid_edit, as CRU edits an EDID) */
+
+static const char *const why_text[] = {
+    "ok",
+    "the base block has room for four descriptors (detailed resolutions, the range limits, the name, the serial "
+    "number and others together)",
+    "an extension block has no room left (its data blocks and detailed resolutions share 123 bytes)",
+    "a timing a detailed resolution can't hold (pixel clock to 655.35 MHz, active and blanking to 4095, front "
+    "porch and sync to 1023 pixels and 63 lines)",
+    "a standard resolution must be 256-2288 wide in steps of 8, 16:10, 4:3, 5:4 or 16:9, at 60-123 Hz",
+    "range limits over 255 need EDID 1.4 (and stop at 510)",
+    "no room for the bytes"
+};
+
+const char *edid_edit_why(int why)
+{
+    return why >= 0 && why < (int)(sizeof why_text / sizeof why_text[0]) ? why_text[why] : "?";
+}
+
+static void std_decode(uint8_t version, uint8_t revision, uint8_t a, uint8_t b, struct edid_std *s)
+{
+    unsigned w = (a + 31u) * 8u, h;
+    switch (b >> 6) {
+    case 0: h = version == 1 && revision < 3 ? w : w * 10 / 16; break;
+    case 1: h = w * 3 / 4; break;
+    case 2: h = w * 4 / 5; break;
+    default: h = w * 9 / 16; break;
+    }
+    s->w = (uint16_t)w, s->h = (uint16_t)h, s->hz = (uint8_t)((b & 0x3Fu) + 60u);
+}
+
+int edid_std_code(const struct edid_std *s, uint8_t out[2])
+{
+    static const uint8_t num[4] = { 10, 3, 4, 9 }, den[4] = { 16, 4, 5, 16 };  /* (h = w x num / den) */
+    unsigned a;
+    if (s->w < 256 || s->w > 2288 || s->w % 8 || s->hz < 60 || s->hz > 123)
+        return -1;
+    for (a = 0; a < 4; a++)
+        if ((unsigned)s->w * num[a] / den[a] == s->h)
+            break;
+    if (a == 4)
+        return -1;
+    out[0] = (uint8_t)(s->w / 8 - 31);
+    out[1] = (uint8_t)(a << 6 | (s->hz - 60u));
+    return 0;
+}
+
+static void ed_text(const uint8_t *p, char *out)        /* (a descriptor's text, as the parser reads it) */
+{
+    text(p + 5, out);
+}
+
+static void put_text(uint8_t *p, uint8_t tag, const char *s)
+{
+    unsigned i = 0;
+    memset(p, 0, 18);
+    p[3] = tag;
+    for (; s[i] && i < 13; i++)
+        p[5 + i] = (uint8_t)s[i];
+    if (i < 13)
+        p[5 + i++] = 0x0A;
+    for (; i < 13; i++)
+        p[5 + i] = ' ';
+}
+
+static void cea_load(struct edid_ext *x)
+{
+    const uint8_t *b = x->raw;
+    unsigned d = b[2], i, j;
+    x->revision = b[1];
+    x->flags = (uint8_t)(b[3] & 0xF0), x->native = (uint8_t)(b[3] & 0x0F);
+    if (d >= 4 && d <= 127)
+        for (i = 4; i < d; i += 1 + (b[i] & 31)) {
+            unsigned len = b[i] & 31;
+            if (i + len >= d)
+                break;
+            if (b[i] >> 5 == 2) {
+                for (j = 1; j <= len && x->nvics < EDID_ED_VICS; j++)
+                    x->vics[x->nvics++] = b[i + j];
+            } else if (x->other_len + 1 + len <= sizeof x->other) {
+                memcpy(x->other + x->other_len, b + i, 1 + len);
+                x->other_len = (uint8_t)(x->other_len + 1 + len);
+            }
+        }
+    for (i = d; d >= 4 && i + 18 <= 127 && x->ndetailed < EDID_ED_EXT_DETAILED; i += 18)
+        if (edid_dtd_read(b + i, &x->detailed[x->ndetailed]) == 0)
+            x->ndetailed++;
+        else if (!b[i] && !b[i + 1])
+            break;
+}
+
+int edid_edit_load(struct edid_edit *ed, const uint8_t *data, unsigned len)
+{
+    static const uint8_t head[8] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
+    unsigned i, norder = 0;
+    memset(ed, 0, sizeof *ed);
+    if (len < EDID_BLOCK || memcmp(data, head, 8) != 0 || !edid_block_ok(data))
+        return -1;
+    memcpy(ed->base, data, EDID_BLOCK);
+    memcpy(ed->established, data + 35, 3);
+    for (i = 0; i < 8; i++) {
+        uint8_t a = data[38 + 2 * i], b = data[39 + 2 * i];
+        if (a == 0 || (a == 1 && b == 1))
+            continue;
+        std_decode(data[18], data[19], a, b, &ed->standard[ed->nstandard++]);
+    }
+    for (i = 0; i < 4; i++) {
+        const uint8_t *p = data + 54 + 18 * i;
+        if (p[0] || p[1]) {
+            if (edid_dtd_read(p, &ed->detailed[ed->ndetailed]) == 0)
+                ed->ndetailed++;
+            continue;                           /* (a timing that makes no sense: dropped) */
+        }
+        switch (p[3]) {
+        case 0xFC: ed_text(p, ed->name); ed->order[norder++] = 2; break;
+        case 0xFF: ed_text(p, ed->serial_text); ed->order[norder++] = 3; break;
+        case 0xFD: {
+            unsigned off = data[19] >= 4 ? p[4] : 0;
+            ed->has_limits = 1;
+            ed->vmin = (uint16_t)(p[5] + ((off & 3) == 3 ? 255 : 0));
+            ed->vmax = (uint16_t)(p[6] + ((off & 2) ? 255 : 0));
+            ed->hmin = (uint16_t)(p[7] + ((off & 0xC) == 0xC ? 255 : 0));
+            ed->hmax = (uint16_t)(p[8] + ((off & 8) ? 255 : 0));
+            ed->max_pclk_mhz = (uint16_t)(p[9] * 10u);
+            memcpy(ed->limits_tail, p + 10, 8);
+            ed->order[norder++] = 1;
+            break;
+        }
+        case 0x10:                              /* (a dummy: written again as padding) */
+            break;
+        case 0x00:                              /* (all 18 bytes zero, as some EDIDs leave a slot: empty) */
+            if (!p[2] && !p[4] && !p[5] && !memcmp(p + 5, p + 6, 12))
+                break;
+            /* fall through */
+        default:
+            memcpy(ed->other[ed->nother], p, 18);
+            ed->order[norder++] = (uint8_t)(4 + ed->nother++);
+            break;
+        }
+    }
+    ed->next = data[126] < EDID_ED_EXT ? data[126] : EDID_ED_EXT;
+    for (i = 0; i < ed->next; i++) {
+        struct edid_ext *x = &ed->ext[i];
+        if ((i + 2) * EDID_BLOCK > len) {
+            ed->next = (uint8_t)i;              /* (fewer read than the base block says) */
+            break;
+        }
+        memcpy(x->raw, data + (i + 1) * EDID_BLOCK, EDID_BLOCK);
+        x->tag = x->raw[0];
+        if (x->tag == 0x02 && edid_block_ok(x->raw))
+            cea_load(x);
+        else if (x->tag == 0x02)
+            x->tag = 0xFF;                      /* (a broken CEA block: kept as bytes, not edited) */
+    }
+    return 0;
+}
+
+void edid_edit_new(struct edid_edit *ed, const char *maker, uint16_t product, int digital)
+{
+    static const uint8_t head[8] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
+    unsigned w = (unsigned)(maker[0] - '@') << 10 | (unsigned)(maker[1] - '@') << 5 | (unsigned)(maker[2] - '@');
+    memset(ed, 0, sizeof *ed);
+    memcpy(ed->base, head, 8);
+    ed->base[8] = (uint8_t)(w >> 8), ed->base[9] = (uint8_t)w;
+    ed->base[10] = (uint8_t)product, ed->base[11] = (uint8_t)(product >> 8);
+    ed->base[16] = 1, ed->base[17] = 36;        /* (week 1 of 2026) */
+    ed->base[18] = 1, ed->base[19] = 4;
+    ed->base[20] = digital ? 0x80 : 0x08;       /* (digital, its depth not given; analogue, separate syncs) */
+    ed->base[24] = 0x02;                        /* (the preferred timing is the native one) */
+}
+
+static int limits_write(const struct edid_edit *ed, uint8_t *p)
+{
+    static const uint8_t tail14[8] = { 0x01, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    static const uint8_t tail13[8] = { 0x00, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20 };
+    unsigned off = 0, vmin = ed->vmin, vmax = ed->vmax, hmin = ed->hmin, hmax = ed->hmax, i, blank = 1;
+    int v14 = ed->base[18] == 1 && ed->base[19] >= 4;
+    if (vmax > 510 || hmax > 510 || ((vmax > 255 || hmax > 255) && !v14))
+        return -1;
+    if (vmax > 255)
+        off |= 2, vmax -= 255;
+    if (vmin > 255) {
+        if (!(off & 2))
+            return -1;
+        off |= 1, vmin -= 255;
+    }
+    if (hmax > 255)
+        off |= 8, hmax -= 255;
+    if (hmin > 255) {
+        if (!(off & 8))
+            return -1;
+        off |= 4, hmin -= 255;
+    }
+    memset(p, 0, 18);
+    p[3] = 0xFD, p[4] = (uint8_t)off;
+    p[5] = (uint8_t)vmin, p[6] = (uint8_t)vmax, p[7] = (uint8_t)hmin, p[8] = (uint8_t)hmax;
+    p[9] = (uint8_t)((ed->max_pclk_mhz + 9u) / 10u);
+    for (i = 0; i < 8; i++)
+        blank &= ed->limits_tail[i] == 0;
+    memcpy(p + 10, blank ? (v14 ? tail14 : tail13) : ed->limits_tail, 8);
+    return 0;
+}
+
+static int cea_save(const struct edid_ext *x, uint8_t *b)
+{
+    unsigned n = 4, i;
+    memset(b, 0, EDID_BLOCK);
+    b[0] = 0x02, b[1] = x->revision ? x->revision : 3;
+    if (x->nvics) {
+        b[n++] = (uint8_t)(0x40 | x->nvics);
+        memcpy(b + n, x->vics, x->nvics);
+        n += x->nvics;
+    }
+    if (n + x->other_len > 127)
+        return -1;
+    memcpy(b + n, x->other, x->other_len);
+    n += x->other_len;
+    if (n + 18u * x->ndetailed > 127)
+        return -1;
+    b[2] = (uint8_t)n;
+    b[3] = (uint8_t)(x->flags | (x->native < x->ndetailed ? x->native : x->ndetailed));
+    for (i = 0; i < x->ndetailed; i++)
+        if (edid_dtd_write(b + n + 18 * i, &x->detailed[i]) != 0)
+            return -2;
+    edid_block_fix(b);
+    return 0;
+}
+
+int edid_edit_save(const struct edid_edit *ed, uint8_t *out, unsigned room, int *why)
+{
+    unsigned i, k, slot = 0, used = ed->ndetailed + ed->has_limits + (ed->name[0] != 0) + (ed->serial_text[0] != 0)
+                                    + ed->nother;
+    uint8_t done[8] = { 0 }, *b = out;
+    int r;
+    *why = EDID_ED_E_SPACE;
+    if (room < (1u + ed->next) * EDID_BLOCK)
+        return -1;
+    *why = EDID_ED_E_BASE_ROOM;
+    if (used > 4)
+        return -1;
+    memcpy(b, ed->base, EDID_BLOCK);
+    memcpy(b + 35, ed->established, 3);
+    for (i = 0; i < 8; i++) {
+        b[38 + 2 * i] = 1, b[39 + 2 * i] = 1;
+        if (i < ed->nstandard && edid_std_code(&ed->standard[i], b + 38 + 2 * i) != 0) {
+            *why = EDID_ED_E_STANDARD;
+            return -1;
+        }
+    }
+    for (i = 0; i < ed->ndetailed; i++)
+        if (edid_dtd_write(b + 54 + 18 * slot++, &ed->detailed[i]) != 0) {
+            *why = EDID_ED_E_TIMING;
+            return -1;
+        }
+    /* The display descriptors in the order read, then any new ones (the limits, the name, the serial number). */
+    for (k = 0; k < EDID_ED_DETAILED + 3; k++) {
+        unsigned what = k < EDID_ED_DETAILED ? ed->order[k] : k - EDID_ED_DETAILED + 1;
+        uint8_t *p = b + 54 + 18 * slot;
+        if (!what || done[what < 8 ? what : 0] || what >= 4u + ed->nother)
+            continue;
+        if (what == 1 && ed->has_limits) {
+            if (limits_write(ed, p) != 0) {
+                *why = EDID_ED_E_LIMITS;
+                return -1;
+            }
+        } else if (what == 2 && ed->name[0]) {
+            put_text(p, 0xFC, ed->name);
+        } else if (what == 3 && ed->serial_text[0]) {
+            put_text(p, 0xFF, ed->serial_text);
+        } else if (what >= 4) {
+            memcpy(p, ed->other[what - 4], 18);
+        } else {
+            continue;
+        }
+        done[what] = 1;
+        slot++;
+    }
+    for (i = 0; i < ed->nother; i++)            /* (others an edit added past the order's end) */
+        if (!done[4 + i]) {
+            memcpy(b + 54 + 18 * slot++, ed->other[i], 18);
+            done[4 + i] = 1;
+        }
+    for (; slot < 4; slot++) {                  /* the rest: dummy descriptors */
+        memset(b + 54 + 18 * slot, 0, 18);
+        b[54 + 18 * slot + 3] = 0x10;
+    }
+    b[126] = ed->next;
+    edid_block_fix(b);
+    for (i = 0; i < ed->next; i++) {
+        const struct edid_ext *x = &ed->ext[i];
+        uint8_t *e = out + (i + 1) * EDID_BLOCK;
+        if (x->tag != 0x02) {
+            memcpy(e, x->raw, EDID_BLOCK);
+            edid_block_fix(e);
+            continue;
+        }
+        if ((r = cea_save(x, e)) != 0) {
+            *why = r == -2 ? EDID_ED_E_TIMING : EDID_ED_E_EXT_ROOM;
+            return -1;
+        }
+    }
+    *why = EDID_ED_OK;
+    return (int)((1u + ed->next) * EDID_BLOCK);
+}
+
+static int cea_room(const struct edid_ext *x)   /* (1 if one more detailed timing fits) */
+{
+    unsigned n = 4 + (x->nvics ? 1u + x->nvics : 0u) + x->other_len;
+    return x->tag == 0x02 && x->ndetailed < EDID_ED_EXT_DETAILED && n + 18u * (x->ndetailed + 1u) <= 127;
+}
+
+int edid_edit_add(struct edid_edit *ed, const struct hal_timing *t)
+{
+    uint8_t tmp[18];
+    unsigned used = ed->ndetailed + ed->has_limits + (ed->name[0] != 0) + (ed->serial_text[0] != 0) + ed->nother, i;
+    if (edid_dtd_write(tmp, t) != 0)
+        return -1;
+    if (used < 4 && ed->ndetailed < EDID_ED_DETAILED) {
+        ed->detailed[ed->ndetailed++] = *t;
+        return 0;
+    }
+    for (i = 0; i < ed->next; i++)
+        if (cea_room(&ed->ext[i])) {
+            ed->ext[i].detailed[ed->ext[i].ndetailed++] = *t;
+            return 0;
+        }
+    if (ed->next >= EDID_ED_EXT)
+        return -1;
+    memset(&ed->ext[ed->next], 0, sizeof ed->ext[0]);
+    ed->ext[ed->next].tag = 0x02;
+    ed->ext[ed->next].revision = 3;
+    ed->ext[ed->next].detailed[0] = *t;
+    ed->ext[ed->next].ndetailed = 1;
+    ed->next++;
+    return 0;
+}
+
+static int same_mode(const struct hal_timing *t, unsigned w, unsigned h, uint32_t mhz)
+{
+    unsigned th = (t->flags & HAL_T_INTERLACE) ? t->v_active * 2u : t->v_active;
+    int32_t d = (int32_t)(hal_timing_mhz(t) - mhz);
+    return t->h_active == w && th == h && (!mhz || (d > -500 && d < 500));
+}
+
+static int same_size(unsigned a, unsigned b, unsigned hz, unsigned w, unsigned h, uint32_t mhz)
+{
+    int32_t d = (int32_t)(hz * 1000u - mhz);
+    return a == w && b == h && (!mhz || (d > -500 && d < 500));
+}
+
+int edid_edit_remove(struct edid_edit *ed, unsigned w, unsigned h, uint32_t mhz)
+{
+    unsigned i, j, k;
+    int n = 0;
+    for (i = 0; i < ed->ndetailed;)
+        if (same_mode(&ed->detailed[i], w, h, mhz)) {
+            memmove(&ed->detailed[i], &ed->detailed[i + 1], (ed->ndetailed - i - 1) * sizeof ed->detailed[0]);
+            ed->ndetailed--, n++;
+        } else {
+            i++;
+        }
+    for (i = 0; i < ed->nstandard;)
+        if (same_size(ed->standard[i].w, ed->standard[i].h, ed->standard[i].hz, w, h, mhz)) {
+            memmove(&ed->standard[i], &ed->standard[i + 1], (ed->nstandard - i - 1) * sizeof ed->standard[0]);
+            ed->nstandard--, n++;
+        } else {
+            i++;
+        }
+    for (i = 0; i < 17; i++)
+        if ((ed->established[i / 8] & (0x80u >> (i % 8)))
+            && same_size(est12[i].w, est12[i].h, est12[i].hz, w, h, mhz)) {
+            ed->established[i / 8] &= (uint8_t)~(0x80u >> (i % 8));
+            n++;
+        }
+    for (k = 0; k < ed->nother; k++) {          /* established III, CVT codes, more standard timings */
+        uint8_t *p = ed->other[k];
+        if (p[3] == 0xF7) {
+            for (i = 0; i < 44; i++)
+                if ((p[6 + i / 8] & (0x80u >> (i % 8))) && same_size(est3[i].w, est3[i].h, est3[i].hz, w, h, mhz)) {
+                    p[6 + i / 8] &= (uint8_t)~(0x80u >> (i % 8));
+                    n++;
+                }
+        } else if (p[3] == 0xFA) {
+            for (i = 0; i < 6; i++) {
+                struct edid_std s;
+                uint8_t a = p[5 + 2 * i], b = p[6 + 2 * i];
+                if (a == 0 || (a == 1 && b == 1))
+                    continue;
+                std_decode(ed->base[18], ed->base[19], a, b, &s);
+                if (same_size(s.w, s.h, s.hz, w, h, mhz))
+                    p[5 + 2 * i] = 1, p[6 + 2 * i] = 1, n++;
+            }
+        } else if (p[3] == 0xF8) {
+            static const uint8_t num[4] = { 4, 16, 16, 15 }, den[4] = { 3, 9, 10, 9 };
+            static const uint8_t hz[5] = { 60, 85, 75, 60, 50 };
+            for (i = 0; i < 4; i++) {
+                uint8_t *c = p + 6 + 3 * i;
+                unsigned lines = ((((unsigned)(c[1] & 0xF0) << 4) | c[0]) + 1) * 2;
+                unsigned cw = 8 * ((lines * num[(c[1] >> 2) & 3] / den[(c[1] >> 2) & 3]) / 8);
+                if (!c[0] && !c[1] && !c[2])
+                    continue;
+                for (j = 0; j < 5; j++)
+                    if ((c[2] & (1u << j)) && same_size(cw, lines, hz[j], w, h, mhz)) {
+                        c[2] &= (uint8_t)~(1u << j);
+                        n++;
+                    }
+                if (!(c[2] & 0x1F))
+                    c[0] = c[1] = c[2] = 0;
+            }
+        }
+    }
+    for (k = 0; k < ed->next; k++) {
+        struct edid_ext *x = &ed->ext[k];
+        if (x->tag != 0x02)
+            continue;
+        for (i = 0; i < x->ndetailed;)
+            if (same_mode(&x->detailed[i], w, h, mhz)) {
+                memmove(&x->detailed[i], &x->detailed[i + 1], (x->ndetailed - i - 1) * sizeof x->detailed[0]);
+                x->ndetailed--, n++;
+            } else {
+                i++;
+            }
+        for (i = 0; i < x->nvics;) {
+            struct edid_mode m;
+            unsigned s = x->vics[i], vic = s >= 129 && s <= 192 ? s - 128 : s;
+            if (edid_vic(vic, &m) == 0 && same_mode(&m.t, w, h, mhz)) {
+                memmove(&x->vics[i], &x->vics[i + 1], x->nvics - i - 1u);
+                x->nvics--, n++;
+            } else {
+                i++;
+            }
+        }
+    }
+    return n;
+}

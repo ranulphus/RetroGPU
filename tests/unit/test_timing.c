@@ -124,6 +124,22 @@ static void test_gtf(void)
     CHECK_EQ(hal_timing_gtf(1024, 768, 300, &t), -1);
 }
 
+static void test_native(void)
+{
+    static const struct hal_timing n = { 148500, 1920, 88, 44, 148, 1080, 4, 5, 36, HAL_T_HPOS | HAL_T_VPOS };
+    struct hal_timing t;
+    CHECK_EQ(hal_timing_native(1600, 900, 0, &n, &t), 0);      /* (native's 60 Hz: 1880 x 945 x 60) */
+    CHECK(t.h_active == 1600 && t.h_front == 88 && t.h_sync == 44 && t.h_back == 148);
+    CHECK(t.v_active == 900 && t.v_front == 4 && t.v_sync == 5 && t.v_back == 36);
+    CHECK_EQ(t.flags, HAL_T_HPOS | HAL_T_VPOS);
+    CHECK_EQ(t.pclk_khz, 106596);
+    CHECK_EQ(hal_timing_mhz(&t), 60000);
+    CHECK_EQ(hal_timing_native(1920, 1080, 75, &n, &t), 0);
+    CHECK_EQ(t.pclk_khz, 185625);
+    CHECK_EQ(hal_timing_native(4096, 1080, 60, &n, &t), -1);
+    CHECK_EQ(hal_timing_native(3840, 2160, 120, &n, &t), -1);   /* (over 655.35 MHz) */
+}
+
 int unit_main(void)
 {
     CHECK_EQ(hal_div64(5000000000ull, 7), 714285714);
@@ -132,5 +148,6 @@ int unit_main(void)
     test_dmt_is_cvt();
     test_dmt();
     test_gtf();
+    test_native();
     return 0;
 }

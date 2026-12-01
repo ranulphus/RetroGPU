@@ -62,6 +62,10 @@ int hal_timing_cvt(unsigned w, unsigned h, unsigned hz, int kind, struct hal_tim
 int hal_timing_gtf(unsigned w, unsigned h, unsigned hz, struct hal_timing *t);
 /* VESA DMT's own timing for a standard mode (rb: its reduced-blanking one, where DMT has one). */
 int hal_timing_dmt(unsigned w, unsigned h, unsigned hz, int rb, struct hal_timing *t);
+/* The native mode's blanking at another size (the editor's "native" way, M5): native's porches and syncs, its
+   polarities, w x h active, the pixel clock for hz (0: native's own rate). -1 if a total passes 4095 or the clock
+   655.35 MHz (a detailed timing's most). */
+int hal_timing_native(unsigned w, unsigned h, unsigned hz, const struct hal_timing *native, struct hal_timing *t);
 /* n / d for a 64-bit n, a 32-bit quotient (shift and subtract: no libgcc). */
 uint32_t hal_div64(uint64_t n, uint32_t d);
 

@@ -229,11 +229,172 @@ static void test_vics(void)
     CHECK_EQ(edid_vic(200, &m), -1);
 }
 
+/* ---- editing (M5) */
+
+static void test_edit_roundtrip(void)
+{
+    struct edid_edit *ed = malloc(sizeof *ed);
+    uint8_t b[256], out[512];
+    int why = -1;
+    monitor_1080(b);
+    CHECK_EQ(edid_edit_load(ed, b, sizeof b), 0);
+    CHECK_EQ(ed->ndetailed, 1);
+    CHECK(memcmp(&ed->detailed[0], &T1080, sizeof T1080) == 0);
+    CHECK_EQ(ed->nstandard, 4);
+    CHECK(ed->standard[0].w == 1280 && ed->standard[0].h == 1024 && ed->standard[0].hz == 60);
+    CHECK(ed->standard[3].w == 1280 && ed->standard[3].h == 720);
+    CHECK(ed->has_limits && ed->vmin == 56 && ed->vmax == 76 && ed->hmin == 30 && ed->hmax == 83);
+    CHECK_EQ(ed->max_pclk_mhz, 170);
+    CHECK_STR(ed->name, "GLOS TEST 24");
+    CHECK_EQ(ed->nother, 1);                    /* (the CVT codes) */
+    CHECK_EQ(ed->next, 1);
+    CHECK_EQ(ed->ext[0].tag, 2);
+    CHECK_EQ(ed->ext[0].nvics, 5);
+    CHECK_EQ(ed->ext[0].vics[0], 0x90);
+    CHECK_EQ(ed->ext[0].ndetailed, 1);
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), 256);   /* unchanged: the same bytes */
+    CHECK_EQ(why, EDID_ED_OK);
+    CHECK(memcmp(out, b, 256) == 0);
+    CHECK_EQ(edid_edit_save(ed, out, 200, &why), -1);
+    CHECK_EQ(why, EDID_ED_E_SPACE);
+    b[200] ^= 1;                                /* (a broken CEA block: kept as its bytes, checksum mended) */
+    CHECK_EQ(edid_edit_load(ed, b, sizeof b), 0);
+    CHECK_EQ(ed->ext[0].tag, 0xFF);
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), 256);
+    CHECK(memcmp(out + 128, b + 128, 127) == 0 && edid_block_ok(out + 128));
+    b[0] = 1;
+    CHECK_EQ(edid_edit_load(ed, b, sizeof b), -1);
+    free(ed);
+}
+
+static void test_edit_add_remove(void)
+{
+    struct edid_edit *ed = malloc(sizeof *ed);
+    struct edid_info *e = malloc(sizeof *e);
+    struct hal_timing q = T(241500, 2560, 48, 32, 80, 1440, 3, 5, 33, HAL_T_HPOS);
+    uint8_t b[256], out[512];
+    int why, n, i;
+    monitor_1080(b);
+    CHECK_EQ(edid_edit_load(ed, b, sizeof b), 0);
+    CHECK_EQ(edid_edit_add(ed, &q), 0);         /* (the base block full: the CEA block's) */
+    CHECK_EQ(ed->ndetailed, 1);
+    CHECK_EQ(ed->ext[0].ndetailed, 2);
+    n = edid_edit_save(ed, out, sizeof out, &why);
+    CHECK_EQ(n, 256);
+    CHECK_EQ(edid_parse(out, (unsigned)n, e), 0);
+    CHECK(find(e, 2560, 1440, 60, 0) && find(e, 2560, 1440, 60, 0)->source == EDID_SRC_CEA_DTD);
+    CHECK(find(e, 1920, 1080, 50, 0) != NULL);  /* (the rest as it was) */
+    for (i = 0; i < 5; i++) {                   /* four more fill the CEA block (10 + 6 x 18), then a new one */
+        q.v_back = (uint16_t)(34 + i);
+        CHECK_EQ(edid_edit_add(ed, &q), 0);
+    }
+    CHECK_EQ(ed->ext[0].ndetailed, 6);
+    CHECK_EQ(ed->next, 2);
+    CHECK_EQ(ed->ext[1].ndetailed, 1);
+    n = edid_edit_save(ed, out, sizeof out, &why);
+    CHECK_EQ(n, 384);
+    CHECK_EQ(out[126], 2);
+    CHECK_EQ(edid_parse(out, (unsigned)n, e), 0);
+    CHECK_EQ(e->cea_blocks, 2);
+    CHECK_EQ(count(e, 2560, 1440), 1);          /* (six timings within half a hertz: the parser lists one) */
+    /* Taking out: a standard resolution, a VIC, an established timing, a CVT code, the added timings. */
+    CHECK_EQ(edid_edit_remove(ed, 1440, 900, 60000), 1);
+    CHECK_EQ(edid_edit_remove(ed, 1920, 1080, 50000), 1);
+    CHECK_EQ(edid_edit_remove(ed, 640, 480, 0), 1);     /* (the established 60 Hz one) */
+    CHECK_EQ(edid_edit_remove(ed, 1360, 768, 0), 1);
+    CHECK_EQ(edid_edit_remove(ed, 2560, 1440, 0), 6);
+    n = edid_edit_save(ed, out, sizeof out, &why);
+    CHECK_EQ(edid_parse(out, (unsigned)n, e), 0);
+    CHECK(!find(e, 1440, 900, 60, 0) && !find(e, 1920, 1080, 50, 0) && !find(e, 640, 480, 60, 0));
+    CHECK(!find(e, 1360, 768, 60, 0) && !count(e, 2560, 1440));
+    CHECK(find(e, 1920, 1080, 60, 0) && find(e, 1280, 720, 60, 0) && find(e, 800, 600, 60, 0));
+    free(ed);
+    free(e);
+}
+
+static void test_edit_rules(void)
+{
+    struct edid_edit *ed = malloc(sizeof *ed);
+    struct edid_info *e = malloc(sizeof *e);
+    struct edid_std s;
+    uint8_t c[2], out[512], b[256];
+    int why, n;
+    s.w = 1920, s.h = 1080, s.hz = 60;
+    CHECK_EQ(edid_std_code(&s, c), 0);
+    CHECK(c[0] == 209 && c[1] == 0xC0);
+    s.w = 1280, s.h = 1024, s.hz = 75;
+    CHECK_EQ(edid_std_code(&s, c), 0);
+    CHECK(c[0] == 129 && c[1] == (0x80 | 15));
+    s.w = 1366, s.h = 768;
+    CHECK_EQ(edid_std_code(&s, c), -1);         /* (not a multiple of 8) */
+    s.w = 1280, s.h = 1000;
+    CHECK_EQ(edid_std_code(&s, c), -1);         /* (no such shape) */
+    s.w = 1280, s.h = 720, s.hz = 50;
+    CHECK_EQ(edid_std_code(&s, c), -1);         /* (under 60 Hz) */
+    /* A monitor that says nothing: made from nothing. */
+    edid_edit_new(ed, "GLS", 0x1080, 1);
+    n = edid_edit_save(ed, out, sizeof out, &why);
+    CHECK_EQ(n, 128);
+    CHECK_EQ(edid_parse(out, 128, e), 0);
+    CHECK_EQ(e->nmodes, 0);
+    CHECK_EQ(edid_edit_add(ed, &T1080), 0);
+    ed->has_limits = 1, ed->vmin = 50, ed->vmax = 300, ed->hmin = 30, ed->hmax = 140, ed->max_pclk_mhz = 165;
+    strcpy(ed->name, "GLOS MADE");
+    ed->standard[ed->nstandard].w = 1600, ed->standard[ed->nstandard].h = 900, ed->standard[ed->nstandard++].hz = 60;
+    n = edid_edit_save(ed, out, sizeof out, &why);
+    CHECK_EQ(n, 128);
+    CHECK_EQ(edid_parse(out, 128, e), 0);
+    CHECK_STR(e->maker, "GLS");
+    CHECK_EQ(e->product, 0x1080);
+    CHECK_STR(e->name, "GLOS MADE");
+    CHECK(e->preferred >= 0 && e->modes[e->preferred].w == 1920 && e->modes[e->preferred].h == 1080);
+    CHECK(e->has_limits && e->vmax == 300 && e->vmin == 50 && e->hmax == 140 && e->max_pclk_khz == 170000);
+    CHECK(find(e, 1600, 900, 60, 0) != NULL);
+    CHECK_EQ(out[54 + 18 * 3 + 3], 0x10);       /* (the fourth slot a dummy) */
+    ed->vmax = 520;
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), -1);
+    CHECK_EQ(why, EDID_ED_E_LIMITS);
+    ed->vmax = 300, ed->base[19] = 3;           /* (1.3: no offsets) */
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), -1);
+    CHECK_EQ(why, EDID_ED_E_LIMITS);
+    ed->vmax = 75;
+    strcpy(ed->serial_text, "S1");
+    CHECK_EQ(edid_edit_add(ed, &T1080), 0);     /* (the base block full: a new CEA-861 block's) */
+    CHECK_EQ(ed->ndetailed, 1);
+    CHECK_EQ(ed->next, 1);
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), 256);
+    CHECK(edid_parse(out, 256, e) == 0 && e->cea_blocks == 1);
+    ed->detailed[ed->ndetailed++] = T1080;      /* (five: too many) */
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), -1);
+    CHECK_EQ(why, EDID_ED_E_BASE_ROOM);
+    CHECK(strlen(edid_edit_why(why)) > 10);
+    ed->serial_text[0] = 0, ed->detailed[1].pclk_khz = 700000;
+    CHECK_EQ(edid_edit_save(ed, out, sizeof out, &why), -1);
+    CHECK_EQ(why, EDID_ED_E_TIMING);
+    /* Empty (all-zero) slots, as some EDIDs leave them: free for timings, written back as dummies. */
+    base(b, 3);
+    CHECK_EQ(edid_dtd_write(b + 54, &T1080), 0);
+    text_desc(b + 72, 0xFF, "SN123");
+    edid_block_fix(b);
+    CHECK_EQ(edid_edit_load(ed, b, 128), 0);
+    CHECK_EQ(ed->nother, 0);
+    CHECK_STR(ed->serial_text, "SN123");
+    CHECK_EQ(edid_edit_add(ed, &T1080), 0);
+    CHECK_EQ(edid_edit_add(ed, &T1080), 0);
+    CHECK_EQ(ed->ndetailed, 3);
+    CHECK_EQ(ed->next, 0);
+    free(ed);
+    free(e);
+}
+
 int unit_main(void)
 {
     test_1080();
     test_others();
     test_damage();
     test_vics();
+    test_edit_roundtrip();
+    test_edit_add_remove();
+    test_edit_rules();
     return 0;
 }

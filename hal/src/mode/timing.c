@@ -188,3 +188,20 @@ int hal_timing_dmt(unsigned w, unsigned h, unsigned hz, int rb, struct hal_timin
         }
     return -1;
 }
+
+int hal_timing_native(unsigned w, unsigned h, unsigned hz, const struct hal_timing *native, struct hal_timing *t)
+{
+    uint32_t ht, vt, mhz = hz ? hz * 1000u : hal_timing_mhz(native), khz;
+    if (!w || !h || !mhz || (native->flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN)))
+        return -1;
+    *t = *native;
+    t->h_active = (uint16_t)w, t->v_active = (uint16_t)h;
+    ht = hal_timing_htotal(t), vt = hal_timing_vtotal(t);
+    if (w > 4095 || h > 4095 || ht > 8190 || vt > 8190)
+        return -1;
+    khz = hal_div64((uint64_t)ht * vt * mhz + 500000u, 1000000u);
+    if (!khz || khz > 655350)
+        return -1;
+    t->pclk_khz = khz;
+    return 0;
+}
