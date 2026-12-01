@@ -1,6 +1,6 @@
 /* The ViRGE mode setter's register values (hal/src/virge/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz
- * against VGA's own registers for it (mode 12h's CR0 5Fh, CR7 3Eh, CR9 40h, CR10 EAh), the same at 16 bits (two
- * DCLKs a pixel: the horizontal counts and the clock twice), 1280x1024's quarter (half the clock across, double
+ * against VGA's own registers for it (mode 12h's CR0 5Fh, CR7 3Eh, CR9 40h, CR10 EAh), the same at 16 bits (the
+ * CRTC's two clocks a pixel: the horizontal counts twice, the DCLK the pixel clock), 1280x1024's quarter (half the clock across, double
  * scan, the monitor's line rate), the limits; the DCLK PLL against 86Box's decoding of SR12/SR13; the writes to a
  * card of registers. */
 #include "unit.h"
@@ -91,7 +91,7 @@ static void test_640_16(void)
     CHECK_EQ(s.crtc[0x04], 164);                /* 1312 / 8 */
     off = s.crtc[0x13] | (unsigned)(s.cr51 & 0x30) << 4;
     CHECK_EQ(off, 160);                         /* 1280 bytes / 8 */
-    CHECK_EQ(s.dclk_khz, 50350);
+    CHECK_EQ(s.dclk_khz, 25175);                /* (the pixel clock: the CRTC's two a pixel, the BIOS's way) */
     CHECK_EQ(s.crtc[0x06], 0x0B);               /* (the vertical as at 8 bits) */
 }
 

@@ -60,8 +60,10 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
     out->cr51 = (uint8_t)((offset & 0x300) >> 4);
     out->cr3b = (uint8_t)fetch;
     out->misc = (uint8_t)(0x2F | ((t->flags & HAL_T_HPOS) ? 0 : 0x40) | ((t->flags & HAL_T_VPOS) ? 0 : 0x80));
-    /* (t's line rate kept: the DCLKs a line, as rounded, over t's pixels a line) */
-    out->dclk_khz = hal_div64((uint64_t)t->pclk_khz * (ht + 1) * 8, hal_timing_htotal(t));
+    /* (t's line rate kept: the character clocks a line, as rounded, over t's pixels a line. At 16 bits the CRTC
+       counts two a pixel and the DCLK is the pixel clock, as the BIOS's 16-bit modes have it in 86Box's model,
+       where a line lasts its characters x 8 over twice the DCLK: to confirm on bench C) */
+    out->dclk_khz = hal_div64((uint64_t)t->pclk_khz * (ht + 1) * 8, hal_timing_htotal(t) * k);
     return 0;
 }
 
