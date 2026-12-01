@@ -422,15 +422,10 @@ MGA_HOT void radeon_out(uint32_t reg, uint32_t v)
     radeon_wr(reg, v);
 }
 
-/* Everything sent fetched and drawn: the caches purged and the engines waited for in the stream (the DRM's
- * radeon_do_cp_idle), then the ring fetched to the write index, the FIFO empty and the engine not active. */
-int radeon_cp_idle_wait(uint32_t timeout_us)
+/* The caches purged and the engines waited for in the stream (the DRM's radeon_do_cp_idle) */
+static void queue_purge(void)
 {
-    uint32_t t0, p[6];
-    if (!running)
-        return 0;
-    if (radeon_dead)
-        return -1;
+    uint32_t p[6];
     if (r300) {         /* (the DRM's RADEON_PURGE_CACHE and RADEON_PURGE_ZCACHE for the R300 family) */
         p[0] = RADEON_CP_PACKET0(0x4E4Cu, 0), p[1] = 0xAu;          /* R300_RB3D_DSTCACHE_CTLSTAT: flush, free */
         p[2] = RADEON_CP_PACKET0(0x4F18u, 0), p[3] = 0x3u;          /* R300_ZB_ZCACHE_CTLSTAT: flush, free */
@@ -442,6 +437,18 @@ int radeon_cp_idle_wait(uint32_t timeout_us)
     p[5] = RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN;
     radeon_cp_out(p, 6);
     radeon_cp_flush();
+}
+
+/* Everything sent fetched and drawn: the purge queued, then the ring fetched to the write index, the FIFO empty and
+ * the engine not active. */
+int radeon_cp_idle_wait(uint32_t timeout_us)
+{
+    uint32_t t0;
+    if (!running)
+        return 0;
+    if (radeon_dead)
+        return -1;
+    queue_purge();
     t0 = sys_time_us();
     for (;;) {
         if ((radeon_rd(RADEON_CP_RB_RPTR) & ring_mask) == wptr && radeon_idle()) {
@@ -454,6 +461,29 @@ int radeon_cp_idle_wait(uint32_t timeout_us)
             return -1;
         }
     }
+}
+
+/* The same without waiting (for whoever polls, DOS-GL's wait hook before a swap): the purge queued once after the
+ * last thing sent, then 1 when the ring is fetched and the engine idle. Without the purge the engine stays active
+ * while its caches hold drawing (athlon64's X700, XR3: Fifth Wheel waited out the poll's 200 ms every frame, 4.9 fps;
+ * bench F's X550 read 84000140 the same way in FW1) */
+static uint32_t purge_at = 0xFFFFFFFFu;
+
+int radeon_cp_idle_poll(void)
+{
+    if (!running)
+        return radeon_idle();
+    if (radeon_dead)
+        return 0;
+    if (purge_at != wptr) {
+        queue_purge();
+        purge_at = wptr;
+    }
+    if ((radeon_rd(RADEON_CP_RB_RPTR) & ring_mask) == wptr && radeon_idle()) {
+        rptr_seen = wptr;
+        return 1;
+    }
+    return 0;
 }
 
 /* The command processor stopped after what was sent is drawn (bounded), the engine reset, the GART and the bus

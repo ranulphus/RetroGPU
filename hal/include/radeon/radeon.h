@@ -248,6 +248,7 @@ uint32_t *radeon_cp_reserve(int n);     /* n contiguous dwords at the write inde
 void radeon_cp_advance(int n);          /* ... and given to the ring */
 void radeon_cp_flush(void);
 int  radeon_cp_idle_wait(uint32_t timeout_us);
+int  radeon_cp_idle_poll(void);         /* (not waiting: the purge queued once, then 1 when fetched and idle) */
 void radeon_cp_stop(void);
 int  radeon_cp_abandon(void);           /* after a hang: the CP off at once, radeon_engine_recover; 0: back */
 void radeon_cp_forget(void);

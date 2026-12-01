@@ -234,7 +234,11 @@ static void win_close(void)
 static void fault(void) { nbatch = 0; radeon_ramp_off(); rg_radeon_device.close(); }
 static void exit_restore(void) { flush(); radeon_sync(500000); radeon_ramp_off(); rg_radeon_device.close(); }
 static void sync(void) { sync_said("sync"); }
-static int busy(void) { flush(); return !radeon_idle(); }
+static int busy(void)                   /* (with the ring, the purge queued: radeon_cp_idle_poll) */
+{
+    flush();
+    return !(radeon_cp_running() ? radeon_cp_idle_poll() : radeon_idle());
+}
 static int in_vblank(void) { return (sys_inb(0x3DA) & 0x08) != 0; }
 static unsigned vcount(void) { return 0; }
 

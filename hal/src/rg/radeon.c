@@ -232,7 +232,7 @@ static int surface(int which, rg_surface *s)
 
 static void draw_buffer(int front) { st.draw_front = front; }
 
-static int idle(void) { return !mapped || radeon_idle(); }
+static int idle(void) { return !mapped || (radeon_cp_running() ? radeon_cp_idle_poll() : radeon_idle()); }
 
 static int sync(void)
 {
