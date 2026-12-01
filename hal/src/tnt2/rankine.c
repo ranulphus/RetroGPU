@@ -277,6 +277,34 @@ void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex)
     tnt2_kick();
 }
 
+/* The formats' codes and component swizzles (Mesa's nv30_format.c table; the swizzles as its swizzle() composes
+ * them for the identity view: 0xa9e4 the colour with alpha 1, 0xaae4 with the texel's alpha) */
+static const struct { uint8_t code; uint16_t swz; } rk_fmt[] = {
+    { 0x05, 0xa9e4 }, { 0x02, 0xaae4 }, { 0x04, 0xaae4 }, { 0x06, 0xaae4 }, { 0x06, 0xa9e4 },
+    { 0x00, 0xa9fc }, { 0x00, 0xaaff }, { 0x00, 0x0203 }, { 0x1a, 0xaafc },
+    { 0x0c, 0xa9e4 }, { 0x0c, 0xaae4 }, { 0x0e, 0xaae4 }, { 0x0f, 0xaae4 } };
+
+void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
+                       int wrap_t)
+{
+    uint32_t v[8];
+    const uint32_t minc = mip == 0 ? (min ? 2u : 1u) : mip == 1 ? (min ? 4u : 3u) : (min ? 6u : 5u);
+    const uint32_t max_lod = mip ? (uint32_t)(levels - 1) * 256u : 0u;
+    v[0] = off;
+    v[1] = 0x1u | 0x8u | 0x20u | (uint32_t)rk_fmt[fmt].code << 8 | (levels > 1 ? 0x80000u : 0u) | 0x10000u |
+           (uint32_t)lw << 20 | (uint32_t)lh << 24;     /* DMA0, NO_BORDER, 2D, the format, MIPMAP, its size */
+    v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16;   /* (R: repeat) */
+    v[3] = 0x40000000u | max_lod << 6;                  /* ENABLE, the LODs 0 to the last */
+    v[4] = rk_fmt[fmt].swz;
+    v[5] = minc << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
+    v[6] = (1u << lw) << 16 | (1u << lh);               /* NPOT_SIZE: the size */
+    v[7] = 0;                                           /* the border colour */
+    tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+    m1(0x0b00 + 4u * (uint32_t)u, 4);                   /* TEX_FILTER_OPTIMIZATION, Mesa's */
+}
+
+void tnt2_rankine_unit_off(int u) { m1(0x1a0c + 0x20u * (uint32_t)u, 0); }
+
 void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask)
 {
     uint32_t v[3];

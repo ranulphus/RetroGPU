@@ -94,6 +94,14 @@ void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsign
 void tnt2_rankine_layout(int n, const int *comps);
 void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex);  /* GL_TRIANGLES, the vertices inline */
 void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask);     /* (CLEAR_BUFFERS' bits: Z 1, S 2, RGBA 0xF0) */
+/* A texture unit (Mesa's nv30_texture.c and nv30_fragtex.c words): its levels at off in video memory (swizzled, as
+ * tnt2_tex_load_rgba8 lays them out; DXT linear, the levels one after another), fmt TNT2_RK_*, log2 of its size,
+ * levels; min and mag 0 nearest, 1 linear; mip 0 none, 1 nearest, 2 linear; wraps 1 repeat, 3 clamp to the edge. */
+enum { TNT2_RK_565, TNT2_RK_1555, TNT2_RK_4444, TNT2_RK_8888, TNT2_RK_X888, TNT2_RK_L8, TNT2_RK_I8, TNT2_RK_A8,
+       TNT2_RK_L8A8, TNT2_RK_DXT1, TNT2_RK_DXT1A, TNT2_RK_DXT3, TNT2_RK_DXT5 };
+void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
+                       int wrap_t);
+void tnt2_rankine_unit_off(int u);
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
 void tnt2_set_ramp(const uint8_t ramp[256]);

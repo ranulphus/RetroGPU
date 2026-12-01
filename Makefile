@@ -143,6 +143,7 @@ DJ_SRC_NPRAMIN := tests/tnt2/npramin.c
 DJ_SRC_DCEL0 := tests/tnt2/dcel0.c build/djgpp/libtnt2.a
 # DRK0 (the NV34's FX3: Rankine, 0x0697, with nouveau's context image; one triangle).
 DJ_SRC_DRK0 := tests/tnt2/drk0.c build/djgpp/libtnt2.a
+DJ_SRC_DRK1 := tests/tnt2/drk1.c build/djgpp/libtnt2.a
 DJ_SRC_DCEL1 := tests/tnt2/dcel1.c build/djgpp/libtnt2.a
 # DCFOG (the NV1x's Q4: what Celsius does with a vertex's fog value, by mode and coefficients; interpolation).
 DJ_SRC_DCFOG := tests/tnt2/dcfog.c build/djgpp/libtnt2.a
@@ -235,6 +236,7 @@ build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
 build/djgpp/DRK0.EXE: tests/tnt2/drk0.c build/djgpp/libtnt2.a
+build/djgpp/DRK1.EXE: tests/tnt2/drk1.c build/djgpp/libtnt2.a
 build/djgpp/DCEL1.EXE: tests/tnt2/dcel1.c build/djgpp/libtnt2.a
 build/djgpp/DCFOG.EXE: tests/tnt2/dcfog.c build/djgpp/libtnt2.a
 build/djgpp/DCGUARD.EXE: tests/tnt2/dcguard.c build/djgpp/libtnt2.a
