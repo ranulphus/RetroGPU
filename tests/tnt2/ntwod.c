@@ -248,9 +248,9 @@ static void cursor_and_start(void)
     int i, bad = -1, x, y;
     uint8_t cr31;
     uint32_t pos, start0 = tnt2_regs[0x600800 / 4];
-    if (tnt2.arch != 4) {
-        /* (the NV1x and the NV34: no cursor yet, docs/nv10.md, docs/nv30.md; the start register still checked) */
-        hx_log("NTWOD cursor skipped on the %s (arch %d: the layer refuses it)", tnt2.name, tnt2.arch);
+    if (tnt2.arch == 10) {
+        /* (the NV1x: no cursor yet, its CRTC not written: docs/nv10.md; the start register still checked) */
+        hx_log("NTWOD cursor skipped on the %s (arch NV10: the layer refuses it)", tnt2.name);
         goto start_only;
     }
     for (i = 0; i < 512; i++)
@@ -259,20 +259,45 @@ static void cursor_and_start(void)
     tnt2_cursor_colours(0x000000, 0xFFFFFF);
     tnt2_cursor_move(-5, 100);
     tnt2_cursor_show(1);
-    for (y = 0; y < 32 && bad < 0; y++)
-        for (x = 0; x < 32 && bad < 0; x++) {
-            int k = y * 8 + x / 8, s = 7 - (x & 7), a = (and_m[k] >> s) & 1, xo = (xor_m[k] >> s) & 1;
-            uint32_t want = !a ? (xo ? 0xFFFFu : 0x8000u) : xo ? 0xFFFFu : 0u;
-            uint32_t got = (img[(y * 32 + x) / 2] >> (16 * (x & 1))) & 0xFFFFu;
-            if (got != want)
-                bad = y * 32 + x;
-        }
-    pcio[0x3D4] = 0x31;
-    cr31 = pcio[0x3D5];
-    pos = tnt2_regs[0x680300 / 4];
-    /* (The position register keeps 12 bits of each, signed: -5 reads 0xFFB; the P3, 2026-11-19.) */
-    hx_test("cursor", bad < 0 && (cr31 & 0xFD) == 0xBD && (pos & 0x0FFF0FFFu) == ((100u << 16) | 0x0FFBu),
-            "image %s, CR31 %02x, position %08lx", bad < 0 ? "as built" : "differs", cr31, (unsigned long)pos);
+    if (tnt2.arch == 30) {
+        /* (the NV34: 64 x 64 ARGB8888 in video memory, CR30/CR31/CR2F pointing there) */
+        const volatile uint32_t *im = (const volatile uint32_t *)(tnt2_fb + tnt2_cursor_off());
+        const uint32_t a = tnt2_cursor_off();
+        uint8_t cr30, cr2f;
+        for (y = 0; y < 64 && bad < 0; y++)
+            for (x = 0; x < 64 && bad < 0; x++) {
+                int k = y * 8 + x / 8, s = 7 - (x & 7), am = (and_m[k] >> s) & 1, xo = (xor_m[k] >> s) & 1;
+                uint32_t want = !am ? (xo ? 0xFFFFFFFFu : 0xFF000000u) : xo ? 0xFFFFFFFFu : 0u;
+                if (im[y * 64 + x] != want)
+                    bad = y * 64 + x;
+            }
+        pcio[0x3D4] = 0x30;
+        cr30 = pcio[0x3D5];
+        pcio[0x3D4] = 0x31;
+        cr31 = pcio[0x3D5];
+        pcio[0x3D4] = 0x2F;
+        cr2f = pcio[0x3D5];
+        pos = tnt2_regs[0x680300 / 4];
+        hx_test("cursor", bad < 0 && cr30 == (uint8_t)(0x80 | (a >> 17)) && (cr31 & 0xFC) == (uint8_t)((a >> 11) << 2) &&
+                (cr31 & 1) && cr2f == (uint8_t)(a >> 24) && (pos & 0x0FFF0FFFu) == ((100u << 16) | 0x0FFBu),
+                "image %s, CR30 %02x CR31 %02x CR2F %02x (at %08lx), position %08lx", bad < 0 ? "as built" : "differs",
+                cr30, cr31, cr2f, (unsigned long)a, (unsigned long)pos);
+    } else {
+        for (y = 0; y < 32 && bad < 0; y++)
+            for (x = 0; x < 32 && bad < 0; x++) {
+                int k = y * 8 + x / 8, s = 7 - (x & 7), a = (and_m[k] >> s) & 1, xo = (xor_m[k] >> s) & 1;
+                uint32_t want = !a ? (xo ? 0xFFFFu : 0x8000u) : xo ? 0xFFFFu : 0u;
+                uint32_t got = (img[(y * 32 + x) / 2] >> (16 * (x & 1))) & 0xFFFFu;
+                if (got != want)
+                    bad = y * 32 + x;
+            }
+        pcio[0x3D4] = 0x31;
+        cr31 = pcio[0x3D5];
+        pos = tnt2_regs[0x680300 / 4];
+        /* (The position register keeps 12 bits of each, signed: -5 reads 0xFFB; the P3, 2026-11-19.) */
+        hx_test("cursor", bad < 0 && (cr31 & 0xFD) == 0xBD && (pos & 0x0FFF0FFFu) == ((100u << 16) | 0x0FFBu),
+                "image %s, CR31 %02x, position %08lx", bad < 0 ? "as built" : "differs", cr31, (unsigned long)pos);
+    }
     tnt2_cursor_show(0);
     pcio[0x3D4] = 0x31;
     cr31 = pcio[0x3D5];

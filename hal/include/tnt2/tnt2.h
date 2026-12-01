@@ -76,9 +76,28 @@ int  tnt2_celsius_init(void);
 void tnt2_celsius_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
 void tnt2_celsius_tris(uint32_t vb, int n, int w, int h);   /* (DCEL0) {r,g,b,x,y} floats at vb, GL_TRIANGLES */
 void tnt2_methods(int sub, uint32_t mthd, const uint32_t *v, int n);
+void tnt2_methods_ni(int sub, uint32_t mthd, const uint32_t *v, int n);   /* (not incrementing) */
+void tnt2_2d_rebind(void);                      /* (subchannels 0-6 bound again, the 2D state to be sent again) */
+/* Rankine, the NV34's 3D class (rankine.c, docs/nv30.md: FX3). tnt2_rankine_init after tnt2_accel_init: nouveau's NV34
+ * context image (its defaults) loaded into PGRAPH at the channel's next method, the 2D bound again, then the 0x0697
+ * object on subchannel 7 with every DMA handle on video memory and Mesa's NV3x set-up; 0, or -1 (*why set). */
+int  tnt2_rankine_init(const char **why);
+uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user);  /* (PGRAPH's CTX_CONTROL after the load; CTX_USER) */
+void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
+/* A vertex program: n instructions of 4 words from slot 0, started; engine: ENGINE's word (0x103: window coordinates,
+ * Mesa's software-transform path; 0x13 clip space through the viewport transform) */
+void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine);
+/* A fragment program: n instructions of 4 words (constants inline) written at off in video memory (64-byte aligned),
+ * made the active one; regs its temporaries (2 at least), tex_units the texture units it reads (a mask). */
+void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsigned tex_units);
+/* Vertex attributes: n of them, attribute i comps[i] floats, the vertex's floats packed in that order */
+void tnt2_rankine_layout(int n, const int *comps);
+void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex);  /* GL_TRIANGLES, the vertices inline */
+void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask);     /* (CLEAR_BUFFERS' bits: Z 1, S 2, RGBA 0xF0) */
 int  tnt2_set_pitch(int pitch_bytes);   /* the display's row length (CR13/CR19), when the BIOS's 4F06 won't; -1 on
                                            * the NV1x, whose CRTC isn't written (CR1F/CR44 lock NV11s up) */
-void tnt2_set_ramp(const uint8_t ramp[256]);    /* the palette as a gamma ramp in direct colour (PRAMDAC 0x600) */
+void tnt2_set_ramp(const uint8_t ramp[256]);
+uint32_t tnt2_cursor_off(void);                 /* (the NV34's cursor image in video memory: 64 x 64 ARGB8888) */    /* the palette as a gamma ramp in direct colour (PRAMDAC 0x600) */
 void tnt2_ramp_off(void);                       /* ... and the RAMDAC as it was before (before text mode) */
 
 /* 3D (T2, bring-up): the 3D surfaces and the textured triangle (classes 0x53 and 0x54) on subchannels 4 and 7.

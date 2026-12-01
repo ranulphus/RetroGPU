@@ -1,0 +1,288 @@
+/* rankine.c - the NV34's 3D class, Rankine (0x0697: docs/nv30.md, the FX plan's FX3), through the TNT2 layer's ring.
+ *
+ * Facts, all MIT: nouveau's nvkm (gr/nv34.c's context image defaults; gr/nv20.c and nv30.c's context table at
+ * PGRAPH 0x400780, loaded by PGRAPH at a channel's first method while CTX_CONTROL's valid bit is clear and DEBUG_3's
+ * automatic context switch on), Mesa 20.3.5's gallium nv30 driver (the object's DMA handles, its NV3x set-up words,
+ * the render target, the vertex program upload, the fragment program's place in video memory, VERTEX_DATA, the
+ * clear sent twice), envytools' rnndb (the method numbers). Every DMA handle is the layer's video memory object
+ * (0x3D over the whole of it), so offsets are video memory's.
+ *
+ * The context image (0x46DC bytes) at instance 0x20000 and the table of the 32 channels' images at 0x1F000: clear of
+ * the VBIOS's image under 0x10000, the layer's tables from 0x10000 (RAMHT, RAMFC, RAMRO, the objects from 0x12010, the
+ * NV4 cursor at 0x17800), and the top of the 512 KB. */
+#include "tnt2/tnt2.h"
+#include "mga/sys.h"
+#include <string.h>
+
+#define INST(o)     (tnt2_regs + (0x700000u + (uint32_t)(o)) / 4u)    /* (the instance memory through BAR0) */
+#define PGR(o)      (tnt2_regs[(0x400000u + (uint32_t)(o)) / 4u])
+#define CTX_IMAGE   0x20000u
+#define CTX_TABLE   0x1F000u
+#define CTX_BYTES   0x46DCu
+#define RK          7                                   /* (subchannel 7, the 3D object's on the other families too) */
+#define H_DMAVRAM   0x8000001Bu                         /* (RAMHT slot 11: the video memory's DMA object, instance 0x1200) */
+#define H_RANKINE   0x8000001Cu                         /* (RAMHT slot 12, instance 0x120D: the NV1x's Celsius slot) */
+
+static uint32_t f2u(float f) { union { float f; uint32_t u; } c; c.f = f; return c.u; }
+
+static void m1(uint32_t mthd, uint32_t v) { tnt2_methods(RK, mthd, &v, 1); }
+
+/* nouveau's NV34 context defaults (nv34.c's nv34_gr_chan_new, channel 0), the rest of the image zero */
+static void ctx_image(void)
+{
+    volatile uint32_t *c = INST(CTX_IMAGE);
+    uint32_t i;
+    for (i = 0; i < CTX_BYTES / 4u + 1u; i++)
+        c[i] = 0;
+#define W(o, v) (c[(o) / 4u] = (v))
+    W(0x0028, 0x00000001);
+    W(0x040c, 0x01000101);
+    W(0x0420, 0x00000111);
+    W(0x0424, 0x00000060);
+    W(0x0440, 0x00000080);
+    W(0x0444, 0xffff0000);
+    W(0x0448, 0x00000001);
+    W(0x045c, 0x44400000);
+    W(0x0480, 0xffff0000);
+    for (i = 0x04d4; i < 0x04dc; i += 4)
+        W(i, 0x0fff0000);
+    W(0x04e0, 0x00011100);
+    for (i = 0x04fc; i < 0x053c; i += 4)
+        W(i, 0x07ff0000);
+    W(0x0544, 0x4b7fffff);
+    W(0x057c, 0x00000080);
+    W(0x0580, 0x30201000);
+    W(0x0584, 0x70605040);
+    W(0x0588, 0xb8a89888);
+    W(0x058c, 0xf8e8d8c8);
+    W(0x05a0, 0xb0000000);
+    for (i = 0x05f0; i < 0x0630; i += 4)
+        W(i, 0x00010588);
+    for (i = 0x0630; i < 0x0670; i += 4)
+        W(i, 0x00030303);
+    for (i = 0x06b0; i < 0x06f0; i += 4)
+        W(i, 0x0008aae4);
+    for (i = 0x06f0; i < 0x0730; i += 4)
+        W(i, 0x01012000);
+    for (i = 0x0730; i < 0x0770; i += 4)
+        W(i, 0x00080008);
+    W(0x0850, 0x00040000);
+    W(0x0854, 0x00010000);
+    for (i = 0x0858; i < 0x0868; i += 4)
+        W(i, 0x00040004);
+    for (i = 0x15ac; i <= 0x271c; i += 16) {
+        W(i + 0, 0x10700ff9);
+        W(i + 4, 0x0436086c);
+        W(i + 8, 0x000c001b);
+    }
+    for (i = 0x274c; i < 0x275c; i += 4)
+        W(i, 0x0000ffff);
+    W(0x2ae0, 0x3f800000);
+    W(0x2e9c, 0x3f800000);
+    W(0x2eb0, 0x3f800000);
+    W(0x2edc, 0x40000000);
+    W(0x2ee0, 0x3f800000);
+    W(0x2ee4, 0x3f000000);
+    W(0x2eec, 0x40000000);
+    W(0x2ef0, 0x3f800000);
+    W(0x2ef8, 0xbf800000);
+    W(0x2f00, 0xbf800000);
+#undef W
+    (void)c[0];
+}
+
+uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user)
+{
+    if (ctx_user)
+        *ctx_user = PGR(0x148);
+    return PGR(0x144);
+}
+
+int tnt2_rankine_init(const char **why)
+{
+    volatile uint32_t *pramin = INST(0x10000);
+    volatile uint32_t *tab = INST(CTX_TABLE);
+    uint32_t h[4];
+    int i;
+    *why = "";
+    if (tnt2.arch != 30) {
+        *why = "not an NV34";
+        return -1;
+    }
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine wasn't idle before the context image";
+        return -1;
+    }
+    /* The context image and the table, then PGRAPH told where the table is, its automatic context switch on (DEBUG_3
+     * bit 2, nvkm's) and the current context marked not valid (CTX_CONTROL 0x10000100, nvkm's): the next method loads
+     * channel 0's image. */
+    ctx_image();
+    for (i = 0; i < 32; i++)
+        tab[i] = 0;
+    tab[0] = CTX_IMAGE >> 4;
+    (void)tab[0];
+    PGR(0x780) = CTX_TABLE >> 4;
+    PGR(0x08C) |= 0x00000004u;
+    PGR(0x144) = 0x10000100u;
+    /* The objects: the DMA object's RAMHT slot (instance 0x1200, made by tnt2_accel_init: 0x3D over all of video
+     * memory) and Rankine at instance 0x120D, nvkm's way (the class in the first word, the rest zero). */
+    pramin[0x0834] = 0x00000697; pramin[0x0835] = 0; pramin[0x0836] = 0; pramin[0x0837] = 0;
+    pramin[22] = H_DMAVRAM, pramin[23] = 0x80011200;
+    pramin[24] = H_RANKINE, pramin[25] = 0x8001120D;
+    (void)pramin[25];
+    tnt2_2d_rebind();                                   /* (the first methods: PGRAPH loads the image here) */
+    m1(0, H_RANKINE);
+    /* The DMA handles (Mesa's nv30_screen.c order; UNK190, FENCE, QUERY and the two after left unbound: binding the
+     * null object to QUERY raises an interrupt there, and the fence needs 4 KB alignment) */
+    m1(0x180, H_DMAVRAM);                               /* NOTIFY */
+    h[0] = h[1] = h[2] = H_DMAVRAM;
+    tnt2_methods(RK, 0x184, h, 3);                      /* TEXTURE0, TEXTURE1, COLOR1 */
+    h[3] = H_DMAVRAM;
+    tnt2_methods(RK, 0x194, h, 4);                      /* COLOR0, ZETA, VTXBUF0, VTXBUF1 */
+    /* Mesa's NV3x set-up (nv30_screen.c), then its defaults (nv30_state_validate.c, nv30_draw.c's) */
+    m1(0x03b0, 0x00100000);
+    m1(0x1d80, 3);
+    m1(0x1e98, 0);
+    {
+        uint32_t v[16];
+        v[0] = f2u(0.0f), v[1] = f2u(0.0f), v[2] = f2u(1.0f);
+        tnt2_methods(RK, 0x17e0, v, 3);
+        for (i = 0; i < 16; i++)
+            v[i] = 0;
+        v[8] = 0x0000ffff;
+        tnt2_methods(RK, 0x1f80, v, 16);
+    }
+    m1(0x08fc, 0);                                      /* RC_ENABLE: the register combiners off */
+    m1(0x0374, 0);                                      /* logic op */
+    m1(0x0300, 0);                                      /* dither */
+    m1(0x0310, 0);                                      /* blend */
+    m1(0x0324, 0x01010101);                             /* colour mask */
+    h[0] = 0x201, h[1] = 0, h[2] = 0;
+    tnt2_methods(RK, 0x0a6c, h, 3);                     /* depth: LESS, no writes, no test */
+    h[0] = 0, h[1] = 0xff;
+    tnt2_methods(RK, 0x0328, h, 2);                     /* stencil off, its write mask */
+    m1(0x0348, 0);
+    h[0] = 0, h[1] = 0x207, h[2] = 0;
+    tnt2_methods(RK, 0x0304, h, 3);                     /* the alpha test off, ALWAYS, 0 */
+    m1(0x0368, 0x1d01);                                 /* smooth shading */
+    {
+        uint32_t v[6] = { 0x1b02, 0x1b02, 0x405, 0x901, 0, 0 };     /* fill both, cull back, CCW front, no smooth, no cull */
+        tnt2_methods(RK, 0x1828, v, 6);
+    }
+    h[0] = h[1] = h[2] = 0;
+    tnt2_methods(RK, 0x0a60, h, 3);                     /* polygon offset off */
+    h[0] = 8, h[1] = 0;
+    tnt2_methods(RK, 0x03b8, h, 2);                     /* line width 1 */
+    h[0] = h[1] = 0;
+    tnt2_methods(RK, 0x1db4, h, 2);
+    m1(0x142c, 0);
+    m1(0x147c, 0);
+    m1(0x1ee0, f2u(1.0f));                              /* point size */
+    m1(0x1454, 0);                                      /* flat shading's provoking vertex */
+    m1(0x1d78, 1);                                      /* depth clip */
+    m1(0x1ee8, 0);
+    m1(0x1d7c, 0xffff0000);                             /* the multisample mask */
+    m1(0x031c, 0);
+    m1(0x0334, 0);
+    m1(0x0354, 0);
+    m1(0x1478, 0);
+    m1(0x1a0c, 0);                                      /* texture units 0 and 1 off */
+    m1(0x1a2c, 0);
+    tnt2_kick();
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine didn't go idle after Rankine's set-up";
+        return -1;
+    }
+    if (PGR(0x100) != 0) {
+        *why = "PGRAPH trapped during Rankine's set-up";
+        return -1;
+    }
+    return 0;
+}
+
+void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp)
+{
+    uint32_t v[8];
+    m1(0x1da4, 0);
+    v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
+    v[2] = 0x100u | (bpp == 32 ? 0x40u | 5u : 0x20u | 3u);      /* linear; Z24S8 with X8R8G8B8, Z16 with R5G6B5 */
+    tnt2_methods(RK, 0x0200, v, 3);
+    v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
+    tnt2_methods(RK, 0x02b8, v, 4);                     /* VIEWPORT_TX_ORIGIN, CLIP_MODE, the clip's sizes */
+    v[0] = (uint32_t)pitch_bytes << 16 | (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    tnt2_methods(RK, 0x020c, v, 3);                     /* the pitches (zeta's high), the offsets */
+    v[0] = 0x10000000, v[1] = 0x10000000;
+    tnt2_methods(RK, 0x08c0, v, 2);                     /* the scissor off */
+    v[0] = v[1] = v[2] = v[3] = 0;
+    v[4] = v[5] = v[6] = v[7] = f2u(1.0f);
+    tnt2_methods(RK, 0x0a20, v, 8);                     /* the viewport's translation 0, scale 1 (window coordinates) */
+    v[0] = f2u(0.0f), v[1] = f2u(1.0f);
+    tnt2_methods(RK, 0x0394, v, 2);                     /* the depth range */
+    v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
+    tnt2_methods(RK, 0x0a00, v, 2);                     /* the viewport */
+    m1(0x0220, 1);                                      /* RT_ENABLE: colour 0 */
+    m1(0x1d88, (uint32_t)h);                            /* COORD_CONVENTIONS: the height */
+}
+
+void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine)
+{
+    int i;
+    m1(0x1e9c, 0);                                      /* VP_UPLOAD_FROM_ID */
+    for (i = 0; i < n; i++)
+        tnt2_methods(RK, 0x0b80, w + 4 * i, 4);         /* VP_UPLOAD_INST: the slot moves on after each */
+    m1(0x1ea0, 0);                                      /* VP_START_FROM_ID */
+    m1(0x1e94, engine);
+}
+
+void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsigned tex_units)
+{
+    volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
+    int i;
+    tnt2_sync(1000000);                                 /* (the program in use may be this memory) */
+    for (i = 0; i < 4 * n; i++)
+        d[i] = w[i];
+    (void)d[0];
+    m1(0x08e4, off | 1u);                               /* FP_ACTIVE_PROGRAM: in DMA0 (TEXTURE0's: video memory) */
+    m1(0x1d60, (uint32_t)((regs < 2 ? 2 : regs) - 1) / 2u);
+    m1(0x1450, 0x00010004);                             /* FP_REG_CONTROL */
+    m1(0x023c, tex_units);
+}
+
+static int lay_floats = 8;
+
+void tnt2_rankine_layout(int n, const int *comps)
+{
+    uint32_t v[16];
+    int i, total = 0;
+    for (i = 0; i < n; i++)
+        total += comps[i];
+    for (i = 0; i < 16; i++)
+        v[i] = i < n ? 2u | (uint32_t)comps[i] << 4 | (uint32_t)(total * 4) << 8 : 2u;     /* float, count, stride */
+    tnt2_methods(RK, 0x1740, v, 16);
+    m1(0x1710, 0);                                      /* (the vertex cache) */
+    lay_floats = total;
+}
+
+void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex)
+{
+    const int per = (2000 / (3 * floats_per_vertex)) * 3;  /* (whole triangles a packet, under 2047 words) */
+    int i;
+    (void)lay_floats;
+    m1(0x1808, 5);                                      /* BEGIN: triangles */
+    for (i = 0; i < nverts; i += per) {
+        const int k = nverts - i < per ? nverts - i : per;
+        tnt2_methods_ni(RK, 0x1818, (const uint32_t *)(const void *)(v + i * floats_per_vertex), k * floats_per_vertex);
+    }
+    m1(0x1808, 0);                                      /* END */
+    tnt2_kick();
+}
+
+void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask)
+{
+    uint32_t v[3];
+    int i;
+    v[0] = depth, v[1] = colour, v[2] = mask;
+    for (i = 0; i < 2; i++)                             /* (twice: "fixes clears sometimes not clearing on nv3x", Mesa) */
+        tnt2_methods(RK, 0x1d8c, v, 3);
+    tnt2_kick();
+}

@@ -20,7 +20,7 @@ HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
 # layers: Glide's back ends in glide/src/backend/tnt2 and virge); rg/device.c's list and the Matrox and memory devices
 # stay DJGPP's.
-HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c \
+HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c \
               hal/src/rg/virge.c hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c \
               hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
               hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
@@ -119,7 +119,7 @@ build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 # The Riva TNT2 (docs/tnt2.md): its register layer, a library of its own as the ViRGE's is.
-TNT2_SRCS := hal/src/tnt2/tnt2.c
+TNT2_SRCS := hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c
 build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -141,6 +141,8 @@ DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 DJ_SRC_NPRAMIN := tests/tnt2/npramin.c
 # DCEL0 (the NV1x's Q3: Celsius, 0x96, set up as Mesa's NV11 driver was captured doing on bench E; one triangle).
 DJ_SRC_DCEL0 := tests/tnt2/dcel0.c build/djgpp/libtnt2.a
+# DRK0 (the NV34's FX3: Rankine, 0x0697, with nouveau's context image; one triangle).
+DJ_SRC_DRK0 := tests/tnt2/drk0.c build/djgpp/libtnt2.a
 DJ_SRC_DCEL1 := tests/tnt2/dcel1.c build/djgpp/libtnt2.a
 # DCFOG (the NV1x's Q4: what Celsius does with a vertex's fog value, by mode and coefficients; interpolation).
 DJ_SRC_DCFOG := tests/tnt2/dcfog.c build/djgpp/libtnt2.a
@@ -232,6 +234,7 @@ build/djgpp/VPROBE.EXE: tests/virge/vprobe.c
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
+build/djgpp/DRK0.EXE: tests/tnt2/drk0.c build/djgpp/libtnt2.a
 build/djgpp/DCEL1.EXE: tests/tnt2/dcel1.c build/djgpp/libtnt2.a
 build/djgpp/DCFOG.EXE: tests/tnt2/dcfog.c build/djgpp/libtnt2.a
 build/djgpp/DCGUARD.EXE: tests/tnt2/dcguard.c build/djgpp/libtnt2.a

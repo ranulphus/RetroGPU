@@ -72,7 +72,7 @@ static void caps(rg_caps *c)
     memset(c, 0, sizeof *c);
     c->vram_bytes = info.vram_bytes;
     c->max_color_bits = 32;
-    c->cursor = tnt2.arch == 4;        /* (the NV1x's and the NV34's cursors: not yet, docs/nv10.md, docs/nv30.md) */
+    c->cursor = tnt2.arch != 10;       /* (the NV1x's cursor: not yet, docs/nv10.md; the NV34's ARGB, docs/nv30.md) */
 }
 
 /* Whether double buffering and a depth buffer fit, with room for textures. */
