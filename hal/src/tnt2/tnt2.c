@@ -912,6 +912,30 @@ void tnt2_methods_ni(int sub, uint32_t mthd, const uint32_t *v, int n)
 
 /* Subchannels 0-6 bound again to the 2D objects, and the 2D state sent again at its next use (after PGRAPH loaded a
  * context image, which holds the subchannels' bindings and the objects' state: the NV34's, rankine.c) */
+/* The NV43's 2D objects linked by method, as nouveau's 2D runs under a real PGRAPH context (Mesa's nv01_2d.xml.h,
+ * MIT): the surfaces to the video memory's DMA object, the image blit and the GDI object to the surfaces, the ROP, the
+ * pattern (and the blit to the clip), the operation ROP_AND. X.org's objects get these from their instance words,
+ * which hold only without a context (docs/nv40.md, C3). */
+static void nv40_2d_links(void)
+{
+    static const uint32_t blit[5][2] = { { 0x188, 0x80000013 }, { 0x18C, 0x80000012 }, { 0x190, 0x80000011 },
+                                         { 0x19C, 0x80000010 }, { 0x2FC, 1 } };
+    static const uint32_t gdi[4][2] = { { 0x188, 0x80000012 }, { 0x18C, 0x80000011 }, { 0x198, 0x80000010 },
+                                        { 0x2FC, 1 } };
+    int i;
+    ring_start(SUBCH(0, 0x184), 2);
+    NEXT(0x8000001Bu);
+    NEXT(0x8000001Bu);
+    for (i = 0; i < 5; i++) {
+        ring_start(SUBCH(5, blit[i][0]), 1);
+        NEXT(blit[i][1]);
+    }
+    for (i = 0; i < 4; i++) {
+        ring_start(SUBCH(6, gdi[i][0]), 1);
+        NEXT(gdi[i][1]);
+    }
+}
+
 void tnt2_2d_rebind(void)
 {
     int i;
@@ -919,6 +943,8 @@ void tnt2_2d_rebind(void)
         ring_start(SUBCH(i, 0), 1);
         NEXT(0x80000010u + (uint32_t)i);
     }
+    if (tnt2.arch == 40)
+        nv40_2d_links();
     cur_bpp = 0;
     cur_rop = -1;
 }
@@ -1686,6 +1712,10 @@ static void nv40_objects(void)
         PRAMIN[2 * i] = 0x80000010u + (uint32_t)i;
         PRAMIN[2 * i + 1] = 0x00100000u | (0x1202u + 2u * (uint32_t)i);
     }
+    PRAMIN[22] = 0x8000001Bu;                   /* (the video memory's DMA object by handle, RAMHT slot 11, for the
+                                                   2D links and the 3D class: envytools' puller.rst, the engine id
+                                                   matters only to method 0) */
+    PRAMIN[23] = 0x00101200u;
     PRAMIN[0x0800] = 0x0000303D;
     PRAMIN[0x0801] = tnt2.fb_size - 1;
     PRAMIN[0x0802] = 0x00000002;
