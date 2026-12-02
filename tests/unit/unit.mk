@@ -26,6 +26,9 @@ build/host/tests/test_tnt2_mode: hal/src/tnt2/mode.c hal/include/tnt2/mode.h
 # (test_radeon_mode likewise includes hal/src/radeon/mode.c)
 UNIT_test_radeon_mode := hal/src/mode/timing.c
 build/host/tests/test_radeon_mode: hal/src/radeon/mode.c hal/include/radeon/mode.h
+# (test_r128_mode likewise includes hal/src/r128/mode.c)
+UNIT_test_r128_mode := hal/src/mode/timing.c
+build/host/tests/test_r128_mode: hal/src/r128/mode.c hal/include/r128/mode.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
