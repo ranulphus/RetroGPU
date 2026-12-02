@@ -415,6 +415,14 @@ void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex)
     const int per = (2000 / (3 * floats_per_vertex)) * 3;  /* (whole triangles a packet, under 2047 words) */
     int i;
     (void)lay_floats;
+    if (tnt2.arch == 40) {                              /* (the NV40's texture cache, before each draw: Mesa's
+                                                           nv30_state_validate.c, TEX_CACHE_CTL 2 then 1, 0x1718) */
+        m1(0x1fd8, 2);
+        m1(0x1fd8, 1);
+        m1(0x1718, 0);                                  /* (the same method three times, not a three-word run) */
+        m1(0x1718, 0);
+        m1(0x1718, 0);
+    }
     m1(0x1808, 5);                                      /* BEGIN: triangles */
     for (i = 0; i < nverts; i += per) {
         const int k = nverts - i < per ? nverts - i : per;
@@ -430,6 +438,8 @@ static const struct { uint8_t code; uint16_t swz; } rk_fmt[] = {
     { 0x05, 0xa9e4 }, { 0x02, 0xaae4 }, { 0x04, 0xaae4 }, { 0x06, 0xaae4 }, { 0x06, 0xa9e4 },
     { 0x00, 0xa9fc }, { 0x00, 0xaaff }, { 0x00, 0x0203 }, { 0x1a, 0xaafc },
     { 0x0c, 0xa9e4 }, { 0x0c, 0xaae4 }, { 0x0e, 0xaae4 }, { 0x0f, 0xaae4 } };
+/* the NV40's codes for the same formats (renumbered: Mesa's nv30-40_3d.xml.h, nv30_format.c; the swizzles the same) */
+static const uint8_t rk_fmt40[] = { 0x04, 0x02, 0x03, 0x05, 0x05, 0x01, 0x01, 0x01, 0x0b, 0x06, 0x06, 0x07, 0x08 };
 
 void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
                        int wrap_t)
@@ -438,6 +448,21 @@ void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels,
     const uint32_t minc = mip == 0 ? (min ? 2u : 1u) : mip == 1 ? (min ? 4u : 3u) : (min ? 6u : 5u);
     const uint32_t max_lod = mip ? (uint32_t)(levels - 1) * 256u : 0u;
     v[0] = off;
+    if (tnt2.arch == 40) {
+        /* (the NV40: DMA0, NO_BORDER, 2D, the format's NV40 code, bit 15 always, the levels' count at bit 16; no log2
+           size, swizzled; ENABLE at bit 31 with the LODs one bit up; TEX_SIZE1 per unit; Mesa's nv30_texture.c) */
+        v[1] = 0x1u | 0x8u | 0x20u | (uint32_t)rk_fmt40[fmt] << 8 | 0x8000u | (uint32_t)levels << 16;
+        v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16;
+        v[3] = 0x80000000u | max_lod << 7;
+        v[4] = rk_fmt[fmt].swz;
+        v[5] = minc << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
+        v[6] = (1u << lw) << 16 | (1u << lh);
+        v[7] = 0;
+        tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+        m1(0x1840 + 4u * (uint32_t)u, 0x00100000u);     /* TEX_SIZE1: depth 1, no pitch (swizzled) */
+        m1(0x0b00 + 4u * (uint32_t)u, 0x2dc4);          /* TEX_FILTER_OPTIMIZATION, Mesa's NV40 value */
+        return;
+    }
     v[1] = 0x1u | 0x8u | 0x20u | (uint32_t)rk_fmt[fmt].code << 8 | (levels > 1 ? 0x80000u : 0u) | 0x10000u |
            (uint32_t)lw << 20 | (uint32_t)lh << 24;     /* DMA0, NO_BORDER, 2D, the format, MIPMAP, its size */
     v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16;   /* (R: repeat) */

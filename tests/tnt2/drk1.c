@@ -46,6 +46,22 @@ static int trap_ok(const char *name)
 static const uint32_t vp3[12] = { 0x001f38d8, 0x0080001b, 0x0836106c, 0x2000f800,
                                   0x001f38d8, 0x0080021b, 0x0836106c, 0x2000f80c,
                                   0x001f38d8, 0x0080041b, 0x0836106c, 0x2000f821 };
+
+/* The NV40's (docs/nv40.md C4): Mesa's Curie MOV words, outputs HPOS 0, COL0 1, TEX0 7; and the inputs and outputs */
+static const uint32_t vp40[12] = { 0x401f9c6c, 0x0040000d, 0x8106c083, 0x6041ff80,
+                                   0x401f9c6c, 0x0040010d, 0x8106c083, 0x6041ff84,
+                                   0x401f9c6c, 0x0040020d, 0x8106c083, 0x6041ff9d };
+static const uint32_t vp40_2[8] = { 0x401f9c6c, 0x0040000d, 0x8106c083, 0x6041ff80,
+                                    0x401f9c6c, 0x0040010d, 0x8106c083, 0x6041ff85 };
+
+static void load_vp(int n, const uint32_t *nv30_words)
+{
+    if (tnt2.arch == 40) {
+        tnt2_rankine_vprog(n == 3 ? vp40 : vp40_2, n, 0x103);
+        tnt2_curie_vp_io(n == 3 ? 0x7u : 0x3u, n == 3 ? 0x4001u : 0x1u);
+    } else
+        tnt2_rankine_vprog(nv30_words, n, 0x103);
+}
 static const uint32_t prog_col[8] = { 0x01003e81, 0x1c9dc801, 0x0001c801, 0x0001c801, 0x00000001, 0, 0, 0 };
 static const uint32_t prog_tex[12] = { 0x17009e02, 0x1c9dc801, 0x0001c801, 0x0001c801,     /* TEX R1, f[TEX0], t0 */
                                        0x01001e81, 0x1c9dc804, 0x0001c801, 0x0001c801,     /* MOV H0, R1 (the end) */
@@ -252,7 +268,7 @@ static void test_w(void)
     int i, inside = 0, outside = 0;
     for (i = 0; i < 3; i++)
         v[i][0] *= 2, v[i][1] *= 2, v[i][2] *= 2, v[i][3] = 2;
-    tnt2_rankine_vprog(vp2, 2, 0x103);
+    load_vp(2, vp2);
     tnt2_rankine_fprog(fp_col, prog_col, 2, 2, 0);
     tnt2_rankine_unit_off(0);
     tnt2_rankine_layout(2, comps2);
@@ -277,7 +293,7 @@ int main(int argc, char **argv)
     const char *why;
     hx_init(1, argv, "drk1");
     (void)argc;
-    if (tnt2_find() != 0 || tnt2_map() != 0 || tnt2.arch != 30) {
+    if (tnt2_find() != 0 || tnt2_map() != 0 || (tnt2.arch != 30 && tnt2.arch != 40)) {
         hx_test("map", 0, "no NV34");
         hx_done(1);
     }
@@ -304,7 +320,7 @@ int main(int argc, char **argv)
     fp_tex = fp_col + 256u;
     texoff = fp_col + 0x10000u;
     tnt2_rankine_target(0, zoff, pitch_px * 4, W, H, 32);
-    tnt2_rankine_vprog(vp3, 3, 0x103);
+    load_vp(3, vp3);
     tnt2_rankine_fprog(fp_tex, prog_tex, 3, 2, 1);
     tnt2_rankine_layout(3, comps);
     test_rgba("tex-565", TNT2_TEX_R5G6B5, TNT2_RK_565);
