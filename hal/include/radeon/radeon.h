@@ -14,6 +14,8 @@ typedef struct {
     uint32_t mmio_phys;                 /* the registers (BAR2, 64 KB) */
     uint32_t vram_bytes;                /* CONFIG_MEMSIZE (64 MB on the P3's) */
     uint32_t fb_location;               /* where the chip's engines see the frame buffer (MC_FB_LOCATION's start) */
+    uint32_t cursor_reserved;           /* the R500's: the AVIVO cursor's 64x64 ARGB image (16 KB, 4 KB aligned), kept
+                                           above vram_bytes, the end of the CPU's window (0 on the others) */
     unsigned flags;                     /* RADEON_HAS_* and RADEON_PLL_* below: what this chip of the family is */
     const char *name;
     volatile uint8_t *fb;               /* the linear framebuffer, vram_bytes */

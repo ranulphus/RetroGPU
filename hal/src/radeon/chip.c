@@ -138,6 +138,8 @@ int radeon_find(void)
     return -1;
 }
 
+static uint32_t fb_mapped;                      /* (the frame buffer's mapped bytes) */
+
 int radeon_map(void)
 {
     if (!radeon.mmio_phys || !radeon.fb_phys)
@@ -168,6 +170,12 @@ int radeon_map(void)
         radeon_unmap();
         return -1;
     }
+    fb_mapped = radeon.vram_bytes;
+    if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
+                                                   memory: cursor.c) */
+        radeon.cursor_reserved = (radeon.vram_bytes - 16384u) & ~4095u;
+        radeon.vram_bytes = radeon.cursor_reserved;
+    }
     return 0;
 }
 
@@ -193,7 +201,7 @@ void radeon_mc_wr(uint32_t reg, uint32_t v)
 void radeon_unmap(void)
 {
     if (radeon.fb)
-        sys_unmap_phys((void *)radeon.fb, radeon.vram_bytes);
+        sys_unmap_phys((void *)radeon.fb, fb_mapped ? fb_mapped : radeon.vram_bytes);
     if (radeon.mmio)
         sys_unmap_phys((void *)radeon.mmio, MMIO_BYTES);
     radeon.fb = radeon.mmio = 0;

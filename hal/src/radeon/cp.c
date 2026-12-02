@@ -149,6 +149,9 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     radeon_cp_stuck = 0;
     if (!radeon.mmio || (bytes & (bytes - 1)) || bytes < 4096u || bytes > (1u << 18))
         return -1;
+    if (radeon.flags & RADEON_R500)
+        return -1;      /* (the R500: its R520 microcode and the memory controller by index come with R5-2; the
+                           callers fall back to register writes meanwhile) */
     if (running)
         radeon_cp_stop();
     r300 = (radeon.flags & RADEON_R300) != 0;

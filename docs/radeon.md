@@ -815,4 +815,8 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   gamma on the R500 yet. Two fixes for every PCIe Radeon: `radeon_engine_recover` no longer touches BUS_CNTL there
   (its address is PCIE_INDEX on PCIe); the device loads no microcode file for the R400s and R500s (their tables are
   the embedded MIT ones; linux-firmware's files aren't MIT). **DTWOD on athlon64: byte-exact at 8, 16 and 32 bits**
-  by register writes. Owed: the AVIVO cursor; DFLIP and DCURSOR watched by the owner.
+  by register writes. **The AVIVO cursor** (cursor.c): D1's 64x64 ARGB image in the window's last 16 KB, kept off the
+  device's memory (radeon.cursor_reserved), built from the masks as the NV34's, programmed under D1CUR_UPDATE's lock
+  (SURFACE_ADDRESS, SIZE, CONTROL mode 2, POSITION and HOT_SPOT). The CP refuses the R500 until R5-2 (its R520
+  microcode, the memory controller by index): the device draws by register writes meanwhile. **RGDEV passes** at the
+  mode's pitch and at 1024 pixels. Owed: DFLIP and DCURSOR watched by the owner.
