@@ -78,6 +78,12 @@ static const char *chip_name(uint16_t id)
     case 0x014D: return "Quadro FX 550";
     case 0x014E: return "Quadro FX 540";
     case 0x014F: return "GeForce 6200";
+    case 0x0390: return "GeForce 7650 GS";      /* (the G73, chipset 0x4B: p4cuda's is a 0391; envytools' pciid.rst) */
+    case 0x0391: return "GeForce 7600 GT";
+    case 0x0392: return "GeForce 7600 GS";
+    case 0x0393: return "GeForce 7300 GT";
+    case 0x0394: return "GeForce 7600 LE";
+    case 0x0395: return "GeForce 7300 GT";
     default:     return NULL;
     }
 }
@@ -98,7 +104,7 @@ int tnt2_find(void)
             tnt2.bar1 = mga_pci_read32(bus, dev, 0, 0x14) & ~0xFu;
             tnt2.name = chip_name(tnt2.device);
             tnt2.arch = (tnt2.device & 0x0FF0) == 0x0110 ? 10 : (tnt2.device & 0x0FF0) == 0x0320 ? 30
-                      : (tnt2.device & 0x0FF0) == 0x0140 ? 40 : 4;
+                      : (tnt2.device & 0x0FF0) == 0x0140 || (tnt2.device & 0x0FF0) == 0x0390 ? 40 : 4;
             return 0;
         }
     return -1;
@@ -1739,9 +1745,12 @@ static void nv40_objects(void)
  * context marked loaded (0x40032C) with no program: X.org's 2D on an NV40. None of the NV34's block runs here. */
 static void nv40_pgraph(void)
 {
+    /* (the G73, chipset 0x4B: X.org's branch for device ids 0x039x: 15 tile regions, their copy at 0x400D00, the
+       memory's configuration at 0x400DF0, its own 0x400828/82C, PRAMDAC 0x680608's bit 20; docs/nv40.md G1) */
+    const int g73 = (tnt2.device & 0x0FF0) == 0x0390, regions = g73 ? 15 : 12;
     uint32_t j;
     int i;
-    for (i = 0; i < 12; i++) {
+    for (i = 0; i < regions; i++) {
         PFB[(0x0600 + i * 0x10) / 4] = 0;
         PFB[(0x0604 + i * 0x10) / 4] = tnt2.fb_size - 1;
     }
@@ -1767,18 +1776,24 @@ static void nv40_pgraph(void)
     }
     PGRAPH[0x0820 / 4] = 0x83280EFF;
     PGRAPH[0x0824 / 4] = 0x000000A0;
-    PGRAPH[0x0828 / 4] = 0x0072CB77;                /* (X.org's case 0x0140: the NV43) */
-    PGRAPH[0x082C / 4] = 0x00000108;
+    if (g73) {
+        tnt2_regs[0x680608 / 4] |= 0x00100000u;
+        PGRAPH[0x0828 / 4] = 0x07830610;            /* (X.org's case 0x0390) */
+        PGRAPH[0x082C / 4] = 0x0000016A;
+    } else {
+        PGRAPH[0x0828 / 4] = 0x0072CB77;            /* (X.org's case 0x0140: the NV43) */
+        PGRAPH[0x082C / 4] = 0x00000108;
+    }
     PGRAPH[0x0B38 / 4] = 0x2FFFF800;
     PGRAPH[0x0B3C / 4] = 0x00006000;
     PGRAPH[0x032C / 4] = 0x01000000;
     PGRAPH[0x0220 / 4] = 0x00001200;
-    for (i = 0; i < 48; i++) {
-        PGRAPH[0x0900 / 4 + i] = PFB[0x0600 / 4 + i];
+    for (i = 0; i < (g73 ? 60 : 48); i++) {
+        PGRAPH[(g73 ? 0x0D00 : 0x0900) / 4 + i] = PFB[0x0600 / 4 + i];
         PGRAPH[0x6900 / 4 + i] = PFB[0x0600 / 4 + i];
     }
-    PGRAPH[0x09F0 / 4] = PFB[0x0200 / 4];
-    PGRAPH[0x09F4 / 4] = PFB[0x0204 / 4];
+    PGRAPH[(g73 ? 0x0DF0 : 0x09F0) / 4] = PFB[0x0200 / 4];
+    PGRAPH[(g73 ? 0x0DF4 : 0x09F4) / 4] = PFB[0x0204 / 4];
     PGRAPH[0x69F0 / 4] = PFB[0x0200 / 4];
     PGRAPH[0x69F4 / 4] = PFB[0x0204 / 4];
     PGRAPH[0x0840 / 4] = 0;

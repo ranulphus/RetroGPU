@@ -55,7 +55,9 @@ static const char *nv_name(uint16_t id)
     case 0x0141: return "GeForce 6600 (NV43)";
     case 0x0142: return "GeForce 6600 LE (NV43)";
     case 0x014F: return "GeForce 6200 (NV43)";
-    default:     return (id & 0xFFF0) == 0x0140 ? "an NV43" : "not a TNT/TNT2, NV1x, NV34 or NV43";
+    case 0x0391: return "GeForce 7600 GT (G73)";
+    default:     return (id & 0xFFF0) == 0x0140 ? "an NV43" : (id & 0xFFF0) == 0x0390 ? "a G73"
+                        : "not a TNT/TNT2, NV1x, NV34, NV43 or G73";
     }
 }
 
@@ -140,7 +142,8 @@ int main(int argc, char **argv)
         hx_log("NPROBE-MEM amount=%u MB (pfb_boot0 bits 1-0 = %lu) bus=%u bits (bit 2 = %lu)", mb[pfb0 & 3],
                (unsigned long)(pfb0 & 3), (pfb0 & 4) ? 128u : 64u, (unsigned long)((pfb0 >> 2) & 1));
     }
-    if ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320 || (did & 0x0FF0) == 0x0140) {
+    if ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320 || (did & 0x0FF0) == 0x0140 ||
+        (did & 0x0FF0) == 0x0390) {
         /* NV1x: the memory size in MB at PFB 0x10020C (bits 31-20, xf86-video-nv's nv_setup.c), the bus width in
          * PFB_CFG0 bits 5-4 (envytools' nv10_pfb.xml), printed raw. CR44 and CR1F read through the VGA ports with
          * the index register put back. */
@@ -169,7 +172,7 @@ int main(int argc, char **argv)
                (unsigned long)r32[0x400144 / 4], (unsigned long)r32[0x400780 / 4], (unsigned long)r32[0x002504 / 4],
                (unsigned long)r32[0x002210 / 4]);
     }
-    if ((did & 0x0FF0) == 0x0140) {
+    if ((did & 0x0FF0) == 0x0140 || (did & 0x0FF0) == 0x0390) {
         uint8_t idx = (uint8_t)sys_inb(0x3D4), cr47;
         sys_outb(0x3D4, 0x47);
         cr47 = (uint8_t)sys_inb(0x3D5);

@@ -122,7 +122,7 @@ build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 TNT2_SRCS := hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c hal/src/tnt2/ctxnv40.c
 # The NV40 context tables, nouveau's generator's output (tools/nv40ctx: `make nv40ctx` after changing it; the host
 # test test_nv40ctx compares them with the generator). Chipsets: 0x43, the GeForce 6200 (docs/nv40.md).
-NV40CTX_CHIPSETS := 0x43
+NV40CTX_CHIPSETS := 0x43 0x4b
 nv40ctx:
 	$(Q)$(HOST_CC) -std=gnu99 -O1 -Wall -Wno-sign-compare -Itools/nv40ctx -o build/host/nv40ctx-gen \
 	    tools/nv40ctx/gen.c tools/nv40ctx/ctxnv40.c
