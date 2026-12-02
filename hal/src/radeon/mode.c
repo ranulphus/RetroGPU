@@ -243,6 +243,11 @@ static void pll_mask(volatile uint8_t *r, unsigned flags, uint8_t i, uint32_t v,
     pll_wr(r, flags, i, (pll_rd(r, flags, i, delay_us) & keep) | (v & ~keep), delay_us);
 }
 
+void radeon_pll_write(volatile uint8_t *mmio, unsigned flags, uint8_t index, uint32_t v, void (*delay_us)(uint32_t us))
+{
+    pll_wr(mmio, flags, index, v, delay_us);
+}
+
 int radeon_mem_read(volatile uint8_t *mmio, const struct radeon_pll_info *pi, unsigned rv100, unsigned small_fifo,
                     struct radeon_mem *out)
 {

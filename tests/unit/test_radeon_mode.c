@@ -243,6 +243,8 @@ static void test_write(void)
     CHECK_EQ(div3_writes, 2);
     CHECK(div3_written_safely);                 /* (the CPU's clock and the reset while the dividers changed) */
     CHECK(waited >= 50000u);
+    radeon_pll_write(NULL, F_PLL_DUMMYREADS, 0x09, 0, delay);
+    CHECK_EQ(pll[9], 0u);
     /* (an update never taken: -1, the rest written all the same) */
     update_reads = 0;
     pll[3] = 1u << 15;
