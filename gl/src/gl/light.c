@@ -37,6 +37,15 @@ static void normal_matrix(void)
     dgl_nm_ok = 1;
 }
 
+/* The normal matrix the vertices are lit with (a program's constant, gl_prog.h: the same arithmetic) */
+void dgl_normal_matrix(float out[3][3])
+{
+    (void)dgl_mvp();                    /* (a modelview changed since: dgl_mvp clears dgl_nm_ok) */
+    if (!dgl_nm_ok)
+        normal_matrix();
+    memcpy(out, nm, sizeof nm);
+}
+
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 /* A face's material with colour material applied (the vertex's colour in place of the tracked parameters). */
@@ -196,6 +205,7 @@ void dgl_light_reset(void)
     dgl_gl.color_material_mode = GL_AMBIENT_AND_DIFFUSE;
     dgl_gl.cur_normal[0] = dgl_gl.cur_normal[1] = 0, dgl_gl.cur_normal[2] = 1;
     dgl_nm_ok = 0;
+    DGL_CGEN_BUMP(DGL_CG_LIGHT);
 }
 
 /* The values a parameter takes: 4 for colours and positions, 3 for the spot direction, 1 for the rest. */
@@ -242,6 +252,7 @@ static void light(GLenum which, GLenum p, const GLfloat *v)
         l->att[p - GL_CONSTANT_ATTENUATION] = v[0];
         break;
     }
+    DGL_CGEN_BUMP(DGL_CG_LIGHT);
 }
 
 void APIENTRY glLightfv(GLenum which, GLenum p, const GLfloat *v) { light(which, p, v); }
@@ -300,6 +311,7 @@ static void light_model(GLenum p, const GLfloat *v)
     case GL_LIGHT_MODEL_TWO_SIDE: dgl_gl.light_two_side = v[0] != 0; break;
     default: dgl_gl_error(GL_INVALID_ENUM); return;
     }
+    DGL_CGEN_BUMP(DGL_CG_LIGHT);
 }
 
 void APIENTRY glLightModelfv(GLenum p, const GLfloat *v) { light_model(p, v); }
@@ -351,6 +363,7 @@ static void material(GLenum face, GLenum p, const GLfloat *v)
         default: dgl_gl_error(GL_INVALID_ENUM); return;
         }
     }
+    DGL_CGEN_BUMP(DGL_CG_LIGHT);
 }
 
 void APIENTRY glMaterialfv(GLenum face, GLenum p, const GLfloat *v) { material(face, p, v); }

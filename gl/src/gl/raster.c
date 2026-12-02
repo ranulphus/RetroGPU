@@ -261,6 +261,7 @@ static void fog_param(GLenum pname, const GLfloat *v)
     default: dgl_gl_error(GL_INVALID_ENUM); return;
     }
     dgl_gl.dirty |= DGL_DIRTY_FOG;
+    DGL_CGEN_BUMP(DGL_CG_FOG);
 }
 
 void APIENTRY glFogf(GLenum pname, GLfloat param)

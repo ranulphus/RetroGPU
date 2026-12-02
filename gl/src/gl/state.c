@@ -3,6 +3,7 @@
 #include <string.h>
 
 dgl_gl_state dgl_gl;
+unsigned dgl_cgen[DGL_CG_COUNT];
 
 void dgl_gl_set_window(int w, int h)
 {
@@ -15,7 +16,10 @@ void dgl_gl_set_window(int w, int h)
 
 void dgl_gl_reset(void)
 {
+    int g;
     memset(&dgl_gl, 0, sizeof dgl_gl);
+    for (g = 0; g < DGL_CG_COUNT; g++)  /* (everything a program read is to be read again) */
+        DGL_CGEN_BUMP(g);
     dgl_matrix_reset();
     dgl_light_reset();
     dgl_texgen_reset();

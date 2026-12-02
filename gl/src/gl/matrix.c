@@ -38,6 +38,8 @@ static dgl_mat4 *top(void)
 
 static void changed(void)
 {
+    DGL_CGEN_BUMP(dgl_gl.matrix_mode == GL_TEXTURE ? DGL_CG_TEX : dgl_gl.matrix_mode == GL_PROJECTION ? DGL_CG_PROJ
+                                                                                                    : DGL_CG_MV);
     if (dgl_gl.matrix_mode == GL_TEXTURE) {
         static const dgl_mat4 id = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
         *(dgl_gl.active_unit ? &dgl_gl.tex1_identity : &dgl_gl.tex_identity) = !memcmp(top(), &id, sizeof id);
@@ -58,6 +60,7 @@ void dgl_matrix_reset(void)
     dgl_gl.matrix_mode = GL_MODELVIEW;
     dgl_gl.tex_identity = dgl_gl.tex1_identity = 1;
     dgl_gl.dirty |= DGL_DIRTY_MVP;
+    DGL_CGEN_BUMP(DGL_CG_MV), DGL_CGEN_BUMP(DGL_CG_PROJ), DGL_CGEN_BUMP(DGL_CG_TEX);
 }
 
 MGA_HOT const dgl_mat4 *dgl_mvp(void)

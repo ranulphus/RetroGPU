@@ -75,6 +75,15 @@ enum {
     DGL_DIRTY_CLIP    = 1u << 5      /* the viewport: what a primitive may draw (a clear ignores it) */
 };
 
+/* The groups of state a program's constants come from (gl_prog.h, D2), each with a generation its setters advance
+ * (matrix.c's changed, light.c's light, light_model and material, texgen.c's texgen and glClipPlane, raster.c's
+ * fog; every one at dgl_gl_reset): a program's table reads a group's constants again only when its generation
+ * moved. */
+enum { DGL_CG_MV, DGL_CG_PROJ, DGL_CG_TEX, DGL_CG_LIGHT, DGL_CG_TEXGEN, DGL_CG_FOG, DGL_CG_CLIP, DGL_CG_PROGRAM,
+       DGL_CG_COUNT };
+extern unsigned dgl_cgen[DGL_CG_COUNT];
+#define DGL_CGEN_BUMP(g) (dgl_cgen[g]++)
+
 /* A buffer object (GL_ARB_vertex_buffer_object, buffer.c): system memory. */
 typedef struct dgl_buffer {
     GLuint name;
@@ -224,6 +233,7 @@ void dgl_arrays_forget_buffer(const dgl_buffer *b);
 void dgl_light_reset(void);
 void dgl_color_material_apply(void);
 extern int dgl_nm_ok;                  /* the normal matrix is the modelview's (dgl_mvp clears it) */
+void dgl_normal_matrix(float out[3][3]);   /* the normal matrix the vertices are lit with (rows: n_eye = nm n) */
 /* The state needs the general vertex path (a back end's fast path transforms without it): lighting, clip
  * planes, texture-coordinate generation. */
 #define DGL_VTX_EXTRA() (dgl_gl.lighting | dgl_gl.clip_enabled | dgl_gl.texgen_on[0] | dgl_gl.texgen_on[1] | \

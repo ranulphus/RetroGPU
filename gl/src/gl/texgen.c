@@ -86,6 +86,7 @@ void APIENTRY glClipPlane(GLenum plane, const GLdouble *eq)
         p[k] = (float)eq[k];
     dgl_mat_inverse(&inv, &dgl_gl.mv.stack[dgl_gl.mv.depth - 1]);
     plane_times(p, &inv, dgl_gl.clip_plane[plane - GL_CLIP_PLANE0]);
+    DGL_CGEN_BUMP(DGL_CG_CLIP);
 }
 
 void APIENTRY glGetClipPlane(GLenum plane, GLdouble *eq)
@@ -220,6 +221,7 @@ static void texgen(GLenum c, GLenum p, const GLfloat *v)
     }
     default: dgl_gl_error(GL_INVALID_ENUM); return;
     }
+    DGL_CGEN_BUMP(DGL_CG_TEXGEN);
 }
 
 void APIENTRY glTexGenfv(GLenum c, GLenum p, const GLfloat *v) { texgen(c, p, v); }
@@ -287,6 +289,7 @@ void dgl_texgen_reset(void)
             if (c >= 2)
                 g->object[c] = g->eye[c] = 0;
         }
+    DGL_CGEN_BUMP(DGL_CG_TEXGEN);
 }
 
 /* A unit's generated coordinates into tc (s, t, r, q; only those enabled; a generated q divides the others);
