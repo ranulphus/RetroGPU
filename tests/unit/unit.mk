@@ -20,6 +20,9 @@ UNIT_test_edid := hal/src/mode/edid.c
 UNIT_test_timing := hal/src/mode/timing.c
 UNIT_test_crtc := hal/src/crtc.c hal/src/mode/timing.c
 UNIT_test_virge_mode := hal/src/virge/mode.c hal/src/mode/timing.c
+# (test_tnt2_mode includes hal/src/tnt2/mode.c itself, its card I/O the test's)
+UNIT_test_tnt2_mode := hal/src/mode/timing.c
+build/host/tests/test_tnt2_mode: hal/src/tnt2/mode.c hal/include/tnt2/mode.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
