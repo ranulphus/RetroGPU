@@ -54,10 +54,16 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
 #define RADEON_R420             128u    /* with RADEON_R300: the R400 family (bench H's X700 Pro, an RV410: docs/radeon.md's
                                          * R400 part): the R300's engine, programs and GART; its own CP microcode
                                          * (R420_cp_microcode), its pipes counted in R400_GB_PIPE_SELECT */
+#define RADEON_R500             256u    /* with RADEON_R300 (not R420): the R500 family (athlon64's X1650 Pro, an RV530:
+                                         * docs/radeon.md's R500 part): the memory controller by index (MC_IND), the
+                                         * AVIVO display (D1), its own fragment unit and CP microcode (R520's) */
+#define RADEON_PCIE             512u    /* on PCI Express (a PCIe capability on PCI): BUS_CNTL's address is PCIE_INDEX */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
 int  radeon_map(void);                  /* 0: registers and framebuffer mapped, the memory size read */
+uint32_t radeon_mc_rd(uint32_t reg);    /* the R500's memory controller through MC_IND (0x70/0x74), as Linux's rv515 */
+void radeon_mc_wr(uint32_t reg, uint32_t v);
 void radeon_unmap(void);
 uint32_t radeon_rd(uint32_t off);
 void     radeon_wr(uint32_t off, uint32_t v);

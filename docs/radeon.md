@@ -808,3 +808,11 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   (the GPU address of the frame buffer's start), D1GRPH_PITCH 00000280 (640 pixels)**, D1GRPH_UPDATE 0, FLIP_CONTROL 0;
   D2 not enabled (D2CRTC_CONTROL 00000100). **D1CRTC_STATUS's vertical blank (0x609C bit 0) and port 3DA's retrace bit
   agree** (14 changes each in 100 ms): the CPU's retrace wait still works under AVIVO.
+- **R5-1, the layer (2026-12-02):** `RADEON_R500` (with RADEON_R300, not R420) for the RV530s; `RADEON_PCIE` from the PCI
+  capability list; `radeon_mc_rd/wr` (MC_IND); the frame buffer's GPU address from MC_FB_LOCATION (index 4) on the
+  R500; memory up to 512 MB accepted, then the CPU's aperture (128 MB here); the display start and pitch through D1
+  (D1GRPH_PRIMARY/SECONDARY_SURFACE_ADDRESS as GPU addresses, D1GRPH_PITCH in pixels); no flips in the ring and no
+  gamma on the R500 yet. Two fixes for every PCIe Radeon: `radeon_engine_recover` no longer touches BUS_CNTL there
+  (its address is PCIE_INDEX on PCIe); the device loads no microcode file for the R400s and R500s (their tables are
+  the embedded MIT ones; linux-firmware's files aren't MIT). **DTWOD on athlon64: byte-exact at 8, 16 and 32 bits**
+  by register writes. Owed: the AVIVO cursor; DFLIP and DCURSOR watched by the owner.
