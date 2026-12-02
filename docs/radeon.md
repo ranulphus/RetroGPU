@@ -820,3 +820,9 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   (SURFACE_ADDRESS, SIZE, CONTROL mode 2, POSITION and HOT_SPOT). The CP refuses the R500 until R5-2 (its R520
   microcode, the memory controller by index): the device draws by register writes meanwhile. **RGDEV passes** at the
   mode's pitch and at 1024 pixels. Owed: DFLIP and DCURSOR watched by the owner.
+- **R5-2, the CP (2026-12-02):** `radeon_cp_microcode_r520`, Linux 2.6.29's R520_cp_microcode from the same MIT header
+  as the R300 and R420 tables (32 of its 256 entries differ from the R420's: the research's 18 was a miscount; the
+  embedded R420 table re-checked equal to the header); the GART's range after the frame buffer from MC_FB_LOCATION
+  through MC_IND (D0000000 on athlon64); MC_AGP_LOCATION left as the BIOS set it (0: 0-64 KB, clear of both; Linux and
+  X.org change it only with the display stopped). **On athlon64: the first fetch, DTWOD through the ring byte-exact at
+  16 and 32 bits, RGDEV through the ring at both pitches.**
