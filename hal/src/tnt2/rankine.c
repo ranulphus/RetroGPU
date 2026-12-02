@@ -169,6 +169,54 @@ uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user)
     return PGR(0x144);
 }
 
+static void defaults(void);
+
+/* The NV43's 3D class, Curie (0x4097: docs/nv40.md C4; Mesa's nv30_screen.c NV40 paths, notes/3d-side.md): the
+ * context loaded (tnt2_curie_ctx: the program and image, the 2D bound again), the object at instance 0x1214 (after the
+ * ring's DMA object; nvkm's way, the class only) on subchannel 7, its DMA handles as the NV34's plus COLOR2/3, then
+ * Mesa's NV40 set-up words in place of the NV30-only ones, then the defaults the NV34 takes. */
+static int curie_init(const char **why)
+{
+    volatile uint32_t *pramin = INST(0x10000);
+    uint32_t h[4];
+    if (tnt2_curie_ctx(why) != 0)
+        return -1;
+    pramin[0x0850] = 0x00004097; pramin[0x0851] = 0; pramin[0x0852] = 0; pramin[0x0853] = 0; pramin[0x0854] = 0;
+    pramin[24] = H_RANKINE, pramin[25] = 0x00101214;   /* (the NV40's RAMHT: engine 1 << 20 | the instance) */
+    (void)pramin[25];
+    m1(0, H_RANKINE);
+    m1(0x180, H_DMAVRAM);                               /* NOTIFY */
+    h[0] = h[1] = h[2] = H_DMAVRAM;
+    tnt2_methods(RK, 0x184, h, 3);                      /* TEXTURE0, TEXTURE1, COLOR1 */
+    h[3] = H_DMAVRAM;
+    tnt2_methods(RK, 0x194, h, 4);                      /* COLOR0, ZETA, VTXBUF0, VTXBUF1 */
+    h[0] = h[1] = H_DMAVRAM;
+    tnt2_methods(RK, 0x1b4, h, 2);                      /* COLOR2, COLOR3 */
+    m1(0x03b0, 0x00100000);                             /* MIPMAP_ROUNDING: down (the NV30's 0x3b0 word, the same value) */
+    m1(0x1e98, 0x01000000);                             /* (the render condition: always) */
+    m1(0x1450, 0x00000004);
+    h[0] = 0x00000010, h[1] = 0x01000100, h[2] = 0xff800006;
+    tnt2_methods(RK, 0x1ea4, h, 3);                     /* (ZCULL) */
+    m1(0x1fc4, 0x06144321);                             /* (the vertex program's output routing) */
+    h[0] = 0xedcba987, h[1] = 0x0000006f;
+    tnt2_methods(RK, 0x1fc8, h, 2);
+    m1(0x1fd0, 0x00171615);
+    m1(0x1fd4, 0x001b1a19);
+    m1(0x1ef8, 0x0020ffff);
+    m1(0x1d64, 0x01d300d4);
+    defaults();
+    tnt2_kick();
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine didn't go idle after Curie's set-up";
+        return -1;
+    }
+    if (PGR(0x100) != 0) {
+        *why = "PGRAPH trapped during Curie's set-up";
+        return -1;
+    }
+    return 0;
+}
+
 int tnt2_rankine_init(const char **why)
 {
     volatile uint32_t *pramin = INST(0x10000);
@@ -176,6 +224,8 @@ int tnt2_rankine_init(const char **why)
     uint32_t h[4];
     int i;
     *why = "";
+    if (tnt2.arch == 40)
+        return curie_init(why);
     if (tnt2.arch != 30) {
         *why = "not an NV34";
         return -1;
@@ -224,6 +274,23 @@ int tnt2_rankine_init(const char **why)
         tnt2_methods(RK, 0x1f80, v, 16);
     }
     m1(0x08fc, 0);                                      /* RC_ENABLE: the register combiners off */
+    defaults();
+    tnt2_kick();
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine didn't go idle after Rankine's set-up";
+        return -1;
+    }
+    if (PGR(0x100) != 0) {
+        *why = "PGRAPH trapped during Rankine's set-up";
+        return -1;
+    }
+    return 0;
+}
+
+/* The state both classes start from (Mesa's defaults: nv30_state_validate.c, nv30_draw.c's) */
+static void defaults(void)
+{
+    uint32_t h[3];
     m1(0x0374, 0);                                      /* logic op */
     m1(0x0300, 0);                                      /* dither */
     m1(0x0310, 0);                                      /* blend */
@@ -259,16 +326,6 @@ int tnt2_rankine_init(const char **why)
     m1(0x1478, 0);
     m1(0x1a0c, 0);                                      /* texture units 0 and 1 off */
     m1(0x1a2c, 0);
-    tnt2_kick();
-    if (tnt2_sync(1000000) != 0) {
-        *why = "the engine didn't go idle after Rankine's set-up";
-        return -1;
-    }
-    if (PGR(0x100) != 0) {
-        *why = "PGRAPH trapped during Rankine's set-up";
-        return -1;
-    }
-    return 0;
 }
 
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp)
@@ -280,8 +337,12 @@ void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w,
     tnt2_methods(RK, 0x0200, v, 3);
     v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
     tnt2_methods(RK, 0x02b8, v, 4);                     /* VIEWPORT_TX_ORIGIN, CLIP_MODE, the clip's sizes */
-    v[0] = (uint32_t)pitch_bytes << 16 | (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
-    tnt2_methods(RK, 0x020c, v, 3);                     /* the pitches (zeta's high), the offsets */
+    if (tnt2.arch == 40) {
+        m1(0x022c, (uint32_t)pitch_bytes);              /* (ZETA_PITCH: the NV40's own method) */
+        v[0] = (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    } else
+        v[0] = (uint32_t)pitch_bytes << 16 | (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    tnt2_methods(RK, 0x020c, v, 3);                     /* the pitches (zeta's high on the NV34), the offsets */
     v[0] = 0x10000000, v[1] = 0x10000000;
     tnt2_methods(RK, 0x08c0, v, 2);                     /* the scissor off */
     v[0] = v[1] = v[2] = v[3] = 0;
@@ -314,9 +375,24 @@ void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsign
         d[i] = w[i];
     (void)d[0];
     m1(0x08e4, off | 1u);                               /* FP_ACTIVE_PROGRAM: in DMA0 (TEXTURE0's: video memory) */
+    if (tnt2.arch == 40) {                              /* (the NV40: TEMP_COUNT in bits 24-31; 0x0b40, Mesa's) */
+        m1(0x1d60, (uint32_t)(regs < 2 ? 2 : regs) << 24);
+        m1(0x0b40, 0);
+        (void)tex_units;
+        return;
+    }
     m1(0x1d60, (uint32_t)((regs < 2 ? 2 : regs) - 1) / 2u);
     m1(0x1450, 0x00010004);                             /* FP_REG_CONTROL */
     m1(0x023c, tex_units);
+}
+
+/* The NV40's vertex program inputs and outputs (VP_ATTRIB_EN, VP_RESULT_EN: Mesa's nvfx_vertprog.c), after
+ * tnt2_rankine_vprog: a bit per attribute read; COL0 bit 0, COL1 1, FOGC 4, the texture sets from bit 14. */
+void tnt2_curie_vp_io(uint32_t attrib_en, uint32_t result_en)
+{
+    uint32_t v[2];
+    v[0] = attrib_en, v[1] = result_en;
+    tnt2_methods(RK, 0x1ff0, v, 2);
 }
 
 static int lay_floats = 8;
@@ -397,7 +473,7 @@ void tnt2_rankine_blend(int on, uint32_t src, uint32_t dst)
     m1(0x0310, on ? 1u : 0u);
     m1(0x0314, src << 16 | src);                        /* (alpha's factor high, colour's low) */
     m1(0x0318, dst << 16 | dst);
-    m1(0x0320, 0x8006);                                 /* FUNC_ADD */
+    m1(0x0320, tnt2.arch == 40 ? 0x80068006u : 0x8006u);    /* FUNC_ADD (the NV40: alpha's in the high half too) */
 }
 
 void tnt2_rankine_alpha_test(int on, uint32_t func, int ref)
@@ -417,7 +493,7 @@ void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask)
     uint32_t v[3];
     int i;
     v[0] = depth, v[1] = colour, v[2] = mask;
-    for (i = 0; i < 2; i++)                             /* (twice: "fixes clears sometimes not clearing on nv3x", Mesa) */
+    for (i = 0; i < (tnt2.arch == 40 ? 1 : 2); i++)     /* (twice on the NV3x: "fixes clears sometimes not clearing") */
         tnt2_methods(RK, 0x1d8c, v, 3);
     tnt2_kick();
 }
@@ -460,6 +536,11 @@ void tnt2_rankine_fprog_use(uint32_t off, unsigned use)
 {
     const unsigned regs = use >> 16 < 2 ? 2u : use >> 16;
     m1(0x08e4, off | 1u);
+    if (tnt2.arch == 40) {
+        m1(0x1d60, regs << 24);
+        m1(0x0b40, 0);
+        return;
+    }
     m1(0x1d60, (regs - 1u) / 2u);                       /* (the registers used less one, halved: Mesa's count) */
     m1(0x1450, 0x00010004);
     m1(0x023c, use & 0xFFFFu);

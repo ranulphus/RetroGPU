@@ -88,6 +88,7 @@ uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user);  /* (PGRAPH's CTX_CONTROL 
  * the next methods; after tnt2_accel_init. 0, or -1 with the reason. The registers after it: 0x40032C (current),
  * 0x400330 (next), 0x400100 (interrupts), 0x400300 (the program's state), 0x400308, PFIFO 0x32E0. */
 int  tnt2_curie_ctx(const char **why);
+void tnt2_curie_vp_io(uint32_t attrib_en, uint32_t result_en);     /* (the NV40's VP_ATTRIB_EN, VP_RESULT_EN) */
 void tnt2_curie_ctx_regs(uint32_t r[6]);
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
 /* A vertex program: n instructions of 4 words from slot 0, started; engine: ENGINE's word (0x103: window coordinates,

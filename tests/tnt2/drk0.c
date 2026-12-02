@@ -8,6 +8,10 @@
  *
  *   DRK0
  *
+ * On the NV43 (docs/nv40.md, C4) the same triangle through Curie (0x4097): nouveau's NV40 context program and image,
+ * Mesa's NV40 pass-through vertex program words (outputs HPOS 0, COL0 1) with VP_ATTRIB_EN/VP_RESULT_EN, FP_CONTROL's
+ * NV40 count; the context checked at 0x40032C.
+ *
  * HX-TEST lines: map, mode, accel, rankine, ctx, clear, tri, coverage, colours. */
 #include "hx.h"
 #include "mga/hal.h"
@@ -42,6 +46,9 @@ int main(int argc, char **argv)
     /* a[0] -> HPOS, a[1] -> COL0 (the last): Mesa's nv30_draw.c pass-through words */
     static const uint32_t vp[8] = { 0x001f38d8, 0x0080001b, 0x0836106c, 0x2000f800,
                                     0x001f38d8, 0x0080021b, 0x0836106c, 0x2000f80d };
+    /* the NV40's: MOV o[out], a[attr] as Mesa's nv30_draw.c sends it on Curie (o[HPOS] 0 <- a0, o[COL0] 1 <- a1) */
+    static const uint32_t vp40[8] = { 0x401f9c6c, 0x0040000d, 0x8106c083, 0x6041ff80,
+                                      0x401f9c6c, 0x0040010d, 0x8106c083, 0x6041ff85 };
     /* MOV H0, f[COL0] (the end), then Mesa's closing instruction */
     static const uint32_t fp[8] = { 0x01003e81, 0x1c9dc801, 0x0001c801, 0x0001c801, 0x00000001, 0, 0, 0 };
     static const int comps[2] = { 4, 4 };
@@ -52,8 +59,8 @@ int main(int argc, char **argv)
     volatile uint32_t *fb;
     hx_init(1, argv, "drk0");
     (void)argc;
-    if (tnt2_find() != 0 || tnt2_map() != 0 || tnt2.arch != 30) {
-        hx_test("map", 0, "no NV34");
+    if (tnt2_find() != 0 || tnt2_map() != 0 || (tnt2.arch != 30 && tnt2.arch != 40)) {
+        hx_test("map", 0, "no NV34 or NV43");
         hx_done(1);
     }
     hx_test("map", 1, "%s, %lu MB", tnt2.name, (unsigned long)(tnt2.fb_size >> 20));
@@ -78,16 +85,26 @@ int main(int argc, char **argv)
         hx_log("DRK0 ctx_control=%08lx ctx_user=%08lx", (unsigned long)ctl, (unsigned long)user);
         goto out;
     }
+    if (tnt2.arch == 40) {
+        uint32_t r[6];
+        tnt2_curie_ctx_regs(r);
+        hx_test("rankine", 1, "0x4097 (Curie) on subchannel 7, Mesa's NV40 set-up");
+        hx_test("ctx", r[0] == 0x01004000u, "0x40032C %08lx (loaded at the image), next %08lx, intr %08lx",
+                (unsigned long)r[0], (unsigned long)r[1], (unsigned long)r[2]);
+    } else {
     hx_test("rankine", 1, "0x0697 on subchannel 7, Mesa's NV3x set-up");
     ctl = tnt2_rankine_ctx_status(&user);
     hx_test("ctx", (ctl & 0x00010000u) != 0, "CTX_CONTROL %08lx (bit 16, valid: the image loaded), CTX_USER %08lx",
             (unsigned long)ctl, (unsigned long)user);
+    }
 
     /* The depth buffer after the screen (64-byte aligned); the fragment program after it */
     zoff = ((uint32_t)pitch_px * 4u * H + 4095u) & ~4095u;
     fpoff = zoff + (((uint32_t)pitch_px * 4u * H + 4095u) & ~4095u);
     tnt2_rankine_target(0, zoff, pitch_px * 4, W, H, 32);
-    tnt2_rankine_vprog(vp, 2, 0x103);
+    tnt2_rankine_vprog(tnt2.arch == 40 ? vp40 : vp, 2, 0x103);
+    if (tnt2.arch == 40)
+        tnt2_curie_vp_io(0x3, 0x1);                     /* (a0, a1 read; COL0 written: HPOS needs no bit) */
     tnt2_rankine_fprog(fpoff, fp, 2, 2, 0);
     tnt2_rankine_layout(2, comps);
     tnt2_rankine_clear(0x00000000, 0xFFFFFF00, 0x03 | 0xF0);
