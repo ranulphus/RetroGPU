@@ -154,6 +154,7 @@ unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const 
 void tnt2_rankine_fprog_use(uint32_t off, unsigned use);
 /* The words alone (rkfprog.c: no chip): into out (TNT2_FPROG_WORDS), the texture coordinate sets read into *tex_units,
  * the registers used (R0, H0's, counted) into *regs; returns the words */
+void tnt2_rkfprog_nv40(int on);                  /* (the programs for the NV40: LRP as two MADs; rkfprog.c) */
 int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int n, const tnt2_stage *st,
                              const float env[2][4], int fog, float fa, float fb, const float *fogc);
 void tnt2_rankine_scissor(int x0, int y0, int x1, int y1);      /* (exclusive; nothing when empty) */

@@ -78,6 +78,24 @@ static void mov(int dst, unsigned mask, int sat, fs a, int input, const float *k
     emit(OP_MOV, dst, mask, sat, 0, input, 0, a, NONE(), NONE(), k);
 }
 
+/* The NV40's programs (docs/nv40.md, C5): it has no LRP (nor RSQ, LIT, POW: Mesa's nvfx_shader.h), so a blend
+ * dst = a b + (1 - a) c goes as Mesa's nvfx_fragprog.c makes it, MAD tmp, -a, c, c then MAD dst, a, b, tmp
+ * (saturated on the second): tmp a register neither a nor b is, under the same mask; the constant follows each
+ * instruction that reads it. */
+static int rk_nv40;
+
+void tnt2_rkfprog_nv40(int on) { rk_nv40 = on; }
+
+static void lrp(int dst, unsigned mask, int sat, fs a, fs b, fs c, const float *k, int tmp)
+{
+    if (!rk_nv40) {
+        emit(OP_LRP, dst, mask, sat, 0, -1, 0, a, b, c, k);
+        return;
+    }
+    emit(OP_MAD, tmp, mask, 0, 0, -1, 0, NEG(a), c, c, a.type == 2 || c.type == 2 ? k : NULL);
+    emit(OP_MAD, dst, mask, sat, 0, -1, 0, a, b, T(tmp, SWZ_XYZW), a.type == 2 || b.type == 2 ? k : NULL);
+}
+
 /* GL's registers (above): the colour, the texels, the combines' extras from X0 */
 #define G_C 1
 #define G_T(u) (2 + (u))
@@ -125,10 +143,16 @@ static void scaled(int op, unsigned mask, int scale, fs a, fs b, fs c, const flo
 {
     float s4[4];
     if (scale <= 1) {
-        emit(op, G_C, mask, 1, 0, -1, 0, a, b, c, k);
+        if (op == OP_LRP)
+            lrp(G_C, mask, 1, a, b, c, k, X_SUM);       /* (X_SUM: ADD_SIGNED's only, never an argument) */
+        else
+            emit(op, G_C, mask, 1, 0, -1, 0, a, b, c, k);
         return;
     }
-    emit(op, X_SCALED, mask, 0, 0, -1, 0, a, b, c, k);
+    if (op == OP_LRP)
+        lrp(X_SCALED, mask, 0, a, b, c, k, X_SUM);
+    else
+        emit(op, X_SCALED, mask, 0, 0, -1, 0, a, b, c, k);
     s4[0] = s4[1] = s4[2] = s4[3] = (float)scale;
     emit(OP_MUL, G_C, mask, 1, 0, -1, 0, T(X_SCALED, SWZ_XYZW), K(SWZ_XYZW), NONE(), s4);
 }
@@ -228,15 +252,15 @@ int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int 
         case R_TEX: emit(OP_MOV, G_C, M_RGB, 1, 0, -1, 0, t, NONE(), NONE(), NULL); break;
         case R_MOD: emit(OP_MUL, G_C, M_RGB, 1, 0, -1, 0, cur, t, NONE(), NULL); break;
         case R_ADD: emit(OP_ADD, G_C, M_RGB, 1, 0, -1, 0, cur, t, NONE(), NULL); break;
-        case R_DECAL: emit(OP_LRP, G_C, M_RGB, 1, 0, -1, 0, T(G_T(u), SWZ_WWWW), t, cur, NULL); break;
-        case R_BLEND: emit(OP_LRP, G_C, M_RGB, 1, 0, -1, 0, t, K(SWZ_XYZW), cur, env[u]); break;
+        case R_DECAL: lrp(G_C, M_RGB, 1, T(G_T(u), SWZ_WWWW), t, cur, NULL, G_C); break;
+        case R_BLEND: lrp(G_C, M_RGB, 1, t, K(SWZ_XYZW), cur, env[u], G_C); break;
         default: break;
         }
         switch (a) {
         case A_TEX: emit(OP_MOV, G_C, M_A, 1, 0, -1, 0, t, NONE(), NONE(), NULL); break;
         case A_MOD: emit(OP_MUL, G_C, M_A, 1, 0, -1, 0, cur, t, NONE(), NULL); break;
         case A_ADD: emit(OP_ADD, G_C, M_A, 1, 0, -1, 0, cur, t, NONE(), NULL); break;
-        case A_BLEND: emit(OP_LRP, G_C, M_A, 1, 0, -1, 0, t, K(SWZ_XYZW), cur, env[u]); break;
+        case A_BLEND: lrp(G_C, M_A, 1, t, K(SWZ_XYZW), cur, env[u], G_C); break;
         default: break;
         }
     }
@@ -261,7 +285,7 @@ int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int 
         {
             float fc[4];
             fc[0] = fogc[0], fc[1] = fogc[1], fc[2] = fogc[2], fc[3] = 0;
-            emit(OP_LRP, G_C, M_RGB, 1, 0, -1, 0, T(G_FOG, SWZ_WWWW), T(G_C, SWZ_XYZW), K(SWZ_XYZW), fc);
+            lrp(G_C, M_RGB, 1, T(G_FOG, SWZ_WWWW), T(G_C, SWZ_XYZW), K(SWZ_XYZW), fc, G_FOG);    /* (fog's xyz free) */
         }
     }
     emit(OP_MOV, -1, M_ALL, 0, 0, -1, 0, T(G_C, SWZ_XYZW), NONE(), NONE(), NULL);   /* H0 = the colour */
@@ -378,7 +402,7 @@ int tnt2_rankine_fprog_glide_build(uint32_t *out, unsigned *tex_units, int *regs
         float fc[4];
         emit(OP_MOV, g_tf, M_A, 1, 0, 4 + kset + 1, 0, IN(SWZ_XXXX), NONE(), NONE(), NULL);
         fc[0] = fogc[0], fc[1] = fogc[1], fc[2] = fogc[2], fc[3] = 0;
-        emit(OP_LRP, g_tr, M_RGB, 1, 0, -1, 0, T(g_tf, SWZ_WWWW), T(g_tr, SWZ_XYZW), K(SWZ_XYZW), fc);
+        lrp(g_tr, M_RGB, 1, T(g_tf, SWZ_WWWW), T(g_tr, SWZ_XYZW), K(SWZ_XYZW), fc, g_tf);   /* (g_tf's xyz free) */
     }
     emit(OP_MOV, -1, M_ALL, 0, 0, -1, 0, T(g_tr, SWZ_XYZW), NONE(), NONE(), NULL);   /* H0 */
     fpw[nfw - 4] |= 1u;

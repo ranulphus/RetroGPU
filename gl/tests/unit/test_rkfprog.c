@@ -49,6 +49,10 @@ static vec src(uint32_t s, int input, const uint32_t *k)
 }
 
 /* Runs the words; returns the instructions run (0: no END) */
+/* The NV40's mode (docs/nv40.md, C5): the generator without LRP, and the interpreter refusing the NV30-only
+ * opcodes (LRP 0x1F, RSQ 0x1B, LIT 0x1E, POW 0x26, RFL 0x36: Mesa's nvfx_shader.h). */
+static int nv40;
+
 static int run(const uint32_t *w, int nw)
 {
     int pc = 0, ran = 0;
@@ -75,6 +79,8 @@ static int run(const uint32_t *w, int nw)
         a = src(s0, reads_input ? input : -1, k);
         b = src(s1, reads_input ? input : -1, k);
         c = src(s2, reads_input ? input : -1, k);
+        if (nv40 && (op == 0x1F || op == 0x1B || op == 0x1E || op == 0x26 || op == 0x36))
+            bad++;
         switch (op) {
         case 0x00: memset(&r, 0, sizeof r); break;      /* (the closing NOP) */
         case 0x01: r = a; break;
@@ -523,10 +529,13 @@ static void test_glide(void)
 
 void unit_run(void)
 {
-    test_untextured();
-    test_env();
-    test_combine();
-    test_fog();
-    test_glide();
-    CHECK(cases > 500);
+    for (nv40 = 0; nv40 < 2; nv40++) {          /* (the NV30's programs, then the NV40's) */
+        tnt2_rkfprog_nv40(nv40);
+        test_untextured();
+        test_env();
+        test_combine();
+        test_fog();
+        test_glide();
+    }
+    CHECK(cases > 1000);
 }

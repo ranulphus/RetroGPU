@@ -1028,7 +1028,7 @@ static void stats(dgl_be_stats *s)
 }
 
 /* The TNT2 device found an NV34: this back end (context.c's backend_for). */
-int dgl_nv30_wanted(void) { return tnt2.arch == 30; }
+int dgl_nv30_wanted(void) { return tnt2.arch == 30 || tnt2.arch == 40; }    /* (the NV34; the NV43: docs/nv40.md) */
 
 const dgl_backend dgl_nv30_backend = {
     .name = "nv30",

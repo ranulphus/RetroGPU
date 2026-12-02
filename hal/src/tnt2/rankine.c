@@ -181,6 +181,7 @@ static int curie_init(const char **why)
     uint32_t h[4];
     if (tnt2_curie_ctx(why) != 0)
         return -1;
+    tnt2_rkfprog_nv40(1);                               /* (fragment programs without LRP) */
     pramin[0x0850] = 0x00004097; pramin[0x0851] = 0; pramin[0x0852] = 0; pramin[0x0853] = 0; pramin[0x0854] = 0;
     pramin[24] = H_RANKINE, pramin[25] = 0x00101214;   /* (the NV40's RAMHT: engine 1 << 20 | the instance) */
     (void)pramin[25];
@@ -230,6 +231,7 @@ int tnt2_rankine_init(const char **why)
         *why = "not an NV34";
         return -1;
     }
+    tnt2_rkfprog_nv40(0);
     if (tnt2_sync(1000000) != 0) {
         *why = "the engine wasn't idle before the context image";
         return -1;
@@ -585,6 +587,22 @@ void tnt2_rankine_layout_gl(int n, int fog)
     uint32_t vp[4 * 6];
     int comps[6], i, k = 0;
     const int na = 2 + n + (fog != 0);
+    if (tnt2.arch == 40) {
+        /* (the NV40's MOV o[out], a[i]: Mesa's Curie words; HPOS 0, COL0 1, the sets 7, 8, 9; then the enables) */
+        uint32_t result = 1u;
+        for (i = 0; i < na; i++) {
+            const uint32_t out = i == 0 ? 0u : i == 1 ? 1u : 7u + (uint32_t)(i - 2);
+            vp[k++] = 0x401f9c6c, vp[k++] = 0x0040000du | (uint32_t)i << 8, vp[k++] = 0x8106c083;
+            vp[k++] = 0x6041ff80u | out << 2 | (i == na - 1 ? 1u : 0u);
+            comps[i] = 4;
+            if (i >= 2)
+                result |= 0x4000u << (i - 2);
+        }
+        tnt2_rankine_vprog(vp, na, 0x103);
+        tnt2_curie_vp_io((1u << na) - 1u, result);
+        tnt2_rankine_layout(na, comps);
+        return;
+    }
     for (i = 0; i < na; i++) {
         const uint32_t out = i == 0 ? 0u : i == 1 ? 3u : 8u + (uint32_t)(i - 2);   /* HPOS, COL0, TEX0.. */
         vp[k++] = 0x001f38d8, vp[k++] = 0x0080001bu | (uint32_t)i << 9, vp[k++] = 0x0836106c;
