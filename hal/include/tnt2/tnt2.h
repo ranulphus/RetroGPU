@@ -84,6 +84,11 @@ void tnt2_2d_rebind(void);                      /* (subchannels 0-6 bound again,
  * object on subchannel 7 with every DMA handle on video memory and Mesa's NV3x set-up; 0, or -1 (*why set). */
 int  tnt2_rankine_init(const char **why);
 uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user);  /* (PGRAPH's CTX_CONTROL after the load; CTX_USER) */
+/* The NV40 family's PGRAPH context (rankine.c, docs/nv40.md C3): the program and image of tnt2/ctxnv40.h, loaded by
+ * the next methods; after tnt2_accel_init. 0, or -1 with the reason. The registers after it: 0x40032C (current),
+ * 0x400330 (next), 0x400100 (interrupts), 0x400300 (the program's state), 0x400308, PFIFO 0x32E0. */
+int  tnt2_curie_ctx(const char **why);
+void tnt2_curie_ctx_regs(uint32_t r[6]);
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
 /* A vertex program: n instructions of 4 words from slot 0, started; engine: ENGINE's word (0x103: window coordinates,
  * Mesa's software-transform path; 0x13 clip space through the viewport transform) */

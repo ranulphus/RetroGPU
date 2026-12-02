@@ -11,6 +11,7 @@
  * the VBIOS's image under 0x10000, the layer's tables from 0x10000 (RAMHT, RAMFC, RAMRO, the objects from 0x12010, the
  * NV4 cursor at 0x17800), and the top of the 512 KB. */
 #include "tnt2/tnt2.h"
+#include "tnt2/ctxnv40.h"
 #include "mga/sys.h"
 #include <string.h>
 
@@ -89,6 +90,76 @@ static void ctx_image(void)
     W(0x2f00, 0xbf800000);
 #undef W
     (void)c[0];
+}
+
+/* The NV40 family's context (docs/nv40.md, C3), nouveau's way (gr/nv40.c, fifo/nv40.c, gr/ctxnv40.c; MIT): the
+ * context program uploaded to PGRAPH (0x400324 = 0, each word to 0x400328), the image at instance 0x40000 (zeros, the
+ * defaults' runs, word 0 its own instance >> 4; clear of the VBIOS's 64 KB, of the BIOS's data at 0x20000 and of the
+ * top 512 KB's end at 0x80000), PGRAPH's current context cleared (0x40032C = 0) with nouveau's DEBUG_3 (automatic
+ * context switch on), and PFIFO's channel told its context (0x32E0, the caches off around it): the next methods (the
+ * 2D objects bound again: the image holds the subchannels' bindings) have the program load it. Then 0x40032C must
+ * read loaded at the image. */
+#define CTX40_IMAGE 0x40000u
+
+int tnt2_curie_ctx(const char **why)
+{
+    const tnt2_ctxnv40 *t = NULL;
+    volatile uint32_t *c = INST(CTX40_IMAGE);
+    int chipset = (int)((tnt2.boot0 >> 20) & 0xFF), k;
+    uint32_t i, j;
+    *why = "";
+    if (tnt2.arch != 40) {
+        *why = "not an NV40";
+        return -1;
+    }
+    for (k = 0; k < tnt2_ctxnv40_count; k++)
+        if (tnt2_ctxnv40_tab[k].chipset == chipset)
+            t = &tnt2_ctxnv40_tab[k];
+    if (!t) {
+        *why = "no context program for this chipset (tools/nv40ctx)";
+        return -1;
+    }
+    if (CTX40_IMAGE + t->size > 0x80000u) {
+        *why = "the context image wouldn't fit below 0x80000";
+        return -1;
+    }
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine wasn't idle before the context";
+        return -1;
+    }
+    PGR(0x324) = 0;
+    for (i = 0; i < t->prog_len; i++)
+        PGR(0x328) = t->prog[i];
+    for (i = 0; i < t->size / 4u; i++)
+        c[i] = 0;
+    for (k = 0; k < t->nruns; k++)
+        for (j = 0; j < t->runs[k].count; j++)
+            c[t->runs[k].word + j * t->runs[k].step] = t->runs[k].val;
+    c[0] = CTX40_IMAGE >> 4;
+    c[0x100 / 4] = 0x00001200;          /* (0x400220, in the image's 0x400144 block: X.org's 2D sets it to the video
+                                           memory's DMA object, nouveau's image leaves it 0) */
+    (void)c[0];
+    PGR(0x08C) = 0xE0DE8055u;
+    PGR(0x32C) = 0;
+    tnt2_regs[0x002500 / 4] = 0;
+    tnt2_regs[0x0032E0 / 4] = CTX40_IMAGE >> 4;
+    tnt2_regs[0x002500 / 4] = 1;
+    tnt2_2d_rebind();
+    if (tnt2_sync(1000000) != 0) {
+        *why = "the engine never went idle after the context's first methods";
+        return -1;
+    }
+    if (PGR(0x32C) != (0x01000000u | (CTX40_IMAGE >> 4))) {
+        *why = "PGRAPH's current context isn't the image";
+        return -1;
+    }
+    return 0;
+}
+
+void tnt2_curie_ctx_regs(uint32_t r[6])
+{
+    r[0] = PGR(0x32C), r[1] = PGR(0x330), r[2] = PGR(0x100), r[3] = PGR(0x300), r[4] = PGR(0x308);
+    r[5] = tnt2_regs[0x0032E0 / 4];
 }
 
 uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user)

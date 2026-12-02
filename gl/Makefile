@@ -55,7 +55,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/blit.c src/cursor.c \
               src/rg/device.c src/rg/log.c src/rg/glos.c src/rg/mga.c src/rg/mga_glos.c src/rg/tribuf.c \
               src/virge/chip.c src/virge/engine2d.c src/virge/cursor.c src/virge/tri.c src/rg/virge.c \
-              src/tnt2/tnt2.c src/tnt2/rankine.c src/tnt2/rkfprog.c src/rg/tnt2.c \
+              src/tnt2/tnt2.c src/tnt2/rankine.c src/tnt2/rkfprog.c src/tnt2/ctxnv40.c src/rg/tnt2.c \
               src/r128/chip.c src/r128/engine2d.c src/r128/cursor.c src/r128/cce.c src/r128/tri.c \
               src/r128/cce_ucode.c src/rg/r128.c \
               src/radeon/chip.c src/radeon/engine2d.c src/radeon/cursor.c src/radeon/tri.c src/radeon/cp.c \
