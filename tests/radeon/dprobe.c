@@ -88,6 +88,9 @@ static const char *radeon_name(uint16_t id)
     case 0x3E50: case 0x3E54: return "Radeon RV380 (X600)";
     /* (the R400 family's PCIe RV410, by xf86-video-ati's list: X700, FireGL V5000; bench H's X700 Pro) */
     case 0x5E48: case 0x5E4A: case 0x5E4B: case 0x5E4C: case 0x5E4D: case 0x5E4F: return "Radeon RV410 (X700)";
+    case 0x71C0: case 0x71C2: case 0x71C3: case 0x71C4: case 0x71C5: case 0x71C6: case 0x71C7: case 0x71CD:
+    case 0x71CE: case 0x71D2: case 0x71D4: case 0x71D5: case 0x71D6: case 0x71DA: case 0x71DE:
+        return "Radeon RV530 (X1600/X1650)";    /* (xf86-video-ati's ati_pciids_gen.h; the R500 plan's R5-0) */
     default: return "not a Radeon known here";
     }
 }
@@ -153,9 +156,81 @@ static void cpu_line(void)
            (unsigned long)(sig & 15u), (const char *)brand);
 }
 
+/* The R500 family (the X1650 Pro's RV530: ~/bench-archive/radeon-src/notes/r500.md; Linux's rv515/r520, X.org's AVIVO
+ * code, MIT): the BARs raw, the memory's size, the memory controller's registers through MC_IND (index 0x70: the one
+ * kind of write here, 0x7F0000 | the register, then 0 again, as Linux and X.org read them), the pipes, the PLLs 0x0D
+ * and 0x0F, the CP's state, and both AVIVO display controllers (D1 at 0x6000, D2 at 0x6800); with "modeset", again after
+ * a VBE 640x480x16 mode set, with D1CRTC_STATUS's vertical blank (0x609C bit 0) and port 3DA's bit 3 counted for 100 ms,
+ * then text mode. */
+static uint32_t rd_mc(uint32_t reg)
+{
+    uint32_t v;
+    mmio[0x70 / 4] = 0x7F0000u | reg;
+    (void)rd(0x70);
+    v = rd(0x74);
+    mmio[0x70 / 4] = 0;
+    return v;
+}
+
+static void avivo_lines(const char *when)
+{
+    int c;
+    for (c = 0; c < 2; c++) {
+        const uint32_t o = c ? 0x800u : 0u;
+        hx_log("DPROBE-AVIVO %s d%d crtc_control=%08lx grph_enable=%08lx grph_control=%08lx primary=%08lx pitch=%08lx "
+               "update=%08lx flip_control=%08lx master_update_mode=%08lx cur_control=%08lx crtc_status=%08lx "
+               "viewport_start=%08lx desktop_height=%08lx", when, c + 1, (unsigned long)rd(0x6080 + o),
+               (unsigned long)rd(0x6100 + o), (unsigned long)rd(0x6104 + o), (unsigned long)rd(0x6110 + o),
+               (unsigned long)rd(0x6120 + o), (unsigned long)rd(0x6144 + o), (unsigned long)rd(0x6148 + o),
+               (unsigned long)rd(0x60E4 + o), (unsigned long)rd(0x6400 + o), (unsigned long)rd(0x609C + o),
+               (unsigned long)rd(0x6580 + o), (unsigned long)rd(0x652C + o));
+    }
+    hx_log("DPROBE-AVIVO %s vga_control d1=%08lx d2=%08lx vga_render_control=%08lx legacy_148=%08lx legacy_14c=%08lx",
+           when, (unsigned long)rd(0x330), (unsigned long)rd(0x338), (unsigned long)rd(0x300), (unsigned long)rd(0x148),
+           (unsigned long)rd(0x14C));
+}
+
+static void r500_lines(int bx, int dx, int modeset)
+{
+    hx_log("DPROBE-R500 bars 10=%08lx 14=%08lx 18=%08lx 1c=%08lx 20=%08lx 24=%08lx",
+           (unsigned long)mga_pci_read32(bx, dx, 0, 0x10), (unsigned long)mga_pci_read32(bx, dx, 0, 0x14), (unsigned long)mga_pci_read32(bx, dx, 0, 0x18),
+           (unsigned long)mga_pci_read32(bx, dx, 0, 0x1C), (unsigned long)mga_pci_read32(bx, dx, 0, 0x20),
+           (unsigned long)mga_pci_read32(bx, dx, 0, 0x24));
+    hx_log("DPROBE-R500 memsize=%08lx aper_size=%08lx host_path_cntl=%08lx hdp_fb_location=%08lx mc_status=%08lx "
+           "mc_fb_location=%08lx mc_agp_location=%08lx mc_cntl0=%08lx", (unsigned long)rd(0xF8),
+           (unsigned long)rd(0x108), (unsigned long)rd(0x130), (unsigned long)rd(0x134), (unsigned long)rd_mc(0x00),
+           (unsigned long)rd_mc(0x04), (unsigned long)rd_mc(0x05), (unsigned long)rd_mc(0x08));
+    hx_log("DPROBE-R500 gb_pipe_select=%08lx gb_tile_config=%08lx dst_pipe_config=%08lx rbbm_status=%08lx "
+           "cp_csq_cntl=%08lx pll_0d=%08lx pll_0f=%08lx", (unsigned long)rd(0x402C), (unsigned long)rd(0x4018),
+           (unsigned long)rd(0x170C), (unsigned long)rd(RADEON_RBBM_STATUS), (unsigned long)rd(RADEON_CP_CSQ_CNTL),
+           (unsigned long)rd_pll(0x0D), (unsigned long)rd_pll(0x0F));
+    avivo_lines("before");
+    if (modeset) {
+        mga_vbe_mode m;
+        int pitch_px = 0, vb = -1, rt = -1, nvb = 0, nrt = 0, both = 0;
+        uint32_t t0;
+        if (vbe_find_mode(640, 480, 16, &m) != 0 || vbe_set_mode(&m, 0, &pitch_px) != 0) {
+            hx_log("DPROBE-R500 no 640x480x16 mode");
+            return;
+        }
+        avivo_lines("after-4f02");
+        t0 = sys_time_us();
+        while ((uint32_t)(sys_time_us() - t0) < 100000u) {
+            const int v = (int)(rd(0x609C) & 1u), r = (sys_inb(0x3DA) & 8) != 0;
+            if (vb >= 0 && v != vb) nvb++;
+            if (rt >= 0 && r != rt) nrt++;
+            both += v && r;
+            vb = v, rt = r;
+        }
+        vbe_set_text_mode();
+        hx_log("DPROBE-R500 mode %03x pitch_px=%d: 100 ms, D1CRTC_STATUS vblank changes %d, 3DA retrace changes %d, "
+               "samples with both %d", m.mode, pitch_px, nvb, nrt, both);
+    }
+}
+
 int main(int argc, char **argv)
 {
-    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0;
+    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0, modeset = 0;
     uint16_t did = 0, list[160];
     uint32_t bar0, bar1, bar2, cmd, idx_was;
     sys_rmregs r;
@@ -166,6 +241,8 @@ int main(int argc, char **argv)
             nopll = 1;
         else if (!strcmp(argv[i], "pll"))
             nopll = -1;
+        else if (!strcmp(argv[i], "modeset"))
+            modeset = 1;                        /* (R500: a VBE mode set and the AVIVO registers after it) */
     hx_init(1, argv, "dprobe");                 /* (its own arguments only) */
     cpu_line();
     for (bus = 0; bus < 8 && !found; bus++)       /* (an AGP card sits behind the AGP bridge, bus 1; a PCIe one
@@ -263,6 +340,8 @@ int main(int argc, char **argv)
         hx_log("DPROBE-R400 gb_pipe_select=%08lx pipes=%lu gb_tile_config=%08lx dst_pipe_config=%08lx",
                (unsigned long)rd(0x402C), (unsigned long)(((rd(0x402C) >> 12) & 3u) + 1u), (unsigned long)rd(0x4018),
                (unsigned long)rd(0x170C));
+    if (strstr(radeon_name(did), "RV530"))
+        r500_lines(bx, dx, modeset);
     if (nopll == 0 && !strstr(radeon_name(did), "R100") && !strstr(radeon_name(did), "RV100")
         && !strstr(radeon_name(did), "RV200") && !strstr(radeon_name(did), "RS1") && !strstr(radeon_name(did), "RS2")
         && !strstr(radeon_name(did), "M6") && !strstr(radeon_name(did), "M7")) {

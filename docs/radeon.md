@@ -792,3 +792,19 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
 - **Watched on athlon64's screen** (the owner, 2026-12-01): DFLIP's two phases (the retrace then the start, the start
   then the retrace) both steady, so the X700 takes a new start at the vertical blank although it never shows it
   pending; DCURSOR's arrow right.
+
+## The Radeon X1650 Pro (RV530, R500 family): R5-0, the probe (athlon64, 2026-12-02)
+
+- `1002:71C6` rev 00 (second function 71E6), PCIe x16 gen1, ATOMBIOS "RV530", VBE 3.0 with 76 modes. BAR0 c000000c
+  (64-bit prefetchable, high half 0), BAR2 fbdf0004 (the registers, 64-bit, high half 0), I/O at d800.
+- **Memory:** 256 MB (CONFIG_MEMSIZE 10000000), the CPU's aperture 128 MB (CONFIG_APER_SIZE 08000000: aper0
+  c0000000, aper1 c8000000; HOST_PATH_CNTL 00800000). Through MC_IND (index 0x70/data 0x74, the R520 indices):
+  MC_STATUS 00000003 (idle), **MC_FB_LOCATION cfffc000 (the frame buffer at GPU address C0000000-CFFFFFFF)**,
+  MC_AGP_LOCATION 00000000, MC_CNTL0 8a004012; HDP_FB_LOCATION 0000c000; the legacy 0x148/0x14C read 0.
+- GB_PIPE_SELECT 000001e4, GB_TILE_CONFIG 00000021, DST_PIPE_CONFIG 0; RBBM_STATUS 10000140, the CP off; PLL 0x0D
+  000731f1, 0x0F 0f3ff01a.
+- **The display: the BIOS drives D1** (AVIVO). In text mode D1VGA_CONTROL 1 (VGA on), D1CRTC_CONTROL 00010101; after VBE
+  4F02 (mode 111, 640x480x16): D1VGA_CONTROL 0, D1GRPH_CONTROL 00000101 (16 bpp, RGB565), **D1GRPH_PRIMARY c0000000
+  (the GPU address of the frame buffer's start), D1GRPH_PITCH 00000280 (640 pixels)**, D1GRPH_UPDATE 0, FLIP_CONTROL 0;
+  D2 not enabled (D2CRTC_CONTROL 00000100). **D1CRTC_STATUS's vertical blank (0x609C bit 0) and port 3DA's retrace bit
+  agree** (14 changes each in 100 ms): the CPU's retrace wait still works under AVIVO.
