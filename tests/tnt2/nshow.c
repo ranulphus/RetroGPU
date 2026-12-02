@@ -70,7 +70,7 @@ int main(int argc, char **argv)
     tnt2_cursor_colours(0x000000, 0xFFFFFF);
     tnt2_cursor_move(W / 2, H / 2);
     tnt2_cursor_show(1);
-    if (tnt2.arch == 30) {
+    if (tnt2.arch >= 30) {
         static uint8_t before[64 * 64 * 4], img[320 * 200 * 2];
         const volatile uint8_t *c = tnt2_fb + tnt2_cursor_off();
         int diff = 0;
