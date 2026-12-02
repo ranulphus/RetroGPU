@@ -6,7 +6,9 @@
  *
  *   NSHOW [secs=N]                (120 by default)
  *
- * NSHOW-PHASE lines on the log; HX-TEST: map, mode, accel, show. */
+ * NSHOW-PHASE lines on the log; HX-TEST: map, mode, accel, show; on the NV34 also cursor-kept: an image drawn
+ * through the layer's scratch (tnt2_image, a 320x200 gradient on page A) leaves the cursor's image in video memory
+ * as it was (2026-12-02: the two shared an address). */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
@@ -68,6 +70,25 @@ int main(int argc, char **argv)
     tnt2_cursor_colours(0x000000, 0xFFFFFF);
     tnt2_cursor_move(W / 2, H / 2);
     tnt2_cursor_show(1);
+    if (tnt2.arch == 30) {
+        static uint8_t before[64 * 64 * 4], img[320 * 200 * 2];
+        const volatile uint8_t *c = tnt2_fb + tnt2_cursor_off();
+        int diff = 0;
+        for (i = 0; i < (int)sizeof before; i++)
+            before[i] = c[i];
+        for (y = 0; y < 200; y++)
+            for (x = 0; x < 320; x++) {
+                uint16_t v = (uint16_t)((x * 31 / 319) << 11 | (y * 63 / 199) << 5 | 0x10);
+                img[(y * 320 + x) * 2] = (uint8_t)v, img[(y * 320 + x) * 2 + 1] = (uint8_t)(v >> 8);
+            }
+        tnt2_set_target(0, pitch, 16);
+        tnt2_image(160, 200, 320, 200, img, 320 * 2);
+        tnt2_sync(1000000);
+        for (i = 0; i < (int)sizeof before; i++)
+            diff += c[i] != before[i];
+        hx_test("cursor-kept", diff == 0, "%d of the cursor image's %d bytes changed by a 320x200 image", diff,
+                (int)sizeof before);
+    }
     tnt2_set_start(0);
     hx_log("NSHOW-PHASE 1: pages A (red) and B (blue) every 2 s, a white arrow with a black border circling");
     t0 = tflip = sys_time_us();

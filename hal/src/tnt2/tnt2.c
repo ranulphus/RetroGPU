@@ -630,7 +630,10 @@ static void cursor_cfg32(int on)
     }
 }
 
-uint32_t tnt2_cursor_off(void) { return tnt2.fb_usable + (32u << 10); }
+/* The last 16 KB of the 128 KB the layer keeps (2 KB aligned, as CR31 takes the address): the ring takes the first
+ * 32 KB and the images' scratch the next 64 KB, the dummy texel 128 bytes at 96 KB. (Until 2026-12-02 it sat at 32 KB,
+ * the scratch's start: every tnt2_image overwrote the NV34's cursor.) */
+uint32_t tnt2_cursor_off(void) { return tnt2.fb_usable + (112u << 10); }
 
 static void cursor_build32(void)
 {
