@@ -244,6 +244,7 @@ extern const uint32_t radeon_cp_microcode_r420[256 * 2];   /* (the R400 family's
 extern const uint32_t radeon_cp_microcode_r520[256 * 2];   /* (the R500 family's: R5-2) */
 /* GB_TILE_CONFIG for the chip (16-pixel tiles; the pipe count: one on the RV3xx, the R400 family's from
  * R400_GB_PIPE_SELECT, the DRM's radeon_init_pipes) */
+int radeon_r300_pipes(void);
 uint32_t radeon_r300_tile_config(void);
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);

@@ -292,17 +292,20 @@ int radeon_find_mode(int w, int h, int bpp, radeon_mode *out)
 
 static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 32 ? 4 : 2; }
 
+/* The quad pipes: one on an RV3xx; the R400 and R500 families' counted from GB_PIPE_SELECT (Linux's r420_pipes_init,
+ * which serves the R500 too: the X1650 Pro reads one) */
+int radeon_r300_pipes(void)
+{
+    if (radeon.flags & (RADEON_R420 | RADEON_R500))
+        return (int)((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) + 1;
+    return 1;
+}
+
 uint32_t radeon_r300_tile_config(void)
 {
-    uint32_t pipes = R300_PIPE_COUNT_RV350;
-    if (radeon.flags & RADEON_R420)
-        switch ((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) {
-        case 1: pipes = R300_PIPE_COUNT_R300; break;
-        case 2: pipes = R300_PIPE_COUNT_R420_3P; break;
-        case 3: pipes = R300_PIPE_COUNT_R420; break;
-        default: break;
-        }
-    return R300_ENABLE_TILING | R300_TILE_SIZE_16 | pipes;
+    static const uint32_t field[4] = { R300_PIPE_COUNT_RV350, R300_PIPE_COUNT_R300, R300_PIPE_COUNT_R420_3P,
+                                       R300_PIPE_COUNT_R420 };
+    return R300_ENABLE_TILING | R300_TILE_SIZE_16 | field[radeon_r300_pipes() - 1];
 }
 
 /* The 2D engine for the mode (radeon_accel.c's RADEONEngineInit and RADEONEngineRestore): a soft reset, the
@@ -318,7 +321,7 @@ static void engine_init(int bpp, int pitch_bytes)
          * queue held until both engines are idle, the 2D cache flushing itself */
         radeon_wr(R300_GB_TILE_CONFIG, radeon_r300_tile_config());
         radeon_wr(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
-        if (radeon.flags & RADEON_R420)                 /* (the DRM's radeon_init_pipes, after the tile set-up) */
+        if (radeon.flags & (RADEON_R420 | RADEON_R500))  /* (the DRM's radeon_init_pipes, after the tile set-up) */
             radeon_wr(R300_DST_PIPE_CONFIG, radeon_rd(R300_DST_PIPE_CONFIG) | R300_PIPE_AUTO_CONFIG);
         radeon_wr(R300_RB2D_DSTCACHE_MODE, radeon_rd(R300_RB2D_DSTCACHE_MODE) | R300_DC_AUTOFLUSH_ENABLE |
                                            R300_DC_DC_DISABLE_IGNORE_PE);

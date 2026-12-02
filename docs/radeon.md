@@ -826,3 +826,38 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   through MC_IND (D0000000 on athlon64); MC_AGP_LOCATION left as the BIOS set it (0: 0-64 KB, clear of both; Linux and
   X.org change it only with the display stopped). **On athlon64: the first fetch, DTWOD through the ring byte-exact at
   16 and 32 bits, RGDEV through the ring at both pitches.**
+- **R5-3, the first 3D (2026-12-02):** r300tri.c's set-up on the R500 (X.org's RADEONInit3DEngine R500 part, Linux's
+  r420_pipes_init, Mesa's invariant state): SU_REG_DEST the pipe mask (one quad pipe here: GB_PIPE_SELECT's field 0;
+  DST_PIPE_CONFIG's automatic configuration as on the R400), VAP_CNTL with five FPUs (the RV530's), VAP_INDEX_OFFSET,
+  GA_COLOR_CONTROL_PS3, SU_TEX_WRAP_PS3 and VAP_TEX_TO_COLOR_CNTL 0, US_CONFIG's own meaning
+  (ZERO_TIMES_ANYTHING_EQUALS_ZERO), US_FC_CTRL 0, **no 1440 offset in the clip and the scissors**; the rasteriser's
+  tables at their R500 addresses (RS_IP 0x4074, RS_INST 0x4320, a pointer per component); the alpha test's 8-bit
+  reference flag. The fragment unit's programs from `r500fp.c` (`regs_r500.h`: Mesa's fields), uploaded through
+  GA_US_VECTOR_INDEX/DATA, then US_CODE_ADDR/RANGE (the last instruction's index), CODE_OFFSET and PIXSIZE.
+  **DTRI3 on athlon64:** the Gouraud triangle exact (coverage, the centroid and corners to the unit), depth (16 bits),
+  blending and the alpha test, Z24S8 stencil: all pass. The texture scene showed the interpolated coordinates at a
+  third of the pixels: the output read the temp before the load had written it. X.org's single-texture program gives
+  the block's last load TEX_SEM_WAIT and SEM_ACQUIRE (its two-texture program's first load neither, which R5-3 had
+  copied); now so, and the first ALU instruction and the last wait (Mesa's rule).
+- **The R300's fragment registers on an R500 wedge the engine.** DTRI3's mip scene ran r300_fprog_env's R300 program
+  on the X1650 Pro: 0x4620 is the R500's US_FC_BOOL_CONST (the R300's first TEX instruction), 0x4C00 its integer
+  constants (the R300's PFS_PARAM), US_CONFIG's bits others. The engine stayed busy after the soft reset (RBBM_STATUS
+  94000140) and wanted a power cycle. **Before a scene runs on a new chip, every layer call it makes must be that
+  chip's.**
+- **R5-4, the R500's fragment programs (2026-12-02):** the R300 generators stay as they are (with their bench-found
+  rules: the presubtract only in the first ALU instruction, an RGB operand's alpha on the alpha port of its number,
+  unclamped differences); on an R500 each instruction they make is translated as it is made (`r500_from_r300`: the
+  operations, modifiers, presubtracts, output modifiers and clamps keep their numbers; the addresses widen, a
+  constant's flag from bit 5 to bit 8; each argument selector becomes a source slot and a swizzle, ZERO, ONE and HALF
+  the inline swizzles; the read ports keep their meaning on the R500, as Mesa's shared pair compiler has them), the
+  texture loads first, and the program is uploaded at its end with the semaphore and LAST bits. The constants go as
+  IEEE floats through the vector port (TYPE_CONST). **Host test** (`gl/tests/unit/test_r500fp.c`): r300tri.c itself,
+  its register writes captured, makes every program DOS-GL's and Glide's back ends ask for (GL 1.1's environments on
+  every base format, one unit and two; GL_COMBINE_ARB's functions, operands and scales; DOT3; fog's three modes; Glide's
+  combines, textured, keyed and fogged: 771 programs), each run through an interpreter of the R500's encoding against
+  GL's and the Voodoo's formulas; no R300 fragment register written; three planted errors in the translator caught.
+  The R300 and R400 paths' register writes are unchanged (main's r300tri.c and this one, 45,513 writes compared).
+- **A fix for every R300-family chip:** two texture units with fog are five vertex streams; `r300_layout_fog` kept two
+  stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
+  Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
+  conformance tests never fog with two units.
