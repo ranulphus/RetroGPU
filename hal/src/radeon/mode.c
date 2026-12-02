@@ -16,12 +16,13 @@ int radeon_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch
         return -1;
     if (t->h_active % z || t->h_front % z || t->h_sync % z || t->h_back % z)
         return -1;
-    ha = t->h_active / z, hss = (t->h_active + t->h_front) / z, hse = hss + t->h_sync / z;
+    /* (the display across rounded out to 8 pixels: 1366 shows as 1368, the pitch's padding beyond it) */
+    ha = (t->h_active / z + 7) & ~7u, hss = (t->h_active + t->h_front) / z, hse = hss + t->h_sync / z;
     htot = hal_timing_htotal(t) / z;
     va = t->v_active, vss = va + t->v_front, vse = vss + t->v_sync, vtot = hal_timing_vtotal(t);
     /* (the display across in 8s; the total's 8s - 1 in 10 bits, its last pixels in HTOTAL_CNTL; the sync's start
        - 8 in pixels, its width in 8s, 6 bits; the vertical values - 1 in 11 bits, the sync's width 5) */
-    if (ha % 8 || ha / 8 - 1 > 0x1FF || htot / 8 - 1 > 0x3FF || hss < 8 || hss <= ha || hse > htot)
+    if (ha / 8 - 1 > 0x1FF || htot / 8 - 1 > 0x3FF || hss < 8 || hss <= ha || hse > htot)
         return -1;
     wid = (hse - hss) / 8;
     if (!wid)

@@ -99,7 +99,8 @@ static void test_limits(void)
 {
     struct r128_crtc_set s;
     struct hal_timing t = T(85500, 1366, 70, 143, 213, 768, 3, 3, 24, 0);
-    CHECK_EQ(r128_crtc_compute(&t, 16, 1376, 1, &s), -1);
+    CHECK_EQ(r128_crtc_compute(&t, 16, 1376, 1, &s), 0);      /* (1366 shown as 1368) */
+    CHECK_EQ(s.h_total_disp >> 16, 1368u / 8 - 1);
     t = T(25175, 640, 16, 512, 48, 480, 10, 2, 33, 0);
     CHECK_EQ(r128_crtc_compute(&t, 8, 640, 1, &s), -1);
     t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, HAL_T_INTERLACE);

@@ -114,7 +114,9 @@ static void test_limits(void)
 {
     struct radeon_crtc_set s;
     struct hal_timing t = T(85500, 1366, 70, 143, 213, 768, 3, 3, 24, 0);
-    CHECK_EQ(radeon_crtc_compute(&t, 16, 1376, 1, &s), -1);   /* (1366 across: not in 8s) */
+    CHECK_EQ(radeon_crtc_compute(&t, 16, 1376, 1, &s), 0);    /* (1366 across: shown as 1368, bench B 2026-12-02) */
+    CHECK_EQ(s.h_total_disp >> 16, 1368u / 8 - 1);
+    CHECK_EQ(s.h_display, 1368);
     t = T(108000, 1280, 49, 112, 247, 1024, 1, 3, 38, 0);
     CHECK_EQ(radeon_crtc_compute(&t, 16, 640, 2, &s), -1);    /* (a porch the half clock can't halve) */
     t = T(25175, 640, 16, 512, 48, 480, 10, 2, 33, 0);
