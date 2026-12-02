@@ -39,6 +39,7 @@ int radeon_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch
     out->dblscan = (uint8_t)(z == 2);
     out->htotal_cntl = (uint8_t)(htot & 7);
     out->h_display = (uint16_t)ha;
+    out->v_display = (uint16_t)va;
     out->pclk_khz = t->pclk_khz / z;
     return 0;
 }
@@ -246,6 +247,32 @@ static void pll_mask(volatile uint8_t *r, unsigned flags, uint8_t i, uint32_t v,
 void radeon_pll_write(volatile uint8_t *mmio, unsigned flags, uint8_t index, uint32_t v, void (*delay_us)(uint32_t us))
 {
     pll_wr(mmio, flags, index, v, delay_us);
+}
+
+uint32_t radeon_pll_read(volatile uint8_t *mmio, unsigned flags, uint8_t index, void (*delay_us)(uint32_t us))
+{
+    return pll_rd(mmio, flags, index, delay_us);
+}
+
+int radeon_fp_write(volatile uint8_t *mmio, const struct radeon_crtc_set *s, uint32_t tmds_split_10khz)
+{
+    uint32_t gen = rd32(mmio, 0x284), hs, vs;
+    if (!(gen & (1u | 4u)))
+        return 0;
+    /* (the stretch registers: the loop-stretch and auto-ratio bits kept, the vertical's reserved ones; the size
+       through, unscaled) */
+    hs = (rd32(mmio, 0x28C) & 0xF0000000u) | (uint32_t)(s->h_display / 8u - 1u) << 16;
+    vs = (rd32(mmio, 0x290) & (0x71000000u | 0x80000000u)) | (uint32_t)(s->v_display - 1u) << 12;
+    wr32(mmio, 0x28C, hs);
+    wr32(mmio, 0x290, vs);
+    wr32(mmio, 0x27C, 0);
+    wr32(mmio, 0x278, 0);
+    wr32(mmio, 0x2C4, s->h_sync_strt_wid);
+    wr32(mmio, 0x2C8, s->v_sync_strt_wid);
+    wr32(mmio, 0x250, s->h_total_disp);
+    wr32(mmio, 0x254, s->v_total_disp);
+    wr32(mmio, 0x2A8, s->pclk_khz / 10u < tmds_split_10khz ? 0xA1Bu : 0xA3Fu);
+    return 1;
 }
 
 int radeon_mem_read(volatile uint8_t *mmio, const struct radeon_pll_info *pi, unsigned rv100, unsigned small_fifo,

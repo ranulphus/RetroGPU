@@ -245,6 +245,21 @@ static void test_write(void)
     CHECK(waited >= 50000u);
     radeon_pll_write(NULL, F_PLL_DUMMYREADS, 0x09, 0, delay);
     CHECK_EQ(pll[9], 0u);
+    CHECK_EQ(radeon_pll_read(NULL, F_PLL_DUMMYREADS, 0x07, delay), pll[7]);
+    /* (the DVI's side: nothing with the flat panel off; with it on, its copies of the timing, no scaling, the
+       TMDS PLL's low setting below the RV200's 150 MHz) */
+    mm[0x284 / 4] = 0, mm[0x250 / 4] = 0x1234;
+    CHECK_EQ(radeon_fp_write(NULL, &s, 15000), 0);
+    CHECK_EQ(mm[0x250 / 4], 0x1234u);
+    mm[0x284 / 4] = 0x5, mm[0x28C / 4] = 0x8123FFFFu, mm[0x290 / 4] = 0xF1FFFFFFu;
+    CHECK_EQ(radeon_fp_write(NULL, &s, 15000), 1);
+    CHECK_EQ(mm[0x250 / 4], s.h_total_disp);
+    CHECK_EQ(mm[0x254 / 4], s.v_total_disp);
+    CHECK_EQ(mm[0x2C4 / 4], s.h_sync_strt_wid);
+    CHECK_EQ(mm[0x2C8 / 4], s.v_sync_strt_wid);
+    CHECK_EQ(mm[0x28C / 4], 0x80000000u | (640u / 8 - 1) << 16);
+    CHECK_EQ(mm[0x290 / 4], 0xF1000000u | (1024u - 1) << 12);
+    CHECK_EQ(mm[0x2A8 / 4], 0xA1Bu);
     /* (an update never taken: -1, the rest written all the same) */
     update_reads = 0;
     pll[3] = 1u << 15;

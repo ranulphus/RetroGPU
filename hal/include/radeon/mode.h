@@ -20,6 +20,7 @@ struct radeon_crtc_set {
     uint8_t dblscan;                    /* CRTC_GEN_CNTL <0> */
     uint8_t htotal_cntl;                /* (PLL 09h) the total's pixels past its last 8 */
     uint16_t h_display;                 /* pixels across (the FIFO's stop level) */
+    uint16_t v_display;                 /* lines (the flat panel's vertical size) */
     uint32_t pclk_khz;                  /* the pixel clock the CRTC needs (t's, halved for a quarter) */
 };
 
@@ -78,5 +79,14 @@ int radeon_mode_write(volatile uint8_t *mmio, unsigned flags, const struct radeo
 /* A PLL register written (index 0-3Fh) with the chip's errata: HTOTAL_CNTL (09h) back to 0 after a BIOS mode set
    that may not clear what radeon_mode_write left there. */
 void radeon_pll_write(volatile uint8_t *mmio, unsigned flags, uint8_t index, uint32_t v, void (*delay_us)(uint32_t us));
+uint32_t radeon_pll_read(volatile uint8_t *mmio, unsigned flags, uint8_t index, void (*delay_us)(uint32_t us));
+/* (bench B, 2026-12-02: the 7500's DVI showed no picture of GLOS's own mode) The flat panel's side when the BIOS has
+   the DVI port on (FP_GEN_CNTL's FPON or TMDS_EN): its copies of the timing (FP_CRTC_H/V_TOTAL_DISP,
+   FP_H/V_SYNC_STRT_WID), no scaling (FP_HORZ/VERT_STRETCH: the size, their own reserved bits kept; an external
+   monitor scales itself), CRTC_MORE_CNTL and FP_HORZ_VERT_ACTIVE 0, and the TMDS PLL's setting for the clock (below
+   tmds_split_10khz the low one, A1Bh, else A3Fh: X.org's defaults for the R100 family, split 12000 on the R100 and
+   RV100, 15000 on the RV200), as xf86-video-ati's RADEONInitRMXRegisters and RADEONInitFPRegisters. 1 if written,
+   0 (no DVI on). */
+int radeon_fp_write(volatile uint8_t *mmio, const struct radeon_crtc_set *s, uint32_t tmds_split_10khz);
 
 #endif
