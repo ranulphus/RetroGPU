@@ -514,11 +514,12 @@ int radeon_flip_queue(uint32_t byte_off, uint32_t seq, int wait)
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_cp_reg(RADEON_CRTC_OFFSET, byte_off);
     if (wait) {
-        if (radeon.flags & RADEON_R300) {
-            int k;
-            for (k = 0; k < 8; k++)
-                radeon_cp_reg(RADEON_GUI_SCRATCH_REG0 + 8u, (uint32_t)k);     /* (GUI_SCRATCH_REG2) */
-        }
+        /* (writes between the start and the wait, or WAIT_CRTC_PFLIP may pass before the start is pending: the R300
+           family's X550, and the T42's Mobility 7500, whose waited stream ran two flips a refresh (8,283 us), DFLIP's
+           probe passing at once in 3 of 8 with none between; the desktop RV100 had held without them) */
+        int k;
+        for (k = 0; k < 8; k++)
+            radeon_cp_reg(RADEON_GUI_SCRATCH_REG0 + 8u, (uint32_t)k);         /* (GUI_SCRATCH_REG2) */
         radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_CRTC_PFLIP);
     }
     radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, seq);
