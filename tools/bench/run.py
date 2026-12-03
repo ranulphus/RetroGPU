@@ -25,7 +25,8 @@ falls back to the poller when nothing answers.
 --cmd runs several programs in one job (DOSBench runs its Glide and OpenGL
 programs back to back): each line goes into RUN.BAT in turn, every EXE
 shipped with --file gets its DOS extender, and the job passes when every
-program reports HX-DONE 0.
+program reports HX-DONE 0 (or, where none says HX-DONE, as games don't, when
+every bench record HX-STAT bench T has status ok or skip).
 
 PCs and their serial ports, SSH addresses, capture devices and reset hooks
 come from tools/bench/bench.toml and bench.local.toml. A PC's `drive` (default
@@ -374,7 +375,7 @@ def main():
     cap = Capture(pc.get("capture", ""), pc.get("capture_opts", ""), out)
     log = open(os.path.join(out, "serial.log"), "w")
     t0 = time.time()
-    picked = exited = upload_end = done = ended = None
+    picked = exited = upload_end = done = rec = ended = None
     last, status, game_exit = t0, None, False
     while True:
         now = time.time()
@@ -396,6 +397,12 @@ def main():
             elif text.startswith("HX-DONE "):
                 # Every program must pass (--cmd jobs run several).
                 done = (done is not False) and text.split()[1:2] == ["0"]
+            elif text.startswith("HX-STAT bench T "):
+                # A bench record (dgk's -dbtest, DOSBench's programs): ok and skip pass, anything else fails. It
+                # judges the job only where no program said HX-DONE: games (Echoes' ECHB ends through
+                # dgk_app_bench_stop, which writes the record and exits); DOSBench's HX-DONE stays its verdict.
+                st = re.search(r" status=(\S+)", text)
+                rec = (rec is not False) and st is not None and st.group(1) in ("ok", "skip")
             elif text.startswith("MGL-EXIT frames="):
                 game_exit = True
             elif text.startswith("HX-EXIT"):
@@ -425,7 +432,7 @@ def main():
         if a.game:
             status = "PASS" if game_exit else "CRASH"
         else:
-            status = {True: "PASS", False: "FAIL", None: "CRASH"}[done]
+            status = {True: "PASS", False: "FAIL", None: "CRASH"}[done if done is not None else rec]
     stuck = status in ("HANG", "TIMEOUT")
     files = os.path.join(out, "files")
     if glos:
