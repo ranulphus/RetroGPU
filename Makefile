@@ -26,7 +26,7 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
               hal/src/rg/radeon.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c \
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
-              hal/src/radeon/r300tri.c
+              hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -114,7 +114,8 @@ build/djgpp/libr128.a: $(R128_SRCS:%.c=build/djgpp/%.o)
 	$(DJAR) rcs $@ $^
 # The ATI Radeon (docs/radeon.md): its register layer, a library of its own as the Rage 128's.
 RADEON_SRCS := hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c hal/src/radeon/tri.c \
-               hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c hal/src/radeon/r300tri.c
+               hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c hal/src/radeon/r300tri.c \
+               hal/src/radeon/r500fp.c
 build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^

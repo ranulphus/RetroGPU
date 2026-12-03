@@ -90,6 +90,15 @@ static const struct {
     { 0x5E4C, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
     { 0x5E4D, RADEON_R300 | RADEON_R420, "Radeon X700 (RV410)" },
     { 0x5E4F, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
+    /* (the RV530s: xf86-video-ati's ati_pciids_gen.h; athlon64's is a 71C6, docs/radeon.md's R500 part) */
+    { 0x71C0, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
+    { 0x71C2, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
+    { 0x71C4, RADEON_R300 | RADEON_R500, "FireGL V5200 (RV530)" },
+    { 0x71C5, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
+    { 0x71C6, RADEON_R300 | RADEON_R500, "Radeon X1650 Pro (RV530)" },
+    { 0x71CE, RADEON_R300 | RADEON_R500, "Radeon X1600 Pro / X1300 XT (RV530)" },
+    { 0x71D2, RADEON_R300 | RADEON_R500, "FireGL V3400 (RV530)" },
+    { 0x71D6, RADEON_R300 | RADEON_R500, "Radeon X1700 (RV530)" },
 };
 
 int radeon_find(void)
@@ -113,11 +122,23 @@ int radeon_find(void)
                 radeon.revision = (uint8_t)pci_read32(bus, dev, 0x08);
                 radeon.fb_phys = pci_read32(bus, dev, 0x10) & 0xFFFFFFF0u;
                 radeon.mmio_phys = pci_read32(bus, dev, 0x18) & 0xFFFFFFF0u;
+                if (pci_read32(bus, dev, 0x04) & 0x00100000u) {     /* (a capability list: look for PCIe's, 0x10) */
+                    uint32_t c = pci_read32(bus, dev, 0x34) & 0xFCu;
+                    int guard = 0;
+                    while (c && guard++ < 48) {
+                        const uint32_t w = pci_read32(bus, dev, (int)c);
+                        if ((w & 0xFFu) == 0x10u)
+                            radeon.flags |= RADEON_PCIE;
+                        c = (w >> 8) & 0xFCu;
+                    }
+                }
                 return 0;
             }
         }
     return -1;
 }
+
+static uint32_t fb_mapped;                      /* (the frame buffer's mapped bytes) */
 
 int radeon_map(void)
 {
@@ -127,7 +148,7 @@ int radeon_map(void)
     if (!radeon.mmio)
         return -1;
     radeon.vram_bytes = radeon_rd(RADEON_CONFIG_MEMSIZE);
-    if (radeon.vram_bytes < (1u << 20) || radeon.vram_bytes > (128u << 20))
+    if (radeon.vram_bytes < (1u << 20) || radeon.vram_bytes > (512u << 20))
         radeon.vram_bytes = 32u << 20;
     {
         /* The CPU's window onto the memory (CONFIG_APER_SIZE): as large as the memory on the P3's 7000 VE (64 MB),
@@ -140,18 +161,47 @@ int radeon_map(void)
     /* (the engines' offsets count from the frame buffer's place in the chip's own address space: 0 as the P3's
      * BIOS leaves MC_FB_LOCATION) */
     radeon.fb_location = (radeon_rd(RADEON_MC_FB_LOCATION) & 0xFFFFu) << 16;
+    if (radeon.flags & RADEON_R500)             /* (the R500's: MC_FB_LOCATION through MC_IND, index 4 on the
+                                                   R520-like RV530; athlon64: cfffc000, at C0000000; the legacy 0x148
+                                                   reads 0 there) */
+        radeon.fb_location = (radeon_mc_rd(0x04) & 0xFFFFu) << 16;
     radeon.fb = (volatile uint8_t *)sys_map_phys(radeon.fb_phys, radeon.vram_bytes);
     if (!radeon.fb) {
         radeon_unmap();
         return -1;
     }
+    fb_mapped = radeon.vram_bytes;
+    if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
+                                                   memory: cursor.c) */
+        radeon.cursor_reserved = (radeon.vram_bytes - 16384u) & ~4095u;
+        radeon.vram_bytes = radeon.cursor_reserved;
+    }
     return 0;
+}
+
+/* The R500's memory controller (docs/radeon.md's R500 part; Linux's rv515.c, X.org's radeon_driver.c, MIT): the index
+ * (0x70) with bits 16-22 set to read, 16-23 to write, the data at 0x74, the index cleared after. */
+uint32_t radeon_mc_rd(uint32_t reg)
+{
+    uint32_t v;
+    radeon_wr(0x70, 0x7F0000u | reg);
+    (void)radeon_rd(0x70);
+    v = radeon_rd(0x74);
+    radeon_wr(0x70, 0);
+    return v;
+}
+
+void radeon_mc_wr(uint32_t reg, uint32_t v)
+{
+    radeon_wr(0x70, 0xFF0000u | reg);
+    radeon_wr(0x74, v);
+    radeon_wr(0x70, 0);
 }
 
 void radeon_unmap(void)
 {
     if (radeon.fb)
-        sys_unmap_phys((void *)radeon.fb, radeon.vram_bytes);
+        sys_unmap_phys((void *)radeon.fb, fb_mapped ? fb_mapped : radeon.vram_bytes);
     if (radeon.mmio)
         sys_unmap_phys((void *)radeon.mmio, MMIO_BYTES);
     radeon.fb = radeon.mmio = 0;
@@ -242,17 +292,20 @@ int radeon_find_mode(int w, int h, int bpp, radeon_mode *out)
 
 static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 32 ? 4 : 2; }
 
+/* The quad pipes: one on an RV3xx; the R400 and R500 families' counted from GB_PIPE_SELECT (Linux's r420_pipes_init,
+ * which serves the R500 too: the X1650 Pro reads one) */
+int radeon_r300_pipes(void)
+{
+    if (radeon.flags & (RADEON_R420 | RADEON_R500))
+        return (int)((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) + 1;
+    return 1;
+}
+
 uint32_t radeon_r300_tile_config(void)
 {
-    uint32_t pipes = R300_PIPE_COUNT_RV350;
-    if (radeon.flags & RADEON_R420)
-        switch ((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) {
-        case 1: pipes = R300_PIPE_COUNT_R300; break;
-        case 2: pipes = R300_PIPE_COUNT_R420_3P; break;
-        case 3: pipes = R300_PIPE_COUNT_R420; break;
-        default: break;
-        }
-    return R300_ENABLE_TILING | R300_TILE_SIZE_16 | pipes;
+    static const uint32_t field[4] = { R300_PIPE_COUNT_RV350, R300_PIPE_COUNT_R300, R300_PIPE_COUNT_R420_3P,
+                                       R300_PIPE_COUNT_R420 };
+    return R300_ENABLE_TILING | R300_TILE_SIZE_16 | field[radeon_r300_pipes() - 1];
 }
 
 /* The 2D engine for the mode (radeon_accel.c's RADEONEngineInit and RADEONEngineRestore): a soft reset, the
@@ -268,7 +321,7 @@ static void engine_init(int bpp, int pitch_bytes)
          * queue held until both engines are idle, the 2D cache flushing itself */
         radeon_wr(R300_GB_TILE_CONFIG, radeon_r300_tile_config());
         radeon_wr(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
-        if (radeon.flags & RADEON_R420)                 /* (the DRM's radeon_init_pipes, after the tile set-up) */
+        if (radeon.flags & (RADEON_R420 | RADEON_R500))  /* (the DRM's radeon_init_pipes, after the tile set-up) */
             radeon_wr(R300_DST_PIPE_CONFIG, radeon_rd(R300_DST_PIPE_CONFIG) | R300_PIPE_AUTO_CONFIG);
         radeon_wr(R300_RB2D_DSTCACHE_MODE, radeon_rd(R300_RB2D_DSTCACHE_MODE) | R300_DC_AUTOFLUSH_ENABLE |
                                            R300_DC_DC_DISABLE_IGNORE_PE);
@@ -398,6 +451,13 @@ int radeon_set_start(uint32_t byte_off)
 {
     if (byte_off & 7u || byte_off >= radeon.vram_bytes)
         return -1;
+    if (radeon.flags & RADEON_R500) {
+        /* (the AVIVO display, which the BIOS drives through D1: D1GRPH_PRIMARY/SECONDARY_SURFACE_ADDRESS, the frame
+           buffer's GPU address plus the offset, taken in the vertical blank; Linux's rs600 page flip, R5-0) */
+        radeon_wr(0x6110, radeon.fb_location + byte_off);
+        radeon_wr(0x6118, radeon.fb_location + byte_off);
+        return 0;
+    }
     radeon_wr(RADEON_CRTC_OFFSET, byte_off);        /* (RADEONAdjustFrame's: bytes from DISPLAY_BASE_ADDR) */
     return 0;
 }
@@ -422,6 +482,14 @@ void radeon_flip_at_line(int on)
 {
     if (!radeon.mmio || on == flip_line)
         return;
+    if (radeon.flags & RADEON_R500) {
+        /* (AVIVO: D1GRPH_FLIP_CONTROL's SURFACE_UPDATE_H_RETRACE_EN takes the next start at the next scan line, Linux's
+         * async page flip; clear, at the start of the vertical blank: DFLIP on the X1650 Pro, watched 2026-12-03, a
+         * start written inside the blank shown a frame late, the bottom 40% of the screen the new buffer) */
+        radeon_wr(0x6148, on ? 1u : 0u);
+        flip_line = on;
+        return;
+    }
     if (on) {
         flip_saved = radeon_rd(RADEON_CRTC_OFFSET_CNTL);
         radeon_wr(RADEON_CRTC_OFFSET_CNTL, flip_saved | RADEON_CRTC_OFFSET_FLIP_CNTL);
@@ -437,8 +505,8 @@ int radeon_flip_queue(uint32_t byte_off, uint32_t seq, int wait)
     /* (the R400 family: athlon64's X700 never sets CRTC_OFFSET's pending bit 30 after a new start, by register or by
      * the ring (DFLIP, XR3), so WAIT_CRTC_PFLIP holds nothing: GLQuake ran 429 fps with the vertical sync asked for.
      * A flip with the wait refused: the caller's way, the start after a sync, then the CPU's retrace wait) */
-    if (wait && (radeon.flags & RADEON_R420))
-        return -1;
+    if ((wait && (radeon.flags & RADEON_R420)) || (radeon.flags & RADEON_R500))
+        return -1;                  /* (the R500: no flips in the ring yet, the start by register: R5-1) */
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_cp_reg(RADEON_CRTC_OFFSET, byte_off);
     if (wait) {
@@ -462,8 +530,8 @@ static int dac_changed;
 void radeon_set_ramp(const uint8_t ramp[256])
 {
     int i;
-    if (!radeon.mmio)
-        return;
+    if (!radeon.mmio || (radeon.flags & RADEON_R500))
+        return;                     /* (the R500's gamma is AVIVO's DC_LUT: not yet) */
     if (!dac_changed) {
         dac_saved = radeon_rd(RADEON_DAC_CNTL);
         dac_changed = 1;
@@ -491,6 +559,10 @@ int radeon_set_pitch(int pitch_bytes)
     int px = pitch_bytes / bytes_of(radeon_mode_bpp ? radeon_mode_bpp : 16);
     if (px <= 0 || px % 8 || pitch_bytes % 64)
         return -1;
+    if (radeon.flags & RADEON_R500) {
+        radeon_wr(0x6120, (uint32_t)px);            /* (D1GRPH_PITCH, in pixels: R5-0) */
+        return 0;
+    }
     radeon_wr(RADEON_CRTC_PITCH, (uint32_t)(px / 8));       /* (the width / 8, as the Rage 128's) */
     return 0;
 }

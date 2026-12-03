@@ -792,3 +792,124 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
 - **Watched on athlon64's screen** (the owner, 2026-12-01): DFLIP's two phases (the retrace then the start, the start
   then the retrace) both steady, so the X700 takes a new start at the vertical blank although it never shows it
   pending; DCURSOR's arrow right.
+
+## The Radeon X1650 Pro (RV530, R500 family): R5-0, the probe (athlon64, 2026-12-02)
+
+- `1002:71C6` rev 00 (second function 71E6), PCIe x16 gen1, ATOMBIOS "RV530", VBE 3.0 with 76 modes. BAR0 c000000c
+  (64-bit prefetchable, high half 0), BAR2 fbdf0004 (the registers, 64-bit, high half 0), I/O at d800.
+- **Memory:** 256 MB (CONFIG_MEMSIZE 10000000), the CPU's aperture 128 MB (CONFIG_APER_SIZE 08000000: aper0
+  c0000000, aper1 c8000000; HOST_PATH_CNTL 00800000). Through MC_IND (index 0x70/data 0x74, the R520 indices):
+  MC_STATUS 00000003 (idle), **MC_FB_LOCATION cfffc000 (the frame buffer at GPU address C0000000-CFFFFFFF)**,
+  MC_AGP_LOCATION 00000000, MC_CNTL0 8a004012; HDP_FB_LOCATION 0000c000; the legacy 0x148/0x14C read 0.
+- GB_PIPE_SELECT 000001e4, GB_TILE_CONFIG 00000021, DST_PIPE_CONFIG 0; RBBM_STATUS 10000140, the CP off; PLL 0x0D
+  000731f1, 0x0F 0f3ff01a.
+- **The display: the BIOS drives D1** (AVIVO). In text mode D1VGA_CONTROL 1 (VGA on), D1CRTC_CONTROL 00010101; after VBE
+  4F02 (mode 111, 640x480x16): D1VGA_CONTROL 0, D1GRPH_CONTROL 00000101 (16 bpp, RGB565), **D1GRPH_PRIMARY c0000000
+  (the GPU address of the frame buffer's start), D1GRPH_PITCH 00000280 (640 pixels)**, D1GRPH_UPDATE 0, FLIP_CONTROL 0;
+  D2 not enabled (D2CRTC_CONTROL 00000100). **D1CRTC_STATUS's vertical blank (0x609C bit 0) and port 3DA's retrace bit
+  agree** (14 changes each in 100 ms): the CPU's retrace wait still works under AVIVO.
+- **R5-1, the layer (2026-12-02):** `RADEON_R500` (with RADEON_R300, not R420) for the RV530s; `RADEON_PCIE` from the PCI
+  capability list; `radeon_mc_rd/wr` (MC_IND); the frame buffer's GPU address from MC_FB_LOCATION (index 4) on the
+  R500; memory up to 512 MB accepted, then the CPU's aperture (128 MB here); the display start and pitch through D1
+  (D1GRPH_PRIMARY/SECONDARY_SURFACE_ADDRESS as GPU addresses, D1GRPH_PITCH in pixels); no flips in the ring and no
+  gamma on the R500 yet. Two fixes for every PCIe Radeon: `radeon_engine_recover` no longer touches BUS_CNTL there
+  (its address is PCIE_INDEX on PCIe); the device loads no microcode file for the R400s and R500s (their tables are
+  the embedded MIT ones; linux-firmware's files aren't MIT). **DTWOD on athlon64: byte-exact at 8, 16 and 32 bits**
+  by register writes. **The AVIVO cursor** (cursor.c): D1's 64x64 ARGB image in the window's last 16 KB, kept off the
+  device's memory (radeon.cursor_reserved), built from the masks as the NV34's, programmed under D1CUR_UPDATE's lock
+  (SURFACE_ADDRESS, SIZE, CONTROL mode 2, POSITION and HOT_SPOT). The CP refuses the R500 until R5-2 (its R520
+  microcode, the memory controller by index): the device draws by register writes meanwhile. **RGDEV passes** at the
+  mode's pitch and at 1024 pixels. Owed: DFLIP and DCURSOR watched by the owner.
+- **R5-2, the CP (2026-12-02):** `radeon_cp_microcode_r520`, Linux 2.6.29's R520_cp_microcode from the same MIT header
+  as the R300 and R420 tables (32 of its 256 entries differ from the R420's: the research's 18 was a miscount; the
+  embedded R420 table re-checked equal to the header); the GART's range after the frame buffer from MC_FB_LOCATION
+  through MC_IND (D0000000 on athlon64); MC_AGP_LOCATION left as the BIOS set it (0: 0-64 KB, clear of both; Linux and
+  X.org change it only with the display stopped). **On athlon64: the first fetch, DTWOD through the ring byte-exact at
+  16 and 32 bits, RGDEV through the ring at both pitches.**
+- **R5-3, the first 3D (2026-12-02):** r300tri.c's set-up on the R500 (X.org's RADEONInit3DEngine R500 part, Linux's
+  r420_pipes_init, Mesa's invariant state): SU_REG_DEST the pipe mask (one quad pipe here: GB_PIPE_SELECT's field 0;
+  DST_PIPE_CONFIG's automatic configuration as on the R400), VAP_CNTL with five FPUs (the RV530's), VAP_INDEX_OFFSET,
+  GA_COLOR_CONTROL_PS3, SU_TEX_WRAP_PS3 and VAP_TEX_TO_COLOR_CNTL 0, US_CONFIG's own meaning
+  (ZERO_TIMES_ANYTHING_EQUALS_ZERO), US_FC_CTRL 0, **no 1440 offset in the clip and the scissors**; the rasteriser's
+  tables at their R500 addresses (RS_IP 0x4074, RS_INST 0x4320, a pointer per component); the alpha test's 8-bit
+  reference flag. The fragment unit's programs from `r500fp.c` (`regs_r500.h`: Mesa's fields), uploaded through
+  GA_US_VECTOR_INDEX/DATA, then US_CODE_ADDR/RANGE (the last instruction's index), CODE_OFFSET and PIXSIZE.
+  **DTRI3 on athlon64:** the Gouraud triangle exact (coverage, the centroid and corners to the unit), depth (16 bits),
+  blending and the alpha test, Z24S8 stencil: all pass. The texture scene showed the interpolated coordinates at a
+  third of the pixels: the output read the temp before the load had written it. X.org's single-texture program gives
+  the block's last load TEX_SEM_WAIT and SEM_ACQUIRE (its two-texture program's first load neither, which R5-3 had
+  copied); now so, and the first ALU instruction and the last wait (Mesa's rule).
+- **The R300's fragment registers on an R500 wedge the engine.** DTRI3's mip scene ran r300_fprog_env's R300 program
+  on the X1650 Pro: 0x4620 is the R500's US_FC_BOOL_CONST (the R300's first TEX instruction), 0x4C00 its integer
+  constants (the R300's PFS_PARAM), US_CONFIG's bits others. The engine stayed busy after the soft reset (RBBM_STATUS
+  94000140) and wanted a power cycle. **Before a scene runs on a new chip, every layer call it makes must be that
+  chip's.**
+- **R5-4, the R500's fragment programs (2026-12-02):** the R300 generators stay as they are (with their bench-found
+  rules: the presubtract only in the first ALU instruction, an RGB operand's alpha on the alpha port of its number,
+  unclamped differences); on an R500 each instruction they make is translated as it is made (`r500_from_r300`: the
+  operations, modifiers, presubtracts, output modifiers and clamps keep their numbers; the addresses widen, a
+  constant's flag from bit 5 to bit 8; each argument selector becomes a source slot and a swizzle, ZERO, ONE and HALF
+  the inline swizzles; the read ports keep their meaning on the R500, as Mesa's shared pair compiler has them), the
+  texture loads first, and the program is uploaded at its end with the semaphore and LAST bits. The constants go as
+  IEEE floats through the vector port (TYPE_CONST). **Host test** (`gl/tests/unit/test_r500fp.c`): r300tri.c itself,
+  its register writes captured, makes every program DOS-GL's and Glide's back ends ask for (GL 1.1's environments on
+  every base format, one unit and two; GL_COMBINE_ARB's functions, operands and scales; DOT3; fog's three modes; Glide's
+  combines, textured, keyed and fogged: 771 programs), each run through an interpreter of the R500's encoding against
+  GL's and the Voodoo's formulas; no R300 fragment register written; three planted errors in the translator caught.
+  The R300 and R400 paths' register writes are unchanged (main's r300tri.c and this one, 45,513 writes compared).
+- **On the card (2026-12-03, after the owner's power cycle):** DTRI3 every scene passes on the X1650 Pro: the texture
+  exact (the semaphore fix), GL's environments (REPLACE, MODULATE, DECAL, ADD within 2), BLEND with a constant and two
+  units in turn, fog's three modes per pixel (within 3), mipmap levels and bilinear (within 4), depth, blending and the
+  alpha test, Z24S8 stencil exact; through the ring (64 KB, the PCIe GART): the triangle, the texture, the
+  environments, 3D_DRAW_IMMD_2; RGB565 too. The R300 generators' programs, translated, run as the host test says.
+- **R5-5 on athlon64 (2026-12-03):**
+  - **DOS-GL conformance:** 46/46 at 16 and 32 bits (40 and 42 drawn; t33/t45 need 32-bit stencil, t34 is the soft
+    renderer's, t36/t37/t42 skip without LOD bias, anisotropy and cube maps, as on the X700).
+  - **Glide:** 26/27 (t22 wants a capture device, as everywhere); the GTA replay within 36 every frame (0 pixels past
+    40), Screamer Rally's 0.08-0.22% past 40 (the limit 5%).
+  - **GLQuake** (`DGL_VSYNC=0`; vsync on: 75.02 fps every way, the 75 Hz display):
+
+    | Run | fps |
+    |---|---|
+    | 640x480 | 393.2 |
+    | 640x480 `-mtex` | 337.6 |
+    | 320x200 | 606.9 |
+    | 320x200 `-mtex` | 411.6 |
+  - **Fifth Wheel** (built against this branch, dgk 8474d1a, RESULTS.TXT to HX_OUT): FW1 427.2 fps (median 2.20 ms,
+    max 13.9), FW1H 422.4 (median 2.20, max 3.9).
+  - **Echoes' ECHB** (Echoes c5a0099 linked against this branch, its OK and the owner's; C:\ checked unchanged before,
+    after the first cell and after the last): space 838.1 / 786.2 / 499.3 fps (low, medium, high), fly 300.4 / 243.0
+    / 193.9, walk 271.0 / 198.5 / 149.8 (the X700: 847/802/512, 288/240/194, 274/201/152); with EV_ENGINE=1 (its
+    engine path, terrain from buffer objects, the same content for the DX9 plan's T&L A/B) within 2%; tnl/s 0
+    throughout (the CPU transforms). Logs: ~/bench-archive/athlon64/echb-x1650-20261203.
+  - **The idle poll queues its purge again** every 2 ms the engine still reads busy: FW1 first ran 336 fps, a few frames
+    in its first seconds waiting out DOS-GL's 200 ms poll (max 202-214 ms, up to 1 s of drain a second) while the
+    blocking wait's own purge found the engine idle at once; with the purge again, 427 fps, max 13.9 ms. (The X550's and
+    X700's poll takes it too: the same code.)
+- **Watched by the owner (2026-12-03):** DCURSOR right (the arrow and its tail's square solid, the bars up to its
+  outline: the ARGB image from the masks). DFLIP: phase 2 (the start written, then the retrace) steady green; phase 1
+  (the retrace, then the start) steady but blue only in the bottom 40%: the AVIVO display takes a start at the start of
+  the vertical blank, so one written inside it is shown a frame late, the cleared buffer still on screen until 8 ms
+  into the frame refilled it (8 / 13.3 ms: the top 60% black). The device's swap writes the start first on the R500
+  (the retrace first is the R400's way only), as phase 2. Without the vertical sync the start is now taken at the next
+  scan line through D1GRPH_FLIP_CONTROL's SURFACE_UPDATE_H_RETRACE_EN (0x6148 bit 0), not the legacy CRTC_OFFSET_CNTL.
+- **A fix for every R300-family chip:** two texture units with fog are five vertex streams; `r300_layout_fog` kept two
+  stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
+  Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
+  conformance tests never fog with two units.
+
+## D1: anisotropy and the bias on the X1650 Pro (2026-12-03, gl/docs/dx9.md)
+
+- **Anisotropy:** above 1:1 the linear filters become anisotropic (TX_FILTER0's MAG and MIN field 3) with MAX_ANISO
+  (bits 21-23) the ratio, 2:1 to 16:1 (Mesa's r300_anisotropy). `DGL_ANISO_HQ=1` adds the R500's own ratio in
+  TX_FILTER1 (bits 23-28, 0-63 for 1-16) and HIGH_QUALITY (bit 30), which Mesa keeps behind a debug flag ("a
+  performance killer"). Offered to 16 on the R500 only: the X550 and X700 have the same fields but no bench now.
+- **Trilinear** was already exact: t37's isotropic frame is Mesa's to the pixel.
+- **The level-of-detail bias:** TX_FILTER1's LOD_BIAS (bits 3-12), signed, in 32nds of a level, rounded; offered to
+  +-15 on the R500. Mesa adds a 32nd to every bias (0 included); t36 shows no need for it.
+- **On athlon64:** conformance 46/46 at 16 and 32 bits with t37 drawn (skipped before; far rows' stripe contrast 0.0
+  isotropic, 84.7 at 16:1, 88.9 with `DGL_ANISO_HQ=1`). Then the bias (no bias sends the same words): t36 drawn at 16
+  and 32 bits, its levels and mixes Mesa's to the pixel.
+- **Fifth Wheel** (its ground at 4:1 where offered; dgk 8474d1a), before and after alternately, twice each: FW1 434.4
+  fps without, 404.9 with (+0.12 ms median), FW1H 422.3 and 377.1 (+0.25 ms); repeats within 0.1%. The 7600 GT's
+  4:1 costs nothing.

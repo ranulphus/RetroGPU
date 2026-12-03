@@ -108,6 +108,15 @@ enum { TNT2_RK_565, TNT2_RK_1555, TNT2_RK_4444, TNT2_RK_8888, TNT2_RK_X888, TNT2
        TNT2_RK_L8A8, TNT2_RK_DXT1, TNT2_RK_DXT1A, TNT2_RK_DXT3, TNT2_RK_DXT5 };
 void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
                        int wrap_t);
+/* (D1, gl/docs/dx9.md) the same with an anisotropy (1: none) and a level-of-detail bias (in 256ths of a level): on the
+ * NV40 TEX_ENABLE's ratio, 2x to 16x, and TEX_FILTER's signed 13-bit bias (Mesa's nv30_texture.c); the NV30 as
+ * before, neither */
+void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag,
+                         int wrap_s, int wrap_t, int aniso, int bias256);
+/* The NV40's TEX_FILTER_OPTIMIZATION word for every unit: the trilinear band at bits 0-4, the anisotropic samples at
+ * 6-8, 10-14 unknown (Mesa's nv30-40_3d.xml.h); 0x2dc0 (Mesa's 0x2dc4, "the binary driver's defaults", with exact
+ * trilinear) unless DGL_NV_FILTOPT sets it */
+extern uint32_t tnt2_rk_filtopt40;
 void tnt2_rankine_unit_off(int u);
 /* The per-fragment state after the program (Mesa's nv30_state.c; the functions, factors and operations GL's enums):
  * depth (func GL_NEVER..GL_ALWAYS), the front stencil, blending (one equation, add), the alpha test, the colour mask

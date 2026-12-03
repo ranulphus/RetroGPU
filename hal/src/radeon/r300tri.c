@@ -11,6 +11,8 @@
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
 #include "radeon/regs_r300.h"
+#include "radeon/regs_r500.h"
+#include "radeon/r500fp.h"
 #include "mga/sys.h"
 #include <string.h>
 
@@ -73,9 +75,81 @@ static void code_offset(uint32_t v)
     out(R300_US_CODE_OFFSET, v);
 }
 
+#define R500 (radeon.flags & RADEON_R500)
+/* The scissors' and the clip's origin: 1440 on the R300 and R400 families, none on the R500 (Mesa's r300_emit.c,
+ * X.org's radeon_commonfuncs.c and radeon_exa_render.c) */
+#define SC_OFF (R500 ? 0 : 1440)
+
+/* R500 (R5-3): a fragment program of n instructions (six words each, r500fp.c's) into the unit's instruction memory
+ * from 0 through GA_US_VECTOR_INDEX/DATA (the memory isn't mapped: X.org's radeon_reg.h), then the code range, its
+ * end the last instruction's index (X.org's and Mesa's END_ADDR and RANGE_SIZE), and the highest temp used */
+static void us_program(const uint32_t *w, int n, int pixsize)
+{
+    int i;
+    out(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_INSTR | 0u);
+    for (i = 0; i < n * 6; i++)
+        out(R500_GA_US_VECTOR_DATA, w[i]);
+    out(R500_US_CONFIG, R500_ZERO_TIMES_ANYTHING_EQUALS_ZERO);
+    out(R500_US_PIXSIZE, (uint32_t)(pixsize < 1 ? 1 : pixsize));
+    out(R500_US_FC_CTRL, 0);
+    out(R500_US_CODE_ADDR, R500_US_CODE_START_ADDR(0) | R500_US_CODE_END_ADDR(n - 1));
+    out(R500_US_CODE_RANGE, R500_US_CODE_RANGE_ADDR(0) | R500_US_CODE_RANGE_SIZE(n - 1));
+    out(R500_US_CODE_OFFSET, 0);
+}
+
+/* The rasteriser's input k (four components from the RS stream's 4k) into the fragment program's temp k, as
+ * texture coordinates (the route every varying takes: r300_tri0_state's comment); the R500's tables are elsewhere and
+ * point at each component */
+static void rs_route(int k)
+{
+    if (R500) {
+        out(R500_RS_IP_0 + 4u * (uint32_t)k, ((uint32_t)(4 * k) << R500_RS_IP_TEX_PTR_S_SHIFT) |
+                                             ((uint32_t)(4 * k + 1) << R500_RS_IP_TEX_PTR_T_SHIFT) |
+                                             ((uint32_t)(4 * k + 2) << R500_RS_IP_TEX_PTR_R_SHIFT) |
+                                             ((uint32_t)(4 * k + 3) << R500_RS_IP_TEX_PTR_Q_SHIFT));
+        out(R500_RS_INST_0 + 4u * (uint32_t)k, R500_RS_INST_TEX_ID(k) | R500_RS_INST_TEX_CN_WRITE |
+                                               R500_RS_INST_TEX_ADDR(k));
+        return;
+    }
+    out(R300_RS_IP_0 + 4u * (uint32_t)k, R300_RS_TEX_PTR(4 * k) | R300_RS_SEL_S(R300_RS_SEL_C0) |
+                                         R300_RS_SEL_T(R300_RS_SEL_C1) | R300_RS_SEL_R(R300_RS_SEL_C2) |
+                                         R300_RS_SEL_Q(R300_RS_SEL_C3));
+    out(R300_RS_INST_0 + 4u * (uint32_t)k, R300_INST_TEX_ID(k) | R300_RS_INST_TEX_CN_WRITE | R300_INST_TEX_ADDR(k));
+}
+
+/* R5-4: the R300's fragment programs on an R500. Never written to its registers: they are others there (0x4620 the
+ * flow control's constants, 0x4C00 its integer constants, US_CONFIG's bits; an R300 program hung the X1650 Pro's
+ * engine past a reset: R5-3's mip scene, 2026-12-02). The generators below build R300 instructions as ever; on an
+ * R500 each is translated as it is made (r500fp.c's r500_from_r300) into r5w, the texture loads first, and
+ * fprog_finish uploads the program through the vector port. */
+#define R5_MAX 64
+static uint32_t r5w[R5_MAX * 6];
+static int r5n, r5tex;
+
+static void prog_begin(void) { r5n = r5tex = 0; }
+static void fprog_finish(int n, int pixsize);
+
+/* Unit u's texture at temp src's coordinates into temp dst (R300_TEX_INST LD) */
+static void tex_inst(int u, int src, int dst)
+{
+    if (!R500) {
+        out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(src) | R300_TEX_DST_ADDR(dst) | R300_TEX_ID(u) |
+                                 R300_TEX_INST(R300_TEX_INST_LD));
+        return;
+    }
+    if (r5n < R5_MAX)
+        r500_tex_words(u, src, dst, 0, 0, r5w + 6 * r5n++), r5tex++;
+}
+
+/* The VAP's FPUs (X.org's RADEONInit3DEngine by family: two on the RV3xx, as the X550 and X700 have run; five on the
+ * RV530, the only R500 the layer names) */
+static uint32_t vap_fpus(void) { return R500 ? 5u : 2u; }
+
 void r300_3d_init(void)
 {
-    if (radeon.flags & RADEON_R420)                     /* (every pipe takes the state that follows) */
+    if (R500)                                           /* (every pipe's bit: Linux's r420_pipes_init, X.org's) */
+        out(R500_SU_REG_DEST, (1u << radeon_r300_pipes()) - 1u);
+    else if (radeon.flags & RADEON_R420)                /* (every pipe takes the state that follows) */
         out(R300_SU_REG_DEST, R300_RASTER_PIPE_SELECT_ALL);
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
@@ -88,6 +162,8 @@ void r300_3d_init(void)
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
     out(R300_GB_SELECT, 0);
     out(R300_GB_ENABLE, 0);
+    if (R500)
+        out(R500_VAP_INDEX_OFFSET, 0);
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
@@ -108,16 +184,21 @@ void r300_3d_init(void)
                                R300_RGB3_SHADING_GOURAUD | R300_ALPHA3_SHADING_GOURAUD);
     out(R300_GA_OFFSET, 0);
     out(R300_SU_TEX_WRAP, 0);
+    if (R500) {                                         /* (Mesa's invariant state for the R500) */
+        out(R500_GA_COLOR_CONTROL_PS3, 0);
+        out(R500_SU_TEX_WRAP_PS3, 0);
+        out(R500_VAP_TEX_TO_COLOR_CNTL, 0);
+    }
     out(R300_SU_POLY_OFFSET_ENABLE, 0);
     out(R300_SU_CULL_MODE, R300_FACE_NEG);
     out(R300_SU_DEPTH_SCALE, 0x4B7FFFFFu);
     out(R300_SU_DEPTH_OFFSET, 0);
-    /* the vertex engine on (a chip with TCL): its slots and controllers, two FPUs on an RV3xx */
+    /* the vertex engine on (a chip with TCL): its slots and controllers, its FPUs */
     out(R300_VAP_VTX_STATE_CNTL, 0);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_CNTL_STATUS, 0);
     out(R300_VAP_CNTL, (5u << R300_PVS_NUM_SLOTS_SHIFT) | (5u << R300_PVS_NUM_CNTLRS_SHIFT) |
-                       (9u << R300_VF_MAX_VTX_NUM_SHIFT) | (2u << R300_PVS_NUM_FPUS_SHIFT));
+                       (9u << R300_VF_MAX_VTX_NUM_SHIFT) | (vap_fpus() << R300_PVS_NUM_FPUS_SHIFT));
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_VTE_CNTL, R300_VTX_XY_FMT | R300_VTX_Z_FMT);
     out(R300_VAP_PSC_SGN_NORM_CNTL, 0);
@@ -139,7 +220,11 @@ void r300_3d_init(void)
     out(R300_VAP_GB_HORZ_DISC_ADJ, 0x3F800000u);
     out(R300_VAP_CLIP_CNTL, R300_CLIP_DISABLE);
     /* the fragment side's defaults: outputs 1-3 unused, no fog, no alpha test, no blending, no depth, every channel
-     * written, no dithering */
+     * written, no dithering (on the R500, US_CONFIG's own meaning and no flow control: X.org's) */
+    if (R500) {
+        out(R500_US_CONFIG, R500_ZERO_TIMES_ANYTHING_EQUALS_ZERO);
+        out(R500_US_FC_CTRL, 0);
+    }
     out(R300_US_W_FMT, 0);
     out(R300_US_OUT_FMT_1, R300_OUT_FMT_UNUSED | R300_OUT_FMT_C0_SEL_BLUE | R300_OUT_FMT_C1_SEL_GREEN |
                            R300_OUT_FMT_C2_SEL_RED | R300_OUT_FMT_C3_SEL_ALPHA);
@@ -163,9 +248,9 @@ void r300_3d_init(void)
     out(R300_RB3D_CCTL, 0);
     out(R300_RB3D_DITHER_CTL, 0);
     out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
-    /* the rasteriser's edges and the guard band (an R300's clip has the offset 1440) */
+    /* the rasteriser's edges and the guard band (an R300's clip has the offset 1440, an R500's none) */
     out(R300_SC_EDGERULE, 0xA5294A5u);
-    out(R300_SC_CLIP_0_A, (1440u << R300_CLIP_X_SHIFT) | (1440u << R300_CLIP_Y_SHIFT));
+    out(R300_SC_CLIP_0_A, ((uint32_t)SC_OFF << R300_CLIP_X_SHIFT) | ((uint32_t)SC_OFF << R300_CLIP_Y_SHIFT));
     out(R300_SC_CLIP_0_B, (4080u << R300_CLIP_X_SHIFT) | (4080u << R300_CLIP_Y_SHIFT));
     out(R300_SC_CLIP_RULE, 0xAAAAu);
     out(R300_SC_SCREENDOOR, 0xFFFFFFu);
@@ -175,7 +260,7 @@ void r300_3d_init(void)
 
 /* A stream's swizzle (x, y, z, w as they come) and its four components written, for stream n of a pair (the
  * EXT register's half: n 0 the low, 1 the high) */
-#define STREAM_XYZW(n) (((R300_SWIZZLE_SELECT_X << R300_SWIZZLE_SELECT_X_0_SHIFT) |                                    \
+#define STREAM_XYZW(n) ((uint32_t)((R300_SWIZZLE_SELECT_X << R300_SWIZZLE_SELECT_X_0_SHIFT) |                          \
                          (R300_SWIZZLE_SELECT_Y << R300_SWIZZLE_SELECT_Y_0_SHIFT) |                                    \
                          (R300_SWIZZLE_SELECT_Z << R300_SWIZZLE_SELECT_Z_0_SHIFT) |                                    \
                          (R300_SWIZZLE_SELECT_W << R300_SWIZZLE_SELECT_W_0_SHIFT) |                                    \
@@ -205,6 +290,18 @@ static void pvs(uint32_t dst, uint32_t s0, uint32_t s1, uint32_t s2)
 #define DST_OUT(n) (R300_PVS_DST_OPCODE(R300_VE_ADD) | R300_PVS_DST_REG_TYPE(R300_PVS_DST_REG_OUT) |                  \
                     R300_PVS_DST_OFFSET(n) | R300_PVS_DST_WE_X | R300_PVS_DST_WE_Y | R300_PVS_DST_WE_Z |                \
                     R300_PVS_DST_WE_W)
+
+/* The colour buffer (ARGB8888, linear), the whole surface as the scissors (from SC_OFF), no blend */
+static void tri0_target(uint32_t off, int pitch_bytes, int w, int h)
+{
+    out(R300_RB3D_COLOROFFSET0, radeon.fb_location + off);
+    out(R300_RB3D_COLORPITCH0, (uint32_t)(pitch_bytes / 4) | R300_COLORFORMAT_ARGB8888);
+    out(R300_RB3D_BLENDCNTL, 0);
+    out(R300_RB3D_ABLENDCNTL, 0);
+    out(R300_SC_SCISSOR0, ((uint32_t)SC_OFF << R300_SCISSOR_X_SHIFT) | ((uint32_t)SC_OFF << R300_SCISSOR_Y_SHIFT));
+    out(R300_SC_SCISSOR1, ((uint32_t)(w + SC_OFF - 1) << R300_SCISSOR_X_SHIFT) |
+                          ((uint32_t)(h + SC_OFF - 1) << R300_SCISSOR_Y_SHIFT));
+}
 
 /* The state for a draw of Gouraud vertices (x, y, z, w, then r, g, b, a: eight floats, window coordinates) into
  * the 32-bit surface at off (bytes into the memory), pitch_bytes a row, w x h pixels: the vertex program (out 0 =
@@ -244,10 +341,17 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
     out(R300_TX_ENABLE, 0);
     out(R300_RS_COUNT, (4u << R300_RS_COUNT_IT_COUNT_SHIFT) | R300_RS_COUNT_HIRES_EN);
     out(R300_RS_INST_COUNT, R300_INST_COUNT_RS(0));
-    out(R300_RS_IP_0, R300_RS_TEX_PTR(0) | R300_RS_SEL_S(R300_RS_SEL_C0) | R300_RS_SEL_T(R300_RS_SEL_C1) |
-                      R300_RS_SEL_R(R300_RS_SEL_C2) | R300_RS_SEL_Q(R300_RS_SEL_C3));
-    out(R300_RS_INST_0, R300_INST_TEX_ID(0) | R300_RS_INST_TEX_CN_WRITE | R300_INST_TEX_ADDR(0));
-    /* the fragment program: no texture, one ALU instruction, out = temp 0 * 1 + 0 (RGB and alpha), clamped */
+    rs_route(0);
+    /* the fragment program: no texture, one ALU instruction, out = temp 0 * 1 + 0 (RGB and alpha), clamped (the
+     * R500's: r500fp.c's program A) */
+    if (R500) {
+        uint32_t prog[6];
+        us_program(prog, r500_prog_colour(prog), 1);
+        out(R300_US_OUT_FMT_0, R300_OUT_FMT_C4_8 | R300_OUT_FMT_C0_SEL_BLUE | R300_OUT_FMT_C1_SEL_GREEN |
+                               R300_OUT_FMT_C2_SEL_RED | R300_OUT_FMT_C3_SEL_ALPHA);
+        tri0_target(off, pitch_bytes, w, h);
+        return;
+    }
     out(R300_US_CONFIG, 0u << R300_NLEVEL_SHIFT);
     out(R300_US_PIXSIZE, 0);
     code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
@@ -278,14 +382,7 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
                                    R300_ALU_ALPHA_SEL_C(R300_ALU_ALPHA_0_0) | R300_ALU_ALPHA_MOD_C(R300_ALU_ALPHA_MOD_NOP) |
                                    R300_ALU_ALPHA_OP(R300_ALU_ALPHA_OP_MAD) |
                                    R300_ALU_ALPHA_OMOD(R300_ALU_ALPHA_OMOD_NONE) | R300_ALU_ALPHA_CLAMP);
-    /* the colour buffer (ARGB8888, linear), the whole surface as the scissors (an R300's offset 1440), no blend */
-    out(R300_RB3D_COLOROFFSET0, radeon.fb_location + off);
-    out(R300_RB3D_COLORPITCH0, (uint32_t)(pitch_bytes / 4) | R300_COLORFORMAT_ARGB8888);
-    out(R300_RB3D_BLENDCNTL, 0);
-    out(R300_RB3D_ABLENDCNTL, 0);
-    out(R300_SC_SCISSOR0, (1440u << R300_SCISSOR_X_SHIFT) | (1440u << R300_SCISSOR_Y_SHIFT));
-    out(R300_SC_SCISSOR1, ((uint32_t)(w + 1440 - 1) << R300_SCISSOR_X_SHIFT) |
-                          ((uint32_t)(h + 1440 - 1) << R300_SCISSOR_Y_SHIFT));
+    tri0_target(off, pitch_bytes, w, h);
 }
 
 /* RX2's second part: a depth buffer, linear (no tiles, no Hi-Z, no compression: the CPU clears and reads it), 16
@@ -368,6 +465,11 @@ void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear)
     out(R300_TX_OFFSET_0, radeon.fb_location + off);
     out(R300_TX_BORDER_COLOR_0, 0);
     out(R300_TX_ENABLE, 1);
+    if (R500) {                                 /* (r500fp.c's: TEX temp 0 into temp 0, then out = temp 0) */
+        uint32_t prog[12];
+        us_program(prog, r500_prog_texture(prog, 0, 0), 1);
+        return;
+    }
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | R300_FIRST_TEX);
     code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(0) | R300_TEX_CODE_OFFSET(0) |
                 R300_TEX_CODE_SIZE(0));
@@ -390,8 +492,11 @@ static int lay_fog;
 
 void r300_layout_fog(int n, int fog)
 {
+    /* (up to five streams: two units and fog. Three stream pairs: before 2026-12-02 two, and two units with fog wrote
+     * the fifth stream's words past the arrays and never to the chip, its last-stream flag with them: R5-4's host
+     * test, under the address sanitiser) */
     int k, ns = n + 2 + (fog != 0);
-    uint32_t cntl[2] = { 0, 0 }, ext[2] = { 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
+    uint32_t cntl[3] = { 0, 0, 0 }, ext[3] = { 0, 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
     TR('L', n, fog, 4 * (n + 2 + (fog != 0)));
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
@@ -413,6 +518,10 @@ void r300_layout_fog(int n, int fog)
         out(R300_VAP_PROG_STREAM_CNTL_1, cntl[1]);
         out(R300_VAP_PROG_STREAM_CNTL_EXT_1, ext[1]);
     }
+    if (ns > 4) {
+        out(R300_VAP_PROG_STREAM_CNTL_2, cntl[2]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_2, ext[2]);
+    }
     out(R300_VAP_PVS_CODE_CNTL_0, (0u << R300_PVS_FIRST_INST_SHIFT) | (0u << R300_PVS_XYZW_VALID_INST_SHIFT) |
                                   ((uint32_t)(ns - 1) << R300_PVS_LAST_INST_SHIFT));
     out(R300_VAP_PVS_CODE_CNTL_1, (uint32_t)(ns - 1) << R300_PVS_LAST_VTX_SRC_INST_SHIFT);
@@ -428,12 +537,8 @@ void r300_layout_fog(int n, int fog)
     out(R300_VAP_OUT_VTX_FMT_1, fmt1);
     out(R300_RS_COUNT, ((uint32_t)(4 * (ns - 1)) << R300_RS_COUNT_IT_COUNT_SHIFT) | R300_RS_COUNT_HIRES_EN);
     out(R300_RS_INST_COUNT, R300_INST_COUNT_RS(ns - 2));
-    for (k = 0; k < ns - 1; k++) {
-        out(R300_RS_IP_0 + 4u * (uint32_t)k, R300_RS_TEX_PTR(4 * k) | R300_RS_SEL_S(R300_RS_SEL_C0) |
-                                                 R300_RS_SEL_T(R300_RS_SEL_C1) | R300_RS_SEL_R(R300_RS_SEL_C2) |
-                                                 R300_RS_SEL_Q(R300_RS_SEL_C3));
-        out(R300_RS_INST_0 + 4u * (uint32_t)k, R300_INST_TEX_ID(k) | R300_RS_INST_TEX_CN_WRITE | R300_INST_TEX_ADDR(k));
-    }
+    for (k = 0; k < ns - 1; k++)
+        rs_route(k);
     lay_floats = 4 * ns;
     lay_fog = fog != 0;
 }
@@ -451,9 +556,10 @@ void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1,
                                (bpp == 32 ? R300_COLORFORMAT_ARGB8888 : R300_COLORFORMAT_RGB565));
     if (x1 <= x0 || y1 <= y0)                   /* (nothing: a scissor off the screen) */
         x0 = y0 = 4000, x1 = y1 = 4001;
-    out(R300_SC_SCISSOR0, ((uint32_t)(x0 + 1440) << R300_SCISSOR_X_SHIFT) | ((uint32_t)(y0 + 1440) << R300_SCISSOR_Y_SHIFT));
-    out(R300_SC_SCISSOR1, ((uint32_t)(x1 + 1440 - 1) << R300_SCISSOR_X_SHIFT) |
-                          ((uint32_t)(y1 + 1440 - 1) << R300_SCISSOR_Y_SHIFT));
+    out(R300_SC_SCISSOR0, ((uint32_t)(x0 + SC_OFF) << R300_SCISSOR_X_SHIFT) |
+                          ((uint32_t)(y0 + SC_OFF) << R300_SCISSOR_Y_SHIFT));
+    out(R300_SC_SCISSOR1, ((uint32_t)(x1 + SC_OFF - 1) << R300_SCISSOR_X_SHIFT) |
+                          ((uint32_t)(y1 + SC_OFF - 1) << R300_SCISSOR_Y_SHIFT));
 }
 
 void r300_color_mask4(unsigned rgba)
@@ -474,19 +580,38 @@ void r300_perspective(int on)
     out(R300_VAP_VTE_CNTL, on ? R300_VTX_W0_FMT : R300_VTX_XY_FMT | R300_VTX_Z_FMT);
 }
 
+int r300_aniso_hq;
+
 void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
                    int fmt)
 {
+    r300_unit_tex_q(u, off, w, h, levels, min, mip, mag, wrap_s, wrap_t, fmt, 1, 0);
+}
+
+void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                     int fmt, int aniso, int bias256)
+{
     const uint32_t o = 4u * (uint32_t)u;
+    int bias;
+    uint32_t hq;
+    /* (anisotropic: the linear filters' field 3, the ratio's code 0-4 for 1:1 to 16:1) */
+    const uint32_t an = aniso > 1 ? 3u : 0u,
+                   ratio = aniso >= 16 ? 4u : aniso >= 8 ? 3u : aniso >= 4 ? 2u : aniso >= 2 ? 1u : 0u;
     TR('T', off, (uint32_t)w | (uint32_t)h << 16, (uint32_t)u | (uint32_t)levels << 4 | (uint32_t)fmt << 8 | (uint32_t)mip << 12);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_INVALTAGS, 0);
     out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S((uint32_t)wrap_s) |
                                R300_TX_CLAMP_T((uint32_t)wrap_t) |
-                               (mag ? R300_TX_MAG_FILTER_LINEAR : R300_TX_MAG_FILTER_NEAREST) |
-                               ((uint32_t)(min ? 2 : 1) << R300_TX_MIN_FILTER_SHIFT) |
-                               ((uint32_t)(levels > 1 ? mip : 0) << R300_TX_MIP_FILTER_SHIFT));
-    out(R300_TX_FILTER1_0 + o, 0);
+                               (mag ? (an ? an << 9 : R300_TX_MAG_FILTER_LINEAR) : R300_TX_MAG_FILTER_NEAREST) |
+                               ((uint32_t)(min ? (an ? an : 2) : 1) << R300_TX_MIN_FILTER_SHIFT) |
+                               ((uint32_t)(levels > 1 ? mip : 0) << R300_TX_MIP_FILTER_SHIFT) | ratio << 21);
+    /* (the R500's own ratio, 0-63 for 1-16, and HIGH_QUALITY, only when asked: Mesa's r500_anisotropy; the bias,
+       signed 10 bits in 32nds, rounded (Mesa's adds a 32nd to every bias, 0 included) */
+    bias = (bias256 + (bias256 >= 0 ? 4 : -4)) / 8;
+    bias = bias > 511 ? 511 : bias < -512 ? -512 : bias;
+    hq = (aniso - 1) * 42 / 10 > 63 ? 63u : (uint32_t)((aniso - 1) * 42 / 10);
+    out(R300_TX_FILTER1_0 + o, ((radeon.flags & RADEON_R500) && r300_aniso_hq && aniso > 1 ? hq << 23 | 1u << 30 : 0u) |
+                               ((uint32_t)bias << R300_LOD_BIAS_SHIFT & R300_LOD_BIAS_MASK));
     out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
                                ((uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
     out(R300_TX_FORMAT1_0 + o, r300_tex_format(fmt));
@@ -639,16 +764,25 @@ static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_s
     const uint32_t clamp = (alu_cl & 1) ? R300_ALU_RGB_CLAMP : 0u, aclamp = (alu_cl & 2) ? R300_ALU_ALPHA_CLAMP : 0u;
     const uint32_t aop = (uint32_t)alu_aop, rop = (uint32_t)alu_rop, wm = (uint32_t)alu_wm;
     const uint32_t om0 = (uint32_t)alu_omod[0], om1 = (uint32_t)alu_omod[1];
+    const uint32_t ra = rgb_src | R300_ALU_RGB_ADDRD(d) | R300_ALU_RGB_TARGET_A |
+                        (!(wm & 1u) ? 0u : to_out ? R300_ALU_RGB_OMASK(R300_ALU_RGB_MASK_RGB)
+                                                   : R300_ALU_RGB_WMASK(R300_ALU_RGB_MASK_RGB));
+    const uint32_t ri = rgb_sel | R300_ALU_RGB_OP(rop) | R300_ALU_RGB_OMOD(om0) | clamp;
+    const uint32_t aa = a_src | R300_ALU_ALPHA_ADDRD(d) | R300_ALU_ALPHA_TARGET_A |
+                        R300_ALU_ALPHA_OMASK_W(R300_ALU_ALPHA_MASK_NONE) |
+                        (!(wm & 2u) ? 0u : to_out ? R300_ALU_ALPHA_OMASK(R300_ALU_ALPHA_MASK_A)
+                                                   : R300_ALU_ALPHA_WMASK(R300_ALU_ALPHA_MASK_A));
+    const uint32_t ai = a_sel | R300_ALU_ALPHA_OP(aop) | R300_ALU_ALPHA_OMOD(om1) | aclamp;
     alu_cl = 3, alu_aop = alu_rop = 0, alu_wm = 3, alu_omod[0] = alu_omod[1] = 0;
-    out(R300_US_ALU_RGB_ADDR(nalu), rgb_src | R300_ALU_RGB_ADDRD(d) | R300_ALU_RGB_TARGET_A |
-                                    (!(wm & 1u) ? 0u : to_out ? R300_ALU_RGB_OMASK(R300_ALU_RGB_MASK_RGB)
-                                                               : R300_ALU_RGB_WMASK(R300_ALU_RGB_MASK_RGB)));
-    out(R300_US_ALU_RGB_INST(nalu), rgb_sel | R300_ALU_RGB_OP(rop) | R300_ALU_RGB_OMOD(om0) | clamp);
-    out(R300_US_ALU_ALPHA_ADDR(nalu), a_src | R300_ALU_ALPHA_ADDRD(d) | R300_ALU_ALPHA_TARGET_A |
-                                      R300_ALU_ALPHA_OMASK_W(R300_ALU_ALPHA_MASK_NONE) |
-                                      (!(wm & 2u) ? 0u : to_out ? R300_ALU_ALPHA_OMASK(R300_ALU_ALPHA_MASK_A)
-                                                                 : R300_ALU_ALPHA_WMASK(R300_ALU_ALPHA_MASK_A)));
-    out(R300_US_ALU_ALPHA_INST(nalu), a_sel | R300_ALU_ALPHA_OP(aop) | R300_ALU_ALPHA_OMOD(om1) | aclamp);
+    if (R500) {
+        if (r5n < R5_MAX)
+            r500_from_r300(ra, ri, aa, ai, r5w + 6 * r5n++);
+    } else {
+        out(R300_US_ALU_RGB_ADDR(nalu), ra);
+        out(R300_US_ALU_RGB_INST(nalu), ri);
+        out(R300_US_ALU_ALPHA_ADDR(nalu), aa);
+        out(R300_US_ALU_ALPHA_INST(nalu), ai);
+    }
     nalu++;
 }
 
@@ -674,9 +808,9 @@ void r300_fprog_env(int n, const int *env)
     int u;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_ENABLE, (1u << n) - 1u);
+    prog_begin();
     for (u = 0; u < n; u++)
-        out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(u + 1) | R300_TEX_DST_ADDR(u + 1) | R300_TEX_ID(u) |
-                                 R300_TEX_INST(R300_TEX_INST_LD));
+        tex_inst(u, u + 1, u + 1);
     nalu = 0;
     if (!n && !lay_fog)
         alu(R300_ALU_RGB_ADDR0(0), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
@@ -744,15 +878,7 @@ void r300_fprog_env(int n, const int *env)
             RGB3(R300_ALU_RGB_SRC0_RRR, R300_ALU_RGB_SRC1_RGB, R300_ALU_RGB_SRC2_RGB),
             R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
     }
-    out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
-    out(R300_US_PIXSIZE, (uint32_t)(n + 1 + lay_fog));     /* (the highest temp used: the spare for a difference) */
-    code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
-                R300_TEX_CODE_SIZE(n ? n - 1 : 0));
-    out(R300_US_CODE_ADDR_0, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_1, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_2, R300_ALU_START(0) | R300_ALU_SIZE(0) | R300_TEX_START(0) | R300_TEX_SIZE(0));
-    out(R300_US_CODE_ADDR_3, R300_ALU_START(0) | R300_ALU_SIZE(nalu - 1) | R300_TEX_START(0) |
-                             R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
+    fprog_finish(n, n + 1 + lay_fog);       /* (the highest temp used: the spare for a difference) */
 }
 
 /* A float as the fragment unit's 24-bit float (Mesa 7.0.3's r300PackFloat24: the sign, a 7-bit exponent biased 63,
@@ -772,6 +898,12 @@ void r300_env_color(int u, const float *rgba)
 {
     int i;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    if (R500) {                                 /* (the R500's constants: IEEE floats through the vector port) */
+        out(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_CONST | (uint32_t)u);
+        for (i = 0; i < 4; i++)
+            outf(R500_GA_US_VECTOR_DATA, rgba[i]);
+        return;
+    }
     for (i = 0; i < 4; i++)
         out(R300_PFS_PARAM_0_X + 16u * (uint32_t)u + 4u * (uint32_t)i, float24(rgba[i]));
 }
@@ -790,11 +922,12 @@ void r300_blend(int on, int src, int dst)
 }
 
 /* GL's alpha test: FG_ALPHA_FUNC's reference (8 bits), the function (GL's order: never, less, equal, lequal, greater,
- * notequal, gequal, always) and the enable */
+ * notequal, gequal, always) and the enable; the R500's reference 10 bits unless told 8 (Mesa's r300_emit.c) */
 void r300_alpha_test(int on, int func, int ref)
 {
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
-    out(R300_FG_ALPHA_FUNC, on ? ((uint32_t)ref & 255u) | ((uint32_t)func << 8) | R300_ALPHA_TEST_ENABLE : 0u);
+    out(R300_FG_ALPHA_FUNC, on ? ((uint32_t)ref & 255u) | ((uint32_t)func << 8) | R300_ALPHA_TEST_ENABLE |
+                                 (R500 ? R500_FG_ALPHA_FUNC_8BIT : 0u) : 0u);
 }
 
 /* r300_fprog: each stage's colour and alpha operations by GL 1.3's table of environments and base formats (GL_ADD's
@@ -990,6 +1123,21 @@ static void fog_tail(int n, int src)
 /* The program's control words: n texture instructions, the ALU's nalu, temps up to pixsize. */
 static void fprog_finish(int n, int pixsize)
 {
+    if (R500) {
+        /* (the block's last texture load waits for and acquires the texture semaphore, the first ALU instruction and
+         * the last wait for it: X.org's single-texture program, Mesa's last instruction; the last ends the program) */
+        if (r5tex) {
+            r5w[6 * (r5tex - 1)] |= R500_INST_TEX_SEM_WAIT;
+            r5w[6 * (r5tex - 1) + 1] |= R500_TEX_SEM_ACQUIRE;
+            if (r5n > r5tex)
+                r5w[6 * r5tex] |= R500_INST_TEX_SEM_WAIT;
+        }
+        if (r5n) {
+            r5w[6 * (r5n - 1)] |= R500_INST_TEX_SEM_WAIT | R500_INST_LAST;
+            us_program(r5w, r5n, pixsize);
+        }
+        return;
+    }
     out(R300_US_CONFIG, (0u << R300_NLEVEL_SHIFT) | (n ? R300_FIRST_TEX : 0u));
     out(R300_US_PIXSIZE, (uint32_t)pixsize);
     code_offset(R300_ALU_CODE_OFFSET(0) | R300_ALU_CODE_SIZE(nalu - 1) | R300_TEX_CODE_OFFSET(0) |
@@ -1008,9 +1156,9 @@ void r300_fprog(int n, const r300_stage *st)
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     TR('P', n, lay_fog, st && n ? st[0].env | st[n - 1].env << 4 : 0);
     out(R300_TX_ENABLE, (1u << n) - 1u);
+    prog_begin();
     for (u = 0; u < n; u++)
-        out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(u + 1) | R300_TEX_DST_ADDR(u + 1) | R300_TEX_ID(u) |
-                                 R300_TEX_INST(R300_TEX_INST_LD));
+        tex_inst(u, u + 1, u + 1);
     nalu = 0;
     if (!n && !lay_fog)
         alu(R300_ALU_RGB_ADDR0(0), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
@@ -1181,9 +1329,9 @@ void r300_fprog_glide(int textured, const r300_ghalf *c, const r300_ghalf *a, in
     TR('G', textured, c->func | a->func << 8, lay_fog);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_ENABLE, (1u << n) - 1u);
+    prog_begin();
     if (n)
-        out(R300_US_TEX_INST(0), R300_TEX_SRC_ADDR(1) | R300_TEX_DST_ADDR(1) | R300_TEX_ID(0) |
-                                 R300_TEX_INST(R300_TEX_INST_LD));
+        tex_inst(0, 1, 1);
     nalu = 0;
     glide_half(0, c, base, tr);
     glide_half(1, a, base, tr);

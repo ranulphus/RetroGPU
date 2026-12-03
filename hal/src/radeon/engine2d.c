@@ -162,8 +162,11 @@ int radeon_engine_recover(void)
         return -1;
     radeon_dead = 0;                    /* (its registers below 1000h: these writes are all there) */
     radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
-    bus = radeon_rd(RADEON_BUS_CNTL);
-    radeon_wr(RADEON_BUS_CNTL, bus | RADEON_BUS_MASTER_DIS);
+    /* (BUS_CNTL's address is PCIE_INDEX on PCI Express (Linux 2.6.29's radeon_drv.h; the DRM leaves it alone there):
+       read and written only on AGP and PCI parts) */
+    bus = (radeon.flags & RADEON_PCIE) ? 0u : radeon_rd(RADEON_BUS_CNTL);
+    if (!(radeon.flags & RADEON_PCIE))
+        radeon_wr(RADEON_BUS_CNTL, bus | RADEON_BUS_MASTER_DIS);
     sys_delay_us(1000u);
     rbbm = radeon_rd(RADEON_RBBM_SOFT_RESET);
     radeon_wr(RADEON_RBBM_SOFT_RESET, rbbm | eng);
@@ -194,9 +197,11 @@ int radeon_engine_recover(void)
         return -1;
     }
     radeon_recover_waited = k;
-    radeon_wr(RADEON_BUS_CNTL, bus & ~RADEON_BUS_MASTER_DIS);
+    if (!(radeon.flags & RADEON_PCIE))
+        radeon_wr(RADEON_BUS_CNTL, bus & ~RADEON_BUS_MASTER_DIS);
     if (radeon_engine_reset() != 0) {
-        radeon_wr(RADEON_BUS_CNTL, bus | RADEON_BUS_MASTER_DIS);
+        if (!(radeon.flags & RADEON_PCIE))
+            radeon_wr(RADEON_BUS_CNTL, bus | RADEON_BUS_MASTER_DIS);
         radeon_dead = 1;
         return -1;
     }

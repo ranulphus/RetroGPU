@@ -14,6 +14,8 @@ typedef struct {
     uint32_t mmio_phys;                 /* the registers (BAR2, 64 KB) */
     uint32_t vram_bytes;                /* CONFIG_MEMSIZE (64 MB on the P3's) */
     uint32_t fb_location;               /* where the chip's engines see the frame buffer (MC_FB_LOCATION's start) */
+    uint32_t cursor_reserved;           /* the R500's: the AVIVO cursor's 64x64 ARGB image (16 KB, 4 KB aligned), kept
+                                           above vram_bytes, the end of the CPU's window (0 on the others) */
     unsigned flags;                     /* RADEON_HAS_* and RADEON_PLL_* below: what this chip of the family is */
     const char *name;
     volatile uint8_t *fb;               /* the linear framebuffer, vram_bytes */
@@ -54,10 +56,16 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
 #define RADEON_R420             128u    /* with RADEON_R300: the R400 family (bench H's X700 Pro, an RV410: docs/radeon.md's
                                          * R400 part): the R300's engine, programs and GART; its own CP microcode
                                          * (R420_cp_microcode), its pipes counted in R400_GB_PIPE_SELECT */
+#define RADEON_R500             256u    /* with RADEON_R300 (not R420): the R500 family (athlon64's X1650 Pro, an RV530:
+                                         * docs/radeon.md's R500 part): the memory controller by index (MC_IND), the
+                                         * AVIVO display (D1), its own fragment unit and CP microcode (R520's) */
+#define RADEON_PCIE             512u    /* on PCI Express (a PCIe capability on PCI): BUS_CNTL's address is PCIE_INDEX */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
 int  radeon_map(void);                  /* 0: registers and framebuffer mapped, the memory size read */
+uint32_t radeon_mc_rd(uint32_t reg);    /* the R500's memory controller through MC_IND (0x70/0x74), as Linux's rv515 */
+void radeon_mc_wr(uint32_t reg, uint32_t v);
 void radeon_unmap(void);
 uint32_t radeon_rd(uint32_t off);
 void     radeon_wr(uint32_t off, uint32_t v);
@@ -233,8 +241,10 @@ void radeon_depth_surface_off(void);
 extern const uint32_t radeon_cp_microcode[256 * 2];
 extern const uint32_t radeon_cp_microcode_r300[256 * 2];   /* (the R300 family's: radeon_cp_init's default there) */
 extern const uint32_t radeon_cp_microcode_r420[256 * 2];   /* (the R400 family's) */
+extern const uint32_t radeon_cp_microcode_r520[256 * 2];   /* (the R500 family's: R5-2) */
 /* GB_TILE_CONFIG for the chip (16-pixel tiles; the pipe count: one on the RV3xx, the R400 family's from
  * R400_GB_PIPE_SELECT, the DRM's radeon_init_pipes) */
+int radeon_r300_pipes(void);
 uint32_t radeon_r300_tile_config(void);
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);
@@ -348,6 +358,13 @@ uint32_t r300_tex_format(int f);
 int r300_tex_cpp(int f);
 void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
                    int fmt);
+/* (D1, gl/docs/dx9.md) the same with an anisotropy (1: none; 2-16) and a level-of-detail bias (in 256ths of a level):
+ * above 1 the linear filters become anisotropic and TX_FILTER0's MAX_ANISO the ratio (Mesa's r300_anisotropy); with
+ * r300_aniso_hq on an R500 also TX_FILTER1's own ratio and HIGH_QUALITY (Mesa's r500_anisotropy, which it keeps for a
+ * debug flag: "a performance killer"); the bias in TX_FILTER1's LOD_BIAS, a 32nd of a level (Mesa's r300_state.c) */
+void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                     int fmt, int aniso, int bias256);
+extern int r300_aniso_hq;
 /* The fragment program for n stages (texture units 0 to n - 1 in turn) by GL's texture environments and the textures'
  * base formats (GL 1.3's table; a texel stored as RGBA with an RGB or luminance texture's alpha 1, an intensity's
  * every channel I), then fog when r300_layout_fog asked for it. */

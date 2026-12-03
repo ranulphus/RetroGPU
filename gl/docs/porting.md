@@ -213,9 +213,10 @@ dglShutdown();
     behave like a card with less memory).
   - Picture quality for programs that don't ask for it (`docs/dx7.md`, X1): `DGL_TRILINEAR=1` draws every
     mipmapped texture `GL_LINEAR_MIPMAP_LINEAR`; `DGL_ANISO=n` filters every texture at least n:1 anisotropically
-    where the card can (the software renderer and the Radeons: 16); `DGL_LODBIAS=x` adds x to every texture unit's
-    level-of-detail bias (negative: sharper; within the card's range, the Radeons' -1 to +1). `glGet` still reports
-    what the program set.
+    where the card can (16: the software renderer, the R100 Radeons, the X1650 Pro and the 7600 GT; `DGL_ANISO_HQ=1`
+    adds the X1650 Pro's high-quality mode, sharper and slower); `DGL_LODBIAS=x` adds x to every texture unit's
+    level-of-detail bias (negative: sharper; within the card's range: the R100 Radeons' -1 to +1, the X1650 Pro's and
+    the 7600 GT's -15 to +15). `glGet` still reports what the program set.
   - `DGL_SNAP=100,250` writes the frames shown by those swaps to
     `DGL_SNAPDIR` (default `C:\OUT`) as `F00100.PPM`...; a timedemo draws
     every frame, so these are the same pictures on every card and run.

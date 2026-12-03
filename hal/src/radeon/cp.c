@@ -116,7 +116,8 @@ static void release(void)
         return;
     if (r300) {
         pcie_wr(RADEON_PCIE_TX_GART_CNTL, saved_pcie_cntl & ~RADEON_PCIE_TX_GART_EN);
-        radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc);
+        if (!(radeon.flags & RADEON_R500))
+            radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc);
     } else {
         radeon_wr(RADEON_AIC_CNTL, saved_aic);
         radeon_wr(RADEON_BUS_CNTL, saved_bus);
@@ -154,7 +155,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     r300 = (radeon.flags & RADEON_R300) != 0;
     if (r300) {
         /* (the GART's range at the frame buffer's range's end, on a 4 MB boundary: bench F's 0x20000000) */
-        uint32_t fbl = radeon_rd(RADEON_MC_FB_LOCATION);
+        /* (the R500's through MC_IND, index 4: the legacy 0x148 reads 0 there; R5-2) */
+        uint32_t fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
         gart = (((fbl & 0xFFFF0000u) + 0x10000u) + 0x3FFFFFu) & ~0x3FFFFFu;
         tbl_off = (radeon.vram_bytes - 65536u) & ~4095u;    /* (the table near the aperture's top) */
         if (!gart || !radeon.fb || radeon.vram_bytes < (1u << 20))
@@ -194,7 +196,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         t[i] = r300 ? (pg >> 8) | 0xCu : pg;
     }
     if (!pairs)
-        pairs = (radeon.flags & RADEON_R420) ? radeon_cp_microcode_r420 : r300 ? radeon_cp_microcode_r300
+        pairs = (radeon.flags & RADEON_R500) ? radeon_cp_microcode_r520
+              : (radeon.flags & RADEON_R420) ? radeon_cp_microcode_r420 : r300 ? radeon_cp_microcode_r300
               : radeon_cp_microcode;
     TRACE("microcode: table, ring (physical)", tbl, rb);
     radeon_wr(RADEON_CP_ME_RAM_ADDR, 0);
@@ -210,12 +213,16 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         ring[i] = RADEON_CP_PACKET2;
     if (r300) {
         uint32_t cmd = radeon_pci_bus_master();
-        saved_agp_loc = radeon_rd(RADEON_MC_AGP_LOCATION);
+        /* (the R500: MC_AGP_LOCATION is MC_IND's index 5, left as the BIOS set it (athlon64: 0, the range at 0-64 KB,
+           clear of the frame buffer's at C0000000 and the GART's after it): Linux and X.org change it only with the
+           display stopped. The R300s' own register as before.) */
+        saved_agp_loc = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x05) : radeon_rd(RADEON_MC_AGP_LOCATION);
         saved_pcie_cntl = pcie_rd(RADEON_PCIE_TX_GART_CNTL);
         TRACE("gart: PCI command, PCIE_TX_GART_CNTL", cmd, saved_pcie_cntl);
         TRACE("gart: MC_FB_LOCATION, MC_AGP_LOCATION", radeon_rd(RADEON_MC_FB_LOCATION), saved_agp_loc);
         TRACE("gart: range start, table (chip address)", gart, radeon.fb_location + tbl_off);
-        radeon_wr(RADEON_MC_AGP_LOCATION, 0xFFFFFFC0u);
+        if (!(radeon.flags & RADEON_R500))
+            radeon_wr(RADEON_MC_AGP_LOCATION, 0xFFFFFFC0u);
         pcie_wr(RADEON_PCIE_TX_GART_CNTL, RADEON_PCIE_TX_GART_UNMAPPED_ACCESS_DISCARD);
         pcie_wr(RADEON_PCIE_TX_GART_START_LO, gart);
         pcie_wr(RADEON_PCIE_TX_GART_END_LO, (gart + GART_BYTES - 1u) & ~4095u);
@@ -467,7 +474,7 @@ int radeon_cp_idle_wait(uint32_t timeout_us)
  * last thing sent, then 1 when the ring is fetched and the engine idle. Without the purge the engine stays active
  * while its caches hold drawing (athlon64's X700, XR3: Fifth Wheel waited out the poll's 200 ms every frame, 4.9 fps;
  * bench F's X550 read 84000140 the same way in FW1) */
-static uint32_t purge_at = 0xFFFFFFFFu;
+static uint32_t purge_at = 0xFFFFFFFFu, purge_t;
 
 int radeon_cp_idle_poll(void)
 {
@@ -475,9 +482,12 @@ int radeon_cp_idle_poll(void)
         return radeon_idle();
     if (radeon_dead)
         return 0;
-    if (purge_at != wptr) {
+    if (purge_at != wptr || (r300 && sys_time_us() - purge_t > 2000u)) {
+        /* (the R300 family: again every 2 ms the engine still reads busy: the X1650 Pro's FW1 waited out the poll's
+         * 200 ms some frames while the blocking wait's own purge found it idle at once, R5-5; the R100s as they were,
+         * no 7500 on a bench to prove it on) */
         queue_purge();
-        purge_at = wptr;
+        purge_at = wptr, purge_t = sys_time_us();
     }
     if ((radeon_rd(RADEON_CP_RB_RPTR) & ring_mask) == wptr && radeon_idle()) {
         rptr_seen = wptr;
