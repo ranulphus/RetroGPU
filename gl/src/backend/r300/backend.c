@@ -923,7 +923,7 @@ static int msaa(int samples)
     r300_msaa(n);
     valid_ok = 0;
     dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET;
-    DGL_INFO("DGL-MSAA %d samples: colour at %08lx, depth at %08lx, %lu KB", n, (unsigned long)ms_col,
+    DGL_WARN("DGL-MSAA %d samples: colour at %08lx, depth at %08lx, %lu KB", n, (unsigned long)ms_col,
              (unsigned long)ms_z, (unsigned long)((cbytes + zbytes) >> 10));
     return n;
 }

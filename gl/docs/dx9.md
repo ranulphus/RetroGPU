@@ -113,7 +113,12 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   a ramp of rising bands; white without it), each after a first frame compared with Mesa (OSMesa draws no samples).
   On athlon64 at 32 bits with 4 samples: t47 342 of 560 columns mixed (a pixel is mixed only while the edge passes
   between its lowest and highest sample: 8/12 of a row for the 4x pattern), 3 levels, inside and outside pure; t48
-  bands 5 to 233 in 7 steps, never down.
+  bands 5 to 233 in 7 steps, never down. Conformance 48/48 at 16 and 32 bits on both cards (`--pre "SET
+  CT_BPP=32"`: t33 and t45 drawn); the 7600 GT offers no samples yet, so t47 and t48 measure nothing there.
+- **Echoes' ECHB at 4x** (c5a0099 on this branch, `DGL_COLOR_BITS=32` and `DGL_SAMPLES=4`, no stats; two runs each,
+  alternating): space high 511-514 fps at 16 bits, 510 at 32, 270.5 at 32 with 4 samples (+1.6 ms a frame); walk
+  high 152.9, 151.4, 111.1 (+2.5 ms). With `DGL_STATS=1` the 32-bit runs fell to 186 and 83 fps (2% at 16 bits):
+  the stats path costs a lot at 32 bits, to be looked at.
 
 ## D2: the program IR and the vertex programs (host, 2026-12-02/03)
 
