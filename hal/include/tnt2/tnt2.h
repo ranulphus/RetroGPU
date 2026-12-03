@@ -122,6 +122,22 @@ void tnt2_rankine_unit_off(int u);
  * buffers given to tnt2_rankine_target then twice the width, or both ways); tnt2_rankine_ms_control the
  * MULTISAMPLE_CONTROL word; a linear one-level texture (the resolve's source: the doubled image, bilinear). */
 extern int tnt2_rk_ms;
+/* (D4, gl/docs/dx9.md) The NV40's own transform: GL's texels by TXP (tnt2_rk_fp_txp, for programs built while it's
+ * set); vertex programs loaded at a slot and started with their inputs and outputs (ENGINE 0x11: clip space, the
+ * card's viewport); their constants; the viewport and depth range; the culling, shading, two-sided colour and clip
+ * planes the program's outputs need; the attributes' sizes by slot (0: off) for inline vertices; a primitive of GL's
+ * (GL_POINTS 0 .. GL_POLYGON 9) begun, its inline vertices, ended. tnt2_ring_stuck: the ring's wait gave up (a stuck chip). */
+extern int tnt2_rk_fp_txp;
+extern int tnt2_ring_stuck;
+void tnt2_curie_vp_load(int slot, const uint32_t *w, int n);
+void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine);
+void tnt2_curie_vp_const(int index, const float (*v)[4], int n);
+void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, int y, int w, int h);
+void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en);
+void tnt2_rankine_attrs(const int comps[16]);
+void tnt2_rankine_prim_begin(int gl_mode);
+void tnt2_rankine_prim_data(const float *v, int nverts, int floats_per_vertex);
+void tnt2_rankine_prim_end(void);
 void tnt2_rankine_ms_control(uint32_t ctrl);
 void tnt2_rankine_unit_linear(int u, uint32_t off, int fmt, int w, int h, int pitch_bytes);
 /* The per-fragment state after the program (Mesa's nv30_state.c; the functions, factors and operations GL's enums):

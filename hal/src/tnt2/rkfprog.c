@@ -18,7 +18,10 @@ static uint32_t f2u(float f) { union { float f; uint32_t u; } c; c.f = f; return
  * texels, then (GL_COMBINE_ARB's only) the primary colour, ones, halves, an argument's 1 - x (three), DOT3's two
  * differences, ADD_SIGNED's sum and a result before its scale; fog's factor in R2 once the texels are done with; H0
  * written at the end. No destination scale (word 2's bits 28-30): the NV30 ignores it. */
-enum { OP_MOV = 0x01, OP_MUL = 0x02, OP_ADD = 0x03, OP_MAD = 0x04, OP_DP3 = 0x05, OP_TEX = 0x17, OP_EX2 = 0x1C,
+/* (D4) GL's texels fetched by TXP (divided by q per pixel: the card's transform keeps q) rather than TEX */
+int tnt2_rk_fp_txp;
+
+enum { OP_MOV = 0x01, OP_MUL = 0x02, OP_ADD = 0x03, OP_MAD = 0x04, OP_DP3 = 0x05, OP_TEX = 0x17, OP_TXP = 0x18, OP_EX2 = 0x1C,
        OP_LRP = 0x1F };
 #define SWZ_XYZW 0xE4u
 #define SWZ_XXXX 0x00u
@@ -236,7 +239,7 @@ int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int 
         mov(X_HALF, M_ALL, 0, K(SWZ_XYZW), -1, halves);
     }
     for (u = 0; u < n; u++) {                           /* TEX unit u's texel, f[TEX u] */
-        emit(OP_TEX, G_T(u), M_ALL, 0, 0, 4 + u, u, IN(SWZ_XYZW), NONE(), NONE(), NULL);
+        emit(tnt2_rk_fp_txp ? OP_TXP : OP_TEX, G_T(u), M_ALL, 0, 0, 4 + u, u, IN(SWZ_XYZW), NONE(), NONE(), NULL);
         tex |= 1u << u;
     }
     for (u = 0; u < n; u++) {

@@ -374,6 +374,73 @@ void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine)
     m1(0x1e94, engine);
 }
 
+/* (D4) A vertex program's words at slot (VP_UPLOAD_FROM_ID; in the command stream, so after the draws before it) */
+void tnt2_curie_vp_load(int slot, const uint32_t *w, int n)
+{
+    int i;
+    m1(0x1e9c, (uint32_t)slot);
+    for (i = 0; i < n; i++)
+        tnt2_methods(RK, 0x0b80, w + 4 * i, 4);
+}
+
+/* (D4) The program at slot in use, its inputs and outputs, then ENGINE (Mesa's nv30_vertprog.c order; 0x11 its own
+ * transform: clip-space positions, the card's clipping and viewport; 0x103 window coordinates) */
+void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine)
+{
+    uint32_t v[2];
+    m1(0x1ea0, (uint32_t)slot);
+    v[0] = attrib_en, v[1] = result_en;
+    tnt2_methods(RK, 0x1ff0, v, 2);
+    m1(0x1e94, engine);
+}
+
+/* (D4) n constants from index (VP_UPLOAD_CONST_ID, then the four floats: one run each, as Mesa's) */
+void tnt2_curie_vp_const(int index, const float (*v)[4], int n)
+{
+    uint32_t w[5];
+    int i, c;
+    for (i = 0; i < n; i++) {
+        w[0] = (uint32_t)(index + i);
+        for (c = 0; c < 4; c++)
+            w[1 + c] = f2u(v[i][c]);
+        tnt2_methods(RK, 0x1efc, w, 5);
+    }
+}
+
+/* (D4) The viewport for the card's transform (Mesa's nv30_validate_viewport): the translation and scale (w 0), the
+ * depth range they span, the rectangle (window coordinates, y down), clamped to 4096 */
+void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, int y, int w, int h)
+{
+    uint32_t v[8];
+    int c;
+    for (c = 0; c < 3; c++)
+        v[c] = f2u(translate[c]), v[4 + c] = f2u(scale[c]);
+    v[3] = v[7] = f2u(0.0f);
+    tnt2_methods(RK, 0x0a20, v, 8);
+    {
+        const float sz = scale[2] < 0 ? -scale[2] : scale[2];
+        v[0] = f2u(translate[2] - sz), v[1] = f2u(translate[2] + sz);
+    }
+    tnt2_methods(RK, 0x0394, v, 2);
+    x = x < 0 ? 0 : x > 4095 ? 4095 : x, y = y < 0 ? 0 : y > 4095 ? 4095 : y;
+    w = w < 0 ? 0 : w > 4096 ? 4096 : w, h = h < 0 ? 0 : h > 4096 ? 4096 : h;
+    v[0] = (uint32_t)w << 16 | (uint32_t)x, v[1] = (uint32_t)h << 16 | (uint32_t)y;
+    tnt2_methods(RK, 0x0a00, v, 2);
+}
+
+/* (D4) Culling (GL's enums; front_face GL_CW 0x900 / GL_CCW 0x901 as the card sees the window), flat or smooth
+ * shading (the last vertex: FLATSHADE_FIRST 0), VERTEX_TWO_SIDE_ENABLE, VP_CLIP_PLANES_ENABLE (2 << 4i a plane) */
+void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en)
+{
+    uint32_t v[2];
+    v[0] = cull_face, v[1] = front_face;
+    tnt2_methods(RK, 0x1830, v, 2);
+    m1(0x183c, cull ? 1u : 0u);
+    m1(0x0368, flat ? 0x1d00u : 0x1d01u);
+    m1(0x142c, two_side ? 1u : 0u);
+    m1(0x1478, clip_en);
+}
+
 void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsigned tex_units)
 {
     volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
@@ -416,6 +483,56 @@ void tnt2_rankine_layout(int n, const int *comps)
     tnt2_methods(RK, 0x1740, v, 16);
     m1(0x1710, 0);                                      /* (the vertex cache) */
     lay_floats = total;
+}
+
+/* (D4) The attributes' sizes by slot (0: off; floats, packed in slot order, as VERTEX_DATA takes them) */
+void tnt2_rankine_attrs(const int comps[16])
+{
+    uint32_t v[16];
+    int i, total = 0;
+    for (i = 0; i < 16; i++)
+        total += comps[i];
+    for (i = 0; i < 16; i++)
+        v[i] = comps[i] ? 2u | (uint32_t)comps[i] << 4 | (uint32_t)(total * 4) << 8 : 2u;
+    tnt2_methods(RK, 0x1740, v, 16);
+    m1(0x1710, 0);
+    lay_floats = total;
+}
+
+static void tex_cache_ctl(void)
+{
+    if (tnt2.arch == 40) {                              /* (the NV40's texture cache, before each draw: Mesa's
+                                                           nv30_state_validate.c, TEX_CACHE_CTL 2 then 1, 0x1718) */
+        m1(0x1fd8, 2);
+        m1(0x1fd8, 1);
+        m1(0x1718, 0);                                  /* (the same method three times, not a three-word run) */
+        m1(0x1718, 0);
+        m1(0x1718, 0);
+    }
+}
+
+/* (D4) A primitive of GL's (its number + 1 is the card's) begun, its inline vertices in packets of whole vertices
+ * (under 2047 words each), ended */
+void tnt2_rankine_prim_begin(int gl_mode)
+{
+    tex_cache_ctl();
+    m1(0x1808, (uint32_t)gl_mode + 1u);
+}
+
+void tnt2_rankine_prim_data(const float *v, int nverts, int floats_per_vertex)
+{
+    const int per = 2000 / floats_per_vertex;
+    int i;
+    for (i = 0; i < nverts; i += per) {
+        const int k = nverts - i < per ? nverts - i : per;
+        tnt2_methods_ni(RK, 0x1818, (const uint32_t *)(const void *)(v + i * floats_per_vertex), k * floats_per_vertex);
+    }
+}
+
+void tnt2_rankine_prim_end(void)
+{
+    m1(0x1808, 0);
+    tnt2_kick_soon();
 }
 
 void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex)

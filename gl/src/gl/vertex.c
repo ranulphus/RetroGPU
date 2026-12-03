@@ -594,7 +594,7 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
                                                                      * instruction-cache lines) */
     tri_slow = clip_user || (dgl_gl.lighting && dgl_gl.light_two_side);
     cur_imm = imm;
-    if (dgl_sink.tnl && (!imm || imm_tnl_ok(count)) && dgl_sink.tnl(mode, count, idx, first)) {
+    if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && dgl_sink.tnl(mode, count, idx, first)) {
         cur_imm = NULL;
         if (dgl_sink.end)
             dgl_sink.end();

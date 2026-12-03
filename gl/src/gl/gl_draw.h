@@ -33,6 +33,9 @@ typedef struct {
      * and before the general path, whatever the state (the back end says no to what its engine can't do). The
      * draw's vertices: dgl_vertex_of. */
     int  (*tnl)(GLenum mode, GLsizei count, const GLint *idx, GLint first);
+    /* (D4) The tnl hook takes immediate mode's draws too, whatever their size (one transform for every draw: the
+     * 7600 GT's); 0: only with DGL_TNL_IMM=n, of n vertices or more (the Radeon's opt-in). */
+    int  tnl_imm;
     /* Display lists (lists.c): return 1 when the call was captured. */
     int  (*record)(GLenum mode, GLsizei count, const GLint *idx, GLint first);
     int  (*record_imm)(GLenum mode, GLsizei count, const dgl_vin *v);

@@ -68,7 +68,7 @@ static int run(const uint32_t *w, int nw)
         const uint32_t s0 = w[pc + 1] & 0x3FFFFu, s1 = w[pc + 2] & 0x3FFFFu, s2 = w[pc + 3] & 0x3FFFFu;
         const int has_k = (s0 & 3) == 2 || (s1 & 3) == 2 || (s2 & 3) == 2;
         const uint32_t *k = has_k ? w + pc + 4 : NULL;
-        const int reads_input = (s0 & 3) == 1 || (s1 & 3) == 1 || (s2 & 3) == 1 || op == 0x17;
+        const int reads_input = (s0 & 3) == 1 || (s1 & 3) == 1 || (s2 & 3) == 1 || op == 0x17 || op == 0x18;
         vec a, b, c, r;
         float f;
         int i;
@@ -92,6 +92,7 @@ static int run(const uint32_t *w, int nw)
             for (i = 0; i < 4; i++) r.v[i] = f;
             break;
         case 0x17:
+        case 0x18:                                      /* (TXP: the test's texels are flat, q changes nothing) */
             if (input < 4) bad++;
             tex_reads[unit] = input;
             r = texel[unit];
@@ -272,6 +273,28 @@ static void check_prog(const char *what, int n, const tnt2_stage *st, const floa
         unit_failures++;
         fprintf(stderr, "%s: got %.4f %.4f %.4f %.4f, want %.4f %.4f %.4f %.4f (bad %d, %d words)\n", what,
                 H0.v[0], H0.v[1], H0.v[2], H0.v[3], want.v[0], want.v[1], want.v[2], want.v[3], bad, nw);
+    }
+    {   /* (D4) built again fetching by TXP (the card's transform keeps q): the same words but the fetches' opcode,
+         * the same answer */
+        uint32_t w2[TNT2_FPROG_WORDS];
+        unsigned tex2;
+        int regs2, nw2, i, diff = 0, fetches = 0;
+        memset(w2, 0, sizeof w2);
+        tnt2_rk_fp_txp = 1;
+        nw2 = tnt2_rankine_fprog_build(w2, &tex2, &regs2, n, st, env, fog, fa, fb, fogc);
+        tnt2_rk_fp_txp = 0;
+        CHECK(nw2 == nw && tex2 == tex && regs2 == regs);
+        for (i = 0; i < nw && i < nw2; i++)
+            if (w2[i] != w[i]) {
+                if ((w[i] >> 24 & 0x3Fu) == 0x17u && (w2[i] ^ w[i]) == (0x17u ^ 0x18u) << 24)
+                    fetches++;
+                else
+                    diff++;
+            }
+        CHECK(diff == 0 && fetches == n);
+        bad = 0;
+        ran = run(w2, nw2);
+        CHECK(ran > 0 && bad == 0 && close4(H0, want, 1e-4f));
     }
 }
 

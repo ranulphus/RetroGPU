@@ -23,6 +23,8 @@
 #include "../mga/vram.h"
 #include "rg/tnt2_dev.h"
 #include "tnt2/tnt2.h"
+#include "tnt2/nv40vp.h"
+#include "../../gl/gl_prog.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include <math.h>
@@ -454,7 +456,7 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
  * written again only after a sync (the engine may be reading its old program). */
 #define SLOTS 32
 #define SLOT_BYTES (TNT2_FPROG_WORDS * 4u)
-typedef struct { int n, fog; tnt2_stage st[2]; float env[2][4], fa, fb, fogc[3]; } fpkey;
+typedef struct { int n, fog, txp; tnt2_stage st[2]; float env[2][4], fa, fb, fogc[3]; } fpkey;
 static fpkey slot_key[SLOTS];
 static int slot_ok[SLOTS], slot_next, slot_cur = -1;
 static unsigned slot_tex[SLOTS];
@@ -466,13 +468,18 @@ static uint32_t target_now = ~0u;       /* the colour buffer the target has (~0:
 static int ms_n, ms_pitch;
 static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
 static int lay_n = -1, lay_fog = -1;    /* the layout sent */
+/* (D4, gl/docs/dx9.md) The NV40's own transform (DGL_TNL=1): tnl_now while the card's program, viewport and state are
+ * the ones sent (the CPU path's entry points switch back: cpu_mode); tvp_ok, tattr_ok, trast_ok: its viewport,
+ * attributes and raster state sent as last recorded */
+static int tnl_now, tvp_ok, tattr_ok, trast_ok;
+static void cpu_mode(void);
 
 static void program(int n, const tnt2_stage *st, float env[2][4], int fog, float fa, float fb, const float *fogc)
 {
     fpkey k;
     int i;
     memset(&k, 0, sizeof k);
-    k.n = n, k.fog = fog, k.fa = fa, k.fb = fb;
+    k.n = n, k.fog = fog, k.fa = fa, k.fb = fb, k.txp = tnl_now;    /* (the card's transform: TXP, q kept) */
     memcpy(k.st, st, (size_t)n * sizeof *st);
     memcpy(k.env, env, sizeof k.env);
     if (fog)
@@ -490,8 +497,10 @@ static void program(int n, const tnt2_stage *st, float env[2][4], int fog, float
         flush();
         tnt2_sync(1000000);
     }
+    tnt2_rk_fp_txp = k.txp;
     slot_tex[i] = tnt2_rankine_fprog_gl(fp_area + (uint32_t)i * SLOT_BYTES, n, st, (const float (*)[4])env, fog, fa,
                                         fb, fogc);
+    tnt2_rk_fp_txp = 0;
     slot_key[i] = k;
     slot_ok[i] = 1;
     slot_cur = i;
@@ -536,6 +545,7 @@ static void validate(void)
                                 rg_tnt2.bpp);
         tnt2_rk_ms = 0;
         target_now = colour;
+        tvp_ok = 0;                             /* (the target sets the window coordinates' viewport) */
     }
     if (ms_n)                                   /* (all samples; GL_MULTISAMPLE and alpha to coverage) */
         tnt2_rankine_ms_control(0xffff0000u | (dgl_gl.multisample ? 1u : 0u) |
@@ -573,7 +583,8 @@ static void validate(void)
         else
             fa = -dgl_gl.fog_density * dgl_gl.fog_density * 1.44269504f;
     }
-    layout(n, fogging);
+    if (!tnl_now)
+        layout(n, fogging);                     /* (the card's transform: its own attributes, rb_tnl's) */
     program(n, st, env, fogmode, fa, fb, dgl_gl.fog_color);
     vfloats = 4 * (2 + n + fogging);
 
@@ -733,6 +744,8 @@ static unsigned outcodes(const dgl_cvtx *v, unsigned *guard)
 
 static void rb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *prov)
 {
+    if (tnl_now)
+        cpu_mode();
     PROF_SCOPE(PROF_D_PROJ);
     dgl_cvtx in[3], out[9];
     float v[9 * MAX_FLOATS];
@@ -770,6 +783,8 @@ static void rb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c,
  * triangle by triangle. */
 static void rb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
 {
+    if (tnl_now)
+        cpu_mode();
     PROF_SCOPE(PROF_D_PROJ);
     float w[16 * MAX_FLOATS];
     unsigned oc = 0, out = ~0u;
@@ -802,6 +817,8 @@ static void rb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
 /* A line: a quad half the width either side, across its minor axis, b's colour when flat. */
 static void rb_line(const dgl_cvtx *a, const dgl_cvtx *b)
 {
+    if (tnl_now)
+        cpu_mode();
     dgl_cvtx in[3], out[9];
     float p[2 * MAX_FLOATS], q[4 * MAX_FLOATS];
     float hw = (dgl_gl.line_width > 1.0f ? dgl_gl.line_width : 1.0f) * 0.5f;
@@ -828,6 +845,8 @@ static void rb_line(const dgl_cvtx *a, const dgl_cvtx *b)
 /* A point: a square of the point size about its centre; none when the centre is outside the view volume. */
 static void rb_point(const dgl_cvtx *a)
 {
+    if (tnl_now)
+        cpu_mode();
     float p[MAX_FLOATS], q[4 * MAX_FLOATS];
     float h = (dgl_gl.point_size > 1.0f ? dgl_gl.point_size : 1.0f) * 0.5f;
     int i;
@@ -859,6 +878,247 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 static int msaa(int samples);
 static void resolve(void);
 
+/* ---- D4: the NV40's own transform (gl/docs/dx9.md) ------------------------------------------------------------ */
+
+/* GL's fixed function as a vertex program (progff.c's, nv40vp.c's words) run by the card: object-space vertices
+ * inline, the card clipping and transforming to the viewport, the fog distance per pixel. DGL_TNL=1 (D4: asked for;
+ * D5 decides the default) sends every triangle draw this way, immediate mode's too (one transform for every draw:
+ * multipass stays exact); lines, points, polygon modes, polygon offset, two-sided lighting and cube maps the CPU's
+ * path. The programs sit at slots from 16 (the CPU path's pass-through at 0), several resident by the generator's
+ * serial and the sets' mapping; constants from 0, all of them on a program change, else the groups that moved. */
+#define TNL_STAGE 2000                  /* (floats staged a packet) */
+#define TNL_VPC 8                       /* (programs resident) */
+#define TNL_ATTRS 0x30du                /* (the inputs sent: position 0, normal 2, colour 3, the sets 8 and 9) */
+typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok; uint32_t attrib_en, result_en; } tnl_vpc;
+static tnl_vpc vpc[TNL_VPC];
+static int vpc_next, vp_slot_next = 16, tvp_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace = -1;
+static float tnl_buf[TNL_STAGE], tvp_last[6];
+static int tvp_rect[4], tattr_last[16];
+static uint32_t trast_last[6];
+static pir_prog tnl_prog;
+static nv40_vp tnl_vp;
+static unsigned long tnl_draws_n, tnl_tris_n;
+
+static int tnl_enabled(void)
+{
+    if (tnl_on < 0) {
+        const char *e = getenv("DGL_TNL"), *t = getenv("DGL_TNL_TRACE");
+        tnl_on = tnt2.arch == 40 && e && *e == '1';
+        tnl_trace = t && *t == '1';
+    }
+    return tnl_on;
+}
+
+/* The card's transform left for the CPU path's: culling, flat shading, two sides and clip planes off; the target
+ * (the window coordinates' viewport), the pass-through program and the layout sent again at the next validate */
+static void tnl_leave(void)
+{
+    if (!tnl_now)
+        return;
+    tnl_now = 0;
+    tnt2_curie_raster(0, GL_BACK, 0x901u, 0, 0, 0);
+    valid_ok = 0;
+    lay_n = lay_fog = -1;
+    target_now = ~0u;
+    tvp_ok = tattr_ok = trast_ok = 0;
+    tvp_cur = -1;
+}
+
+static void cpu_mode(void)
+{
+    tnl_leave();
+    validate();
+}
+
+/* The generator's outputs moved to the sets the fragment program reads, as the CPU path sends them: unit u's
+ * coordinates to its stage's set, the fog distance (FOGC.x) to the set after them; the others dropped */
+static void vp_remap(pir_prog *p, const pir_prog *src)
+{
+    int i, j = 0, s;
+    *p = *src;
+    p->outputs = 0;
+    for (i = 0; i < src->n; i++) {
+        pir_inst in = src->ins[i];
+        if (in.d.file == PIR_OUTPUT) {
+            const int o = in.d.index;
+            if (o >= PIR_VO_TEX0 && o < PIR_VO_TEX0 + 8) {
+                int to = -1;
+                for (s = 0; s < nunits; s++)
+                    if (o == PIR_VO_TEX0 + unit_src[s])
+                        to = PIR_VO_TEX0 + s;
+                if (to < 0)
+                    continue;
+                in.d.index = (int16_t)to;
+            } else if (o == PIR_VO_FOGC) {
+                if (!fogging)
+                    continue;
+                in.d.index = (int16_t)(PIR_VO_TEX0 + nunits);
+            }
+            p->outputs |= 1u << in.d.index;
+        }
+        p->ins[j++] = in;
+    }
+    p->n = j;
+    pir_dead_code(p);
+}
+
+static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+{
+    static const float kc[1][4] = { { 0.0f, 1.0f, -1.0f, 0.0f } };   /* (nv40vp's own constant) */
+    const dgl_ffv_entry *e;
+    tnl_vpc *c = NULL;
+    int lo, hi, i, k, ci, sig, comps[16], fl, nb;
+    unsigned long tris;
+    dgl_vin v;
+    if (!tnl_enabled() || count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON || !dgl_ctx.active ||
+        !rg_tnt2.active)
+        return 0;
+    if (tnt2_ring_stuck) {
+        warn_once(10, "the ring stopped moving: the card's transform no longer used (DGL_TNL_TRACE=1 names the "
+                      "programs sent)");
+        return 0;
+    }
+    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || (dgl_gl.lighting && dgl_gl.light_two_side) ||
+        dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1] ||
+        (dgl_gl.shade_model == GL_FLAT && (mode == GL_POLYGON || mode == GL_QUADS || mode == GL_QUAD_STRIP)))
+        return 0;                               /* (the CPU's path: its widths, offsets, faces and provoking vertices) */
+    if (!tnl_now) {
+        flush();                                /* (the CPU path's triangles first) */
+        tnl_now = 1;
+        valid_ok = 0;
+        tvp_ok = tattr_ok = trast_ok = 0;
+        tvp_cur = -1;
+    }
+    validate();
+    if (!(e = dgl_ffv_current(&lo, &hi))) {
+        cpu_mode();
+        return 0;
+    }
+    sig = nunits | (nunits > 0 ? unit_src[0] << 2 : 0) | (nunits > 1 ? unit_src[1] << 3 : 0) | (fogging ? 16 : 0);
+    for (i = 0; i < TNL_VPC; i++)
+        if (vpc[i].ok && vpc[i].serial == e->serial && vpc[i].sig == sig) {
+            c = &vpc[i];
+            break;
+        }
+    if (!c) {
+        vp_remap(&tnl_prog, &e->prog);
+        if (nv40_vp_compile(&tnl_prog, 0, &tnl_vp) != 0 || (tnl_vp.attrib_en & ~TNL_ATTRS)) {
+            warn_once(11, tnl_vp.error ? tnl_vp.error : "a program reading an input not sent: the CPU's path");
+            cpu_mode();
+            return 0;
+        }
+        if (vp_slot_next + tnl_vp.n > NV40VP_MAX_INST) {
+            for (i = 0; i < TNL_VPC; i++)
+                vpc[i].ok = 0;                  /* (the slots used again: loads follow the draws in the stream) */
+            vp_slot_next = 16;
+            tvp_cur = tconst_of = -1;
+        }
+        c = &vpc[vpc_next];
+        if (tvp_cur == vpc_next)
+            tvp_cur = -1;
+        if (tconst_of == vpc_next)
+            tconst_of = -1;
+        vpc_next = (vpc_next + 1) % TNL_VPC;
+        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vp.n, c->kconst = tnl_vp.kconst;
+        c->nconst = e->table.n, c->attrib_en = tnl_vp.attrib_en, c->result_en = tnl_vp.result_en, c->ok = 1;
+        tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
+        vp_slot_next += tnl_vp.n;
+        if (tnl_trace)
+            DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, inputs %04lx "
+                     "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp.temps, c->nconst,
+                     (unsigned long)c->attrib_en, (unsigned long)c->result_en);
+    }
+    ci = (int)(c - vpc);
+    if (tvp_cur != ci) {
+        tnt2_curie_vp_start(c->slot, c->attrib_en, c->result_en, 0x11u);
+        tvp_cur = ci;
+    }
+    if (tconst_of != ci) {
+        tnt2_curie_vp_const(0, (const float (*)[4])e->table.v, e->table.n);
+        if (c->kconst >= 0)
+            tnt2_curie_vp_const(c->kconst, kc, 1);
+        tconst_of = ci;
+    } else if (lo <= hi)
+        tnt2_curie_vp_const(lo, (const float (*)[4])(e->table.v + lo), hi - lo + 1);
+    {   /* the viewport (validate's terms), the depth range they span, the rectangle with y down */
+        const float t[6] = { vx_o, vy_o, vz_o, vx_s, vy_s, vz_s };
+        const int r[4] = { dgl_gl.viewport[0], dgl_ctx.height - (dgl_gl.viewport[1] + dgl_gl.viewport[3]),
+                           dgl_gl.viewport[2], dgl_gl.viewport[3] };
+        if (!tvp_ok || memcmp(t, tvp_last, sizeof t) || memcmp(r, tvp_rect, sizeof r)) {
+            tnt2_curie_viewport(t, t + 3, r[0], r[1], r[2], r[3]);
+            memcpy(tvp_last, t, sizeof t), memcpy(tvp_rect, r, sizeof r);
+            tvp_ok = 1;
+        }
+    }
+    {   /* culling (GL's front face as it is: the card's facing allows for the viewport's flip, t05), shading,
+         * clip planes */
+        uint32_t r[6];
+        r[0] = (uint32_t)!!dgl_gl.cull_face, r[1] = (uint32_t)dgl_gl.cull_mode;
+        r[2] = (uint32_t)dgl_gl.front_face;
+        r[3] = (uint32_t)(dgl_gl.shade_model == GL_FLAT), r[4] = 0, r[5] = 0;
+        for (i = 0; i < 6; i++)
+            if (e->key.clip >> i & 1u)
+                r[5] |= 2u << (4 * i);
+        if (!trast_ok || memcmp(r, trast_last, sizeof r)) {
+            tnt2_curie_raster((int)r[0], r[1], r[2], (int)r[3], 0, r[5]);
+            memcpy(trast_last, r, sizeof r);
+            trast_ok = 1;
+        }
+    }
+    memset(comps, 0, sizeof comps);
+    comps[0] = 4;
+    if (c->attrib_en & 0x4u)
+        comps[2] = 3;
+    if (c->attrib_en & 0x8u)
+        comps[3] = 4;
+    if (c->attrib_en & 0x100u)
+        comps[8] = e->key.texr_used ? 3 : 2;
+    if (c->attrib_en & 0x200u)
+        comps[9] = e->key.texr_used ? 3 : 2;
+    for (fl = 0, i = 0; i < 16; i++)
+        fl += comps[i];
+    if (!tattr_ok || memcmp(comps, tattr_last, sizeof comps)) {
+        tnt2_rankine_attrs(comps);
+        memcpy(tattr_last, comps, sizeof comps);
+        tattr_ok = 1;
+    }
+    tnt2_rankine_prim_begin((int)mode);
+    for (nb = 0, i = 0; i < count; i++) {
+        float *o = tnl_buf + nb * fl;
+        dgl_vertex_of(idx ? idx[i] : first + i, &v);
+        o[0] = v.pos[0], o[1] = v.pos[1], o[2] = v.pos[2], o[3] = v.pos[3];
+        k = 4;
+        if (comps[2])
+            o[k] = v.nrm[0], o[k + 1] = v.nrm[1], o[k + 2] = v.nrm[2], k += 3;
+        if (comps[3])
+            o[k] = v.col[0], o[k + 1] = v.col[1], o[k + 2] = v.col[2], o[k + 3] = v.col[3], k += 4;
+        if (comps[8]) {
+            o[k++] = v.tex[0], o[k++] = v.tex[1];
+            if (comps[8] == 3)
+                o[k++] = v.texr[0];
+        }
+        if (comps[9]) {
+            o[k++] = v.tex1[0], o[k++] = v.tex1[1];
+            if (comps[9] == 3)
+                o[k++] = v.texr[1];
+        }
+        if (++nb * fl + fl > TNL_STAGE) {
+            tnt2_rankine_prim_data(tnl_buf, nb, fl);
+            nb = 0;
+        }
+    }
+    if (nb)
+        tnt2_rankine_prim_data(tnl_buf, nb, fl);
+    tnt2_rankine_prim_end();
+    tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
+           mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
+    dgl_prims.tris_in += tris;
+    if (!tnl_draws_n++)
+        DGL_WARN("DGL-NV40 the card's own transform draws (DGL_TNL=1)");
+    tnl_tris_n += tris;
+    return 1;
+}
+
 static void install(void)
 {
     const char *why;
@@ -877,6 +1137,11 @@ static void install(void)
     dgl_sink.line = rb_line;
     dgl_sink.point = rb_point;
     dgl_sink.end = rb_end;
+    dgl_sink.tnl = rb_tnl;                      /* (D4: DGL_TNL=1 on the NV40; else it says no at once) */
+    dgl_sink.tnl_imm = tnl_enabled();
+    tnl_now = tvp_ok = tattr_ok = trast_ok = 0;
+    memset(vpc, 0, sizeof vpc);
+    vpc_next = 0, vp_slot_next = 16, tvp_cur = tconst_of = -1;
 }
 
 static uint32_t ub(float v)
@@ -895,6 +1160,7 @@ static void clear(GLbitfield mask)
     int masked = 0;
     if (!dgl_ctx.active || !rg_tnt2.active)
         return;
+    tnl_leave();                                        /* (D4: the masked quad's window coordinates) */
     validate();                                         /* (the target set) */
     flush();
     scissor(0, c);
@@ -968,6 +1234,7 @@ static void caps(dgl_caps *c)
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TEX_FILTER's 13 bits: -16 to +15.996; Mesa's 15) */
         c->max_samples = 4;                     /* (D3: 2 or 4: GL_SAMPLES says) */
+        c->hw_tnl = tnl_enabled();              /* (D4: GL_DGL_hw_tnl while DGL_TNL=1 sends draws through it) */
         if (e && *e)
             tnt2_rk_filtopt40 = (uint32_t)strtoul(e, NULL, 0);
     }
@@ -1018,6 +1285,7 @@ static void resolve(void)
     if (!ms_n)
         return;
     flush();
+    tnl_leave();                                /* (D4: window coordinates for the quad) */
     tnt2_rk_ms = 0;
     tnt2_rankine_target(rg_tnt2_color_off(dgl_ctx.draw_front), rg_tnt2.z_off, rg_tnt2.pitch_bytes, rg_tnt2.width,
                         rg_tnt2.height, rg_tnt2.bpp);
@@ -1144,7 +1412,9 @@ static void tex_reset(uint32_t start, uint32_t end)
 static void stats(dgl_be_stats *s)
 {
     memset(s, 0, sizeof *s);
-    s->tris_offloaded = tris;                   /* (every triangle: the chip sets them up) */
+    s->tris_offloaded = tris + (uint32_t)tnl_tris_n;   /* (every triangle: the chip sets them up) */
+    s->tris_tnl = (uint32_t)tnl_tris_n;         /* (D4: and transforms these) */
+    s->tnl_draws = (uint32_t)tnl_draws_n;
     s->mem_used = dgl_vram_used();
 }
 

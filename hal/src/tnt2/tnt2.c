@@ -215,6 +215,8 @@ void tnt2_ring_dump(int before, int after, void (*out)(const char *line))
 
 static int trap_check(void);
 
+int tnt2_ring_stuck;                     /* (D4) times the ring's wait gave up: a stuck chip */
+
 static void ring_wait(int size)
 {
     int get;
@@ -241,8 +243,10 @@ static void ring_wait(int size)
             }
         } else
             ring_free = get - ring_cur - 1;
-        if (sys_time_us() - t0 > 1000000u)              /* (a stuck chip: give up rather than hang the PC) */
+        if (sys_time_us() - t0 > 1000000u) {            /* (a stuck chip: give up rather than hang the PC) */
+            tnt2_ring_stuck++;
             return;
+        }
     }
 }
 

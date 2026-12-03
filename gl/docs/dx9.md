@@ -21,7 +21,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's branch `d3g` |
-| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | |
+| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 on branch `d4` (DGL_TNL=1) |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
@@ -87,6 +87,52 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D4: the 7600 GT's own transform, inline (2026-12-03)
+
+- **What draws there** (`gl/src/backend/nv30`, `DGL_TNL=1`; D5 decides the default): every triangle draw of GL's
+  (triangles, strips, fans, quads, quad strips, polygons), immediate mode's too (`dgl_sinks.tnl_imm`: one transform
+  for every draw, so multipass stays exact). D2's fixed-function program (`progff.c`) runs on the card
+  (`nv40vp.c`'s words). Object-space vertices go inline, and the card clips and transforms to the viewport.
+  `GL_DGL_hw_tnl` is offered while it is on.
+- **Kept on the CPU's path:**
+  - lines and points (their widths);
+  - polygon modes and polygon offset;
+  - two-sided lighting;
+  - cube maps;
+  - flat-shaded quads and polygons (GL's provoking vertex).
+- **The program:** the generator's outputs moved to the sets the fragment program reads, as the CPU path sends them.
+  Unit u's coordinates go to its stage's set and the fog distance (FOGC.x, -z_eye) to the set after them; the rest is
+  dropped, then pir's dead code. It is compiled at constants from 0.
+  - Up to 8 programs stay resident at slots from 16 (the CPU path's pass-through at 0), keyed by the generator's serial
+    and the sets' mapping.
+  - Constants: all of them when the program changes, else the groups that moved (the generator's lo..hi).
+- **The fragment programs** fetch by TXP (q divided per pixel: the card keeps q), a variant of each in the slot cache
+  (`tnt2_rk_fp_txp`; `test_rkfprog` checks every case's TXP build: the same words but the fetches' opcode).
+- **Switching:** the hook switches to the card's state (ENGINE 0x11, the program, the viewport, culling and
+  shading). The CPU path's own entry points switch back lazily (`cpu_mode`); clears and the resolve leave first.
+- **A stuck ring** (`tnt2_ring_stuck`: the ring's wait gave up) stops the card's transform with a DGL-WARN.
+  `DGL_TNL_TRACE=1` names each program sent: its slot, instructions, temps, constants, inputs and outputs.
+- **On p4cuda:**
+  - conformance 48/48 at 16 bits (43 tests drawn by the card) and at 32 (45, t33 and t45 included);
+  - 48/48 with `DGL_TNL` unset (no test drawn by it: the path as before);
+  - `test_rkfprog` 7,949 checks, host tier PASS.
+  - Found on the way: the card's facing allows for the viewport's flip, so GL's front face goes to FRONT_FACE as it
+    is (t05, t13).
+- **Same-content A/B** (Echoes c5a0099 with `EV_ENGINE=1`, Fifth Wheel 1373345 with `FW_ENGINE=1`; triangles and
+  draws a frame equal both ways; two rounds each, equal to 0.1%):
+
+| Scene | CPU transform | The card's | |
+|---|---|---|---|
+| ECHB walk high (3,951 triangles, 140 draws) | 106.6 fps | 108.4 | +1.7% |
+| ECHB fly high (2,916, 43) | 124.6 | 146.2 | +17% |
+| ECHB space high (1,615, 27) | 290.7 | 350.8 | +21% |
+| FW1 (1,019 triangles) | 681.8 | 753.5 | +10.5% |
+| FW1H (7,271) | 128.7 | 128.5 | none (median frame 8.40 -> 7.70 ms) |
+
+  The inline path sends each index's vertex whole, fetched and converted again for every use: indexed meshes
+  (Fifth Wheel's world chunks, Echoes' terrain) pay for vertices the CPU path transformed once. D5's buffers and
+  index buffers in video memory are the cure.
 
 ## D3: multisampling and alpha to coverage (the X1650 Pro and the 7600 GT, 2026-12-03)
 
