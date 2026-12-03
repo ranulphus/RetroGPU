@@ -162,8 +162,9 @@ if [ "$tier" = merge ]; then
     pstep gl-g4exp           python3 gl/tools/silicon/g4exp.py loopa --card g450,g400,g200
     pstep gl-sdl-g400        make -s -C gl loopa-sdl CARD=g400
     pstep gl-classicube-g400 make -s -C gl loopa-classicube CARD=g400
-    pstep gl-quake-g400      make -s -C gl loopa-quake GAME=quake CARD=g400
-    pstep gl-quake2-g400     make -s -C gl loopa-quake GAME=quake2 CARD=g400
+    # (-o quake: gl-build-ports built the ports; two lanes rebuilding them at once raced in one tree, 2026-12-03)
+    pstep gl-quake-g400      make -s -C gl -o quake loopa-quake GAME=quake CARD=g400
+    pstep gl-quake2-g400     make -s -C gl -o quake loopa-quake GAME=quake2 CARD=g400
 fi
 wait
 
