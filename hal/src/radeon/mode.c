@@ -343,3 +343,108 @@ int radeon_mode_write(volatile uint8_t *mmio, unsigned flags, const struct radeo
     wr32(mmio, R_GRPH_BUFFER_CNTL, grph_buffer_cntl);
     return ok ? 0 : -1;
 }
+
+/* ---- the Mobility's LVDS panel */
+
+int radeon_bios_lcd(const uint8_t *rom, uint32_t len, struct hal_timing *native)
+{
+    uint32_t hdr, lcd, w, h, i;
+    memset(native, 0, sizeof *native);
+    if (len < 0x4A || rom[0] != 0x55 || rom[1] != 0xAA)
+        return -1;
+    hdr = rd16(rom + 0x48);
+    if (hdr + 0x42 > len)
+        return -1;
+    lcd = rd16(rom + hdr + 0x40);
+    if (!lcd || lcd + 64 + 32 > len)
+        return -1;
+    w = rd16(rom + lcd + 0x19), h = rd16(rom + lcd + 0x1B);
+    if (!w || !h)
+        return -1;
+    for (i = 0; i < 32; i++) {
+        uint32_t m = rd16(rom + lcd + 64 + i * 2), hfp, hbl, hs, vfp, vbl, vs;
+        if (!m || m + 30 > len)
+            break;
+        if (rd16(rom + m) != w || rd16(rom + m + 2) != h)
+            continue;
+        hbl = (rd16(rom + m + 17) - rd16(rom + m + 19)) * 8u;
+        hfp = (rd16(rom + m + 21) - rd16(rom + m + 19) - 1u) * 8u;
+        if (hfp > w)
+            hfp = (10u - 1u) * 8u;                  /* (radeon_combios.c's for a nonsense front porch) */
+        hs = rom[m + 23] * 8u;
+        vbl = rd16(rom + m + 24) - rd16(rom + m + 26);
+        vfp = (rd16(rom + m + 28) & 0x7FFu) - rd16(rom + m + 26);
+        vs = (rd16(rom + m + 28) & 0xF800u) >> 11;
+        if (hbl < hfp + hs || vbl < vfp + vs || !rd16(rom + m + 9))
+            return -1;
+        native->pclk_khz = rd16(rom + m + 9) * 10u;
+        native->h_active = (uint16_t)w, native->h_front = (uint16_t)hfp, native->h_sync = (uint16_t)hs;
+        native->h_back = (uint16_t)(hbl - hfp - hs);
+        native->v_active = (uint16_t)h, native->v_front = (uint16_t)vfp, native->v_sync = (uint16_t)vs;
+        native->v_back = (uint16_t)(vbl - vfp - vs);
+        native->flags = 0;
+        return 0;
+    }
+    return -1;
+}
+
+int radeon_lvds_timing(const struct hal_timing *native, unsigned w, unsigned h, struct hal_timing *out)
+{
+    if (!w || !h || w > native->h_active || h > native->v_active || (w & 7u))
+        return -1;
+    *out = *native;
+    out->h_active = (uint16_t)w, out->v_active = (uint16_t)h;
+    return 0;
+}
+
+/* (xf86-video-ati's FP_HORZ_STRETCH and FP_VERT_STRETCH fields) */
+#define HS_RATIO_MASK   0xFFFFu
+#define HS_ENABLE       (1u << 25)
+#define HS_BLEND        (1u << 26)
+#define HS_LOOP_STRETCH 0x70000000u
+#define HS_AUTO_INC     0x80000000u
+#define VS_RATIO_MASK   0xFFFu
+#define VS_ENABLE       (1u << 25)
+#define VS_BLEND        (1u << 26)
+#define VS_RESERVED     0x71000000u
+#define VS_AUTO_INC     0x80000000u
+#define RATIO_MAX       4096u
+
+void radeon_lvds_stretch(const struct hal_timing *native, unsigned w, unsigned h, uint32_t horz_was,
+                         uint32_t vert_was, uint32_t *horz, uint32_t *vert)
+{
+    uint32_t hs = horz_was & (HS_LOOP_STRETCH | HS_AUTO_INC), vs = vert_was & (VS_RESERVED | VS_AUTO_INC);
+    uint32_t pw = native->h_active, ph = native->v_active;
+    if (w > pw)
+        w = pw;
+    if (h > ph)
+        h = ph;
+    if (w == pw)
+        hs |= (w / 8u - 1u) << 16;
+    else
+        hs |= (((w + ((hs & HS_AUTO_INC) ? 1u : 0u)) * RATIO_MAX / pw + 1u) & HS_RATIO_MASK) | HS_BLEND | HS_ENABLE
+              | (pw / 8u - 1u) << 16;
+    if (h == ph)
+        vs |= (h - 1u) << 12;
+    else
+        vs |= (((h + ((vs & VS_AUTO_INC) ? 1u : 0u)) * RATIO_MAX / ph + 1u) & VS_RATIO_MASK) | VS_ENABLE | VS_BLEND
+              | (ph - 1u) << 12;
+    *horz = hs, *vert = vs;
+}
+
+int radeon_lvds_write(volatile uint8_t *mmio, const struct hal_timing *native, const struct radeon_crtc_set *s)
+{
+    uint32_t hs, vs;
+    if (!(rd32(mmio, 0x2D0) & 1u))              /* (LVDS_GEN_CNTL's LVDS_ON: the panel the BIOS lit) */
+        return 0;
+    radeon_lvds_stretch(native, s->h_display, s->v_display, rd32(mmio, 0x28C), rd32(mmio, 0x290), &hs, &vs);
+    wr32(mmio, 0x28C, hs);
+    wr32(mmio, 0x290, vs);
+    wr32(mmio, 0x27C, 0);
+    wr32(mmio, 0x278, 0);
+    wr32(mmio, 0x2C4, s->h_sync_strt_wid);
+    wr32(mmio, 0x2C8, s->v_sync_strt_wid);
+    wr32(mmio, 0x250, s->h_total_disp);
+    wr32(mmio, 0x254, s->v_total_disp);
+    return 1;
+}

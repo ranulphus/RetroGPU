@@ -89,4 +89,26 @@ uint32_t radeon_pll_read(volatile uint8_t *mmio, unsigned flags, uint8_t index, 
    0 (no DVI on). */
 int radeon_fp_write(volatile uint8_t *mmio, const struct radeon_crtc_set *s, uint32_t tmds_split_10khz);
 
+/* ---- (the Mobility M6 and M7: an LVDS panel, the T42's 1024x768, GLOS branch m7-lvds) */
+
+/* The panel's own size and timing from the video BIOS's LCD table (COMBIOS: the header's word at +40h; its size at
+   +19h and +1Bh; the words at +64 point at its modes' entries, the panel's own size among them: the totals, the
+   syncs and the clock as radeon_combios.c's radeon_combios_get_lvds_info reads them; behaviour only). 0, or -1 (no
+   table, or no entry of the panel's size). */
+int radeon_bios_lcd(const uint8_t *rom, uint32_t len, struct hal_timing *native);
+/* A mode w by h on the panel, its scaler stretching it to the panel's size: the picture w by h within the panel's
+   own blanking, syncs and clock (the legacy chips' panel mode fix-up: X.org's RMX, Linux's
+   radeon_panel_mode_fixup), at most the panel's size. 0, or -1 (larger than the panel, or not in 8s across). */
+int radeon_lvds_timing(const struct hal_timing *native, unsigned w, unsigned h, struct hal_timing *out);
+/* The panel's scaler for CRTC 1's mode s (radeon_crtc_compute's, of radeon_lvds_timing's timing): the stretch to
+   the panel's size (FP_HORZ_STRETCH and FP_VERT_STRETCH: the ratio, blended, on; the size alone where the mode is
+   the panel's; the auto-ratio increment and reserved bits kept), the timing's copies (FP_CRTC_H/V_TOTAL_DISP,
+   FP_H/V_SYNC_STRT_WID), CRTC_MORE_CNTL and FP_HORZ_VERT_ACTIVE 0, as xf86-video-ati's RADEONInitRMXRegisters for
+   an LCD. LVDS_GEN_CNTL (the panel's power, backlight and CRTC) is left as the BIOS set it. 1 if written, 0 (no
+   panel on: LVDS_GEN_CNTL's LVDS_ON clear). */
+int radeon_lvds_write(volatile uint8_t *mmio, const struct hal_timing *native, const struct radeon_crtc_set *s);
+/* The stretch registers' values alone (radeon_lvds_write's, from the registers as they were): host-tested. */
+void radeon_lvds_stretch(const struct hal_timing *native, unsigned w, unsigned h, uint32_t horz_was,
+                         uint32_t vert_was, uint32_t *horz, uint32_t *vert);
+
 #endif
