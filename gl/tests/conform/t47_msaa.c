@@ -1,7 +1,9 @@
 /* t47: GL_ARB_multisample's edges (D3, gl/docs/dx9.md). Frame t47_0: rectangles on whole pixels, the same with
  * samples or without (compared with Mesa as any frame). Then, where the context has samples (GL_SAMPLES 2 or more,
  * asked for by CT_SAMPLES): a white triangle over black whose lower edge rises 60 rows over 620 columns, read back.
- * The pixels the edge crosses take values between black and white (in most columns, and at least two such values),
+ * The pixels the edge crosses take values between black and white (in at least half the columns, and at least two
+ * such values: a pixel is mixed only while the edge passes between its lowest and highest sample, 8/12 of a row for
+ * the R500's 4x pattern, the X1650 Pro 61% of columns; without samples none),
  * the rows well inside are white and well outside black. Judged by the test itself: OSMesa draws no samples, and
  * a card without them (or at 16 bits on the X1650 Pro) says so and measures nothing. */
 #include "ct.h"
@@ -85,7 +87,7 @@ void ct_run(void)
         cols++;
         mixed += got_mixed;
     }
-    ct_check("edge-mixed", mixed * 10 >= cols * 8, "%d of %d columns with a pixel between black and white on the edge",
+    ct_check("edge-mixed", mixed * 2 >= cols, "%d of %d columns with a pixel between black and white on the edge",
              mixed, cols);
     ct_check("edge-levels", levels >= 2, "%d levels between (in sixteenths)", levels);
     ct_check("inside-outside", bad_in == 0 && bad_out == 0, "%d pixels not white inside, %d not black outside",

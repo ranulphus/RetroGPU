@@ -323,6 +323,8 @@ int dglInit(const DGLConfig *cfg)
         c = *cfg;
         if (!c.width || !c.height) { c.width = 640; c.height = 480; }
     }
+    if (c.samples < 2 && getenv("DGL_SAMPLES") && atoi(getenv("DGL_SAMPLES")) > 1)
+        c.samples = atoi(getenv("DGL_SAMPLES"));   /* (D3: samples for a program that doesn't ask, as DGL_ANISO) */
     /* (The colour depth is the device's to refuse: the Matrox cards draw 16 bits, the memory device 8, 16
        or 32.) */
     if (dgl_glos_want()) {
