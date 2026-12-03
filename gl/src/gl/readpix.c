@@ -23,6 +23,7 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         return;
     stride = w * bpp;
     stride = (stride + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
+    dgl_resolve();                          /* (multisampled: the samples averaged first) */
     dgl_sync();                             /* the LFB is not ordered with queued draws */
     dgl_regcrc("read");
     DGL_GPU_QUIET();                        /* (the CPU's work from here) */

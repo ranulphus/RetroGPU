@@ -34,6 +34,8 @@ void dgl_gl_reset(void)
     dgl_gl.shade_model = GL_SMOOTH;
     dgl_gl.polygon_mode = GL_FILL;
     dgl_gl.dither = 1;
+    dgl_gl.multisample = 1;
+    dgl_gl.sample_cov_value = 1.0f;
     dgl_gl.color_mask[0] = dgl_gl.color_mask[1] = dgl_gl.color_mask[2] = dgl_gl.color_mask[3] = GL_TRUE;
     dgl_gl.clear_depth = 1.0;
     dgl_gl.depth_near = 0.0;

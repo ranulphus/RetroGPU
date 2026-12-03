@@ -223,6 +223,21 @@ static int opened(const DGLConfig *c, const rg_opened *op)
     after_init(c);
     dgl_textures_reset(op->mem_start, op->mem_end);
     dgl_be->install();
+    dgl_ctx.samples = 0;
+    if (c->samples > 1) {                       /* (D3: the back end's own multisample buffers) */
+        dgl_ctx.samples = dgl_be->msaa ? dgl_be->msaa(c->samples) : 0;
+        if (dgl_ctx.samples < 2)
+            dgl_ctx.samples = 0;
+        if (dgl_ctx.samples != c->samples) {
+            if (c->exact) {
+                dgl_teardown();
+                dgl_set_error("%d samples: this card gives %d at %dx%dx%d", c->samples, dgl_ctx.samples,
+                              op->width, op->height, dgl_ctx.color_bits);
+                return -1;
+            }
+            DGL_WARN("DGL-WARN asked %d samples: given %d (the card's closest)", c->samples, dgl_ctx.samples);
+        }
+    }
     if (op->window) {
         DGL_GPU_QUIET();
         DGL_INFO("DGL-INIT %dx%d pitch=%d double=%d depth=%d heap=%lu..%lu window (GLOS)", c->width, c->height,
@@ -605,12 +620,24 @@ static void drain_with_hook(void)
     dgl_sync();
 }
 
+/* Multisampled (D3): the back end averages the samples into the buffer drawn to, and the engine finishes it,
+ * before anything reads that buffer or shows it. */
+void dgl_resolve(void)
+{
+    if (dgl_ctx.samples > 1 && dgl_be && dgl_be->resolve) {
+        dgl_be->resolve();
+        drain_with_hook();
+    }
+}
+
 static void swap_buffers(void)
 {
     PROF_SCOPE(PROF_D_SWAP);
 #ifdef __DJGPP__
     __djgpp_nearptr_enable();           /* the consumer may have turned near pointers off */
 #endif
+    if (dgl_ctx.samples > 1 && dgl_be->resolve)
+        dgl_be->resolve();              /* (multisampled: averaged into the buffer shown next; the drain below waits) */
     if (stats_on || dgl_ftrace_on) {
         uint32_t t0 = sys_time_us(), dt;
         drain_with_hook();              /* retired texture blocks go back to the heap */

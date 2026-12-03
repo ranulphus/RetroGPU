@@ -146,6 +146,9 @@ typedef struct {
     int texture_2d1;                   /* GL_TEXTURE_2D on texture unit 1 */
     int texture_cube[2];               /* GL_TEXTURE_CUBE_MAP_ARB per unit (above GL_TEXTURE_2D where both are on) */
     int active_unit, client_unit;      /* GL_ARB_multitexture: 0 or 1 */
+    /* GL_ARB_multisample (D3): GL_MULTISAMPLE (on by default), alpha to coverage and to one, the sample coverage */
+    int multisample, sample_a2c, sample_a2one, sample_coverage, sample_cov_invert;
+    GLfloat sample_cov_value;
     /* Raster state */
     GLenum  depth_func, blend_src, blend_dst, alpha_func, cull_mode, front_face, shade_model;
     GLenum  fog_mode, polygon_mode;

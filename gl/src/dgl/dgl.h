@@ -62,7 +62,9 @@ typedef struct {
     int      double_buffer, color_bits, depth_bits, stencil_bits, vsync;
     int      draw_front, read_front;      /* glDrawBuffer/glReadBuffer chose GL_FRONT */
     unsigned window;                      /* a GLOS window's handle, 0 full screen */
+    int      samples;                     /* GL_ARB_multisample: the samples a pixel the back end gave, 0 none */
 } dgl_context;
+void dgl_resolve(void);                   /* multisampled: averaged into the buffer drawn to (before reads) */
 int  dgl_present_front(void);             /* scaled, single-buffered or GL_FRONT: show the render buffer now (1 if
                                              the device did; 0 in modes that are not scaled) */
 extern dgl_context dgl_ctx;

@@ -68,6 +68,14 @@ static int query(GLenum p, double *v)
     case GL_TEXTURE_CUBE_MAP_ARB: v[0] = dgl_gl.texture_cube[dgl_gl.active_unit]; return 1;
     case GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB: { dgl_caps c; dgl_get_caps(&c); v[0] = c.cube ? c.max_texture_size : 0; return 1; }
     case GL_DITHER: v[0] = dgl_gl.dither; return 1;
+    case GL_MULTISAMPLE_ARB: v[0] = dgl_gl.multisample; return 1;
+    case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB: v[0] = dgl_gl.sample_a2c; return 1;
+    case GL_SAMPLE_ALPHA_TO_ONE_ARB: v[0] = dgl_gl.sample_a2one; return 1;
+    case GL_SAMPLE_COVERAGE_ARB: v[0] = dgl_gl.sample_coverage; return 1;
+    case GL_SAMPLE_COVERAGE_VALUE_ARB: v[0] = dgl_gl.sample_cov_value; return 1;
+    case GL_SAMPLE_COVERAGE_INVERT_ARB: v[0] = dgl_gl.sample_cov_invert; return 1;
+    case GL_SAMPLE_BUFFERS_ARB: v[0] = dgl_ctx.samples > 1; return 1;     /* (what the context got) */
+    case GL_SAMPLES_ARB: v[0] = dgl_ctx.samples > 1 ? dgl_ctx.samples : 0; return 1;
     case GL_POLYGON_OFFSET_FILL: v[0] = dgl_gl.offset_fill; return 1;
     case GL_STENCIL_TEST: v[0] = dgl_gl.stencil_test; return 1;
     case GL_SHARED_TEXTURE_PALETTE_EXT: v[0] = dgl_gl.shared_palette; return 1;
@@ -232,6 +240,9 @@ static const char *extensions(void)
             strcat(buf, "GL_EXT_texture_filter_anisotropic ");
         if (c.max_lod_bias > 0.0f)
             strcat(buf, "GL_EXT_texture_lod_bias ");
+        if (c.max_samples > 1)                  /* (D3: where the back end draws multisampled; GL_SAMPLES says how
+                                                   many this context got, 0 at 16 bits on the X1650 Pro) */
+            strcat(buf, "GL_ARB_multisample ");
         be = dgl_be, dev = dgl_dev;
     }
     return buf;

@@ -28,6 +28,7 @@ typedef struct {
     int dot3;                       /* GL_ARB_texture_env_dot3's combines (with two units or more) */
     int cube;                       /* GL_ARB_texture_cube_map (the back end draws dgl_unit_cube's) */
     int hw_tnl;                     /* draws go through the card's transform engine (GL_DGL_hw_tnl; DGL_TNL=0: no) */
+    int max_samples;                /* GL_ARB_multisample: the most samples a context can get here; 0 or 1: none */
 } dgl_caps;
 void dgl_get_caps(dgl_caps *c);     /* ext.c: the back end's caps, zeroed first and made consistent */
 
@@ -49,6 +50,11 @@ typedef struct dgl_backend {
 
     /* Drawing */
     void (*install)(void);          /* its drawing into dgl_sink (after each open) */
+    /* GL_ARB_multisample (D3), after install: buffers for up to `samples` samples a pixel (the back end's own, in
+     * the card's memory; the device's stay single-sample): the count it gave, 0 none (or NULL: never). resolve
+     * then averages them into the buffer drawn to (dgl_ctx.draw_front's), at a swap and before any read. */
+    int  (*msaa)(int samples);
+    void (*resolve)(void);
     void (*clear)(GLbitfield mask); /* colour, depth: dgl_gl's values, scissor and masks */
     void (*synced)(void);           /* the device's sync completed: queued drawing has read everything */
 

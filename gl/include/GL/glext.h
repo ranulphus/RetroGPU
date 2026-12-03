@@ -113,6 +113,18 @@
 #ifndef GL_RESCALE_NORMAL_EXT
 #define GL_RESCALE_NORMAL_EXT 0x803A
 #endif
+/* GL_ARB_multisample (D3, gl/docs/dx9.md: the X1650 Pro at 32 bits) */
+#ifndef GL_MULTISAMPLE_ARB
+#define GL_MULTISAMPLE_ARB              0x809D
+#define GL_SAMPLE_ALPHA_TO_COVERAGE_ARB 0x809E
+#define GL_SAMPLE_ALPHA_TO_ONE_ARB      0x809F
+#define GL_SAMPLE_COVERAGE_ARB          0x80A0
+#define GL_SAMPLE_BUFFERS_ARB           0x80A8
+#define GL_SAMPLES_ARB                  0x80A9
+#define GL_SAMPLE_COVERAGE_VALUE_ARB    0x80AA
+#define GL_SAMPLE_COVERAGE_INVERT_ARB   0x80AB
+#define GL_MULTISAMPLE_BIT_ARB          0x20000000
+#endif
 #ifndef GL_TEXTURE_CUBE_MAP_ARB
 #define GL_NORMAL_MAP_ARB 0x8511
 #define GL_REFLECTION_MAP_ARB 0x8512
@@ -268,6 +280,8 @@ typedef ptrdiff_t GLsizeiptrARB;
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* GL_ARB_multisample */
+void APIENTRY glSampleCoverageARB(GLclampf value, GLboolean invert);
 /* GL_ARB_multitexture (G400 and G450) */
 void APIENTRY glActiveTextureARB(GLenum target);
 void APIENTRY glClientActiveTextureARB(GLenum target);

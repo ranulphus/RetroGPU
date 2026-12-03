@@ -25,6 +25,10 @@ typedef struct {
        a stencil as none), said in a DGL-WARN line; glGetIntegerv's GL_RED_BITS, GL_DEPTH_BITS and GL_STENCIL_BITS
        give what it got. exact nonzero: dglInit fails instead (dglGetErrorString says what the card has). */
     int exact;
+    /* v1.10 (GL_ARB_multisample, gl/docs/dx9.md D3): samples a pixel, 0 or 1 none; 2, 4 or 6 asked. The closest the
+       card gives (fewer, or none: the X1650 Pro multisamples 32-bit colour only), said in a DGL-WARN line, or with
+       exact nonzero an error; GL_SAMPLES says what the context got. */
+    int samples;
 } DGLConfig;
 
 typedef struct {
@@ -68,7 +72,7 @@ typedef struct {
    dglSetPresentLag; 0x0106 dglGlosHints; 0x0107 a GLOS window on any desktop; 0x0108 DGL_GLOS_FULL
    (the software renderer's where the Matrox engine can't draw one: B3); 0x0109 DGLConfig.exact and the best
    fit (what a card can't draw given as its closest), 24-bit depth reported by GL_DEPTH_BITS. */
-#define DGL_API_VERSION 0x0109
+#define DGL_API_VERSION 0x010A
 
 /* The library's version string, e.g. "DOS-GL 0.3 (<build>)". */
 const char *dglVersion(void);

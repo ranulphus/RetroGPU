@@ -37,6 +37,7 @@ int dglSnapshot(const char *path)
         fclose(f);
         return -1;
     }
+    dgl_resolve();                                /* (multisampled: the samples averaged first) */
     dgl_sync();                                   /* the LFB is not ordered with queued draws */
     DGL_GPU_QUIET();
     fprintf(f, "P6\n%d %d\n255\n", dgl_ctx.width, dgl_ctx.height);

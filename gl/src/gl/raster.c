@@ -15,6 +15,10 @@ static int *cap_flag(GLenum cap)
     case GL_TEXTURE_2D:   return dgl_gl.active_unit ? &dgl_gl.texture_2d1 : &dgl_gl.texture_2d;
     case GL_TEXTURE_CUBE_MAP_ARB: return &dgl_gl.texture_cube[dgl_gl.active_unit];
     case GL_DITHER:       return &dgl_gl.dither;
+    case GL_MULTISAMPLE_ARB: return &dgl_gl.multisample;
+    case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB: return &dgl_gl.sample_a2c;
+    case GL_SAMPLE_ALPHA_TO_ONE_ARB: return &dgl_gl.sample_a2one;
+    case GL_SAMPLE_COVERAGE_ARB: return &dgl_gl.sample_coverage;
     case GL_POLYGON_OFFSET_FILL: return &dgl_gl.offset_fill;
     case GL_STENCIL_TEST: return &dgl_gl.stencil_test;
     case GL_SHARED_TEXTURE_PALETTE_EXT: return &dgl_gl.shared_palette;
@@ -38,7 +42,8 @@ static unsigned cap_dirty(GLenum cap)
     case GL_SHARED_TEXTURE_PALETTE_EXT: return DGL_DIRTY_TEXTURE | DGL_DIRTY_RASTER;
     case GL_FOG:          return DGL_DIRTY_FOG | DGL_DIRTY_TEXTURE | DGL_DIRTY_RASTER;   /* (a white texel when untextured) */
     case GL_DEPTH_TEST: case GL_CULL_FACE: case GL_BLEND: case GL_ALPHA_TEST: case GL_DITHER:
-    case GL_POLYGON_OFFSET_FILL: case GL_STENCIL_TEST:
+    case GL_POLYGON_OFFSET_FILL: case GL_STENCIL_TEST: case GL_MULTISAMPLE_ARB: case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB:
+    case GL_SAMPLE_ALPHA_TO_ONE_ARB: case GL_SAMPLE_COVERAGE_ARB:
         return DGL_DIRTY_RASTER;
     case GL_LIGHTING: case GL_COLOR_MATERIAL: case GL_NORMALIZE: case GL_RESCALE_NORMAL_EXT: case GL_LIGHT0:
     case GL_LIGHT1: case GL_LIGHT2: case GL_LIGHT3: case GL_LIGHT4: case GL_LIGHT5: case GL_LIGHT6: case GL_LIGHT7:
@@ -346,4 +351,12 @@ void APIENTRY glNormal3f(GLfloat nx, GLfloat ny, GLfloat nz)
 {
     dgl_gl.cur_normal[0] = nx, dgl_gl.cur_normal[1] = ny, dgl_gl.cur_normal[2] = nz;
     dgl_gl.nrm_used = 1;
+}
+
+/* GL_ARB_multisample's coverage: the fraction of samples written (clamped), inverted on request. */
+void APIENTRY glSampleCoverageARB(GLclampf value, GLboolean invert)
+{
+    dgl_gl.sample_cov_value = value < 0 ? 0.0f : value > 1 ? 1.0f : value;
+    dgl_gl.sample_cov_invert = invert != GL_FALSE;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
