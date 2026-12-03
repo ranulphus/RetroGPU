@@ -1,0 +1,359 @@
+/* test_nv40vp.c - the NV40 vertex program compiler (hal/src/tnt2/nv40vp.c, D2): its words run by an interpreter of
+ * the NV40's encoding (Mesa's nv40_vertprog.h fields; each opcode reading the sources the hardware reads: ADD 0 and 2,
+ * the scalar unit 2; a source's abs before its negation; RSQ and LG2 of the value as it comes, no |x| of their own)
+ * that refuses what the hardware can't do (a temp read before it is written, two opcodes in one instruction, a
+ * destination out of range, LAST anywhere but the end), against pir's interpreter: the fixed-function programs of
+ * random GL states (ffstate.h), and random programs of every vertex opcode with 0/1 swizzles, mixed negations and
+ * several inputs and constants an instruction. */
+#include "unit.h"
+#include "../../src/gl/gl_prog.h"
+#include "tnt2/nv40vp.h"
+#include "ffstate.h"
+#include <string.h>
+
+/* ---- The NV40's interpreter ----------------------------------------------------------------------------------- */
+
+static float R[32][4], O[16][4], C[512][4], IN[16][4];
+static int Rdef[32], A0, A0def, Odef[16];
+static int bad;
+
+static void complain(const char *why, int pc)
+{
+    if (bad++ < 5)
+        fprintf(stderr, "nv40 interpreter: %s at instruction %d\n", why, pc);
+}
+
+static void source(const uint32_t *w, uint32_t sr, int pos, float v[4], int pc)
+{
+    const float *reg;
+    float x[4];
+    int c, i;
+    const int sw[4] = { (int)(sr >> 14 & 3u), (int)(sr >> 12 & 3u), (int)(sr >> 10 & 3u), (int)(sr >> 8 & 3u) };
+    switch (sr & 3u) {
+    case 1:
+        i = (int)(sr >> 2 & 31u);
+        if (!Rdef[i])
+            complain("a temp read before it is written", pc);
+        reg = R[i];
+        break;
+    case 2:
+        reg = IN[w[1] >> 8 & 15u];
+        break;
+    case 3:
+        i = (int)(w[1] >> 12 & 0x1FFu);
+        if (w[3] & 2u) {
+            if (!A0def)
+                complain("a relative constant before ARL", pc);
+            i += A0;
+        }
+        if (i < 0 || i >= 468)
+            complain("a constant out of range", pc), i = 0;
+        reg = C[i];
+        break;
+    default:
+        complain("a source of no type", pc);
+        reg = C[0];
+        break;
+    }
+    for (c = 0; c < 4; c++)
+        x[c] = reg[sw[c]];
+    for (c = 0; c < 4; c++) {
+        float y = (w[0] >> (21 + pos) & 1u) ? fabsf(x[c]) : x[c];
+        v[c] = (sr >> 16 & 1u) ? -y : y;
+    }
+}
+
+static int run_nv40(const nv40_vp *v)
+{
+    int pc;
+    memset(Rdef, 0, sizeof Rdef), memset(Odef, 0, sizeof Odef), A0def = 0;
+    for (pc = 0; pc < v->n; pc++) {
+        const uint32_t *w = v->w + 4 * pc;
+        const uint32_t s0 = ((w[1] & 0xFFu) << 9) | (w[2] >> 23), s1 = (w[2] >> 6) & 0x1FFFFu;
+        const uint32_t s2 = ((w[2] & 0x3Fu) << 11) | (w[3] >> 21);
+        const int vop = (int)(w[1] >> 22 & 31u), sop = (int)(w[1] >> 27 & 31u);
+        float a[4], b[4], c[4], r[4];
+        int k, slot, op, dt;
+        unsigned m;
+        if ((w[0] & 0x1FFCu) != ((7u << 10) | (0x1Bu << 2)))
+            complain("a condition other than TR", pc);
+        if (vop && sop)
+            complain("both units in one instruction", pc);
+        if (!vop && !sop) {
+            if ((w[3] & 1u) != (pc == v->n - 1))
+                complain("LAST misplaced", pc);
+            continue;
+        }
+        slot = sop ? 1 : 0, op = sop ? sop : vop;
+        if (slot == 0) {
+            source(w, s0, 0, a, pc);
+            if (op == NV40VP_VEC_ADD)
+                source(w, s2, 2, b, pc);
+            else if (op == NV40VP_VEC_MAD)
+                source(w, s1, 1, b, pc), source(w, s2, 2, c, pc);
+            else if (op != NV40VP_VEC_MOV && op != NV40VP_VEC_FRC && op != NV40VP_VEC_FLR && op != NV40VP_VEC_ARL)
+                source(w, s1, 1, b, pc);
+            switch (op) {
+            case NV40VP_VEC_MOV: pir_eval(PIR_MOV, a, a, a, r); break;
+            case NV40VP_VEC_MUL: pir_eval(PIR_MUL, a, b, b, r); break;
+            case NV40VP_VEC_ADD: pir_eval(PIR_ADD, a, b, b, r); break;
+            case NV40VP_VEC_MAD: pir_eval(PIR_MAD, a, b, c, r); break;
+            case NV40VP_VEC_DP3: pir_eval(PIR_DP3, a, b, b, r); break;
+            case NV40VP_VEC_DPH: pir_eval(PIR_DPH, a, b, b, r); break;
+            case NV40VP_VEC_DP4: pir_eval(PIR_DP4, a, b, b, r); break;
+            case NV40VP_VEC_DST: pir_eval(PIR_DST, a, b, b, r); break;
+            case NV40VP_VEC_MIN: pir_eval(PIR_MIN, a, b, b, r); break;
+            case NV40VP_VEC_MAX: pir_eval(PIR_MAX, a, b, b, r); break;
+            case NV40VP_VEC_SLT: pir_eval(PIR_SLT, a, b, b, r); break;
+            case NV40VP_VEC_SGE: pir_eval(PIR_SGE, a, b, b, r); break;
+            case NV40VP_VEC_FRC: pir_eval(PIR_FRC, a, a, a, r); break;
+            case NV40VP_VEC_FLR: pir_eval(PIR_FLR, a, a, a, r); break;
+            case NV40VP_VEC_ARL: A0 = (int)floorf(a[0]), A0def = 1; continue;
+            default: complain("an unknown vector opcode", pc); continue;
+            }
+            m = w[3] >> 13 & 15u;
+            dt = (int)(w[0] >> 15 & 63u);
+        } else {
+            float x;
+            source(w, s2, 2, a, pc);
+            x = a[0];
+            switch (op) {
+            case NV40VP_SCA_RCP: r[0] = 1.0f / x; break;
+            case NV40VP_SCA_RSQ: r[0] = 1.0f / sqrtf(x); break;          /* (no |x| of its own) */
+            case NV40VP_SCA_LG2: r[0] = logf(x) * 1.44269504088896341f; break;
+            case NV40VP_SCA_EX2: r[0] = powf(2.0f, x); break;
+            case NV40VP_SCA_SIN: r[0] = sinf(x); break;
+            case NV40VP_SCA_COS: r[0] = cosf(x); break;
+            case NV40VP_SCA_EXP: pir_eval(PIR_EXP, a, a, a, r); break;
+            case NV40VP_SCA_LOG: pir_eval(PIR_LOG, a, a, a, r); break;
+            case NV40VP_SCA_LIT: pir_eval(PIR_LIT, a, a, a, r); break;
+            default: complain("an unknown scalar opcode", pc); continue;
+            }
+            if (op != NV40VP_SCA_EXP && op != NV40VP_SCA_LOG && op != NV40VP_SCA_LIT)
+                r[1] = r[2] = r[3] = r[0];
+            m = w[3] >> 17 & 15u;
+            dt = (int)(w[3] >> 7 & 31u);
+        }
+        if (w[0] & (1u << 26))
+            for (k = 0; k < 4; k++)
+                r[k] = r[k] < 0 ? 0.0f : r[k] > 1 ? 1.0f : r[k];
+        {
+            const int result = slot ? (int)(w[3] >> 12 & 1u) : (int)(w[0] >> 30 & 1u), dest = (int)(w[3] >> 2 & 31u);
+            float *d;
+            if (result) {
+                if (dest > 14)
+                    complain("an output out of range", pc);
+                d = O[dest & 15], Odef[dest & 15] = 1;
+            } else if ((slot == 0 && dt != 63) || (slot == 1 && dt != 31)) {
+                if (dt > 31)
+                    complain("a temp out of range", pc);
+                d = R[dt & 31], Rdef[dt & 31] = 1;
+            } else {
+                complain("a result written nowhere", pc);
+                continue;
+            }
+            for (k = 0; k < 4; k++)     /* (the NV40's mask: x the high bit) */
+                if (m >> (3 - k) & 1u)
+                    d[k] = r[k];
+        }
+        if ((w[3] & 1u) != (pc == v->n - 1))
+            complain("LAST misplaced", pc);
+    }
+    return bad == 0;
+}
+
+/* ---- Against pir ---------------------------------------------------------------------------------------------- */
+
+static int compared, programs;
+
+static int close(float got, float want)
+{
+    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (got != got && want != want);
+}
+
+/* p run both ways on random inputs; its constants k; 1 when they agree */
+static int compare(const pir_prog *p, const float (*k)[4], const char *what)
+{
+    static nv40_vp v;
+    float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
+    pir_env e;
+    int i, c, ok = 1, vtx, base = 3;
+    if (nv40_vp_compile(p, base, &v) < 0) {
+        unit_failures++;
+        fprintf(stderr, "%s: no compile: %s\n", what, v.error);
+        return 0;
+    }
+    programs++;
+    for (i = 0; i < p->nconsts; i++)
+        memcpy(C[base + i], k[i], sizeof k[i]);
+    if (v.kconst >= 0)
+        C[v.kconst][0] = 0, C[v.kconst][1] = 1, C[v.kconst][2] = -1, C[v.kconst][3] = 0;
+    {
+        /* (an input read: a source naming it with some selector x .. w; one of 0s and 1s reads nothing) */
+        uint32_t read = 0;
+        int j, q;
+        for (i = 0; i < p->n; i++)
+            for (j = 0; j < pir_op_srcs(p->ins[i].op); j++)
+                if (p->ins[i].s[j].file == PIR_INPUT)
+                    for (q = 0; q < 4; q++)
+                        if ((p->ins[i].s[j].swz >> (4 * q) & 15u) <= PIR_W)
+                            read |= 1u << p->ins[i].s[j].index;
+        for (i = 0; i < 16; i++)
+            if ((read >> i & 1u) && !(v.attrib_en >> i & 1u))
+                ok = 0, fprintf(stderr, "%s: input %d read, not enabled\n", what, i);
+    }
+    for (vtx = 0; vtx < 8; vtx++) {
+        memset(in, 0, sizeof in), memset(out, 0, sizeof out), memset(O, 0, sizeof O);
+        for (i = 0; i < 16; i++)
+            for (c = 0; c < 4; c++)
+                in[i][c] = IN[i][c] = rr(-2, 2);
+        memset(&e, 0, sizeof e);
+        e.in = (const float (*)[4])in, e.out = out, e.k = k;
+        pir_run(p, &e);
+        bad = 0;
+        if (!run_nv40(&v))
+            ok = 0;
+        for (i = 0; i < PIR_VO_COUNT; i++) {
+            int hw = -1, hc = -1;
+            unsigned bit = 0;
+            if (!(p->outputs >> i & 1u))
+                continue;
+            if (i == PIR_VO_HPOS) hw = NV40VP_OUT_POS;
+            else if (i == PIR_VO_COL0) hw = NV40VP_OUT_COL0, bit = 1u;
+            else if (i == PIR_VO_COL1) hw = NV40VP_OUT_COL1, bit = 2u;
+            else if (i == PIR_VO_BCOL0) hw = NV40VP_OUT_BFC0, bit = 4u;
+            else if (i == PIR_VO_BCOL1) hw = NV40VP_OUT_BFC1, bit = 8u;
+            else if (i == PIR_VO_FOGC) hw = NV40VP_OUT_FOGC, hc = 0, bit = 16u;
+            else if (i >= PIR_VO_TEX0 && i < PIR_VO_TEX0 + 8) hw = NV40VP_OUT_TC0 + i - PIR_VO_TEX0, bit = 1u << (14 + i - PIR_VO_TEX0);
+            else if (i >= PIR_VO_CLIP0) {
+                const int ci = i - PIR_VO_CLIP0;
+                hw = ci < 3 ? NV40VP_OUT_FOGC : NV40VP_OUT_PSZ, hc = 1 + ci % 3, bit = 1u << (6 + ci);
+            }
+            if (bit && !(v.result_en & bit))
+                ok = 0, fprintf(stderr, "%s: output %d not enabled\n", what, i);
+            for (c = 0; c < 4; c++) {
+                const int hcomp = hc >= 0 ? hc : c;
+                if (hc >= 0 && c > 0)
+                    break;
+                if (!close(O[hw][hcomp], out[i][c])) {
+                    if (ok)
+                        fprintf(stderr, "%s: output %d.%d %g, want %g\n", what, i, c, O[hw][hcomp], out[i][c]);
+                    ok = 0;
+                }
+            }
+        }
+        compared++;
+    }
+    if (!ok) {
+        static const char *const fn[] = { "-", "r", "v", "o", "c", "a" };
+        unit_failures++;
+        for (i = 0; i < p->n; i++) {
+            const pir_inst *q = &p->ins[i];
+            int j;
+            fprintf(stderr, "  %2d %s%s %s%d.%x", i, pir_op_name(q->op), q->sat ? "_SAT" : "", fn[q->d.file], q->d.index,
+                    q->d.mask);
+            for (j = 0; j < pir_op_srcs(q->op); j++)
+                fprintf(stderr, ", %s%s%d.%04x", q->s[j].neg ? "-" : "", fn[q->s[j].file], q->s[j].index, q->s[j].swz),
+                    q->s[j].neg && q->s[j].neg != 15 ? fprintf(stderr, "(neg %x)", q->s[j].neg) : 0;
+            fprintf(stderr, "\n");
+        }
+    }
+    return ok;
+}
+
+static void test_ff(void)
+{
+    static pir_prog p;
+    static dgl_ptable t;
+    int s, lo, hi, maxn = 0, maxt = 0;
+    char what[64];
+    rng = 999u;
+    for (s = 0; s < 300; s++) {
+        dgl_ffv_key key;
+        rand_state();
+        dgl_ffv_key_make(&key);
+        CHECK(dgl_ffv_build(&key, &p, &t) == 0);
+        dgl_ptable_update(&t, &lo, &hi);
+        snprintf(what, sizeof what, "fixed-function state %d", s);
+        if (!compare(&p, (const float (*)[4])t.v, what))
+            break;
+        if (p.n > maxn) maxn = p.n;
+        if (p.ntemps > maxt) maxt = p.ntemps;
+    }
+    fprintf(stderr, "fixed function: the longest program %d instructions, %d temps\n", maxn, maxt);
+}
+
+static void test_random(void)
+{
+    static const int ops[] = { PIR_ABS, PIR_ADD, PIR_SUB, PIR_MUL, PIR_MAD, PIR_DP3, PIR_DP4, PIR_DPH, PIR_DST,
+                               PIR_MIN, PIR_MAX, PIR_SLT, PIR_SGE, PIR_FRC, PIR_FLR, PIR_RCP, PIR_RSQ, PIR_EX2, PIR_LG2,
+                               PIR_POW, PIR_EXP, PIR_LOG, PIR_LIT, PIR_XPD, PIR_SIN, PIR_COS, PIR_MOV };
+    static pir_prog p;
+    float k[16][4];
+    int prog, i, c;
+    char what[64];
+    rng = 31337u;
+    for (prog = 0; prog < 400; prog++) {
+        const int nins = 3 + ri(30);
+        int defined[16] = { 0 }, ndef = 0;
+        pir_init(&p, PIR_VERTEX);
+        for (i = 0; i < 16; i++)
+            for (c = 0; c < 4; c++)
+                k[i][c] = rr(-2, 2);
+        for (i = 0; i < nins; i++) {
+            const int op = ops[ri((int)(sizeof ops / sizeof ops[0]))];
+            pir_src s[3];
+            int j, out = i >= nins - 3, dt = ri(12);
+            unsigned m;
+            for (j = 0; j < 3; j++) {
+                int f = ri(3), q;
+                if (f == 0 && !ndef)
+                    f = 1;
+                if (f == 0) {
+                    int pick = ri(ndef);
+                    for (q = 0; q < 12; q++)
+                        if (defined[q] && !pick--)
+                            break;
+                    s[j] = pir_s(PIR_TEMP, q);
+                } else
+                    s[j] = pir_s(f == 1 ? PIR_INPUT : PIR_CONST, f == 1 ? (ri(2) ? ri(6) : 8 + ri(4)) : ri(16));
+                s[j] = pir_sw(s[j], ri(6), ri(6), ri(6), ri(6));    /* (x .. w, 0 and 1) */
+                if (ri(3) == 0)
+                    s[j].neg = (uint8_t)ri(16);
+                if (op == PIR_POW && j == 0)    /* (POW of a positive base: ARB leaves the rest undefined) */
+                    s[j] = pir_sw(pir_s(PIR_CONST, 15), PIR_X, PIR_X, PIR_X, PIR_X);
+            }
+            m = 1u + (unsigned)ri(15);
+            if (op == PIR_XPD)
+                m &= 7u, m = m ? m : 1u;
+            if (out) {
+                static const int outs[] = { PIR_VO_HPOS, PIR_VO_COL0, PIR_VO_BCOL0, PIR_VO_TEX0, PIR_VO_TEX0 + 3,
+                                            PIR_VO_FOGC, PIR_VO_CLIP0 + 1, PIR_VO_CLIP0 + 4 };
+                const int o = outs[ri(8)];
+                if (o == PIR_VO_FOGC || o >= PIR_VO_CLIP0)
+                    m = 1u;
+                pir_emit(&p, op == PIR_DST || op == PIR_XPD ? PIR_MAD : op, pir_d(PIR_OUTPUT, o, m), s[0], s[1], s[2]);
+            } else {
+                if (!defined[dt])
+                    m = op == PIR_XPD ? 7u : 15u;
+                pir_emit(&p, op, pir_d(PIR_TEMP, dt, m), s[0], s[1], s[2]);
+                if (!defined[dt] && op != PIR_XPD)
+                    defined[dt] = 1, ndef++;
+            }
+        }
+        k[15][0] = k[15][1] = k[15][2] = k[15][3] = rr(0.3f, 2);
+        p.nconsts = 16;
+        pir_alloc_temps(&p);
+        snprintf(what, sizeof what, "random program %d", prog);
+        if (!compare(&p, (const float (*)[4])k, what))
+            break;
+    }
+}
+
+void unit_run(void)
+{
+    test_ff();
+    test_random();
+    fprintf(stderr, "%d programs, %d vertices compared\n", programs, compared);
+    CHECK(programs >= 700);
+}
