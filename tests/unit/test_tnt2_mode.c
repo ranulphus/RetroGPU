@@ -92,13 +92,13 @@ static void test_640(void)
     CHECK_EQ(s.crtc[0x01], 0x4F);
     CHECK_EQ(s.crtc[0x02], 0x4F);
     CHECK_EQ(s.crtc[0x03], 0x83);               /* (the blank's end 99: 03h, the compatibility bit) */
-    CHECK_EQ(s.crtc[0x04], 0x51);               /* (the sync at 656: character 82, - 1) */
-    CHECK_EQ(s.crtc[0x05], 0x9D);               /* (the blank's end's bit 5; the sync's end 93 & 1Fh) */
+    CHECK_EQ(s.crtc[0x04], 0x53);               /* (the sync at 656: character 82, + 1, as the FX 5200's BIOS: 53h) */
+    CHECK_EQ(s.crtc[0x05], 0x9F);               /* (the blank's end's bit 5; the sync's end 95 & 1Fh: the BIOS's 9Fh) */
     CHECK_EQ(s.crtc[0x06], 0x0B);               /* (525 - 2 = 20Bh) */
     CHECK_EQ(s.crtc[0x07], 0x3E);
     CHECK_EQ(s.crtc[0x09], 0x40);
-    CHECK_EQ(s.crtc[0x10], 0xE9);               /* (line 490, - 1) */
-    CHECK_EQ(s.crtc[0x11], 0x2B);               /* (the sync's end 491 & 0Fh, the vertical interrupt off) */
+    CHECK_EQ(s.crtc[0x10], 0xEA);               /* (line 490: the BIOS's EAh) */
+    CHECK_EQ(s.crtc[0x11], 0x2C);               /* (the sync's end 492 & 0Fh, the vertical interrupt off) */
     CHECK_EQ(s.crtc[0x12], 0xDF);
     CHECK_EQ(s.crtc[0x13], 0x50);
     CHECK_EQ(s.crtc[0x15], 0xDF);
@@ -122,8 +122,8 @@ static void test_1600_16(void)
     CHECK_EQ(s.crtc[0x00], 0x09);               /* (270 - 5 = 109h: bit 8 in CR2D) */
     CHECK_EQ(s.crtc[0x01], 0xC7);
     CHECK_EQ(s.crtc[0x03], 0x8D);               /* (the blank's end 269 = 10Dh) */
-    CHECK_EQ(s.crtc[0x04], 0xCF);
-    CHECK_EQ(s.crtc[0x05], 0x07);               /* (the sync's end 231) */
+    CHECK_EQ(s.crtc[0x04], 0xD1);
+    CHECK_EQ(s.crtc[0x05], 0x09);               /* (the sync's end 233) */
     CHECK_EQ(s.crtc[0x06], 0xE0);               /* (1250 - 2 = 4E0h: bit 10 in CR25) */
     CHECK_EQ(s.crtc[0x07], 0x10);
     CHECK_EQ(s.crtc[0x13], 0x90);               /* (3200 bytes: 400 = 190h, bit 8 in CR19 <5>) */

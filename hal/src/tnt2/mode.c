@@ -1,5 +1,6 @@
 /* NVIDIA modes GLOS sets itself (tnt2/mode.h; GLOS's docs/v1/display-modes.md, M8). VGA's CRTC registers as the
- * standard has them, with NV's conventions (the syncs' and the blank's ends one character and line early); NV's
+ * standard has them, with NV's conventions (the blank's end one character and line early; the horizontal sync a
+ * character late, as NV's own BIOS sets it); NV's
  * extended registers, the VPLL and the FIFO's arbitration as X.Org's MIT-licensed nv driver 2.1.23 has them, the
  * PLL's select as nouveau keeps it (behaviour references: the code here is this file's own). */
 #include <string.h>
@@ -26,9 +27,12 @@ int tnt2_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_p
         return -1;
     if (HD < 2 || HT < 6 || HSS <= HD || HSE <= HSS || HT < HSE)
         return -1;
-    /* (NVDACInit's: the display's end, the sync's start and end, the blank's end each - 1; the total - 5) */
-    hd = HD - 1, hs = HSS - 1, he = HSE - 1, ht = HT - 5, hbs = HD - 1, hbe = HT - 1;
-    vd = va - 1, vs = vsa - 1, ve = vse - 1, vt = vtot - 2, vbs = va - 1, vbe = vtot - 1;
+    /* (NVDACInit's display end, blank and total: each - 1, the total - 5. The syncs as the card's own BIOS sets them,
+       not as NVDACInit: the horizontal one's start and end a character late, the vertical one's at its lines. The
+       FX 5200's BIOS (bench G, 2026-12-03) at DMT's 640x480, 800x600 and 1024x768 alike; NVDACInit's - 1 put GLOS's
+       1440x900 two characters early on the VW195, its right 20 pixels cut, and moved two late it was whole.) */
+    hd = HD - 1, hs = HSS + 1, he = HSE + 1, ht = HT - 5, hbs = HD - 1, hbe = HT - 1;
+    vd = va - 1, vs = vsa, ve = vse, vt = vtot - 2, vbs = va - 1, vbe = vtot - 1;
     if (ht > 0x1FF || hd > 0x1FF || hs > 0x1FF || vt > vmax || vd > vmax || vs > vmax)
         return -1;
     /* The sync's end is CR05's 5 bits, the vertical sync's end CR11's 4: matched against the counter's low bits, so
