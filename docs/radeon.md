@@ -877,6 +877,11 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
     | 320x200 `-mtex` | 411.6 |
   - **Fifth Wheel** (built against this branch, dgk 8474d1a, RESULTS.TXT to HX_OUT): FW1 427.2 fps (median 2.20 ms,
     max 13.9), FW1H 422.4 (median 2.20, max 3.9).
+  - **Echoes' ECHB** (Echoes c5a0099 linked against this branch, its OK and the owner's; C:\ checked unchanged before,
+    after the first cell and after the last): space 838.1 / 786.2 / 499.3 fps (low, medium, high), fly 300.4 / 243.0
+    / 193.9, walk 271.0 / 198.5 / 149.8 (the X700: 847/802/512, 288/240/194, 274/201/152); with EV_ENGINE=1 (its
+    engine path, terrain from buffer objects, the same content for the DX9 plan's T&L A/B) within 2%; tnl/s 0
+    throughout (the CPU transforms). Logs: ~/bench-archive/athlon64/echb-x1650-20261203.
   - **The idle poll queues its purge again** every 2 ms the engine still reads busy: FW1 first ran 336 fps, a few frames
     in its first seconds waiting out DOS-GL's 200 ms poll (max 202-214 ms, up to 1 s of drain a second) while the
     blocking wait's own purge found the engine idle at once; with the purge again, 427 fps, max 13.9 ms. (The X550's and
