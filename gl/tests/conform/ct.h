@@ -20,6 +20,9 @@
 #ifndef CT_DEPTH
 #define CT_DEPTH 16                             /* (a test's depth bits: gl/Makefile's ct_flags) */
 #endif
+#ifndef CT_SAMPLES
+#define CT_SAMPLES 0                            /* (samples a pixel a test asks for, D3: t47, t48; DOS only) */
+#endif
 
 void ct_run(void);                      /* the test */
 void ct_frame(const char *name);        /* read back the frame being drawn and save <name>.ppm */

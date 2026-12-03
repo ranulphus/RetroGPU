@@ -485,6 +485,13 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
     return x;
 }
 
+/* (D3, gl/docs/dx9.md) Multisampling on the R500 at 32 bits: the back end's own colour and depth buffers, macro and
+ * micro tiled, samples times a pixel's (Mesa's r300_texture_desc.c: the layer the single-sample size x samples, the
+ * pitch the single-sample one, 32 x 16 pixel tiles); drawing goes there, and resolve averages them into the buffer
+ * GL draws to. ms_n 0: none. */
+static int ms_n, ms_pitch, ms_rows;
+static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
+
 static void validate(void)
 {
     dgl_texture *t0 = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
@@ -502,7 +509,11 @@ static void validate(void)
     vz_s = (float)((dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     vz_o = (float)(dgl_gl.depth_near + (dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     scissor(1, k);
-    r300_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp, k[0], k[1], k[2], k[3]);
+    if (ms_n)
+        r300_target(ms_col, ms_pitch * 4, 32, k[0], k[1], k[2], k[3]);
+    else
+        r300_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp, k[0], k[1], k[2],
+                    k[3]);
 
     /* Textures: stage 0 the first unit with one (unit 1 alone takes stage 0), then the second. */
     for (u = 0; u < 2; u++) {
@@ -531,17 +542,19 @@ static void validate(void)
 
     /* The tests, the blend, the mask. */
     r300_blend(dgl_gl.blend, bfactor(dgl_gl.blend_src), bfactor(dgl_gl.blend_dst));
+    r300_a2c = ms_n && dgl_gl.multisample && dgl_gl.sample_a2c;   /* (D3: with r300_ms, through r300_alpha_test) */
     if (dgl_gl.alpha_test) {
         float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
         r300_alpha_test(1, (int)(dgl_gl.alpha_func - GL_NEVER), rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
     } else
         r300_alpha_test(0, 0, 0);
     if (rg_radeon.z_off) {
-        const int zpx = rg_radeon.z_pitch_bytes / (rg_radeon.depth_bits == 16 ? 2 : 4);
+        const int zpx = ms_n ? ms_pitch : rg_radeon.z_pitch_bytes / (rg_radeon.depth_bits == 16 ? 2 : 4);
+        const uint32_t zoff = ms_n ? ms_z : rg_radeon.z_off;
         if (dgl_gl.depth_test)
-            r300_depth(rg_radeon.z_off, zpx, rg_radeon.depth_bits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
+            r300_depth(zoff, zpx, rg_radeon.depth_bits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
         else if (dgl_gl.stencil_test && rg_radeon.depth_bits == 24)
-            r300_depth(rg_radeon.z_off, zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
+            r300_depth(zoff, zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
         else
             r300_depth(0, 0, rg_radeon.depth_bits, -1, 0);
     }
@@ -842,6 +855,8 @@ static void install(void)
 {
     valid_ok = 0;
     nbatch = 0;
+    ms_n = 0;                                   /* (D3: a new context's heap; r300_3d_init turns GB_AA_CONFIG off) */
+    r300_ms = r300_a2c = 0;
     {
         const char *e = getenv("DGL_ANISO_HQ");         /* (1: the R500's high-quality anisotropy, D1) */
         r300_aniso_hq = e && *e && *e != '0';
@@ -870,6 +885,88 @@ static uint32_t ub(float v)
 
 /* Clears by the 2D engine, in the scissor: colour (the colour mask by the write mask), and the depth buffer, the
  * depth's and the stencil's bits each by its own (Z24S8: the depth in the top 24 bits, the stencil the low 8). */
+/* (D3) A multisample buffer cleared: every sample takes the value, so a clear of the whole window fills its memory
+ * whole, tiles and all (a surface of ms_pitch by ms_rows x samples). A scissored one would need a quad: not yet. */
+static void ms_fill(uint32_t off, int bytes, const int *c, uint32_t v, uint32_t wm)
+{
+    if (c[0] > 0 || c[1] > 0 || c[2] < dgl_ctx.width || c[3] < dgl_ctx.height) {
+        warn_once(9, "a scissored clear while multisampling: not drawn (D3: whole-window clears only so far)");
+        return;
+    }
+    radeon_set_target(off, ms_pitch * bytes, bytes * 8);
+    radeon_set_clip(0, 0, ms_pitch, ms_rows * ms_n);
+    radeon_fill_masked(0, 0, ms_pitch, ms_rows * ms_n, v, wm);
+}
+
+/* (D3) The buffers for `samples` at 32 bits on the R500 (2, 4 or 6: the closest at or below the count asked), from
+ * the texture heap just after the context's start: the count given, 0 none. */
+static int msaa(int samples)
+{
+    const int n = samples >= 6 ? 6 : samples >= 4 ? 4 : 2, zb = rg_radeon.depth_bits == 16 ? 2 : 4;
+    uint32_t cbytes, zbytes;
+    if (!(radeon.flags & RADEON_R500) || rg_radeon.bpp != 32)
+        return 0;                               /* (Mesa's r300_screen.c: RGBA8 or depth formats only) */
+    ms_pitch = (dgl_ctx.width + 31) & ~31;
+    ms_rows = (dgl_ctx.height + 15) & ~15;
+    cbytes = (uint32_t)ms_pitch * 4u * (uint32_t)ms_rows * (uint32_t)n;
+    zbytes = rg_radeon.z_off ? (uint32_t)ms_pitch * (uint32_t)zb * (uint32_t)ms_rows * (uint32_t)n : 0u;
+    if (dgl_vram_alloc(cbytes + 4096u, &ms_col_blk) != 0)
+        return 0;
+    if (zbytes && dgl_vram_alloc(zbytes + 4096u, &ms_z_blk) != 0) {
+        dgl_vram_free(ms_col_blk);
+        return 0;
+    }
+    ms_col = (ms_col_blk + 4095u) & ~4095u;
+    ms_z = zbytes ? (ms_z_blk + 4095u) & ~4095u : 0u;
+    ms_n = n;
+    r300_ms = 1;
+    r300_msaa(n);
+    valid_ok = 0;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET;
+    DGL_INFO("DGL-MSAA %d samples: colour at %08lx, depth at %08lx, %lu KB", n, (unsigned long)ms_col,
+             (unsigned long)ms_z, (unsigned long)((cbytes + zbytes) >> 10));
+    return n;
+}
+
+/* (D3) The samples averaged into the buffer GL draws to: a quad over the whole window in a plain state, the
+ * resolve's registers around it (r300_resolve_begin: the destination's linear pitch meanwhile), then GL's state
+ * back and validated again. */
+static void resolve(void)
+{
+    static dgl_gl_state keep;
+    dgl_cvtx q[4];
+    int i;
+    if (!ms_n)
+        return;
+    keep = dgl_gl;
+    dgl_gl.texture_2d = dgl_gl.texture_2d1 = dgl_gl.texture_cube[0] = dgl_gl.texture_cube[1] = 0;
+    dgl_gl.blend = dgl_gl.depth_test = dgl_gl.stencil_test = dgl_gl.alpha_test = dgl_gl.fog = 0;
+    dgl_gl.cull_face = dgl_gl.scissor_test = dgl_gl.sample_a2c = 0;
+    dgl_gl.color_mask[0] = dgl_gl.color_mask[1] = dgl_gl.color_mask[2] = dgl_gl.color_mask[3] = GL_TRUE;
+    dgl_gl.polygon_mode = GL_FILL;
+    dgl_gl.shade_model = GL_SMOOTH;
+    dgl_gl.viewport[0] = dgl_gl.viewport[1] = 0;
+    dgl_gl.viewport[2] = dgl_ctx.width;
+    dgl_gl.viewport[3] = dgl_ctx.height;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG;
+    valid_ok = 0;
+    validate();
+    r300_resolve_begin(ms_col, ms_pitch, rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes / 4);
+    memset(q, 0, sizeof q);
+    for (i = 0; i < 4; i++) {
+        q[i].x = (i == 1 || i == 2) ? 1.0f : -1.0f;
+        q[i].y = i >= 2 ? 1.0f : -1.0f;
+        q[i].w = 1.0f;
+        q[i].a = 1.0f;
+    }
+    rb_polygon(q, 4, &q[0]);
+    flush();
+    r300_resolve_end();
+    dgl_gl = keep;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG;
+    valid_ok = 0;
+}
+
 static void clear(GLbitfield mask)
 {
     int c[4];
@@ -889,9 +986,13 @@ static void clear(GLbitfield mask)
             wm = (m[0] ? 0xF800u : 0) | (m[1] ? 0x07E0u : 0) | (m[2] ? 0x001Fu : 0);
             wm |= wm << 16;
         }
-        radeon_set_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp);
-        radeon_set_clip(c[0], c[1], c[2], c[3]);
-        radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+        if (ms_n)
+            ms_fill(ms_col, 4, c, v, wm);
+        else {
+            radeon_set_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp);
+            radeon_set_clip(c[0], c[1], c[2], c[3]);
+            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+        }
     }
     if (rg_radeon.z_off) {
         const int dz = (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask;
@@ -907,9 +1008,13 @@ static void clear(GLbitfield mask)
                 v |= v << 16;
                 wm = 0xFFFFFFFFu;
             }
-            radeon_set_target(rg_radeon.z_off, rg_radeon.z_pitch_bytes, rg_radeon.depth_bits == 24 ? 32 : 16);
-            radeon_set_clip(c[0], c[1], c[2], c[3]);
-            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+            if (ms_n)
+                ms_fill(ms_z, rg_radeon.depth_bits == 24 ? 4 : 2, c, v, wm);
+            else {
+                radeon_set_target(rg_radeon.z_off, rg_radeon.z_pitch_bytes, rg_radeon.depth_bits == 24 ? 32 : 16);
+                radeon_set_clip(c[0], c[1], c[2], c[3]);
+                radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+            }
         }
     }
 }
@@ -930,6 +1035,7 @@ static void caps(dgl_caps *c)
     if (radeon.flags & RADEON_R500) {
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TX_FILTER1's 10 bits: -16 to +15 31/32; Mesa's 16) */
+        c->max_samples = 6;                     /* (D3: 2, 4 or 6, at 32 bits only: GL_SAMPLES says) */
     }
 }
 
@@ -1006,6 +1112,8 @@ const dgl_backend dgl_r300_backend = {
     .install = install,
     .clear = clear,
     .synced = synced,
+    .msaa = msaa,
+    .resolve = resolve,
     .tex_sub = tex_sub,
     .tex_free = tex_free,
     .tex_info = tex_info,

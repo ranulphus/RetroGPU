@@ -53,9 +53,10 @@ int main(int argc, char **argv)
 #if CT_STENCIL
     c.stencil_bits = CT_STENCIL;
 #endif
+    c.samples = CT_SAMPLES;                    /* (given only where the card can: GL_SAMPLES says) */
     if (getenv("CT_BPP"))                      /* the colour depth (8, 16 or 32: run.py --bpp on a SOFT_DOS card) */
         c.color_bits = atoi(getenv("CT_BPP"));
-    if (dglInit(CT_STENCIL || CT_DEPTH != 16 || getenv("CT_BPP") ? &c : NULL) != 0) {
+    if (dglInit(CT_STENCIL || CT_DEPTH != 16 || CT_SAMPLES || getenv("CT_BPP") ? &c : NULL) != 0) {
         hx_test("init", 0, "%s", dglGetErrorString());
         hx_done(HX_INIT_FAILED);
     }
