@@ -909,7 +909,9 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   +-15 on the R500. Mesa adds a 32nd to every bias (0 included); t36 shows no need for it.
 - **On athlon64:** conformance 46/46 at 16 and 32 bits with t37 drawn (skipped before; far rows' stripe contrast 0.0
   isotropic, 84.7 at 16:1, 88.9 with `DGL_ANISO_HQ=1`). Then the bias (no bias sends the same words): t36 drawn at 16
-  and 32 bits, its levels and mixes Mesa's to the pixel.
+  and 32 bits, its levels and mixes Mesa's to the pixel. (The 32-bit runs: with `--pre "SET CT_BPP=32"`, 2026-12-03
+  evening, t33 and t45 drawn; the first ones, `--bpp 32`, had been 16-bit: `--bpp` sets only the software
+  renderer's depth.)
 - **Fifth Wheel** (its ground at 4:1 where offered; dgk 8474d1a), before and after alternately, twice each: FW1 434.4
   fps without, 404.9 with (+0.12 ms median), FW1H 422.3 and 377.1 (+0.25 ms); repeats within 0.1%. The 7600 GT's
   4:1 costs nothing.
