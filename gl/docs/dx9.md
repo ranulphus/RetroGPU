@@ -20,7 +20,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | done |
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, branch `d2` |
-| D3 | Multisampling and alpha-to-coverage | |
+| D3 | Multisampling and alpha-to-coverage | the X1650 Pro's, branch `d3` |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |
@@ -87,6 +87,33 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D3: multisampling and alpha to coverage (the X1650 Pro, 2026-12-03)
+
+- **Asked for** by `DGLConfig.samples` (API 1.10), SDL's `SDL_GL_MULTISAMPLEBUFFERS`/`SAMPLES` (patch 0014), or
+  `DGL_SAMPLES=n` for a program that doesn't ask; given as the closest the card has (a DGL-WARN line, or an error
+  with `exact`). `GL_ARB_multisample` where a back end can (its caps' `max_samples`): `GL_SAMPLE_BUFFERS` and
+  `GL_SAMPLES` say what the context got, `GL_MULTISAMPLE`, `GL_SAMPLE_ALPHA_TO_COVERAGE`, `_ALPHA_TO_ONE`,
+  `_COVERAGE` and `glSampleCoverageARB` as state.
+- **The front end:** the back end's `msaa` hook after install gives its own multisample buffers (the device's stay
+  single-sample); `resolve` averages them into the buffer GL draws to at the top of each swap (before its drain)
+  and before `glReadPixels`, `glCopyTexImage` and snapshots.
+- **The X1650 Pro** (`gl/src/backend/r300`, `hal/src/radeon/r300tri.c`; Mesa 20.3.5's r300 driver: notes in
+  `~/bench-archive/radeon-src/notes/r500-msaa.md`):
+  - 2, 4 or 6 samples at 32 bits only (the R500 multisamples RGBA8, RGBA1010102, FP16 and depth formats: none at
+    16 bits, said truthfully);
+  - colour and depth buffers of the window's size x samples, always macro and micro tiled, from the heap;
+  - GB_AA_CONFIG and GB_MSPOS0/1 from Mesa's sample tables;
+  - the resolve: RB3D_AARESOLVE_OFFSET/PITCH/CTL around a quad over the window in a plain state, the colour pitch
+    with the destination's (linear) tiling meanwhile; the chip reads the samples and writes their average;
+  - alpha to coverage: FG_ALPHA_FUNC's mask enable with 3 of 6 (Mesa's for every count);
+  - clears of the whole window fill the multisample buffers' memory whole; a scissored clear while multisampling
+    is not drawn yet (DGL-WARN once). `GL_MULTISAMPLE` off turns alpha to coverage off; edges stay multisampled.
+- **Tests:** t47 (an edge's pixels between black and white; inside and outside pure) and t48 (alpha to coverage as
+  a ramp of rising bands; white without it), each after a first frame compared with Mesa (OSMesa draws no samples).
+  On athlon64 at 32 bits with 4 samples: t47 342 of 560 columns mixed (a pixel is mixed only while the edge passes
+  between its lowest and highest sample: 8/12 of a row for the 4x pattern), 3 levels, inside and outside pure; t48
+  bands 5 to 233 in 7 steps, never down.
 
 ## D2: the program IR and the vertex programs (host, 2026-12-02/03)
 

@@ -1,0 +1,15 @@
+diff --git a/src/video/dos/SDL_dosopengl.c b/src/video/dos/SDL_dosopengl.c
+--- a/src/video/dos/SDL_dosopengl.c
++++ b/src/video/dos/SDL_dosopengl.c
+@@ -298,6 +298,11 @@
+     cfg.stencil_bits = device->gl_config.stencil_size > 0 ? 8 : 0;
+     cfg.exact = SDL_GetHintBoolean("SDL_DOS_GL_EXACT", false) ? 1 : 0;
+ #endif
++#if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x010A
++    // GL_ARB_multisample (DOS-GL 1.10): the samples asked for with SDL_GL_MULTISAMPLEBUFFERS; the card gives its
++    // closest (none at 16 bits on the X1650 Pro), and SDL_GL_GetAttribute reads GL_SAMPLES back.
++    cfg.samples = device->gl_config.multisamplebuffers > 0 ? device->gl_config.multisamplesamples : 0;
++#endif
+ #if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x0103
+     // The wait hook before DOS-GL's first BIOS calls: under GLOS each costs ~9 times a DOS call, and a start-up's
+     // mode list and mode set ran ~8 s with the audio thread never given a turn (GLOS's stream starved).
