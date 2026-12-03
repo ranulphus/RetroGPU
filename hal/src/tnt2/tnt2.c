@@ -216,8 +216,24 @@ void tnt2_ring_dump(int before, int after, void (*out)(const char *line))
 static int trap_check(void);
 
 int tnt2_ring_stuck;                     /* (D4) times the ring's wait gave up: a stuck chip */
+uint32_t tnt2_ring_wait_us, tnt2_ring_waits, tnt2_ring_words;   /* (D4's measure: time waiting for room, words sent) */
+int tnt2_ring_measure;                  /* (the waits timed: two clock reads each, a few percent of a busy frame) */
 
+static void ring_wait_for(int size);
 static void ring_wait(int size)
+{
+    uint32_t t0;
+    tnt2_ring_waits++;
+    if (!tnt2_ring_measure) {
+        ring_wait_for(size);
+        return;
+    }
+    t0 = sys_time_us();
+    ring_wait_for(size);
+    tnt2_ring_wait_us += sys_time_us() - t0;
+}
+
+static void ring_wait_for(int size)
 {
     int get;
     uint32_t t0 = sys_time_us();
@@ -256,6 +272,7 @@ static void ring_start(uint32_t method, int size)
         ring_wait(size);
     ring[ring_cur++] = ((uint32_t)size << 18) | method;
     ring_free -= size + 1;
+    tnt2_ring_words += (uint32_t)size + 1u;
 }
 
 #define NEXT(v) (ring[ring_cur++] = (uint32_t)(v))

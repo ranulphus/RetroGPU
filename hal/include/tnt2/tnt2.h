@@ -129,12 +129,14 @@ extern int tnt2_rk_ms;
  * (GL_POINTS 0 .. GL_POLYGON 9) begun, its inline vertices, ended. tnt2_ring_stuck: the ring's wait gave up (a stuck chip). */
 extern int tnt2_rk_fp_txp;
 extern int tnt2_ring_stuck;
+extern uint32_t tnt2_ring_wait_us, tnt2_ring_waits, tnt2_ring_words;   /* (the ring's waits for room and words) */
+extern int tnt2_ring_measure;           /* (1: the waits timed, tnt2_ring_wait_us) */
 void tnt2_curie_vp_load(int slot, const uint32_t *w, int n);
 void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine);
 void tnt2_curie_vp_const(int index, const float (*v)[4], int n);
 void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, int y, int w, int h);
 void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en);
-void tnt2_rankine_attrs(const int comps[16]);
+void tnt2_rankine_attrs(const int comps[16], const int bytes[16]);
 void tnt2_rankine_prim_begin(int gl_mode);
 void tnt2_rankine_prim_data(const float *v, int nverts, int floats_per_vertex);
 void tnt2_rankine_prim_end(void);

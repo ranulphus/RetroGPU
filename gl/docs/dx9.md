@@ -119,20 +119,27 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   - `test_rkfprog` 7,949 checks, host tier PASS.
   - Found on the way: the card's facing allows for the viewport's flip, so GL's front face goes to FRONT_FACE as it
     is (t05, t13).
+- **The ring's words are the cost** (a PROF=1 profile of FW1H, then `DGL_NV_RING=1`: the HAL's count of the ring's
+  words and of its waits for room, once a second):
+  - the CPU path sends about 10M words a second, waiting for room 3-6% of the time;
+  - the card's transform first sent 27M, waiting 17%, because every triangle goes to the card (the CPU path had culled
+    7,354 a frame to 2,748 before sending) as whole float vertices, and the ring's writes cost 70-90 cycles a word on
+    both paths (write-combined: p4cuda's MTRR covers the 256 MB).
+  - So the vertices went smaller: the colour as four bytes in one word (VTXFMT's U8_UNORM), and the position without w
+    when the draw's arrays have none (Fifth Wheel's: 10 words a vertex to 6).
 - **Same-content A/B** (Echoes c5a0099 with `EV_ENGINE=1`, Fifth Wheel 1373345 with `FW_ENGINE=1`; triangles and
   draws a frame equal both ways; two rounds each, equal to 0.1%):
 
-| Scene | CPU transform | The card's | |
+| Scene | CPU transform | The card's, float vertices | The card's, packed |
 |---|---|---|---|
-| ECHB walk high (3,951 triangles, 140 draws) | 106.6 fps | 108.4 | +1.7% |
-| ECHB fly high (2,916, 43) | 124.6 | 146.2 | +17% |
-| ECHB space high (1,615, 27) | 290.7 | 350.8 | +21% |
-| FW1 (1,019 triangles) | 681.8 | 753.5 | +10.5% |
-| FW1H (7,271) | 128.7 | 128.5 | none (median frame 8.40 -> 7.70 ms) |
+| ECHB walk high (3,951 triangles, 140 draws) | 106.5 fps | 108.4 (+1.7%) | 114.4 (+7.4%) |
+| ECHB fly high (2,916, 43) | 124.6 | 146.2 (+17%) | 156.3 (+25.5%) |
+| ECHB space high (1,615, 27) | 290.9 | 350.8 (+21%) | 364.6 (+25.3%) |
+| FW1 (1,019 triangles) | 686.3 | 753.5 (+10%) | 838.6 (+22.2%) |
+| FW1H (7,271) | 128.9 | 128.5 (0%) | 148.9 (+15.5%) |
 
-  The inline path sends each index's vertex whole, fetched and converted again for every use: indexed meshes
-  (Fifth Wheel's world chunks, Echoes' terrain) pay for vertices the CPU path transformed once. D5's buffers and
-  index buffers in video memory are the cure.
+  Conformance 48/48 again at 16 and 32 bits with the packed vertices. The inline path still sends each index's
+  vertex whole, fetched again for every use: D5's buffers and index buffers in video memory are the next cut.
 
 ## D3: multisampling and alpha to coverage (the X1650 Pro and the 7600 GT, 2026-12-03)
 

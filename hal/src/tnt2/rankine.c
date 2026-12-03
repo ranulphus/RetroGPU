@@ -485,15 +485,16 @@ void tnt2_rankine_layout(int n, const int *comps)
     lay_floats = total;
 }
 
-/* (D4) The attributes' sizes by slot (0: off; floats, packed in slot order, as VERTEX_DATA takes them) */
-void tnt2_rankine_attrs(const int comps[16])
+/* (D4) The attributes' sizes by slot (0: off), packed in slot order as VERTEX_DATA takes them: floats, or with
+ * bytes[i] four unsigned bytes in one word (U8_UNORM, type 4: r, g, b, a from the low byte; Mesa's nv30_format.c) */
+void tnt2_rankine_attrs(const int comps[16], const int bytes[16])
 {
     uint32_t v[16];
     int i, total = 0;
     for (i = 0; i < 16; i++)
-        total += comps[i];
+        total += bytes && bytes[i] ? (comps[i] ? 1 : 0) : comps[i];
     for (i = 0; i < 16; i++)
-        v[i] = comps[i] ? 2u | (uint32_t)comps[i] << 4 | (uint32_t)(total * 4) << 8 : 2u;
+        v[i] = !comps[i] ? 2u : (bytes && bytes[i] ? 4u : 2u) | (uint32_t)comps[i] << 4 | (uint32_t)(total * 4) << 8;
     tnt2_methods(RK, 0x1740, v, 16);
     m1(0x1710, 0);
     lay_floats = total;

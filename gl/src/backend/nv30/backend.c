@@ -27,6 +27,7 @@
 #include "../../gl/gl_prog.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/sys.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -962,7 +963,9 @@ static void vp_remap(pir_prog *p, const pir_prog *src)
     pir_dead_code(p);
 }
 
-static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+static uint32_t ub(float v);
+
+static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
     static const float kc[1][4] = { { 0.0f, 1.0f, -1.0f, 0.0f } };   /* (nv40vp's own constant) */
     const dgl_ffv_entry *e;
@@ -1066,7 +1069,9 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         }
     }
     memset(comps, 0, sizeof comps);
-    comps[0] = 4;
+    /* (the ring's words are the cost, D4's measure: positions without w when the arrays have none, the colour as four
+     * bytes in one word) */
+    comps[0] = dgl_draw_from_arrays() && dgl_pl_v.size <= 3 ? 3 : 4;
     if (c->attrib_en & 0x4u)
         comps[2] = 3;
     if (c->attrib_en & 0x8u)
@@ -1076,22 +1081,28 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     if (c->attrib_en & 0x200u)
         comps[9] = e->key.texr_used ? 3 : 2;
     for (fl = 0, i = 0; i < 16; i++)
-        fl += comps[i];
+        fl += i == 3 && comps[3] ? 1 : comps[i];
     if (!tattr_ok || memcmp(comps, tattr_last, sizeof comps)) {
-        tnt2_rankine_attrs(comps);
+        static const int bytes[16] = { 0, 0, 0, 1 };
+        tnt2_rankine_attrs(comps, bytes);
         memcpy(tattr_last, comps, sizeof comps);
         tattr_ok = 1;
     }
     tnt2_rankine_prim_begin((int)mode);
+    PROF_SWITCH(PROF_D_XFORM);                  /* (the vertices fetched: the front end's stage for it) */
     for (nb = 0, i = 0; i < count; i++) {
         float *o = tnl_buf + nb * fl;
         dgl_vertex_of(idx ? idx[i] : first + i, &v);
-        o[0] = v.pos[0], o[1] = v.pos[1], o[2] = v.pos[2], o[3] = v.pos[3];
-        k = 4;
+        o[0] = v.pos[0], o[1] = v.pos[1], o[2] = v.pos[2];
+        k = 3;
+        if (comps[0] == 4)
+            o[k++] = v.pos[3];
         if (comps[2])
             o[k] = v.nrm[0], o[k + 1] = v.nrm[1], o[k + 2] = v.nrm[2], k += 3;
-        if (comps[3])
-            o[k] = v.col[0], o[k + 1] = v.col[1], o[k + 2] = v.col[2], o[k + 3] = v.col[3], k += 4;
+        if (comps[3]) {
+            const uint32_t w = ub(v.col[0]) | ub(v.col[1]) << 8 | ub(v.col[2]) << 16 | ub(v.col[3]) << 24;
+            memcpy(o + k++, &w, 4);
+        }
         if (comps[8]) {
             o[k++] = v.tex[0], o[k++] = v.tex[1];
             if (comps[8] == 3)
@@ -1103,10 +1114,13 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
                 o[k++] = v.texr[1];
         }
         if (++nb * fl + fl > TNL_STAGE) {
+            PROF_SWITCH(PROF_D_SETUP);          /* (into the ring) */
             tnt2_rankine_prim_data(tnl_buf, nb, fl);
+            PROF_SWITCH(PROF_D_XFORM);
             nb = 0;
         }
     }
+    PROF_SWITCH(PROF_D_SETUP);
     if (nb)
         tnt2_rankine_prim_data(tnl_buf, nb, fl);
     tnt2_rankine_prim_end();
@@ -1117,6 +1131,14 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         DGL_WARN("DGL-NV40 the card's own transform draws (DGL_TNL=1)");
     tnl_tris_n += tris;
     return 1;
+}
+
+/* (profiled: the state as validation, the vertices' fetch as the front end's, the ring's writes as setup) */
+static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+{
+    int o = PROF_SWITCH(PROF_D_VALID), r = tnl_draw(mode, count, idx, first);
+    PROF_BACK(o);
+    return r;
 }
 
 static void install(void)
@@ -1411,6 +1433,21 @@ static void tex_reset(uint32_t start, uint32_t end)
 
 static void stats(dgl_be_stats *s)
 {
+    static int ring_say = -1;
+    static uint32_t w0, us0, n0, t0;
+    if (ring_say < 0) {
+        const char *e = getenv("DGL_NV_RING");
+        ring_say = e && *e == '1';
+        tnt2_ring_measure = ring_say;
+        t0 = sys_time_us();
+    }
+    if (ring_say && sys_time_us() - t0 >= 1000000u) {
+        /* (D4's measure, once a second (the hook runs every swap): the ring's words and its waits for room) */
+        DGL_WARN("DGL-NVRING words=%lu waits=%lu wait_ms=%lu over %lu ms", (unsigned long)(tnt2_ring_words - w0),
+                 (unsigned long)(tnt2_ring_waits - n0), (unsigned long)((tnt2_ring_wait_us - us0) / 1000u),
+                 (unsigned long)((sys_time_us() - t0) / 1000u));
+        w0 = tnt2_ring_words, n0 = tnt2_ring_waits, us0 = tnt2_ring_wait_us, t0 = sys_time_us();
+    }
     memset(s, 0, sizeof *s);
     s->tris_offloaded = tris + (uint32_t)tnl_tris_n;   /* (every triangle: the chip sets them up) */
     s->tris_tnl = (uint32_t)tnl_tris_n;         /* (D4: and transforms these) */
