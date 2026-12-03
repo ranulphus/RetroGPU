@@ -593,6 +593,12 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
               : cp.kind == K_MODULATE ? VIRGE_TEXENV_MODULATE
               : cp.kind == K_REFLECT ? VIRGE_TEXENV_REFLECTION
               : cp.kind == K_GOURAUD ? VIRGE_TEXENV_MODULATE : VIRGE_TEXENV_DECAL;
+        /* The texel blended by the vertex's alpha: MODULATE by a white vertex, not DECAL. The Trio3D's DECAL mixes
+           the vertex's colour in while blending by the vertex's alpha (t13's alpha-source cells 0, 1, 6, 7 washed
+           toward white, 31-46% of each off; a black vertex worse); MODULATE by white is the texel on any of them
+           (those cells exact on ibm300pl, 2026-12-03). */
+        if (cp.kind == K_DECAL && asrc == 'v' && blend == VIRGE_BLEND_SOURCE)
+            t.env = VIRGE_TEXENV_MODULATE;
         if (textured && tmu0.combine_set) {
             ks = (double)hw.logical_maxdim / (256.0 * (double)(1 << hw.w_log2));
             kt = (double)hw.logical_maxdim / (256.0 * (double)(1 << hw.h_log2));

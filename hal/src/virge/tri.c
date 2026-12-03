@@ -26,6 +26,7 @@
 #include "virge/virge.h"
 #include "virge/regs_virge.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 #if defined(__WATCOMC__)
 /* The Glide runtime's Open Watcom build links no maths library: floor through fp.h's exact one (ceil its mirror),
  * ldexp as a multiply by an exact power of two (the same result), and the natural log by a series (mg_ln's, good
@@ -73,10 +74,12 @@ static const int texel_bytes[3] = { 4, 2, 2 };  /* ARGB8888, ARGB4444, ARGB1555 
 
 static void fifo_wait(int n)
 {
+    int po = PROF_SWITCH(PROF_FIFO);            /* (the profiling builds': time waiting for the engine's room) */
     uint32_t t0 = sys_time_us();
     while ((int)((RD(VIRGE_SUBSYS_STAT) >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK) < n &&
            sys_time_us() - t0 < 200000)
         ;
+    PROF_BACK(po);
 }
 
 void virge_3d_target(uint32_t dest_off, int dest_stride, int bpp, int w, int h, uint32_t zbuf_off, int zbuf_stride)

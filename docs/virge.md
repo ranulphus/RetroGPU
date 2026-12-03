@@ -259,3 +259,30 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
 2. **Until B2:** draws the chip cannot do are approximated (the nearest state it has) and logged once each,
    listed; once B2 exists they go to the software renderer.
 3. **Order:** V1 and V2 now (nothing B1 moves is touched); V3 onwards after B1.
+
+## The S3 Trio3D (ibm300pl's onboard chip, 2026-12-03)
+
+- **The chip:** 5333:8904 rev 01 on the AGP bus (01:01.0), IBM's subsystem 00db1014, 4 MB (CR36 = 5F, X.Org's
+  table: 4 MB; VBE the same), VBE 2.0 "S3 Incorporated Trio3D." with 48 modes. X.Org's s3virge driver (MIT) runs it
+  on the ViRGE's code: the same linear window, new MMIO at +16 MB (CR53 bit 3), the same 2D engine and cursor.
+- **The one Trio3D-only step:** X.Org's S3VEnableMmio also sets **CR40 bit 0** on the Trio3D, and S3VDisableMmio
+  puts it back. Without it VTWOD froze the PC at its first engine access (no ping: the owner power cycled it); the
+  layer now sets it with new MMIO open and restores it at unmap. X.Org's other Trio3D branches concern its own mode
+  set-up (CR31 0x0c, SR0A/SR0F, 16-bit pixel clocks above 115 MHz), which the layer leaves to the BIOS's VBE modes.
+- **On the card:** VPROBE; VTWOD byte-exact at 8 and 16 bits; VTRI's 13 scenes within their tolerances (the same
+  engine as the ViRGE/DX's); RGDEV.
+- **Glide:** the ViRGE back end as it is, except one case. The Trio3D's DECAL mixes the vertex's colour in while
+  blending by the vertex's alpha: t13's alpha-source cells 0, 1, 6, 7 washed toward white (31-46% of each off; a
+  black vertex made it worse). DECAL with the vertex's alpha now draws as MODULATE by a white vertex, the texel on
+  either chip: those cells exact. **Glide conformance 26 of 27** (t22 needs a capture device, as everywhere); the
+  GTA replay at most 0.02% of pixels out, Screamer Rally at most 1.1% (tolerance 5%). Loop A's emulated ViRGE with
+  the change: 54 of 54 (bf6 and 486dx4).
+- **Speed** (the owner: "the replays seemed slow"): GTA's 295 frames in a 23.1-23.5 s session, about 13 fps with
+  start-up. A profile (the profiling runtime, its FIFO wait now timed as `fifo`): 48.9% waiting for room in the 3D
+  engine's FIFO (the chip's own pace: ~140 large textured triangles a frame), 22.4% the frame buffer's write-back
+  (GTA's LFB writes through the 15-bit shadow onto an uncached frame buffer), 10.7% clipping and vertices, 10.1%
+  the back end's set-up and the player, 5.8% the retrace. Write-combining would cut the write-back, but GLOS's `MTRR
+  LFB ON` finds no frame buffer for this card yet (GLOS told; its auto list leaves S3 out, and any range must stop
+  before the MMIO at +16 MB).
+- **DOS-GL:** no ViRGE drawing back end yet (V4), so DOS-GL draws with its software renderer through VBE here, as
+  on the ViRGE/DX; with the chip now found, `dgl_pick_device` still falls back to VBE (no back end for the device).
