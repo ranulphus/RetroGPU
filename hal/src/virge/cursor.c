@@ -97,6 +97,29 @@ int virge_set_start(uint32_t byte_off)
     return 0;
 }
 
+/* A flip: the start written, then retraces waits (0: none). The chip takes the start at the vertical blank's start
+ * (bench A's Trio3D, 2026-12-03: written after the retrace began, each frame showed a refresh late, black flicker;
+ * written first, as here, right but for a flicker low on the screen a few times a run): a start written in the
+ * blank's lines before the retrace is taken only a frame later, though the retrace wait then returns at once, so
+ * there the retrace is waited for first. Input status 1 (0x3DA): bit 0 blanking, bit 3 the vertical retrace; a blank
+ * longer than 20 us isn't a line's. */
+int virge_flip(uint32_t byte_off, int retraces)
+{
+    uint32_t t0 = sys_time_us();
+    while ((sys_inb(0x3DA) & 0x09) == 0x01)
+        if (sys_time_us() - t0 > 20u) {         /* (the vertical blank, before its retrace) */
+            while (!(sys_inb(0x3DA) & 0x08) && sys_time_us() - t0 < 5000u)
+                ;
+            break;
+        }
+    if (virge_set_start(byte_off) != 0)
+        return -1;
+    while (retraces-- > 0)
+        if (virge_vsync_wait(50000) != 0)
+            return -1;
+    return 0;
+}
+
 int virge_vsync_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();

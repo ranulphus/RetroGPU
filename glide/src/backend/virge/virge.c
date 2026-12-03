@@ -180,14 +180,11 @@ static void clear(int x0, int y0, int x1, int y1, GrColor_t color, FxU16 depth)
 
 static void swap(int swap_interval)
 {
-    int i;
     sync_said();
-    /* The start first, then the retrace (the TNT2's order: right whether the chip takes the start at the retrace or
-     * at the blank before it; VFLIP on bench C checks the ViRGE). */
-    virge_set_start(mg.buf_off[mg.back]);
+    /* The start first, then the retrace: the chip takes it at the blank (bench A's Trio3D: the retrace first showed
+     * every frame a refresh late); virge_flip keeps the write out of the blank's lines before the retrace. */
     PROF_BACK(PROF_G_VSYNC);
-    for (i = 0; i < swap_interval; i++)
-        virge_vsync_wait(50000);
+    virge_flip(mg.buf_off[mg.back], swap_interval);
     PROF_BACK(PROF_G_SWAP);
 }
 

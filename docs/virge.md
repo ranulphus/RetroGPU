@@ -286,3 +286,14 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   before the MMIO at +16 MB).
 - **DOS-GL:** no ViRGE drawing back end yet (V4), so DOS-GL draws with its software renderer through VBE here, as
   on the ViRGE/DX; with the chip now found, `dgl_pick_device` still falls back to VBE (no back end for the device).
+- **Flips** (the owner watching GTA's replay, 2026-12-03 evening): the Trio3D takes the display start at the
+  vertical blank. The retrace waited for first and the start written after it showed every frame a refresh late
+  (black flicker every frame); the start first, then the retrace (Glide's order), is right. `virge_flip` (cursor.c)
+  now does both for Glide's swap and the device's (the device waited first: it would have flickered so), and keeps the
+  write out of the blank's lines before the retrace (a start written there is taken a frame later while the retrace
+  wait returns at once). **Open:** a flicker low on the screen 4-5 times in a 25-second GTA replay, before and after
+  that guard; the swap waits for the engine idle with its FIFO empty first (X.Org's way). Not explained yet.
+- **Write-combining** (GLOS main a9596acf: `glos mtrr lfb on`, 16 MB at f4000000, registers outside): GTA's replay
+  23.09-23.11 s off (23.56 the first, warming up), 23.07-23.10 on: no gain, though the profile above gives the
+  write-back 22%. Either the runtime's mapping of the frame buffer doesn't get it (GLOS's DPMI mapping attributes)
+  or the write-back isn't bound by the writes; GLOS told.

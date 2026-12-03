@@ -157,16 +157,17 @@ static int swap(int vsync)
         return 0;
     show = st.front_is_a ? st.back_off : st.front_off;
     /* A swap without the retrace waits for it too on a card of 4 MB or less (all ViRGE/DXs): no room for a third
-     * buffer, and if the chip takes a start only in the blank, as the NV chips do, the next frame would be drawn into
-     * the one on screen (the owner's choice, 2026-11-27, until a split test on bench C says when the ViRGE takes it). */
+     * buffer, and the chip takes a start only at the blank, so the next frame would be drawn into the one on screen
+     * (the owner's choice, 2026-11-27). The start first, then the retrace: bench A's Trio3D (2026-12-03) showed every
+     * frame a refresh late with the retrace first (virge_flip, cursor.c). */
     if (vsync || virge.vram_bytes <= (4u << 20)) {
         uint32_t t0 = sys_time_us();
         if (st.hooks.wait)
             st.hooks.wait();
-        virge_vsync_wait(50000);
+        virge_flip(show, 1);
         retrace_us += sys_time_us() - t0;
-    }
-    virge_set_start(show);
+    } else
+        virge_set_start(show);
     st.front_is_a = !st.front_is_a;
     return RG_SWAP_TARGET;
 }
