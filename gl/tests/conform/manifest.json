@@ -26,9 +26,10 @@
    "g450",
    "g550",
    "r300",
-   "nv30"
+   "nv30",
+   "radeon"
   ],
-  "_why": "Stencil (8 bits): the software renderer's, and the G400 family's Z24+S8 at 32 bits (X5a.3; it skips itself where there is no stencil, as at 16 bits). The other cards with a stencil at 32 bits are to be added as each is checked."
+  "_why": "Stencil (8 bits): the software renderer's, and the G400 family's Z24+S8 at 32 bits (X5a.3; it skips itself where there is no stencil, as at 16 bits). The other cards with a stencil at 32 bits are to be added as each is checked. The R100 family (radeon: the T42's Mobility 7500, Z24S8 at 32 bits) added when checked (2026-12-03)."
  },
  "t45": {
   "only": [
@@ -37,7 +38,8 @@
    "g450",
    "g550",
    "r300",
-   "nv30"
+   "nv30",
+   "radeon"
   ],
   "_why": "More stencil (GL_NEVER with a depth-fail operation, saturation, clears by plane), 24-bit depth, and the alpha test before the stencil's operations (t45_1): where t33 runs, skipping itself without 8 stencil and 24 depth bits."
  },
