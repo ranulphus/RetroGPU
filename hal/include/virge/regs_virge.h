@@ -134,6 +134,7 @@
 #define VIRGE_CR_REVISION   0x2F
 #define VIRGE_CR_LOCK1      0x38        /* 48h unlocks CR2D-CR3F */
 #define VIRGE_CR_LOCK2      0x39        /* A5h unlocks CR40 and up */
+#define VIRGE_CR_SYS_CONFIG 0x40        /* the Trio3D: bit 0 with new MMIO open (X.Org's S3VEnableMmio) */
 #define VIRGE_CR_MMIO       0x53        /* bits 4-3: 01 new MMIO, 11 old and new */
 #define VIRGE_CR_LAW_CTL    0x58        /* bit 4 linear addressing; bits 1-0 window size (3: 4 MB) */
 #define VIRGE_CR_LAW_HI     0x59        /* window position bits 31-24 (follows PCI BAR0) */

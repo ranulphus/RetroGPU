@@ -9,6 +9,8 @@
 #include <string.h>
 
 virge_chip virge;
+static int cr40_kept;                       /* the Trio3D's CR40 as found, to be put back at unmap */
+static uint8_t cr40_was;
 
 static uint32_t pci_read32(int bus, int dev, int reg)
 {
@@ -67,7 +69,7 @@ int virge_find(void)
     for (bus = 0; bus < 2; bus++)
         for (dev = 0; dev < 32; dev++) {
             uint32_t id = pci_read32(bus, dev, 0);
-            if ((id & 0xFFFF) == VIRGE_PCI_VENDOR && (id >> 16) == VIRGE_PCI_DX) {
+            if ((id & 0xFFFF) == VIRGE_PCI_VENDOR && ((id >> 16) == VIRGE_PCI_DX || (id >> 16) == VIRGE_PCI_TRIO3D)) {
                 memset(&virge, 0, sizeof virge);
                 virge.bus = bus;
                 virge.dev = dev;
@@ -94,6 +96,14 @@ static void open_window(void)
     virge_cr_write(VIRGE_CR_LAW_CTL, (uint8_t)((virge_cr_read(VIRGE_CR_LAW_CTL) & ~0x13) | 0x10 |
                                               (virge.vram_bytes > (2u << 20) ? 3 : 2)));
     virge_cr_write(VIRGE_CR_MMIO, (uint8_t)((virge_cr_read(VIRGE_CR_MMIO) & ~0x18) | 0x08));
+    /* The Trio3D also wants CR40 bit 0 with new MMIO open, and it put back after (X.Org's S3VEnableMmio and
+       S3VDisableMmio, its only Trio3D-only step there). Before this was here, ibm300pl froze at VTWOD's first
+       engine access (2026-12-03). */
+    if (virge.device_id == VIRGE_PCI_TRIO3D) {
+        if (!cr40_kept)
+            cr40_was = virge_cr_read(VIRGE_CR_SYS_CONFIG), cr40_kept = 1;
+        virge_cr_write(VIRGE_CR_SYS_CONFIG, (uint8_t)(virge_cr_read(VIRGE_CR_SYS_CONFIG) | 0x01));
+    }
 }
 
 int virge_map(void)
@@ -117,6 +127,11 @@ void virge_unmap(void)
     if (virge.mmio)
         sys_unmap_phys(virge.mmio, VIRGE_MMIO_SIZE);
     virge.fb = virge.mmio = 0;
+    if (cr40_kept) {
+        unlock();
+        virge_cr_write(VIRGE_CR_SYS_CONFIG, cr40_was);
+        cr40_kept = 0;
+    }
 }
 
 /* The BIOS's graphics modes this layer can use: 8-bit palettized, or direct

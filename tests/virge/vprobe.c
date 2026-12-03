@@ -18,7 +18,7 @@
 
 #define S3_VENDOR 0x5333
 
-/* The S3 3D chips by PCI device ID (S3's data books, 86Box's vid_s3_virge.c). */
+/* The S3 3D chips by PCI device ID (X.Org's s3virge driver, MIT: s3v_driver.c's chip list). */
 static const char *s3_name(uint16_t id)
 {
     switch (id) {
@@ -26,7 +26,8 @@ static const char *s3_name(uint16_t id)
     case 0x8A01: return "ViRGE/DX or /GX (86C375/385)";
     case 0x883D: return "ViRGE/VX (86C988)";
     case 0x8A10: return "ViRGE/GX2 (86C357)";
-    case 0x8A13: return "Trio3D (86C365)";
+    case 0x8904: return "Trio3D (86C365/366)";
+    case 0x8A13: return "Trio3D/2X (86C362/368)";
     case 0x8811: return "Trio32/64 (no 3D engine)";
     default:     return "unknown";
     }
@@ -120,10 +121,10 @@ int main(int argc, char **argv)
     vmode best = { 0 };
     char oem[64], vend[64], prod[64];
 
-    hx_init(argc, argv, "vprobe");
     for (i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--list-only"))
             list_only = 1;
+    hx_init(1, argv, "vprobe");                 /* (its own arguments only: the shim refuses ones it doesn't know) */
 
     /* PCI: the first S3 device on buses 0-1. */
     for (bus = 0; bus < 2 && !found; bus++)

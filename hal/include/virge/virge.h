@@ -12,6 +12,7 @@
 
 #define VIRGE_PCI_VENDOR 0x5333u
 #define VIRGE_PCI_DX     0x8A01u   /* ViRGE/DX and /GX (CR2F tells them apart) */
+#define VIRGE_PCI_TRIO3D 0x8904u   /* Trio3D (86C365/366): the same S3d engine, X.Org's s3virge drives it alike */
 
 typedef struct {
     int      bus, dev;
@@ -26,7 +27,7 @@ typedef struct {
 extern virge_chip virge;            /* the one ViRGE this layer drives */
 
 /* chip.c */
-int  virge_find(void);              /* 0: a ViRGE/DX or /GX on PCI (bus 0-1); fills virge's PCI fields */
+int  virge_find(void);              /* 0: a ViRGE/DX, /GX or Trio3D on PCI (bus 0-1); fills virge's PCI fields */
 int  virge_map(void);               /* 0: framebuffer and MMIO mapped, new MMIO and the window on */
 void virge_unmap(void);
 uint8_t virge_cr_read(uint8_t index);

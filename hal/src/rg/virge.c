@@ -47,16 +47,16 @@ static int probe(void)
 {
     if (found) {
         if (found < 0)
-            rg_set_error("no S3 ViRGE/DX found");   /* (asked again: the same reason) */
+            rg_set_error("no S3 ViRGE/DX or Trio3D found");   /* (asked again: the same reason) */
         return found > 0 ? 0 : -1;
     }
     found = -1;
     if (virge_find() != 0) {
-        rg_set_error("no S3 ViRGE/DX found");
+        rg_set_error("no S3 ViRGE/DX or Trio3D found");
         return -1;
     }
     memset(&info, 0, sizeof info);
-    info.chip_name = "S3 ViRGE/DX";
+    info.chip_name = virge.device_id == VIRGE_PCI_TRIO3D ? "S3 Trio3D" : "S3 ViRGE/DX";
     info.device_id = virge.device_id;
     info.revision = virge.revision;
     info.vram_bytes = virge.vram_bytes;
