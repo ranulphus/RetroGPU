@@ -482,6 +482,14 @@ void radeon_flip_at_line(int on)
 {
     if (!radeon.mmio || on == flip_line)
         return;
+    if (radeon.flags & RADEON_R500) {
+        /* (AVIVO: D1GRPH_FLIP_CONTROL's SURFACE_UPDATE_H_RETRACE_EN takes the next start at the next scan line, Linux's
+         * async page flip; clear, at the start of the vertical blank: DFLIP on the X1650 Pro, watched 2026-12-03, a
+         * start written inside the blank shown a frame late, the bottom 40% of the screen the new buffer) */
+        radeon_wr(0x6148, on ? 1u : 0u);
+        flip_line = on;
+        return;
+    }
     if (on) {
         flip_saved = radeon_rd(RADEON_CRTC_OFFSET_CNTL);
         radeon_wr(RADEON_CRTC_OFFSET_CNTL, flip_saved | RADEON_CRTC_OFFSET_FLIP_CNTL);

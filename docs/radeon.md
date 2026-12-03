@@ -881,6 +881,13 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
     in its first seconds waiting out DOS-GL's 200 ms poll (max 202-214 ms, up to 1 s of drain a second) while the
     blocking wait's own purge found the engine idle at once; with the purge again, 427 fps, max 13.9 ms. (The X550's and
     X700's poll takes it too: the same code.)
+- **Watched by the owner (2026-12-03):** DCURSOR right (the arrow and its tail's square solid, the bars up to its
+  outline: the ARGB image from the masks). DFLIP: phase 2 (the start written, then the retrace) steady green; phase 1
+  (the retrace, then the start) steady but blue only in the bottom 40%: the AVIVO display takes a start at the start of
+  the vertical blank, so one written inside it is shown a frame late, the cleared buffer still on screen until 8 ms
+  into the frame refilled it (8 / 13.3 ms: the top 60% black). The device's swap writes the start first on the R500
+  (the retrace first is the R400's way only), as phase 2. Without the vertical sync the start is now taken at the next
+  scan line through D1GRPH_FLIP_CONTROL's SURFACE_UPDATE_H_RETRACE_EN (0x6148 bit 0), not the legacy CRTC_OFFSET_CNTL.
 - **A fix for every R300-family chip:** two texture units with fog are five vertex streams; `r300_layout_fog` kept two
   stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
   Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
