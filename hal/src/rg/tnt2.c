@@ -270,7 +270,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         rg_set_error("the %s's engine didn't start (its command ring was never read)", tnt2.name);
         return -1;
     }
-    if (tnt2.arch != 30 && tnt2_3d_init() != 0) {   /* (the 3D objects, for the drawing back end; the NV34's
+    if (tnt2.arch < 30 && tnt2_3d_init() != 0) {    /* (the 3D objects, for the drawing back end; the NV34's
                                                      * Rankine is its back end's to start: docs/nv30.md, FX3) */
         rg_set_error("the %s's 3D objects didn't start", tnt2.name);
         return -1;
@@ -325,7 +325,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     out->depth_bits = st.depth_bits;
     /* (Z24S8's stencil: the NV34's Rankine back end draws it, checked by conformance's t33 and t45 on bench G; the
      * NV1x's Celsius one draws it too but isn't checked yet, so it isn't said there) */
-    out->stencil_bits = st.depth_bits == 24 && tnt2.arch == 30 ? 8 : 0;
+    out->stencil_bits = st.depth_bits == 24 && tnt2.arch >= 30 ? 8 : 0;
     out->color_bits = st.bpp;                   /* (GL_RED_BITS and the rest: 32-bit colour said 16 before) */
     out->vsync = o->vsync != 0;
     out->mem_start = st.heap_off;

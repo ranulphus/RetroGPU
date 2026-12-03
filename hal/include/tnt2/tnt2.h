@@ -14,7 +14,8 @@ typedef struct {
     uint32_t boot0;             /* PMC_BOOT_0 */
     uint32_t fb_size;           /* bytes of video memory (from PFB_BOOT_0) */
     uint32_t fb_usable;         /* below the 128 KB the layer keeps at the top: the command ring (32 KB), then the
-                                   images' scratch (64 KB); on the NV1x, below the instance memory too (PRAMIN lies
+                                   images' scratch (64 KB), the dummy texel, and the NV34's cursor (the last
+                                   16 KB); on the NV1x, below the instance memory too (PRAMIN lies
                                    reversed over the top 512 KB there, NPRAMIN on bench E: docs/nv10.md) */
     int      arch;              /* 4: the NV4 family (TNT, TNT2); 10: the NV1x (the NV11: GeForce2 MX, Quadro2 MXR);
                                    30: the NV34 (GeForce FX 5200: docs/nv30.md, the FX plan) */
@@ -83,6 +84,12 @@ void tnt2_2d_rebind(void);                      /* (subchannels 0-6 bound again,
  * object on subchannel 7 with every DMA handle on video memory and Mesa's NV3x set-up; 0, or -1 (*why set). */
 int  tnt2_rankine_init(const char **why);
 uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user);  /* (PGRAPH's CTX_CONTROL after the load; CTX_USER) */
+/* The NV40 family's PGRAPH context (rankine.c, docs/nv40.md C3): the program and image of tnt2/ctxnv40.h, loaded by
+ * the next methods; after tnt2_accel_init. 0, or -1 with the reason. The registers after it: 0x40032C (current),
+ * 0x400330 (next), 0x400100 (interrupts), 0x400300 (the program's state), 0x400308, PFIFO 0x32E0. */
+int  tnt2_curie_ctx(const char **why);
+void tnt2_curie_vp_io(uint32_t attrib_en, uint32_t result_en);     /* (the NV40's VP_ATTRIB_EN, VP_RESULT_EN) */
+void tnt2_curie_ctx_regs(uint32_t r[6]);
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
 /* A vertex program: n instructions of 4 words from slot 0, started; engine: ENGINE's word (0x103: window coordinates,
  * Mesa's software-transform path; 0x13 clip space through the viewport transform) */
@@ -147,6 +154,7 @@ unsigned tnt2_rankine_fprog_gl(uint32_t off, int n, const tnt2_stage *st, const 
 void tnt2_rankine_fprog_use(uint32_t off, unsigned use);
 /* The words alone (rkfprog.c: no chip): into out (TNT2_FPROG_WORDS), the texture coordinate sets read into *tex_units,
  * the registers used (R0, H0's, counted) into *regs; returns the words */
+void tnt2_rkfprog_nv40(int on);                  /* (the programs for the NV40: LRP as two MADs; rkfprog.c) */
 int tnt2_rankine_fprog_build(uint32_t *out, unsigned *tex_units, int *regs, int n, const tnt2_stage *st,
                              const float env[2][4], int fog, float fa, float fb, const float *fogc);
 void tnt2_rankine_scissor(int x0, int y0, int x1, int y1);      /* (exclusive; nothing when empty) */

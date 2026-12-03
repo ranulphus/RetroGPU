@@ -29,6 +29,10 @@ build/host/tests/test_radeon_mode: hal/src/radeon/mode.c hal/include/radeon/mode
 # (test_r128_mode likewise includes hal/src/r128/mode.c)
 UNIT_test_r128_mode := hal/src/mode/timing.c
 build/host/tests/test_r128_mode: hal/src/r128/mode.c hal/include/r128/mode.h
+# (nouveau's NV40 context generator, unmodified, against the tables made from it: its own headers' stand-ins in
+# tools/nv40ctx; its loops compare signed with unsigned)
+UNIT_test_nv40ctx := tools/nv40ctx/ctxnv40.c hal/src/tnt2/ctxnv40.c
+UNIT_CFLAGS_test_nv40ctx := -Itools/nv40ctx -Wno-sign-compare
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
@@ -58,7 +62,7 @@ build/gen/glapi_names.c build/gen/glapi.h: build/gen/stamp
 build/host/tests/%: tests/unit/%.c $(UNIT_COMMON) $$(UNIT_$$*) build/gen/stamp
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC      $@"
-	$(Q)$(HOST_CC) $(HOST_CFLAGS) -Itests/shim -o $@ $< $(UNIT_COMMON) $(UNIT_$*) -lm
+	$(Q)$(HOST_CC) $(HOST_CFLAGS) -Itests/shim $(UNIT_CFLAGS_$*) -o $@ $< $(UNIT_COMMON) $(UNIT_$*) -lm
 
 build/host32/tests/%: tests/unit/%.c $(UNIT_COMMON) $$(UNIT_$$*) build/gen/stamp
 	@mkdir -p $(dir $@)

@@ -8,6 +8,9 @@
  *
  *   NPRAMIN
  *
+ * On the NV43 (docs/nv40.md, C1: envytools gives the NV40 a 512 KB reversal unit) two offsets more, 0x80010 and
+ * 0xFFFF0, in the second 512 KB, and the whole top 2 MB scanned as before.
+ *
  * Lines: NPRAMIN-CARD, NPRAMIN-HIT off=... vram=... from_end=..., NPRAMIN-MAP; tests "nv1x", "marker", "restored". */
 #include "hx.h"
 #include "mga/hal.h"
@@ -19,10 +22,10 @@
 
 int main(int argc, char **argv)
 {
-    static const uint32_t offs[3] = { 0x20000, 0x40000, 0x7FFF0 };
-    int bus, dev, found = 0, bx = 0, dx = 0, k, ok_marker = 1, ok_restored = 1;
+    static const uint32_t offs[5] = { 0x20000, 0x40000, 0x7FFF0, 0x80010, 0xFFFF0 };
+    int bus, dev, found = 0, bx = 0, dx = 0, k, nk, ok_marker = 1, ok_restored = 1;
     uint16_t did = 0;
-    uint32_t bar0, bar1, size, vram[3];
+    uint32_t bar0, bar1, size, vram[5];
     volatile uint32_t *r32, *pr, *top;
 
     hx_init(argc, argv, "npramin");
@@ -35,10 +38,12 @@ int main(int argc, char **argv)
             }
         }
     /* (the NV34 too: its instance memory's reversal unit is the NV1x's 16 bytes, envytools' ssot/gpu.py) */
-    hx_test("nv1x", found && ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320),
-            "10de:%04x", did);
-    if (!found || !((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320))
+    hx_test("nv1x", found && ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320 ||
+                              ((did & 0x0FF0) == 0x0140 || (did & 0x0FF0) == 0x0390)), "10de:%04x", did);
+    if (!found || !((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320 ||
+                    ((did & 0x0FF0) == 0x0140 || (did & 0x0FF0) == 0x0390)))
         hx_done(1);
+    nk = ((did & 0x0FF0) == 0x0140 || (did & 0x0FF0) == 0x0390) ? 5 : 3;
     bar0 = mga_pci_read32(bx, dx, 0, 0x10) & ~0xFu;
     bar1 = mga_pci_read32(bx, dx, 0, 0x14) & ~0xFu;
     r32 = (volatile uint32_t *)sys_map_phys(bar0, 0x01000000u);
@@ -55,7 +60,7 @@ int main(int argc, char **argv)
     top = (volatile uint32_t *)sys_map_phys(bar1 + size - SCAN, SCAN);
     if (!top)
         hx_done(1);
-    for (k = 0; k < 3; k++) {
+    for (k = 0; k < nk; k++) {
         uint32_t old = pr[offs[k] / 4], mark = 0x5EA1C0DEu ^ offs[k], back, i, hits = 0;
         vram[k] = 0xFFFFFFFFu;
         pr[offs[k] / 4] = mark;
@@ -83,6 +88,9 @@ int main(int argc, char **argv)
         hx_log("NPRAMIN-MAP base=%08lx (vram - off at 0x20000) step %ld/%ld for +0x20000/+0x5FFF0: %s",
                (unsigned long)(vram[0] - offs[0]), d1, d2,
                d1 == 0x20000 && d2 == 0x5FFF0 ? "linear" : d1 == -0x20000 ? "reversed" : "other");
+        if (nk == 5)
+            hx_log("NPRAMIN-MAP2 0x80010 at end-%06lx, 0xFFFF0 at end-%06lx (a 512 KB unit reversed: end-0xFFFF0 and "
+                   "end-0x80010)", (unsigned long)(size - vram[3]), (unsigned long)(size - vram[4]));
     }
     hx_test("marker", ok_marker, "each marker read back and found once in the top 2 MB");
     hx_test("restored", ok_restored, "each word written back");

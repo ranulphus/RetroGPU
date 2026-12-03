@@ -90,7 +90,7 @@ static int probe(void)
     rg_info i;
     rg_set_format(mg_vsnprintf);
     rg_set_log(log_line);
-    if (rg_tnt2_device.probe() != 0 || tnt2.arch != 30)
+    if (rg_tnt2_device.probe() != 0 || (tnt2.arch != 30 && tnt2.arch != 40))    /* (the NV34; the NV43: docs/nv40.md C6) */
         return -1;
     if (!said) {
         said = 1;

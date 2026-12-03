@@ -33,6 +33,8 @@ typedef struct {
 
 static uint8_t *shadow;
 static uint32_t used;
+static int ctx, logged_stuck, fix;         /* (the NV40's context: below, depth(); fix: an experiment, load_ctx) */
+static void engine_state(const char *when);
 static int bpp, bpp_b;
 static surface scr, off1;
 static unsigned seed = 1;
@@ -60,9 +62,32 @@ static void target(surface *t, int cx0, int cy0, int cx1, int cy1)
     t->s.cx0 = cx0, t->s.cy0 = cy0, t->s.cx1 = cx1, t->s.cy1 = cy1;
 }
 
+/* The NV1x, the NV34 and the NV43 write ff into a 32-bit pixel's top byte in colour expansion where the model keeps
+ * the colour's 00 (docs/nv10.md, docs/nv30.md FX2; p4cuda's NV43 2026-12-02; solid fills and the rest keep it): for
+ * mono-32 on those the colour bytes are compared and the pixels differing only in the top byte counted
+ * (NTWOD-TOPBYTE), so the case passes on what matters and the difference stays on the log. */
+static int ignore_top;
+static long top_only;
+
 static int differs(const surface *t, char *why)
 {
     int y, x;
+    if (ignore_top && bpp_b == 4)
+        for (y = 0; y < t->h; y++) {
+            const uint32_t *a = (const uint32_t *)((const uint8_t *)tnt2_fb + t->off + (long)y * t->pitch_b),
+                           *b = (const uint32_t *)(shadow + t->off + (long)y * t->pitch_b);
+            for (x = 0; x < t->w; x++)
+                if (a[x] != b[x]) {
+                    if ((a[x] ^ b[x]) & 0x00FFFFFFu) {
+                        sprintf(why, "%s at %d,%d: %08lx, want %08lx", t->name, x, y, (unsigned long)a[x],
+                                (unsigned long)b[x]);
+                        return 1;
+                    }
+                    top_only++;
+                }
+        }
+    if (ignore_top && bpp_b == 4)
+        return 0;
     for (y = 0; y < t->h; y++) {
         const uint8_t *a = (const uint8_t *)tnt2_fb + t->off + (long)y * t->pitch_b,
                       *b = shadow + t->off + (long)y * t->pitch_b;
@@ -88,6 +113,8 @@ static int check(const char *what)
     int bad;
     sprintf(name, "%s-%d", what, bpp);
     if (tnt2_sync(2000000) < 0) {
+        if (ctx && !logged_stuck++)
+            engine_state("stuck");
         hx_test(name, 0, "the engine never went idle");
         return 0;
     }
@@ -131,6 +158,51 @@ static void clear(surface *t, uint32_t v)
     sw_fill(&t->s, 0, 0, t->w, t->h, v);
 }
 
+/* The NV40's context (C3): 1 loaded once after the engine's set-up, 2 again after every depth's mode set; and the
+ * engine's state logged (NTWOD-ENGINE) after each mode set and at the first time-out. */
+static void engine_state(const char *when)
+{
+    volatile uint32_t *r = tnt2_regs;
+    hx_log("NTWOD-ENGINE %s put=%08lx get=%08lx pgraph_status=%08lx cur=%08lx next=%08lx prog=%08lx intr=%08lx "
+           "pfifo_intr=%08lx dma_state=%08lx 2500=%08lx 3204=%08lx 32e0=%08lx pmc_enable=%08lx 220=%08lx "
+           "trapped=%08lx/%08lx 710=%08lx 714=%08lx 724=%08lx clip=%08lx,%08lx", when,
+           (unsigned long)r[0x800040 / 4], (unsigned long)r[0x800044 / 4], (unsigned long)r[0x400700 / 4],
+           (unsigned long)r[0x40032C / 4], (unsigned long)r[0x400330 / 4], (unsigned long)r[0x400300 / 4],
+           (unsigned long)r[0x400100 / 4], (unsigned long)r[0x002100 / 4], (unsigned long)r[0x003228 / 4],
+           (unsigned long)r[0x002500 / 4], (unsigned long)r[0x003204 / 4], (unsigned long)r[0x0032E0 / 4],
+           (unsigned long)r[0x000200 / 4], (unsigned long)r[0x400220 / 4], (unsigned long)r[0x400704 / 4],
+           (unsigned long)r[0x400708 / 4], (unsigned long)r[0x400710 / 4], (unsigned long)r[0x400714 / 4],
+           (unsigned long)r[0x400724 / 4], (unsigned long)r[0x400544 / 4], (unsigned long)r[0x400548 / 4]);
+}
+
+static void load_ctx(void)
+{
+    const char *why;
+    uint32_t r[6];
+    int ok = tnt2_curie_ctx(&why) == 0;
+    tnt2_curie_ctx_regs(r);
+    hx_log("NTWOD-CTX cur=%08lx next=%08lx intr=%08lx prog_state=%08lx 308=%08lx pfifo_32e0=%08lx",
+           (unsigned long)r[0], (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3],
+           (unsigned long)r[4], (unsigned long)r[5]);
+    hx_test("ctx", ok, "%s", ok ? "the context program loaded the image at the first methods" : why);
+    if (!ok) {
+        vbe_set_text_mode();
+        hx_done(1);
+    }
+    /* (C3's experiment: X.org's set-up values written again over the loaded context's: 1 0x400714, 2 0x400710,
+       4 the clip 0x40053C-548, 8 0x400144, 16 DEBUG_3 bit 2 off) */
+    if (fix & 1) tnt2_regs[0x400714 / 4] = 0xFFFFFFFFu;
+    if (fix & 2) tnt2_regs[0x400710 / 4] = (tnt2_regs[0x400710 / 4] & 0x0007FF00u) | 0x00020100u;
+    if (fix & 4) {
+        tnt2_regs[0x40053C / 4] = 0, tnt2_regs[0x400540 / 4] = 0;
+        tnt2_regs[0x400544 / 4] = 0x7FFF, tnt2_regs[0x400548 / 4] = 0x7FFF;
+    }
+    if (fix & 8) tnt2_regs[0x400144 / 4] = 0x10010100u;
+    if (fix & 16) tnt2_regs[0x40008C / 4] &= ~0x00000004u;     /* (DEBUG_3's automatic context switch off again) */
+    if (fix)
+        hx_log("NTWOD-FIX %d", fix);
+}
+
 static void depth(int b)
 {
     mga_vbe_mode m;
@@ -144,6 +216,13 @@ static void depth(int b)
         return;
     }
     hx_test(name, 1, "mode %03x, pitch %d", m.mode, pitch_px * bpp_b);
+    if (ctx)
+        engine_state("after-mode-set");
+    if (ctx == 2) {
+        if (tnt2_accel_init() != 0)
+            hx_log("NTWOD-ENGINE the ring didn't start again");
+        load_ctx();
+    }
     scr.name = "screen";
     scr.off = 0;
     scr.w = SW, scr.h = SH, scr.pitch_b = pitch_px * bpp_b;
@@ -220,7 +299,13 @@ static void depth(int b)
             tnt2_mono(x, y, w, h, monobuf, stride, fg, bg, t ? TNT2_MONO_TRANSPARENT : 0);
             sw_mono(&scr.s, x, y, w, h, monobuf, stride, fg, bg, t);
         }
-        check("mono");
+        ignore_top = tnt2.arch >= 10 && bpp == 32, top_only = 0;
+        if (!check("mono") || ignore_top)
+            memcpy(shadow, (const void *)tnt2_fb, used);    /* (the top bytes as the card has them) */
+        if (ignore_top)
+            hx_log("NTWOD-TOPBYTE mono-32: %ld pixels differ from the model only in the top byte (the chip's ff)",
+                   top_only);
+        ignore_top = 0;
     }
 
     {                                           /* images from the CPU */
@@ -259,8 +344,8 @@ static void cursor_and_start(void)
     tnt2_cursor_colours(0x000000, 0xFFFFFF);
     tnt2_cursor_move(-5, 100);
     tnt2_cursor_show(1);
-    if (tnt2.arch == 30) {
-        /* (the NV34: 64 x 64 ARGB8888 in video memory, CR30/CR31/CR2F pointing there) */
+    if (tnt2.arch >= 30) {
+        /* (the NV34 and NV43: 64 x 64 ARGB8888 in video memory, CR30/CR31/CR2F pointing there) */
         const volatile uint32_t *im = (const volatile uint32_t *)(tnt2_fb + tnt2_cursor_off());
         const uint32_t a = tnt2_cursor_off();
         uint8_t cr30, cr2f;
@@ -324,6 +409,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "8")) want8 = 1;
         else if (!strcmp(argv[i], "32")) want32 = 1;
         else if (!strncmp(argv[i], "ops=", 4)) nops = atoi(argv[i] + 4);
+        else if (!strcmp(argv[i], "ctx")) ctx = 1;      /* (the NV40: its PGRAPH context loaded first, C3) */
+        else if (!strcmp(argv[i], "ctxafter")) ctx = 2; /* (... and again after each depth's mode set) */
+        else if (!strncmp(argv[i], "fix=", 4)) fix = atoi(argv[i] + 4);
     }
     if (!want16 && !want8 && !want32)
         want16 = want8 = 1;
@@ -349,6 +437,8 @@ int main(int argc, char **argv)
         hx_done(1);
     }
     hx_test("accel", 1, "the ring started");
+    if (ctx)
+        load_ctx();
     if (want16)
         depth(16);
     if (want8)

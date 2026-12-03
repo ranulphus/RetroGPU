@@ -68,6 +68,22 @@ static const char *chip_name(uint16_t id)
     case 0x0327: return "GeForce FX 5100";
     case 0x032A: return "Quadro NVS 280 PCI";
     case 0x032B: return "Quadro FX 500/600";
+    case 0x0140: return "GeForce 6600 GT";      /* (the NV43, docs/nv40.md: p4cuda's is a 014F; envytools' pciid.rst) */
+    case 0x0141: return "GeForce 6600";
+    case 0x0142: return "GeForce 6600 LE";
+    case 0x0143: return "GeForce 6600 VE";
+    case 0x0145: return "GeForce 6610 XL";
+    case 0x0147: return "GeForce 6700 XL";
+    case 0x014A: return "Quadro NVS 440";
+    case 0x014D: return "Quadro FX 550";
+    case 0x014E: return "Quadro FX 540";
+    case 0x014F: return "GeForce 6200";
+    case 0x0390: return "GeForce 7650 GS";      /* (the G73, chipset 0x4B: p4cuda's is a 0391; envytools' pciid.rst) */
+    case 0x0391: return "GeForce 7600 GT";
+    case 0x0392: return "GeForce 7600 GS";
+    case 0x0393: return "GeForce 7300 GT";
+    case 0x0394: return "GeForce 7600 LE";
+    case 0x0395: return "GeForce 7300 GT";
     default:     return NULL;
     }
 }
@@ -87,7 +103,8 @@ int tnt2_find(void)
             tnt2.bar0 = mga_pci_read32(bus, dev, 0, 0x10) & ~0xFu;
             tnt2.bar1 = mga_pci_read32(bus, dev, 0, 0x14) & ~0xFu;
             tnt2.name = chip_name(tnt2.device);
-            tnt2.arch = (tnt2.device & 0x0FF0) == 0x0110 ? 10 : (tnt2.device & 0x0FF0) == 0x0320 ? 30 : 4;
+            tnt2.arch = (tnt2.device & 0x0FF0) == 0x0110 ? 10 : (tnt2.device & 0x0FF0) == 0x0320 ? 30
+                      : (tnt2.device & 0x0FF0) == 0x0140 || (tnt2.device & 0x0FF0) == 0x0390 ? 40 : 4;
             return 0;
         }
     return -1;
@@ -104,7 +121,9 @@ int tnt2_map(void)
         /* The NV1x and the NV34 (whose memory controller is the NV10's: nvkm's fb nv10): the size in MB at PFB
          * 0x10020C (nv_setup.c); the instance memory reversed over the top 512 KB (NPRAMIN: on the NV11 instance
          * offset X at size - 16 - X, on bench G's NV34 in 64-byte units, size - 64 - X), so the layer's 128 KB goes
-         * below it. */
+         * below it. The NV43 the same size register; its instance memory reversed in 512 KB units (p4cuda: offset X
+         * below 0x80000 at size - 512 KB + X, docs/nv40.md C1), so the same 640 KB while every instance offset
+         * stays below 0x80000. */
         tnt2.fb_size = PFB[0x020C / 4] & 0xFFF00000u;
         tnt2.fb_usable = tnt2.fb_size - (640u << 10);
         tnt2_fb = (volatile uint8_t *)sys_map_phys(tnt2.bar1, tnt2.fb_size);
@@ -251,7 +270,15 @@ static void kick_soon(void)
 /* A position in the command stream (laps round the ring, and the place in it), and whether the chip has done
  * everything written before it: its read pointer well past it (the margin taken to be more than the FIFO's cache
  * and PGRAPH's pipeline hold: an assumption, not a documented figure; docs/tnt2.md), or every command done. The chip is never more than a lap behind (ring_wait). */
-#define MARK_MARGIN 1024
+#define MARK_MARGIN (tnt2.arch == 40 ? 2048 : 1024)    /* (the NV40's FIFO cache: 512 entries, 128 before) */
+
+/* PGRAPH_STATUS, busy bits only: the NV40 keeps bit 14 (SYNC_STALL) set while idle (nouveau's nv04_gr_idle masks it
+ * on the NV40 family; docs/nv40.md). */
+static uint32_t pgraph_busy(void)
+{
+    uint32_t s = PGRAPH[0x0700 / 4];
+    return tnt2.arch == 40 ? s & ~0x4000u : s;
+}
 
 uint32_t tnt2_mark(void) { return ring_laps * RING_DWORDS + (uint32_t)ring_cur; }
 
@@ -270,7 +297,7 @@ int tnt2_mark_done(uint32_t mark)
         return 1;                               /* (two laps back: long done) */
     if ((int32_t)(chip_pos() - mark) >= MARK_MARGIN)
         return 1;
-    return read_get() == ring_put && ring_cur == ring_put && PGRAPH[0x0700 / 4] == 0;
+    return read_get() == ring_put && ring_cur == ring_put && pgraph_busy() == 0;
 }
 
 int tnt2_mark_wait(uint32_t mark, uint32_t timeout_us)
@@ -302,7 +329,7 @@ int tnt2_idle(void)
 {
     if (ring_cur != ring_put)
         tnt2_kick();
-    return read_get() == ring_put && PGRAPH[0x0700 / 4] == 0;
+    return read_get() == ring_put && pgraph_busy() == 0;
 }
 
 int tnt2_sync(uint32_t timeout_us)
@@ -315,7 +342,7 @@ int tnt2_sync(uint32_t timeout_us)
         if (sys_time_us() - t0 > timeout_us)
             return -1;
     }
-    while (PGRAPH[0x0700 / 4]) {                        /* PGRAPH_STATUS */
+    while (pgraph_busy()) {                             /* PGRAPH_STATUS */
         if (sys_time_us() - t0 > 20000u)
             trap_check();
         if (sys_time_us() - t0 > timeout_us)
@@ -564,8 +591,8 @@ int tnt2_set_pitch(int pitch_bytes)
     unsigned u = (unsigned)pitch_bytes >> 3;
     if (tnt2.arch == 10)
         return -1;                      /* (the NV11's CRTC: not written until it's proven safe, docs/nv10.md) */
-    if (tnt2.arch == 30) {
-        /* (the NV34: X.org's VBE path, nv_driver.c's NVSetModeVBE: the pitch in bytes to PCRTC 0x600820 and the
+    if (tnt2.arch >= 30) {
+        /* (the NV34 and the NV43: X.org's VBE path, nv_driver.c's NVSetModeVBE: the pitch in bytes to PCRTC 0x600820 and the
          * second head's 0x602820; bench G's heads are tied, CR44 4) */
         tnt2_regs[0x600820 / 4] = (uint32_t)pitch_bytes;
         tnt2_regs[0x602820 / 4] = (uint32_t)pitch_bytes;
@@ -630,7 +657,10 @@ static void cursor_cfg32(int on)
     }
 }
 
-uint32_t tnt2_cursor_off(void) { return tnt2.fb_usable + (32u << 10); }
+/* The last 16 KB of the 128 KB the layer keeps (2 KB aligned, as CR31 takes the address): the ring takes the first
+ * 32 KB and the images' scratch the next 64 KB, the dummy texel 128 bytes at 96 KB. (Until 2026-12-02 it sat at 32 KB,
+ * the scratch's start: every tnt2_image overwrote the NV34's cursor.) */
+uint32_t tnt2_cursor_off(void) { return tnt2.fb_usable + (112u << 10); }
 
 static void cursor_build32(void)
 {
@@ -644,6 +674,17 @@ static void cursor_build32(void)
         }
 }
 
+/* The NV40's cursor takes a change of its registers only when PRAMDAC 0x680300 (its position) is written again:
+ * X.org's NVShowHideCursor rewrites it with its own value after CR31 on NV_ARCH_40 ("HW bug", nv_hw.c:62-65); done
+ * here after the image's registers (CR30/CR31/CR2F) too, which is harmless. */
+static void nv40_cursor_latch(void)
+{
+    if (tnt2.arch == 40) {
+        uint32_t pos = tnt2_regs[0x680300 / 4];
+        tnt2_regs[0x680300 / 4] = pos;
+    }
+}
+
 int tnt2_cursor_load(const uint8_t and_mask[512], const uint8_t xor_mask[512])
 {
     int i;
@@ -651,13 +692,14 @@ int tnt2_cursor_load(const uint8_t and_mask[512], const uint8_t xor_mask[512])
         return -1;                      /* (the NV1x's cursor needs CR30/CR31/CR2F behind CR1F: not yet, docs/nv10.md) */
     for (i = 0; i < 512; i++)
         cursor_and[i] = and_mask[i], cursor_xor[i] = xor_mask[i];
-    if (tnt2.arch == 30) {
+    if (tnt2.arch >= 30) {
         const uint32_t a = tnt2_cursor_off();
         cursor_build32();
         crtc_w(0x1F, 0x57);
         crtc_w(0x30, (uint8_t)(0x80 | (a >> 17)));
         crtc_w(0x31, (uint8_t)(((a >> 11) << 2) | (crtc_r(0x31) & 0x03)));
         crtc_w(0x2F, (uint8_t)(a >> 24));
+        nv40_cursor_latch();
         return 0;
     }
     cursor_build();
@@ -672,7 +714,7 @@ void tnt2_cursor_colours(uint32_t c0, uint32_t c1)
 {
     if (tnt2.arch == 10)
         return;
-    if (tnt2.arch == 30) {
+    if (tnt2.arch >= 30) {
         cursor_c0_32 = 0xFF000000u | (c0 & 0xFFFFFFu), cursor_c1_32 = 0xFF000000u | (c1 & 0xFFFFFFu);
         cursor_build32();
         return;
@@ -686,10 +728,11 @@ void tnt2_cursor_show(int on)
 {
     if (tnt2.arch == 10)
         return;
-    if (tnt2.arch == 30)
+    if (tnt2.arch >= 30)
         cursor_cfg32(on);
     crtc_w(0x1F, 0x57);
     crtc_w(0x31, (uint8_t)((crtc_r(0x31) & 0xFE) | (on ? 1 : 0)));
+    nv40_cursor_latch();
 }
 
 /* The palette as a gamma ramp in direct-colour modes: the RAMDAC's general control (PRAMDAC 0x600) bits 4-5 send
@@ -875,6 +918,30 @@ void tnt2_methods_ni(int sub, uint32_t mthd, const uint32_t *v, int n)
 
 /* Subchannels 0-6 bound again to the 2D objects, and the 2D state sent again at its next use (after PGRAPH loaded a
  * context image, which holds the subchannels' bindings and the objects' state: the NV34's, rankine.c) */
+/* The NV43's 2D objects linked by method, as nouveau's 2D runs under a real PGRAPH context (Mesa's nv01_2d.xml.h,
+ * MIT): the surfaces to the video memory's DMA object, the image blit and the GDI object to the surfaces, the ROP, the
+ * pattern (and the blit to the clip), the operation ROP_AND. X.org's objects get these from their instance words,
+ * which hold only without a context (docs/nv40.md, C3). */
+static void nv40_2d_links(void)
+{
+    static const uint32_t blit[5][2] = { { 0x188, 0x80000013 }, { 0x18C, 0x80000012 }, { 0x190, 0x80000011 },
+                                         { 0x19C, 0x80000010 }, { 0x2FC, 1 } };
+    static const uint32_t gdi[4][2] = { { 0x188, 0x80000012 }, { 0x18C, 0x80000011 }, { 0x198, 0x80000010 },
+                                        { 0x2FC, 1 } };
+    int i;
+    ring_start(SUBCH(0, 0x184), 2);
+    NEXT(0x8000001Bu);
+    NEXT(0x8000001Bu);
+    for (i = 0; i < 5; i++) {
+        ring_start(SUBCH(5, blit[i][0]), 1);
+        NEXT(blit[i][1]);
+    }
+    for (i = 0; i < 4; i++) {
+        ring_start(SUBCH(6, gdi[i][0]), 1);
+        NEXT(gdi[i][1]);
+    }
+}
+
 void tnt2_2d_rebind(void)
 {
     int i;
@@ -882,6 +949,8 @@ void tnt2_2d_rebind(void)
         ring_start(SUBCH(i, 0), 1);
         NEXT(0x80000010u + (uint32_t)i);
     }
+    if (tnt2.arch == 40)
+        nv40_2d_links();
     cur_bpp = 0;
     cur_rop = -1;
 }
@@ -966,8 +1035,9 @@ void tnt2_celsius_tris(uint32_t vb, int n, int w, int h)
 
 int tnt2_3d_init(void)
 {
-    if (tnt2.arch == 30)
-        return -1;                      /* (the NV34 has none of these classes: Rankine's, docs/nv30.md, FX3) */
+    if (tnt2.arch >= 30)
+        return -1;                      /* (the NV34 and the NV43 have none of these classes: Rankine's and Curie's,
+                                           docs/nv30.md FX3, docs/nv40.md) */
     clip_now[0] = ~0u;                                  /* (the engine was set up again: PGRAPH's clip unknown) */
     forget_3d();
     /* The objects: 0x53 at instance 0x120A (PRAMIN dwords 0x828-0x82B), 0x54 at 0x120B (0x82C-0x82F). */
@@ -1571,7 +1641,7 @@ void tnt2_tex_sub_rgba8(uint32_t off, int fmt, int log2w, int log2h, int x0, int
 static void pgraph_idle(void)
 {
     uint32_t t0 = sys_time_us();
-    while (PGRAPH[0x0700 / 4] != 0 && sys_time_us() - t0 < 100000u)
+    while (pgraph_busy() != 0 && sys_time_us() - t0 < 100000u)
         ;
 }
 
@@ -1632,6 +1702,108 @@ static void nv10_pipe_init(void)
     pgraph_idle();
 }
 
+/* The NV43's tables and objects as X.org's NVLoadStateExt writes an NV_ARCH_40's (nv_hw.c:983-1053, docs/nv40.md):
+ * RAMHT at instance 0x10000 (PRAMIN's dword 0), each entry the handle then engine 1 (PGRAPH) << 20 | the instance,
+ * no valid bit (chid 0); the objects 32 bytes apart from instance 0x1202 with X.org's NV40 words (the NV4 layout's
+ * fields don't carry over: copied, not derived); the DMA object for video memory at 0x1200 (class 0x3D, as the NV1x
+ * and NV34's: the 3D classes check it), the ring's at 0x1213. Every offset below 0x80000 (C1's reversal unit). */
+static void nv40_objects(void)
+{
+    static const uint32_t obj[8][2] = {        /* word 0, word 1; words 2-3 the DMA object where the class draws */
+        { 0x02080062, 0 }, { 0x02080043, 0 }, { 0x02080044, 0x02000000 }, { 0x02080019, 0 },
+        { 0x020A005C, 0 }, { 0x0208009F, 0 }, { 0x0208004A, 0x02000000 }, { 0x02080077, 0 } };
+    static const int dma[8] = { 1, 0, 0, 0, 0, 1, 0, 1 };
+    int i, k;
+    for (i = 0; i < 8; i++) {
+        PRAMIN[2 * i] = 0x80000010u + (uint32_t)i;
+        PRAMIN[2 * i + 1] = 0x00100000u | (0x1202u + 2u * (uint32_t)i);
+    }
+    PRAMIN[22] = 0x8000001Bu;                   /* (the video memory's DMA object by handle, RAMHT slot 11, for the
+                                                   2D links and the 3D class: envytools' puller.rst, the engine id
+                                                   matters only to method 0) */
+    PRAMIN[23] = 0x00101200u;
+    PRAMIN[0x0800] = 0x0000303D;
+    PRAMIN[0x0801] = tnt2.fb_size - 1;
+    PRAMIN[0x0802] = 0x00000002;
+    PRAMIN[0x0803] = 0x00000002;
+    for (i = 0; i < 8; i++) {
+        volatile uint32_t *o = PRAMIN + 0x0808 + 8 * i;
+        for (k = 0; k < 6; k++)
+            o[k] = 0;
+        o[0] = obj[i][0], o[1] = obj[i][1];
+        if (dma[i])
+            o[2] = 0x00001200, o[3] = 0x00001200;
+    }
+    PRAMIN[0x084C] = 0x00003002;
+    PRAMIN[0x084D] = 0x00007FFF;
+    PRAMIN[0x084E] = tnt2.fb_usable | 0x00000002;
+    PRAMIN[0x084F] = 0x00000002;
+}
+
+/* PFB's 12 tile regions off and PGRAPH as X.org's NVLoadStateExt sets an NV_ARCH_40's, for the NV43 (nv_hw.c:
+ * 958-981, 1166-1262, 1296-1350; nouveau's own values wait for the context program, C3: docs/nv40.md). Its current
+ * context marked loaded (0x40032C) with no program: X.org's 2D on an NV40. None of the NV34's block runs here. */
+static void nv40_pgraph(void)
+{
+    /* (the G73, chipset 0x4B: X.org's branch for device ids 0x039x: 15 tile regions, their copy at 0x400D00, the
+       memory's configuration at 0x400DF0, its own 0x400828/82C, PRAMDAC 0x680608's bit 20; docs/nv40.md G1) */
+    const int g73 = (tnt2.device & 0x0FF0) == 0x0390, regions = g73 ? 15 : 12;
+    uint32_t j;
+    int i;
+    for (i = 0; i < regions; i++) {
+        PFB[(0x0600 + i * 0x10) / 4] = 0;
+        PFB[(0x0604 + i * 0x10) / 4] = tnt2.fb_size - 1;
+    }
+    PGRAPH[0x0080 / 4] = 0xFFFFFFFF;
+    PGRAPH[0x0080 / 4] = 0x00000000;
+    PGRAPH[0x0140 / 4] = 0x00000000;
+    PGRAPH[0x0100 / 4] = 0xFFFFFFFF;
+    PGRAPH[0x0144 / 4] = 0x10010100;
+    PGRAPH[0x0714 / 4] = 0xFFFFFFFF;
+    PGRAPH[0x0720 / 4] = 0x00000001;
+    PGRAPH[0x0710 / 4] &= 0x0007FF00;
+    PGRAPH[0x0710 / 4] |= 0x00020100;
+    PGRAPH[0x0084 / 4] = 0x401287C0;
+    PGRAPH[0x008C / 4] = 0x60DE8051;
+    PGRAPH[0x0090 / 4] = 0x00008000;
+    PGRAPH[0x0610 / 4] = 0x00BE3C5F;
+    PGRAPH[0x0BC4 / 4] |= 0x00008000;
+    j = PMC[0x1540 / 4] & 0xFF;                     /* (the first unit fitted: 0x1540's low byte) */
+    if (j) {
+        for (i = 0; !(j & 1); j >>= 1, i++)
+            ;
+        PGRAPH[0x5000 / 4] = (uint32_t)i;
+    }
+    PGRAPH[0x0820 / 4] = 0x83280EFF;
+    PGRAPH[0x0824 / 4] = 0x000000A0;
+    if (g73) {
+        tnt2_regs[0x680608 / 4] |= 0x00100000u;
+        PGRAPH[0x0828 / 4] = 0x07830610;            /* (X.org's case 0x0390) */
+        PGRAPH[0x082C / 4] = 0x0000016A;
+    } else {
+        PGRAPH[0x0828 / 4] = 0x0072CB77;            /* (X.org's case 0x0140: the NV43) */
+        PGRAPH[0x082C / 4] = 0x00000108;
+    }
+    PGRAPH[0x0B38 / 4] = 0x2FFFF800;
+    PGRAPH[0x0B3C / 4] = 0x00006000;
+    PGRAPH[0x032C / 4] = 0x01000000;
+    PGRAPH[0x0220 / 4] = 0x00001200;
+    for (i = 0; i < (g73 ? 60 : 48); i++) {
+        PGRAPH[(g73 ? 0x0D00 : 0x0900) / 4 + i] = PFB[0x0600 / 4 + i];
+        PGRAPH[0x6900 / 4 + i] = PFB[0x0600 / 4 + i];
+    }
+    PGRAPH[(g73 ? 0x0DF0 : 0x09F0) / 4] = PFB[0x0200 / 4];
+    PGRAPH[(g73 ? 0x0DF4 : 0x09F4) / 4] = PFB[0x0204 / 4];
+    PGRAPH[0x69F0 / 4] = PFB[0x0200 / 4];
+    PGRAPH[0x69F4 / 4] = PFB[0x0204 / 4];
+    PGRAPH[0x0840 / 4] = 0;
+    PGRAPH[0x0844 / 4] = 0;
+    PGRAPH[0x08A0 / 4] = tnt2.fb_size - 1;
+    PGRAPH[0x08A4 / 4] = tnt2.fb_size - 1;
+    PGRAPH[0x0B20 / 4] = 0x00000000;
+    PGRAPH[0x0B04 / 4] = 0xFFFFFFFF;
+}
+
 int tnt2_accel_init(void)
 {
     static const uint32_t ramht[16] = {        /* the hash table: 8 handles, each to its object's instance */
@@ -1656,6 +1828,9 @@ int tnt2_accel_init(void)
     PTIMER[0x0140 / 4] = 0x00000000;
     PTIMER[0x0100 / 4] = 0xFFFFFFFF;
 
+    if (tnt2.arch == 40)
+        nv40_objects();
+    else {
     for (i = 0; i < 16; i++)
         PRAMIN[i] = ramht[i];
     /* (the DMA object for video memory: class 0 on the NV4, as the X driver's; class 0x3D on the NV1x, whose emulated
@@ -1684,8 +1859,11 @@ int tnt2_accel_init(void)
         PRAMIN[0x0824] |= 0x00020000;
         PRAMIN[0x0826] += tnt2.bar1;
     }
+    }
 
-    if (tnt2.arch == 10) {
+    if (tnt2.arch == 40)
+        nv40_pgraph();
+    else if (tnt2.arch == 10) {
         /* PFB's tile regions off (nv_hw.c's NVLoadStateExt before NV40), then PGRAPH as nv_hw.c sets an NV_ARCH_10's:
          * the context control at 0x400144 (not the NV4's 0x400170, which is something else here), the state at
          * 0x400714, the surface register kept but for its own fields, the debug words, the tile regions copied, the
@@ -1786,10 +1964,10 @@ int tnt2_accel_init(void)
     PFIFO[0x0141] = 0x00000001;
     PFIFO[0x0480] = 0x00000000;
     PFIFO[0x0494] = 0x00000000;
-    PFIFO[0x0481] = 0x00000100;
+    PFIFO[0x0481] = tnt2.arch == 40 ? 0x00010000 : 0x00000100;     /* (DMA mode: bit 16 on the NV40, 8 before) */
     PFIFO[0x0490] = 0x00000000;
     PFIFO[0x0491] = 0x00000000;
-    PFIFO[0x048B] = 0x00001209;
+    PFIFO[0x048B] = tnt2.arch == 40 ? 0x00001213 : 0x00001209;     /* (the ring's DMA object's instance) */
     PFIFO[0x0400] = 0x00000000;
     PFIFO[0x0414] = 0x00000000;
     PFIFO[0x0084] = 0x03000100;

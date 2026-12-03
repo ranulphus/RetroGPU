@@ -13,7 +13,12 @@
  * and the head's configuration (0x600810, 0x600860) and the second head's PLL (0x680520).
  * The NV34 (GeForce FX 5200: the FX plan's FX1) takes the NV1x's lines too (its memory controller is the NV10's), and
  * NPROBE-NV34 adds PMC_BOOT_0's chipset and revision, PFB 0x100214 (PRAMIN_WR_PROT), the CRTC's pitch (PCRTC
- * 0x600820, X.org's VBE path writes it) and CR47 (the NV30's arbitration), all read only. */
+ * 0x600820, X.org's VBE path writes it) and CR47 (the NV30's arbitration), all read only.
+ * The NV43 (GeForce 6200: the NV40 plan's C1, docs/nv40.md) takes the NV1x's lines and NPROBE-NV40: the raw BARs
+ * (0x10-0x24: a 64-bit frame buffer BAR moves the PRAMIN aperture to BAR3), PMC_BOOT_0's chipset and revision, 0x1540
+ * (the vertex units fitted), PFB 0x100474 and the first tile region (0x100600), PFIFO's RAMHT, RAMFC (0x2220), mode,
+ * 0x3204 and 0x32E0, PGRAPH's status, current and next context (0x40032C, 0x400330), the display start, 0x600804,
+ * the cursor's configuration and PRAMDAC 0x680300/0x680900, all read only. */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
@@ -46,7 +51,13 @@ static const char *nv_name(uint16_t id)
     case 0x0327: return "GeForce FX 5100 (NV34)";
     case 0x032A: return "Quadro NVS 280 PCI (NV34)";
     case 0x032B: return "Quadro FX 500/600 (NV34)";
-    default:     return "not a TNT/TNT2, NV1x or NV34";
+    case 0x0140: return "GeForce 6600 GT (NV43)";   /* (envytools' pciid.rst: 0x0140-0x014f the NV43) */
+    case 0x0141: return "GeForce 6600 (NV43)";
+    case 0x0142: return "GeForce 6600 LE (NV43)";
+    case 0x014F: return "GeForce 6200 (NV43)";
+    case 0x0391: return "GeForce 7600 GT (G73)";
+    default:     return (id & 0xFFF0) == 0x0140 ? "an NV43" : (id & 0xFFF0) == 0x0390 ? "a G73"
+                        : "not a TNT/TNT2, NV1x, NV34, NV43 or G73";
     }
 }
 
@@ -131,7 +142,8 @@ int main(int argc, char **argv)
         hx_log("NPROBE-MEM amount=%u MB (pfb_boot0 bits 1-0 = %lu) bus=%u bits (bit 2 = %lu)", mb[pfb0 & 3],
                (unsigned long)(pfb0 & 3), (pfb0 & 4) ? 128u : 64u, (unsigned long)((pfb0 >> 2) & 1));
     }
-    if ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320) {
+    if ((did & 0x0FF0) == 0x0100 || (did & 0x0FF0) == 0x0110 || (did & 0x0FF0) == 0x0320 || (did & 0x0FF0) == 0x0140 ||
+        (did & 0x0FF0) == 0x0390) {
         /* NV1x: the memory size in MB at PFB 0x10020C (bits 31-20, xf86-video-nv's nv_setup.c), the bus width in
          * PFB_CFG0 bits 5-4 (envytools' nv10_pfb.xml), printed raw. CR44 and CR1F read through the VGA ports with
          * the index register put back. */
@@ -159,6 +171,31 @@ int main(int argc, char **argv)
                (unsigned long)r32[0x600820 / 4], (unsigned long)r32[0x602820 / 4], cr47,
                (unsigned long)r32[0x400144 / 4], (unsigned long)r32[0x400780 / 4], (unsigned long)r32[0x002504 / 4],
                (unsigned long)r32[0x002210 / 4]);
+    }
+    if ((did & 0x0FF0) == 0x0140 || (did & 0x0FF0) == 0x0390) {
+        uint8_t idx = (uint8_t)sys_inb(0x3D4), cr47;
+        sys_outb(0x3D4, 0x47);
+        cr47 = (uint8_t)sys_inb(0x3D5);
+        sys_outb(0x3D4, idx);
+        hx_log("NPROBE-BARS 10=%08lx 14=%08lx 18=%08lx 1c=%08lx 20=%08lx 24=%08lx",
+               (unsigned long)mga_pci_read32(bx, dx, 0, 0x10), (unsigned long)mga_pci_read32(bx, dx, 0, 0x14),
+               (unsigned long)mga_pci_read32(bx, dx, 0, 0x18), (unsigned long)mga_pci_read32(bx, dx, 0, 0x1C),
+               (unsigned long)mga_pci_read32(bx, dx, 0, 0x20), (unsigned long)mga_pci_read32(bx, dx, 0, 0x24));
+        hx_log("NPROBE-NV40 chipset=%02lx rev=%02lx units_1540=%08lx pfb_474=%08lx tile0=%08lx/%08lx/%08lx "
+               "ramht_2210=%08lx ramro_2218=%08lx ramfc_2220=%08lx mode_2504=%08lx 3204=%08lx 32e0=%08lx",
+               (unsigned long)((boot0 >> 20) & 0x1FF), (unsigned long)(boot0 & 0xFF), (unsigned long)r32[0x001540 / 4],
+               (unsigned long)r32[0x100474 / 4], (unsigned long)r32[0x100600 / 4], (unsigned long)r32[0x100604 / 4],
+               (unsigned long)r32[0x100608 / 4], (unsigned long)r32[0x002210 / 4], (unsigned long)r32[0x002218 / 4],
+               (unsigned long)r32[0x002220 / 4], (unsigned long)r32[0x002504 / 4], (unsigned long)r32[0x003204 / 4],
+               (unsigned long)r32[0x0032E0 / 4]);
+        hx_log("NPROBE-NV40B pgraph_status=%08lx ctx_cur=%08lx ctx_next=%08lx debug3=%08lx intr_en=%08lx "
+               "pcrtc_start=%08lx pcrtc_804=%08lx pcrtc_pitch=%08lx cursor_cfg=%08lx ramdac_300=%08lx "
+               "ramdac_900=%08lx general_600=%08lx cr47=%02x",
+               (unsigned long)r32[0x400700 / 4], (unsigned long)r32[0x40032C / 4], (unsigned long)r32[0x400330 / 4],
+               (unsigned long)r32[0x40008C / 4], (unsigned long)r32[0x40013C / 4], (unsigned long)r32[0x600800 / 4],
+               (unsigned long)r32[0x600804 / 4], (unsigned long)r32[0x600820 / 4], (unsigned long)r32[0x600810 / 4],
+               (unsigned long)r32[0x680300 / 4], (unsigned long)r32[0x680900 / 4], (unsigned long)r32[0x680600 / 4],
+               cr47);
     }
     xtal = (straps & 0x40) ? 14318 : 13500;     /* (the strap's crystal: 14.318 or 13.5 MHz) */
     hx_log("NPROBE-CLK xtal=%lu kHz nvpll=%08lx (%u kHz) mpll=%08lx (%u kHz) vpll=%08lx (%u kHz)", (unsigned long)xtal,

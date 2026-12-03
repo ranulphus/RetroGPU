@@ -1,5 +1,9 @@
 # The Riva TNT2: a plan
 
+**The layer's families since** (`hal/src/tnt2`, `tnt2.arch`): 4 the NV4/NV5 (this page), 10 the NV1x (docs/nv10.md),
+30 the NV34 (docs/nv30.md: Rankine), 40 the NV43 (docs/nv40.md: Curie, 2026-12-02: the context program, the 2D
+objects linked by method, the GeForce 6200 in p4cuda).
+
 **Status (2026-11-19): v1, the owner's answers in (below). The card is in the P3 (bench B): a TNT2 M64 (NV5,
 64-bit memory). T0 done (below); before it, DOS-GL's software renderer through the card's VBE BIOS passed all 35
 conformance tests there (B3's bench tier). T1's 2D is byte for byte the software model's on the card, and its
