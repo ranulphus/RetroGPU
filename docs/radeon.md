@@ -909,7 +909,28 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   +-15 on the R500. Mesa adds a 32nd to every bias (0 included); t36 shows no need for it.
 - **On athlon64:** conformance 46/46 at 16 and 32 bits with t37 drawn (skipped before; far rows' stripe contrast 0.0
   isotropic, 84.7 at 16:1, 88.9 with `DGL_ANISO_HQ=1`). Then the bias (no bias sends the same words): t36 drawn at 16
-  and 32 bits, its levels and mixes Mesa's to the pixel.
+  and 32 bits, its levels and mixes Mesa's to the pixel. (The 32-bit runs: with `--pre "SET CT_BPP=32"`, 2026-12-03
+  evening, t33 and t45 drawn; the first ones, `--bpp 32`, had been 16-bit: `--bpp` sets only the software
+  renderer's depth.)
 - **Fifth Wheel** (its ground at 4:1 where offered; dgk 8474d1a), before and after alternately, twice each: FW1 434.4
   fps without, 404.9 with (+0.12 ms median), FW1H 422.3 and 377.1 (+0.25 ms); repeats within 0.1%. The 7600 GT's
   4:1 costs nothing.
+
+## The Radeon Mobility 7500 (M7) in the owner's ThinkPad T42 (2026-12-03)
+
+- **The chip:** 1002:4C57 rev 00 on the AGP bus (1:0), IBM's subsystem 05301014, 32 MB, AGP 2.0, VBE 2.0 with 60
+  modes ("ATI MOBILITY RADEON 7500"), a 1024x768 panel through the RMX scaler (GLOS's dump: the BIOS's modes
+  stretched). xf86-video-ati gives 4C57 (and 4C58, the FireGL Mobility) as family RV200 with the mobility flag:
+  the 7500's flags. Its display is GLOS's to drive; DOS-GL uses the BIOS's VBE modes as they are.
+- **On the T42** (native GLOS, the test area C:\GLOS\BENCH): DPROBE; DTWOD byte-exact at 8, 16 and 32 bits; DTRI
+  by registers (16 scenes) and through the ring (17); RGDEV; DOS-GL's conformance 46/46 at 16 and 32 bits, the
+  stencil tests t33 and t45 drawn at 32 (now listed for the radeon class: Z24S8 checked on a card); Glide 26/27
+  (t22: no capture device); the GTA replay to the pixel within tolerance, Screamer Rally at most 0.22%.
+- **Flips held to the retrace:** the owner saw tearing in the replays and frame rates above the panel's refresh.
+  DFLIP ring: the stream waited for the display ran two flips a refresh (8,283 us), WAIT_CRTC_PFLIP passing at once
+  in 3 of 8 with nothing between it and the start (the X550's race); the 8 scratch writes between now go in for
+  every chip: 16,531 us, DFLIP PASS, the replays held to the refresh, no tearing seen. (A black triangle on the right
+  of GTA's screen is the game's own: the Voodoo's reference frames have it too.)
+- **Fifth Wheel** (its stencil-shadow branch, built on this branch: the chip found, the transform engine, real
+  shadows, 32 bits with Z24S8): FW1H at HIGH with the retrace, 41.8 fps (median 16.9 ms). Built on main before this
+  branch it ran at 1 fps: the chip unknown, DOS-GL drew with the software renderer.

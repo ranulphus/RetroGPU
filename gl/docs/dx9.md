@@ -81,8 +81,10 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   off. With it on, t37's isotropic floor greyed a band early (1% of the frame, up to 49 levels from Mesa's).
   `DGL_NV_FILTOPT` sets the word for experiments.
 - **Checks:** conformance 46/46 at 16 and 32 bits on both cards with t36 and t37 drawn (skipped before), both Mesa's
-  to the pixel; the far rows' stripe contrast at 16:1 84.7 (X1650; 88.9 with `DGL_ANISO_HQ=1`) and 84.5 (7600 GT)
-  against 0.0 isotropic.
+  to the pixel at both depths; the far rows' stripe contrast at 16:1 84.7 (X1650; 88.9 with `DGL_ANISO_HQ=1`) and
+  84.5 (7600 GT) against 0.0 isotropic. (The first "32-bit" runs, `run.py --bpp 32`, were 16-bit on these cards:
+  `--bpp` sets the depth for the software renderer's classes only, and t33 and t45 skipped. The 32-bit figures are
+  the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
 

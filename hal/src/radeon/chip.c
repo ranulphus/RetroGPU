@@ -73,6 +73,10 @@ static const struct {
     { 0x5147, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
     { 0x5157, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
     { 0x5158, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
+    /* (the M7: the RV200 as a laptop's, family RV200 with the mobility flag in xf86-video-ati's chipinfo; the T42's
+       is a 4C57) */
+    { 0x4C57, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon Mobility 7500 (M7)" },
+    { 0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)" },
     { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
@@ -510,11 +514,12 @@ int radeon_flip_queue(uint32_t byte_off, uint32_t seq, int wait)
     radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
     radeon_cp_reg(RADEON_CRTC_OFFSET, byte_off);
     if (wait) {
-        if (radeon.flags & RADEON_R300) {
-            int k;
-            for (k = 0; k < 8; k++)
-                radeon_cp_reg(RADEON_GUI_SCRATCH_REG0 + 8u, (uint32_t)k);     /* (GUI_SCRATCH_REG2) */
-        }
+        /* (writes between the start and the wait, or WAIT_CRTC_PFLIP may pass before the start is pending: the R300
+           family's X550, and the T42's Mobility 7500, whose waited stream ran two flips a refresh (8,283 us), DFLIP's
+           probe passing at once in 3 of 8 with none between; the desktop RV100 had held without them) */
+        int k;
+        for (k = 0; k < 8; k++)
+            radeon_cp_reg(RADEON_GUI_SCRATCH_REG0 + 8u, (uint32_t)k);         /* (GUI_SCRATCH_REG2) */
         radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_CRTC_PFLIP);
     }
     radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, seq);
