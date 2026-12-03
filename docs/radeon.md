@@ -857,6 +857,11 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   combines, textured, keyed and fogged: 771 programs), each run through an interpreter of the R500's encoding against
   GL's and the Voodoo's formulas; no R300 fragment register written; three planted errors in the translator caught.
   The R300 and R400 paths' register writes are unchanged (main's r300tri.c and this one, 45,513 writes compared).
+- **On the card (2026-12-03, after the owner's power cycle):** DTRI3 every scene passes on the X1650 Pro: the texture
+  exact (the semaphore fix), GL's environments (REPLACE, MODULATE, DECAL, ADD within 2), BLEND with a constant and two
+  units in turn, fog's three modes per pixel (within 3), mipmap levels and bilinear (within 4), depth, blending and the
+  alpha test, Z24S8 stencil exact; through the ring (64 KB, the PCIe GART): the triangle, the texture, the
+  environments, 3D_DRAW_IMMD_2; RGB565 too. The R300 generators' programs, translated, run as the host test says.
 - **A fix for every R300-family chip:** two texture units with fog are five vertex streams; `r300_layout_fog` kept two
   stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
   Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
