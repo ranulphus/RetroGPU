@@ -897,3 +897,19 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
   Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
   conformance tests never fog with two units.
+
+## D1: anisotropy and the bias on the X1650 Pro (2026-12-03, gl/docs/dx9.md)
+
+- **Anisotropy:** above 1:1 the linear filters become anisotropic (TX_FILTER0's MAG and MIN field 3) with MAX_ANISO
+  (bits 21-23) the ratio, 2:1 to 16:1 (Mesa's r300_anisotropy). `DGL_ANISO_HQ=1` adds the R500's own ratio in
+  TX_FILTER1 (bits 23-28, 0-63 for 1-16) and HIGH_QUALITY (bit 30), which Mesa keeps behind a debug flag ("a
+  performance killer"). Offered to 16 on the R500 only: the X550 and X700 have the same fields but no bench now.
+- **Trilinear** was already exact: t37's isotropic frame is Mesa's to the pixel.
+- **The level-of-detail bias:** TX_FILTER1's LOD_BIAS (bits 3-12), signed, in 32nds of a level, rounded; offered to
+  +-15 on the R500. Mesa adds a 32nd to every bias (0 included); t36 shows no need for it.
+- **On athlon64:** conformance 46/46 at 16 and 32 bits with t37 drawn (skipped before; far rows' stripe contrast 0.0
+  isotropic, 84.7 at 16:1, 88.9 with `DGL_ANISO_HQ=1`). Then the bias (no bias sends the same words): t36 drawn at 16
+  and 32 bits, its levels and mixes Mesa's to the pixel.
+- **Fifth Wheel** (its ground at 4:1 where offered; dgk 8474d1a), before and after alternately, twice each: FW1 434.4
+  fps without, 404.9 with (+0.12 ms median), FW1H 422.3 and 377.1 (+0.25 ms); repeats within 0.1%. The 7600 GT's
+  4:1 costs nothing.

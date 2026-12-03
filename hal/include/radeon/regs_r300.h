@@ -354,6 +354,8 @@
 #define R300_TX_MIP_FILTER_SHIFT 13
 #define R300_TX_MAX_MIP_LEVEL_SHIFT 26          /* (TX_FORMAT0: the levels - 1, without TXPITCH_EN) */
 #define R300_TX_FILTER1_0 0x4440
+#define R300_LOD_BIAS_SHIFT 3                   /* (TX_FILTER1: signed, 32nds of a level; Mesa's r300_reg.h) */
+#define R300_LOD_BIAS_MASK 0x1ff8
 #define R300_TX_FORMAT0_0 0x4480
 #define R300_TXWIDTH_SHIFT 0
 #define R300_TXHEIGHT_SHIFT 11

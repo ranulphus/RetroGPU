@@ -580,19 +580,38 @@ void r300_perspective(int on)
     out(R300_VAP_VTE_CNTL, on ? R300_VTX_W0_FMT : R300_VTX_XY_FMT | R300_VTX_Z_FMT);
 }
 
+int r300_aniso_hq;
+
 void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
                    int fmt)
 {
+    r300_unit_tex_q(u, off, w, h, levels, min, mip, mag, wrap_s, wrap_t, fmt, 1, 0);
+}
+
+void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                     int fmt, int aniso, int bias256)
+{
     const uint32_t o = 4u * (uint32_t)u;
+    int bias;
+    uint32_t hq;
+    /* (anisotropic: the linear filters' field 3, the ratio's code 0-4 for 1:1 to 16:1) */
+    const uint32_t an = aniso > 1 ? 3u : 0u,
+                   ratio = aniso >= 16 ? 4u : aniso >= 8 ? 3u : aniso >= 4 ? 2u : aniso >= 2 ? 1u : 0u;
     TR('T', off, (uint32_t)w | (uint32_t)h << 16, (uint32_t)u | (uint32_t)levels << 4 | (uint32_t)fmt << 8 | (uint32_t)mip << 12);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_INVALTAGS, 0);
     out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S((uint32_t)wrap_s) |
                                R300_TX_CLAMP_T((uint32_t)wrap_t) |
-                               (mag ? R300_TX_MAG_FILTER_LINEAR : R300_TX_MAG_FILTER_NEAREST) |
-                               ((uint32_t)(min ? 2 : 1) << R300_TX_MIN_FILTER_SHIFT) |
-                               ((uint32_t)(levels > 1 ? mip : 0) << R300_TX_MIP_FILTER_SHIFT));
-    out(R300_TX_FILTER1_0 + o, 0);
+                               (mag ? (an ? an << 9 : R300_TX_MAG_FILTER_LINEAR) : R300_TX_MAG_FILTER_NEAREST) |
+                               ((uint32_t)(min ? (an ? an : 2) : 1) << R300_TX_MIN_FILTER_SHIFT) |
+                               ((uint32_t)(levels > 1 ? mip : 0) << R300_TX_MIP_FILTER_SHIFT) | ratio << 21);
+    /* (the R500's own ratio, 0-63 for 1-16, and HIGH_QUALITY, only when asked: Mesa's r500_anisotropy; the bias,
+       signed 10 bits in 32nds, rounded (Mesa's adds a 32nd to every bias, 0 included) */
+    bias = (bias256 + (bias256 >= 0 ? 4 : -4)) / 8;
+    bias = bias > 511 ? 511 : bias < -512 ? -512 : bias;
+    hq = (aniso - 1) * 42 / 10 > 63 ? 63u : (uint32_t)((aniso - 1) * 42 / 10);
+    out(R300_TX_FILTER1_0 + o, ((radeon.flags & RADEON_R500) && r300_aniso_hq && aniso > 1 ? hq << 23 | 1u << 30 : 0u) |
+                               ((uint32_t)bias << R300_LOD_BIAS_SHIFT & R300_LOD_BIAS_MASK));
     out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
                                ((uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
     out(R300_TX_FORMAT1_0 + o, r300_tex_format(fmt));

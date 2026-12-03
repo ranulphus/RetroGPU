@@ -458,8 +458,18 @@ static void scissor(int draw, int *c)
     if (c[3] < c[1]) c[3] = c[1];
 }
 
+/* (D1) unit gl_unit's level-of-detail bias as drawn, in 256ths of a level: 0 where the caps offer none */
+static int bias256(int gl_unit)
+{
+    GLfloat b;
+    if (!dgl_tex_lod_bias_on(gl_unit))
+        return 0;
+    b = dgl_tex_lod_bias(gl_unit) * 256.0f;
+    return (int)(b + (b >= 0 ? 0.5f : -0.5f));
+}
+
 /* A unit's texture to the chip (its copy made where needed); NULL: none. */
-static xtex *unit_tex(int hw, dgl_texture *t)
+static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
 {
     xtex *x = t ? prepare(t) : NULL;
     int mip, min, mipf;
@@ -468,8 +478,10 @@ static xtex *unit_tex(int hw, dgl_texture *t)
     mip = t->min_filter != GL_NEAREST && t->min_filter != GL_LINEAR && x->levels > 1;
     min = t->min_filter == GL_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_NEAREST || t->min_filter == GL_LINEAR_MIPMAP_LINEAR;
     mipf = !mip ? 0 : (t->min_filter == GL_NEAREST_MIPMAP_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_LINEAR) ? 2 : 1;
-    r300_unit_tex(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
-                  wrap_of(t->wrap_s), wrap_of(t->wrap_t), x->fmt);
+    /* (the anisotropy and bias as drawn: 1 and 0 where the caps offer none, every chip but the R500) */
+    r300_unit_tex_q(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
+                    wrap_of(t->wrap_s), wrap_of(t->wrap_t), x->fmt,
+                    dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit));
     return x;
 }
 
@@ -495,7 +507,7 @@ static void validate(void)
     /* Textures: stage 0 the first unit with one (unit 1 alone takes stage 0), then the second. */
     for (u = 0; u < 2; u++) {
         dgl_texture *t = u ? t1 : t0;
-        if (!t || !(x[n] = unit_tex(n, t)))
+        if (!t || !(x[n] = unit_tex(n, u, t)))
             continue;
         unit_src[n] = u;
         st[n].env = env_of(dgl_tex_env(u));
@@ -831,6 +843,10 @@ static void install(void)
     valid_ok = 0;
     nbatch = 0;
     {
+        const char *e = getenv("DGL_ANISO_HQ");         /* (1: the R500's high-quality anisotropy, D1) */
+        r300_aniso_hq = e && *e && *e != '0';
+    }
+    {
         const char *e = getenv("DGL_R300_IMMD");        /* (0: the ring's vertices as register packets; XR2's test) */
         if (e)
             r300_immd = e[0] != '0';
@@ -909,6 +925,12 @@ static void caps(dgl_caps *c)
     c->sub_narrow = 1;
     c->max_texture_size = 2048;
     c->dot3 = 1;                                /* (GL_ARB_texture_env_dot3: the RGB unit's DP3) */
+    /* (D1: 16:1 and the bias on the R500, drawn on athlon64's X1650 Pro; the R300 and R400 have them too, but no bench
+     * to prove them on now: not offered there) */
+    if (radeon.flags & RADEON_R500) {
+        c->max_anisotropy = 16;
+        c->max_lod_bias = 15;                   /* (TX_FILTER1's 10 bits: -16 to +15 31/32; Mesa's 16) */
+    }
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
