@@ -224,6 +224,8 @@ DJ_SRC_VTWOD := tests/virge/vtwod.c tests/hal/sw2d.c build/djgpp/libvirge.a
 DJ_SRC_VTRI := tests/virge/vtri.c build/djgpp/libvirge.a
 # VFLIP (V5's W1: when the chip takes a display start, for someone watching: steady colour or black flashes).
 DJ_SRC_VFLIP := tests/virge/vflip.c build/djgpp/libvirge.a
+# VWC: what the CPU's writes to the ViRGE's frame buffer cost, for GLOS's write-combining setting (as DWC's).
+DJ_SRC_VWC := tests/virge/vwc.c build/djgpp/libvirge.a
 build/djgpp/HOOKS.EXE: tests/hal/hooks.c
 build/djgpp/SCALE.EXE: tests/hal/scale.c
 build/djgpp/HELLO.EXE: tests/shim/hello.c
@@ -294,6 +296,7 @@ build/djgpp/VTWOD.EXE: tests/virge/vtwod.c tests/hal/sw2d.c tests/hal/sw2d.h bui
 build/djgpp/VTWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/VTRI.EXE: tests/virge/vtri.c build/djgpp/libvirge.a
 build/djgpp/VFLIP.EXE: tests/virge/vflip.c build/djgpp/libvirge.a
+build/djgpp/VWC.EXE: tests/virge/vwc.c build/djgpp/libvirge.a
 build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
                        build/djgpp/libr128.a build/djgpp/libradeon.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal

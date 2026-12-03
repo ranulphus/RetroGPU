@@ -296,4 +296,7 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
 - **Write-combining** (GLOS main a9596acf: `glos mtrr lfb on`, 16 MB at f4000000, registers outside): GTA's replay
   23.09-23.11 s off (23.56 the first, warming up), 23.07-23.10 on: no gain, though the profile above gives the
   write-back 22%. Either the runtime's mapping of the frame buffer doesn't get it (GLOS's DPMI mapping attributes)
-  or the write-back isn't bound by the writes; GLOS told.
+  or the write-back isn't bound by the writes; GLOS told. **VWC** (`tests/virge/vwc.c`, DWC's for the ViRGE: megabytes
+  2-3) settles it: off 48 MB/s for dwords, 24 for 16-bit stores, a 640x480x16 frame in 13.0 ms, reads 6 MB/s; on 174,
+  171, 3.4 ms, reads 8; the read-back after a port read and the 2D engine's copy of CPU-written blocks exact both ways.
+  So the stores combine safely, and GTA's write-back is bound by something else (reads stay at 6-8 MB/s).
