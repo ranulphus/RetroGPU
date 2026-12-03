@@ -298,6 +298,14 @@ void r300_tri0_draw(const float *v, int n);
 /* RX2's second part: a linear depth buffer (16 bits, or 24 with an 8-bit stencil) at off, pitch_px a row; func the
  * test (R300_ZS_*), write its writes; func < 0: none. */
 void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write);
+/* (D3, gl/docs/dx9.md) Multisampling: r300_ms set, the colour and depth buffers given are the multisample ones
+ * (always tiled); r300_msaa the count's GB_AA_CONFIG and sample positions; r300_a2c alpha to coverage (with r300_ms,
+ * through r300_alpha_test); the resolve's registers around a quad over the whole buffer, the samples averaged into
+ * dst (linear). */
+extern int r300_ms, r300_a2c;
+void r300_msaa(int samples);
+void r300_resolve_begin(uint32_t ms_off, int pitch_px, uint32_t dst_off, int dst_pitch_px);
+void r300_resolve_end(void);
 /* RX3's first: texture unit 0 (ARGB8888, linear, w x h texels, pitch_px a row, at off; wrapped; linear or nearest)
  * and the fragment program that samples it at the second stream's (s, t) and writes the texel. */
 void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear);

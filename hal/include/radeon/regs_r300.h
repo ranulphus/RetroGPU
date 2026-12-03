@@ -119,6 +119,16 @@
 #define R300_RB3D_ZTOP 0x4f14
 #define R300_RB3D_ROPCNTL 0x4e18
 #define R300_RB3D_AARESOLVE_CTL 0x4e88
+#define R300_RB3D_AARESOLVE_OFFSET 0x4e80   /* (D3: the resolve's destination, 32-byte aligned; Mesa's r300_reg.h) */
+#define R300_RB3D_AARESOLVE_PITCH 0x4e84    /* (its pitch in pixels, bits 1-13) */
+#define R300_AARESOLVE_MODE_RESOLVE (1u << 0)
+#define R300_AARESOLVE_ALPHA_AVERAGE (1u << 2)
+#define R300_COLOR_TILE_ENABLE (1u << 16)    /* RB3D_COLORPITCH0: macro tiles */
+#define R300_COLOR_MICROTILE_ENABLE (1u << 17)
+#define R300_DEPTHMACROTILE_ENABLE (1u << 16)   /* ZB_DEPTHPITCH */
+#define R300_DEPTHMICROTILE_TILED (1u << 17)
+#define R300_FG_ALPHA_FUNC_MASK_ENABLE (1u << 16)   /* alpha to coverage */
+#define R300_FG_ALPHA_FUNC_CFG_3_OF_6 (1u << 17)
 #define R300_RB3D_COLOR_CHANNEL_MASK 0x4e0c
 #define R300_BLUE_MASK_EN (1 << 0)
 #define R300_GREEN_MASK_EN (1 << 1)

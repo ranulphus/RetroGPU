@@ -413,7 +413,8 @@ void r300_depth(uint32_t off, int pitch_px, int bits, int func, int write)
     }
     out(R300_ZB_FORMAT, bits == 16 ? R300_DEPTHFORMAT_16BIT_INT_Z : R300_DEPTHFORMAT_24BIT_INT_Z_8BIT_STENCIL);
     out(R300_ZB_DEPTHOFFSET, radeon.fb_location + off);
-    out(R300_ZB_DEPTHPITCH, (uint32_t)pitch_px);
+    out(R300_ZB_DEPTHPITCH, (uint32_t)pitch_px |
+                            (r300_ms ? R300_DEPTHMACROTILE_ENABLE | R300_DEPTHMICROTILE_TILED : 0u));
     out(R300_RB3D_ZTOP, 0);
     out(R300_RB3D_BW_CNTL, 0);
     zb_zs_z = (uint32_t)func << R300_ZB_ZFUNC_SHIFT;
@@ -547,13 +548,18 @@ void r300_layout(int n) { r300_layout_fog(n, 0); }
 
 /* ---- RX5: the back end's state -------------------------------------------------------------------------------- */
 
+/* (D3) The multisample buffers' tiling: theirs is always macro and micro tiles (Mesa's r300_setup_tiling); the
+ * colour and depth pitches say so while r300_ms is set. */
+int r300_ms;
+
 void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1, int y1)
 {
     TR('S', off, (uint32_t)x0 | (uint32_t)y0 << 16, (uint32_t)x1 | (uint32_t)y1 << 16);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_RB3D_COLOROFFSET0, radeon.fb_location + off);
     out(R300_RB3D_COLORPITCH0, (uint32_t)(pitch_bytes / (bpp == 32 ? 4 : 2)) |
-                               (bpp == 32 ? R300_COLORFORMAT_ARGB8888 : R300_COLORFORMAT_RGB565));
+                               (bpp == 32 ? R300_COLORFORMAT_ARGB8888 : R300_COLORFORMAT_RGB565) |
+                               (r300_ms ? R300_COLOR_TILE_ENABLE | R300_COLOR_MICROTILE_ENABLE : 0u));
     if (x1 <= x0 || y1 <= y0)                   /* (nothing: a scissor off the screen) */
         x0 = y0 = 4000, x1 = y1 = 4001;
     out(R300_SC_SCISSOR0, ((uint32_t)(x0 + SC_OFF) << R300_SCISSOR_X_SHIFT) |
@@ -923,11 +929,62 @@ void r300_blend(int on, int src, int dst)
 
 /* GL's alpha test: FG_ALPHA_FUNC's reference (8 bits), the function (GL's order: never, less, equal, lequal, greater,
  * notequal, gequal, always) and the enable; the R500's reference 10 bits unless told 8 (Mesa's r300_emit.c) */
+int r300_a2c;
+
 void r300_alpha_test(int on, int func, int ref)
 {
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
-    out(R300_FG_ALPHA_FUNC, on ? ((uint32_t)ref & 255u) | ((uint32_t)func << 8) | R300_ALPHA_TEST_ENABLE |
-                                 (R500 ? R500_FG_ALPHA_FUNC_8BIT : 0u) : 0u);
+    out(R300_FG_ALPHA_FUNC, (on ? ((uint32_t)ref & 255u) | ((uint32_t)func << 8) | R300_ALPHA_TEST_ENABLE |
+                                  (R500 ? R500_FG_ALPHA_FUNC_8BIT : 0u) : 0u) |
+                            /* (D3: alpha to coverage while multisampling; Mesa sets 3 of 6 for every count) */
+                            (r300_a2c && r300_ms ? R300_FG_ALPHA_FUNC_MASK_ENABLE | R300_FG_ALPHA_FUNC_CFG_3_OF_6
+                                                 : 0u));
+}
+
+/* (D3) GB_AA_CONFIG and the sample positions (Mesa's r300_emit.c: twelfths of a pixel, GB_TILE_CONFIG's SUBPIXEL;
+ * unused samples at valid ones' places; D0 the least x and y over all six, an x of 8 written as 7). 0 or 1: off. */
+void r300_msaa(int samples)
+{
+    static const uint8_t l1[12] = { 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6 },
+                         l2[12] = { 3, 9, 9, 3, 9, 3, 9, 3, 9, 3, 9, 3 },
+                         l4[12] = { 4, 4, 8, 8, 2, 10, 10, 2, 10, 2, 10, 2 },
+                         l6[12] = { 3, 1, 7, 3, 11, 5, 1, 7, 5, 9, 9, 10 };
+    const uint8_t *p = samples == 6 ? l6 : samples == 4 ? l4 : samples == 2 ? l2 : l1;
+    uint32_t dx = 11, dy = 11, d1 = 11;
+    int i;
+    for (i = 0; i < 12; i++) {
+        if (p[i] < d1) d1 = p[i];
+        if (!(i & 1) && p[i] < dx) dx = p[i];
+        if ((i & 1) && p[i] < dy) dy = p[i];
+    }
+    if (dx == 8)
+        dx = 7;
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_GB_AA_CONFIG, samples > 1 ? 1u | (samples == 6 ? 3u : samples == 4 ? 2u : 0u) << 1 : 0u);
+    out(R300_GB_MSPOS0, (uint32_t)p[0] | (uint32_t)p[1] << 4 | (uint32_t)p[2] << 8 | (uint32_t)p[3] << 12 |
+                        (uint32_t)p[4] << 16 | (uint32_t)p[5] << 20 | dy << 24 | dx << 28);
+    out(R300_GB_MSPOS1, (uint32_t)p[6] | (uint32_t)p[7] << 4 | (uint32_t)p[8] << 8 | (uint32_t)p[9] << 12 |
+                        (uint32_t)p[10] << 16 | (uint32_t)p[11] << 20 | d1 << 24);
+}
+
+/* (D3) The resolve around a quad the caller draws over the whole multisample buffer: the chip writes each pixel's
+ * samples averaged (alpha too) to dst (Mesa's r300_simple_msaa_resolve). The colour pitch carries the destination's
+ * tiling meanwhile (linear: none). */
+void r300_resolve_begin(uint32_t ms_off, int pitch_px, uint32_t dst_off, int dst_pitch_px)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_COLOROFFSET0, radeon.fb_location + ms_off);
+    out(R300_RB3D_COLORPITCH0, (uint32_t)pitch_px | R300_COLORFORMAT_ARGB8888);
+    out(R300_RB3D_AARESOLVE_OFFSET, radeon.fb_location + dst_off);
+    out(R300_RB3D_AARESOLVE_PITCH, (uint32_t)dst_pitch_px & 0x3ffeu);
+    out(R300_RB3D_AARESOLVE_CTL, R300_AARESOLVE_MODE_RESOLVE | R300_AARESOLVE_ALPHA_AVERAGE);
+}
+
+void r300_resolve_end(void)
+{
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
+    out(R300_RB3D_AARESOLVE_CTL, 0);
 }
 
 /* r300_fprog: each stage's colour and alpha operations by GL 1.3's table of environments and base formats (GL_ADD's
