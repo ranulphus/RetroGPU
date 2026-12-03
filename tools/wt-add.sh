@@ -22,9 +22,9 @@ fi
 for sub in gl/third_party/sdl gl/third_party/classicube; do
     ref=$main/modules/$sub
     if [ -d "$ref" ]; then
-        git -C "$wt" submodule update --init --filter=blob:none --reference "$ref" -- "$sub"
+        git -C "$wt" -c protocol.file.allow=always submodule update --init --filter=blob:none --reference "$ref" -- "$sub"
     else
-        git -C "$wt" submodule update --init --filter=blob:none -- "$sub"
+        git -C "$wt" -c protocol.file.allow=always submodule update --init --filter=blob:none -- "$sub"
     fi
 done
 echo "wt-add: $wt on $branch"
