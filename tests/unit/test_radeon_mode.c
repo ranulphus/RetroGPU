@@ -420,6 +420,18 @@ static void test_lvds(void)
     mm[0x28C / 4] = 0x067F09FEu;
     CHECK_EQ(radeon_lvds_write((volatile uint8_t *)mm, &n, &s), 0);
     CHECK_EQ(mm[0x28C / 4], 0x067F09FEu);
+
+    /* The CRTC set with no PPLL: the PLL's registers as they were (the T42 BIOS's 65.25 MHz: 27 / 6 * 58 / 4). */
+    memset(mm, 0, sizeof mm);
+    memset(pll, 0, sizeof pll);
+    pll[2] = 0xBC00u, pll[3] = 6, pll[7] = 0x0002003Au, pll[9] = 0x55u;
+    CHECK_EQ(radeon_mode_write((volatile uint8_t *)mm, 8, &s, 0, 0x20065C5Cu, 0), 0);
+    CHECK_EQ(mm[0x200 / 4], s.h_total_disp);
+    CHECK_EQ(mm[0x2F0 / 4], 0x20065C5Cu);
+    CHECK_EQ(pll[2], 0xBC00u);
+    CHECK_EQ(pll[3], 6u);
+    CHECK_EQ(pll[7], 0x0002003Au);
+    CHECK_EQ(pll[9], 0x55u);
 }
 
 int unit_main(void)

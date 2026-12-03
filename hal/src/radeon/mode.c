@@ -309,6 +309,13 @@ int radeon_mode_write(volatile uint8_t *mmio, unsigned flags, const struct radeo
     wr32(mmio, R_CRTC_OFFSET, 0);
     wr32(mmio, R_CRTC_PITCH, s->pitch);
     wr32(mmio, R_CRTC_GEN_CNTL, (gen & ~((1u << 26) | 1u | 2u)) | (s->dblscan ? 1u : 0));
+    /* (no PPLL given: the clock left as it runs. A Mobility's panel: the BIOS keeps the panel's own clock on the
+       PPLL in every mode it sets, and the T42's M7 lost its picture at 32 bits once GLOS's dividers replaced the
+       BIOS's (the same 65.25 MHz with the VCO at 130.5 MHz, not 261), 2026-12-03) */
+    if (!p) {
+        wr32(mmio, R_GRPH_BUFFER_CNTL, grph_buffer_cntl);
+        return 0;
+    }
     /* The PPLL (RADEONRestorePLLRegisters): the CPU's clock for the pixels meanwhile; the PLL reset with atomic
        updates on and its gain for the VCO; PPLL_DIV_3 selected; the dividers; the update written, then waited for;
        HTOTAL_CNTL; out of reset; 50 ms to lock; the PPLL's clock again. */

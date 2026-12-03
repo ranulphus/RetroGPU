@@ -76,6 +76,8 @@ int radeon_mem_read(volatile uint8_t *mmio, const struct radeon_pll_info *pi, un
    taken). */
 int radeon_mode_write(volatile uint8_t *mmio, unsigned flags, const struct radeon_crtc_set *s,
                       const struct radeon_ppll *p, uint32_t grph_buffer_cntl, void (*delay_us)(uint32_t us));
+/* (p NULL: the CRTC and the FIFO's levels alone, the PPLL and HTOTAL_CNTL as they are: a Mobility's panel, whose
+   clock the BIOS keeps at the panel's own) */
 /* A PLL register written (index 0-3Fh) with the chip's errata: HTOTAL_CNTL (09h) back to 0 after a BIOS mode set
    that may not clear what radeon_mode_write left there. */
 void radeon_pll_write(volatile uint8_t *mmio, unsigned flags, uint8_t index, uint32_t v, void (*delay_us)(uint32_t us));
