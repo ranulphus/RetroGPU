@@ -2,9 +2,11 @@
  * samples or without (compared with Mesa as any frame). Then, where the context has samples (GL_SAMPLES 2 or more,
  * asked for by CT_SAMPLES): a white triangle over black whose lower edge rises 60 rows over 620 columns, read back.
  * The pixels the edge crosses take values between black and white (in at least half the columns, and at least two
- * such values: a pixel is mixed only while the edge passes between its lowest and highest sample, 8/12 of a row for
- * the R500's 4x pattern, the X1650 Pro 61% of columns; without samples none),
- * the rows well inside are white and well outside black. Judged by the test itself: OSMesa draws no samples, and
+ * such values, one at 2 samples, which have a single value between: a pixel is mixed only while the edge passes
+ * between its lowest and highest sample, 8/12 of a row for the R500's 4x pattern, the X1650 Pro 61% of columns, the
+ * 7600 GT's 2x 55%; without samples none),
+ * the rows well inside are white and well outside black. Then depth and stencil cleared in a scissor's box, drawn
+ * through to the pixel. Judged by the test itself: OSMesa draws no samples, and
  * a card without them (or at 16 bits on the X1650 Pro) says so and measures nothing. */
 #include "ct.h"
 #include <GL/glext.h>
@@ -89,7 +91,56 @@ void ct_run(void)
     }
     ct_check("edge-mixed", mixed * 2 >= cols, "%d of %d columns with a pixel between black and white on the edge",
              mixed, cols);
-    ct_check("edge-levels", levels >= 2, "%d levels between (in sixteenths)", levels);
+    ct_check("edge-levels", levels >= (samples > 2 ? 2 : 1), "%d levels between (in sixteenths), %d samples", levels,
+             samples);
     ct_check("inside-outside", bad_in == 0 && bad_out == 0, "%d pixels not white inside, %d not black outside",
              bad_in, bad_out);
+
+    /* Scissored clears while multisampling (every sample of the box's pixels): depth 0 and stencil 1 in a box, then
+     * a green quad at depth 0.5 (GL_LESS: around the box only) and, where the context has a stencil, a blue one where
+     * the stencil is 1 (the box only); read back exactly, the box's edges included. */
+    {
+        static unsigned char sq[160 * 120 * 4];
+        GLint sbits = 0;
+        int bad_box = 0, bad_ring = 0;
+        glGetIntegerv(GL_STENCIL_BITS, &sbits);
+        glClearColor(0, 0, 0, 1);
+        glClearDepth(1.0);
+        glClearStencil(0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (sbits ? GL_STENCIL_BUFFER_BIT : 0));
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(240, 180, 120, 80);
+        glClearDepth(0.0);
+        glClearStencil(1);
+        glClear(GL_DEPTH_BUFFER_BIT | (sbits ? GL_STENCIL_BUFFER_BIT : 0));
+        glDisable(GL_SCISSOR_TEST);
+        glClearDepth(1.0);
+        glClearStencil(0);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glColor3f(0, 1, 0);
+        rect(0, 0, CT_W, CT_H);
+        glDisable(GL_DEPTH_TEST);
+        if (sbits) {
+            glEnable(GL_STENCIL_TEST);
+            glStencilFunc(GL_EQUAL, 1, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            glColor3f(0, 0, 1);
+            rect(0, 0, CT_W, CT_H);
+            glDisable(GL_STENCIL_TEST);
+        }
+        glReadPixels(220, 160, 160, 120, GL_RGBA, GL_UNSIGNED_BYTE, sq);
+        for (y = 0; y < 120; y++)
+            for (x = 0; x < 160; x++) {
+                const unsigned char *p = sq + ((size_t)y * 160 + (size_t)x) * 4;
+                const int gx = 220 + x, gy = 160 + y, in = gx >= 240 && gx < 360 && gy >= 180 && gy < 260;
+                if (in && !(p[0] < 16 && p[1] < 16 && (sbits ? p[2] > 239 : p[2] < 16)))
+                    bad_box++;
+                else if (!in && !(p[0] < 16 && p[1] > 239 && p[2] < 16))
+                    bad_ring++;
+            }
+        ct_check("scissored-clears", bad_box == 0 && bad_ring == 0,
+                 "depth%s cleared in a box: %d pixels wrong in it, %d around it", sbits ? " and stencil" : "", bad_box,
+                 bad_ring);
+    }
 }

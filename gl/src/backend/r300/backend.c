@@ -886,13 +886,9 @@ static uint32_t ub(float v)
 /* Clears by the 2D engine, in the scissor: colour (the colour mask by the write mask), and the depth buffer, the
  * depth's and the stencil's bits each by its own (Z24S8: the depth in the top 24 bits, the stencil the low 8). */
 /* (D3) A multisample buffer cleared: every sample takes the value, so a clear of the whole window fills its memory
- * whole, tiles and all (a surface of ms_pitch by ms_rows x samples). A scissored one would need a quad: not yet. */
-static void ms_fill(uint32_t off, int bytes, const int *c, uint32_t v, uint32_t wm)
+ * whole, tiles and all (a surface of ms_pitch by ms_rows x samples). A scissored one is ms_clear_quad's. */
+static void ms_fill(uint32_t off, int bytes, uint32_t v, uint32_t wm)
 {
-    if (c[0] > 0 || c[1] > 0 || c[2] < dgl_ctx.width || c[3] < dgl_ctx.height) {
-        warn_once(9, "a scissored clear while multisampling: not drawn (D3: whole-window clears only so far)");
-        return;
-    }
     radeon_set_target(off, ms_pitch * bytes, bytes * 8);
     radeon_set_clip(0, 0, ms_pitch, ms_rows * ms_n);
     radeon_fill_masked(0, 0, ms_pitch, ms_rows * ms_n, v, wm);
@@ -967,6 +963,59 @@ static void resolve(void)
     valid_ok = 0;
 }
 
+/* (D3) A scissored clear while multisampling: a quad over the window, cut by GL's scissor, in the clear's own state,
+ * so every sample of the pixels inside takes the colour (under GL's colour mask), the depth (the test always passing)
+ * and the stencil (replaced, under its write mask); GL's state back after, as resolve's. */
+static void ms_clear_quad(GLbitfield mask)
+{
+    static dgl_gl_state keep;
+    dgl_cvtx q[4];
+    const int dc = (mask & GL_COLOR_BUFFER_BIT) != 0;
+    const int dz = (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && rg_radeon.z_off;
+    const int ds = (mask & GL_STENCIL_BUFFER_BIT) && rg_radeon.z_off && rg_radeon.depth_bits == 24;
+    const double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
+    int i;
+    if (!dc && !dz && !ds)
+        return;
+    keep = dgl_gl;
+    dgl_gl.texture_2d = dgl_gl.texture_2d1 = dgl_gl.texture_cube[0] = dgl_gl.texture_cube[1] = 0;
+    dgl_gl.blend = dgl_gl.alpha_test = dgl_gl.fog = dgl_gl.cull_face = dgl_gl.offset_fill = 0;
+    dgl_gl.sample_a2c = dgl_gl.sample_a2one = dgl_gl.sample_coverage = 0;
+    if (!dc)
+        dgl_gl.color_mask[0] = dgl_gl.color_mask[1] = dgl_gl.color_mask[2] = dgl_gl.color_mask[3] = GL_FALSE;
+    dgl_gl.depth_test = dz;
+    dgl_gl.depth_func = GL_ALWAYS;
+    dgl_gl.depth_mask = 1;
+    dgl_gl.stencil_test = ds;
+    dgl_gl.stencil_func = GL_ALWAYS;
+    dgl_gl.stencil_ref = dgl_gl.clear_stencil;
+    dgl_gl.stencil_mask = 255u;
+    dgl_gl.stencil_fail = dgl_gl.stencil_zfail = dgl_gl.stencil_zpass = GL_REPLACE;
+    dgl_gl.polygon_mode = GL_FILL;
+    dgl_gl.shade_model = GL_SMOOTH;
+    dgl_gl.viewport[0] = dgl_gl.viewport[1] = 0;
+    dgl_gl.viewport[2] = dgl_ctx.width;
+    dgl_gl.viewport[3] = dgl_ctx.height;
+    dgl_gl.depth_near = 0.0, dgl_gl.depth_far = 1.0;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP;
+    valid_ok = 0;
+    validate();                                 /* (the quad's state, the scissor's included, sent before it) */
+    memset(q, 0, sizeof q);
+    for (i = 0; i < 4; i++) {
+        q[i].x = (i == 1 || i == 2) ? 1.0f : -1.0f;
+        q[i].y = i >= 2 ? 1.0f : -1.0f;
+        q[i].z = (float)(2.0 * d - 1.0);
+        q[i].w = 1.0f;
+        q[i].r = keep.clear_color[0], q[i].g = keep.clear_color[1], q[i].b = keep.clear_color[2];
+        q[i].a = keep.clear_color[3];
+    }
+    rb_polygon(q, 4, &q[0]);
+    flush();
+    dgl_gl = keep;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP;
+    valid_ok = 0;
+}
+
 static void clear(GLbitfield mask)
 {
     int c[4];
@@ -974,6 +1023,10 @@ static void clear(GLbitfield mask)
         return;
     flush();
     scissor(0, c);
+    if (ms_n && (c[0] > 0 || c[1] > 0 || c[2] < dgl_ctx.width || c[3] < dgl_ctx.height)) {
+        ms_clear_quad(mask);
+        return;
+    }
     if (mask & GL_COLOR_BUFFER_BIT) {
         const GLfloat *k = dgl_gl.clear_color;
         const GLboolean *m = dgl_gl.color_mask;
@@ -987,7 +1040,7 @@ static void clear(GLbitfield mask)
             wm |= wm << 16;
         }
         if (ms_n)
-            ms_fill(ms_col, 4, c, v, wm);
+            ms_fill(ms_col, 4, v, wm);
         else {
             radeon_set_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp);
             radeon_set_clip(c[0], c[1], c[2], c[3]);
@@ -1009,7 +1062,7 @@ static void clear(GLbitfield mask)
                 wm = 0xFFFFFFFFu;
             }
             if (ms_n)
-                ms_fill(ms_z, rg_radeon.depth_bits == 24 ? 4 : 2, c, v, wm);
+                ms_fill(ms_z, rg_radeon.depth_bits == 24 ? 4 : 2, v, wm);
             else {
                 radeon_set_target(rg_radeon.z_off, rg_radeon.z_pitch_bytes, rg_radeon.depth_bits == 24 ? 32 : 16);
                 radeon_set_clip(c[0], c[1], c[2], c[3]);

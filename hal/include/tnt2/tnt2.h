@@ -118,6 +118,12 @@ void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int level
  * trilinear) unless DGL_NV_FILTOPT sets it */
 extern uint32_t tnt2_rk_filtopt40;
 void tnt2_rankine_unit_off(int u);
+/* (D3, gl/docs/dx9.md) The NV40's multisampling: tnt2_rk_ms the target's samples (0, 2 or 4: the colour and depth
+ * buffers given to tnt2_rankine_target then twice the width, or both ways); tnt2_rankine_ms_control the
+ * MULTISAMPLE_CONTROL word; a linear one-level texture (the resolve's source: the doubled image, bilinear). */
+extern int tnt2_rk_ms;
+void tnt2_rankine_ms_control(uint32_t ctrl);
+void tnt2_rankine_unit_linear(int u, uint32_t off, int fmt, int w, int h, int pitch_bytes);
 /* The per-fragment state after the program (Mesa's nv30_state.c; the functions, factors and operations GL's enums):
  * depth (func GL_NEVER..GL_ALWAYS), the front stencil, blending (one equation, add), the alpha test, the colour mask
  * (bit 0 R, 1 G, 2 B, 3 A) */

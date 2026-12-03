@@ -330,12 +330,18 @@ static void defaults(void)
     m1(0x1a2c, 0);
 }
 
+/* (D3) The render target's samples, 0 none, 2 or 4: RT_FORMAT's 0x3000 or 0x4000 (Mesa's nv30_miptree.c ms_mode),
+ * the colour and depth buffers then the image at twice the width (2x) or twice both (4x), linear, the pitch the
+ * caller's (the doubled image's); RT_HORIZ/VERT and the viewport stay the window's own. */
+int tnt2_rk_ms;
+
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp)
 {
     uint32_t v[8];
     m1(0x1da4, 0);
     v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
-    v[2] = 0x100u | (bpp == 32 ? 0x40u | 5u : 0x20u | 3u);      /* linear; Z24S8 with X8R8G8B8, Z16 with R5G6B5 */
+    v[2] = 0x100u | (bpp == 32 ? 0x40u | 5u : 0x20u | 3u) |   /* linear; Z24S8 with X8R8G8B8, Z16 with R5G6B5 */
+           (tnt2_rk_ms == 4 ? 0x4000u : tnt2_rk_ms == 2 ? 0x3000u : 0u);
     tnt2_methods(RK, 0x0200, v, 3);
     v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
     tnt2_methods(RK, 0x02b8, v, 4);                     /* VIEWPORT_TX_ORIGIN, CLIP_MODE, the clip's sizes */
@@ -492,6 +498,29 @@ void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int level
 }
 
 void tnt2_rankine_unit_off(int u) { m1(0x1a0c + 0x20u * (uint32_t)u, 0); }
+
+/* (D3, the NV40) A linear texture of one level at off, w x h texels at pitch_bytes, bilinear, clamped to its edge:
+ * TEX_FORMAT's LINEAR (0x2000), TEX_SIZE1's pitch, NPOT_SIZE the size (Mesa's nv30_texture.c); coordinates
+ * normalized. The multisample resolve's source. */
+void tnt2_rankine_unit_linear(int u, uint32_t off, int fmt, int w, int h, int pitch_bytes)
+{
+    uint32_t v[8];
+    v[0] = off;
+    v[1] = 0x1u | 0x8u | 0x20u | (uint32_t)rk_fmt40[fmt] << 8 | 0x8000u | 0x2000u | 1u << 16;
+    v[2] = 3u | 3u << 8 | 1u << 16;                    /* (CLAMP_TO_EDGE in s and t) */
+    v[3] = 0x80000000u;
+    v[4] = rk_fmt[fmt].swz;
+    v[5] = 2u << 16 | 2u << 24 | 0x2000u;               /* (LINEAR both ways) */
+    v[6] = (uint32_t)w << 16 | (uint32_t)h;
+    v[7] = 0;
+    tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+    m1(0x1840 + 4u * (uint32_t)u, 0x00100000u | ((uint32_t)pitch_bytes & 0xffffu));
+    m1(0x0b00 + 4u * (uint32_t)u, tnt2_rk_filtopt40);
+}
+
+/* (D3) MULTISAMPLE_CONTROL (0x1d7c): bit 0 multisampling, 4 alpha to coverage, 8 alpha to one, the sample mask in
+ * bits 16-31, which gates every write, multisampling on or off: 0 draws nothing (Mesa's nv30_state_validate.c) */
+void tnt2_rankine_ms_control(uint32_t ctrl) { m1(0x1d7c, ctrl); }
 
 void tnt2_rankine_depth(int test, uint32_t func, int write)
 {

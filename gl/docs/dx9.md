@@ -19,8 +19,8 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 |---|---|---|
 | D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | done |
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
-| D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, branch `d2` |
-| D3 | Multisampling and alpha-to-coverage | the X1650 Pro's, branch `d3` |
+| D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
+| D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's branch `d3g` |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |
@@ -88,7 +88,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
 
-## D3: multisampling and alpha to coverage (the X1650 Pro, 2026-12-03)
+## D3: multisampling and alpha to coverage (the X1650 Pro and the 7600 GT, 2026-12-03)
 
 - **Asked for** by `DGLConfig.samples` (API 1.10), SDL's `SDL_GL_MULTISAMPLEBUFFERS`/`SAMPLES` (patch 0014), or
   `DGL_SAMPLES=n` for a program that doesn't ask; given as the closest the card has (a DGL-WARN line, or an error
@@ -107,18 +107,36 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   - the resolve: RB3D_AARESOLVE_OFFSET/PITCH/CTL around a quad over the window in a plain state, the colour pitch
     with the destination's (linear) tiling meanwhile; the chip reads the samples and writes their average;
   - alpha to coverage: FG_ALPHA_FUNC's mask enable with 3 of 6 (Mesa's for every count);
-  - clears of the whole window fill the multisample buffers' memory whole; a scissored clear while multisampling
-    is not drawn yet (DGL-WARN once). `GL_MULTISAMPLE` off turns alpha to coverage off; edges stay multisampled.
+  - clears of the whole window fill the multisample buffers' memory whole; a scissored clear is a quad over the
+    scissor in the clear's own state (the colour under GL's mask, the depth by a test always passing, the stencil
+    replaced under its write mask), so every sample of its pixels takes the values. `GL_MULTISAMPLE` off turns alpha
+    to coverage off; edges stay multisampled.
+- **The 7600 GT** (`gl/src/backend/nv30`, `hal/src/tnt2/rankine.c`; Mesa's nv30 driver, which leaves samples off:
+  notes in `~/bench-archive/nv40-src/notes/nv40-msaa.md`; docs/nv40.md's D3):
+  - 2 or 4 samples at 16 bits as well as 32 (the NV40 multisamples 565 with Z16); `DGL_MSAA_MAX` caps the count;
+  - colour and depth buffers at twice the width (2x) or both ways (4x), linear, from the heap; RT_FORMAT's 0x3000
+    or 0x4000; MULTISAMPLE_CONTROL's enable, alpha to coverage and the sample mask (which gates every write: never
+    0);
+  - the resolve: the doubled image read as a linear texture, bilinear, by a quad over the window whose pixel centres
+    fall midway between each pixel's samples;
+  - clears by the chip's own CLEAR_BUFFERS into the multisample buffers, the scissor honoured.
 - **Tests:** t47 (an edge's pixels between black and white; inside and outside pure) and t48 (alpha to coverage as
   a ramp of rising bands; white without it), each after a first frame compared with Mesa (OSMesa draws no samples).
   On athlon64 at 32 bits with 4 samples: t47 342 of 560 columns mixed (a pixel is mixed only while the edge passes
   between its lowest and highest sample: 8/12 of a row for the 4x pattern), 3 levels, inside and outside pure; t48
   bands 5 to 233 in 7 steps, never down. Conformance 48/48 at 16 and 32 bits on both cards (`--pre "SET
-  CT_BPP=32"`: t33 and t45 drawn); the 7600 GT offers no samples yet, so t47 and t48 measure nothing there.
+  CT_BPP=32"`: t33 and t45 drawn); the 7600 GT offered no samples then, so t47 and t48 measured nothing there.
+  On p4cuda (branch `d3g`): t47 306 of 560 columns mixed at 2x and at 4x, 1 level between at 2x and 3 at 4x; t48 13
+  rising steps at 32 bits, 12 at 16; conformance 48/48 at 16 and 32 bits. Then t47 also clears depth and stencil in
+  a scissor's box and draws through them (both cards exact to the pixel), and t01 and t11 (scissored colour clears)
+  pass with `DGL_SAMPLES=4` forced on both cards. The whole suite with 4 samples forced at 32 bits: 48/48 on both
+  (every test given 4 but t16, whose 600 KB heap leaves no room: given 0, said).
 - **Echoes' ECHB at 4x** (c5a0099 on this branch, `DGL_COLOR_BITS=32` and `DGL_SAMPLES=4`, no stats; two runs each,
   alternating): space high 511-514 fps at 16 bits, 510 at 32, 270.5 at 32 with 4 samples (+1.6 ms a frame); walk
   high 152.9, 151.4, 111.1 (+2.5 ms). With `DGL_STATS=1` the 32-bit runs fell to 186 and 83 fps (2% at 16 bits):
-  the stats path costs a lot at 32 bits, to be looked at.
+  the stats path costs a lot at 32 bits, to be looked at. **On the 7600 GT** (d3g; two runs each, alternating, equal
+  to 0.3%): space high 291.5 fps at 16 bits, 285.7 with 4 samples (+0.07 ms), 291.4 at 32, 266.6 with 4 (+0.32 ms);
+  walk high 102.7, 98.8 (+0.38 ms), 102.6, 86.5 (+1.8 ms): the P4 sets the pace, the samples cost little.
 
 ## D2: the program IR and the vertex programs (host, 2026-12-02/03)
 

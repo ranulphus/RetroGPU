@@ -460,6 +460,11 @@ static int slot_ok[SLOTS], slot_next, slot_cur = -1;
 static unsigned slot_tex[SLOTS];
 static uint32_t fp_area;
 static uint32_t target_now = ~0u;       /* the colour buffer the target has (~0: none sent) */
+/* (D3, gl/docs/dx9.md) Multisampling on the NV40: the back end's own colour and depth buffers, the image at twice the
+ * width (2x) or both ways (4x), linear (Mesa's nv30_miptree.c); drawing and clears go there, resolve averages them
+ * into the buffer GL draws to. ms_n 0: none. */
+static int ms_n, ms_pitch;
+static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
 static int lay_n = -1, lay_fog = -1;    /* the layout sent */
 
 static void program(int n, const tnt2_stage *st, float env[2][4], int fog, float fa, float fb, const float *fogc)
@@ -521,11 +526,20 @@ static void validate(void)
     vy_s = -dgl_gl.viewport[3] * 0.5f, vy_o = dgl_ctx.height - (dgl_gl.viewport[1] + dgl_gl.viewport[3] * 0.5f);
     vz_s = (float)((dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     vz_o = (float)(dgl_gl.depth_near + (dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
-    colour = rg_tnt2_color_off(dgl_ctx.draw_front);
+    colour = ms_n ? ms_col : rg_tnt2_color_off(dgl_ctx.draw_front);
     if (colour != target_now) {
-        tnt2_rankine_target(colour, rg_tnt2.z_off, rg_tnt2.pitch_bytes, rg_tnt2.width, rg_tnt2.height, rg_tnt2.bpp);
+        tnt2_rk_ms = ms_n;
+        if (ms_n)
+            tnt2_rankine_target(ms_col, ms_z, ms_pitch, rg_tnt2.width, rg_tnt2.height, rg_tnt2.bpp);
+        else
+            tnt2_rankine_target(colour, rg_tnt2.z_off, rg_tnt2.pitch_bytes, rg_tnt2.width, rg_tnt2.height,
+                                rg_tnt2.bpp);
+        tnt2_rk_ms = 0;
         target_now = colour;
     }
+    if (ms_n)                                   /* (all samples; GL_MULTISAMPLE and alpha to coverage) */
+        tnt2_rankine_ms_control(0xffff0000u | (dgl_gl.multisample ? 1u : 0u) |
+                                (dgl_gl.multisample && dgl_gl.sample_a2c ? 0x10u : 0u));
     scissor(1, k);
     tnt2_rankine_scissor(k[0], k[1], k[2], k[3]);
 
@@ -842,12 +856,16 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     return dgl_poly_general(ids, (int)count, ids[0]);
 }
 
+static int msaa(int samples);
+static void resolve(void);
+
 static void install(void)
 {
     const char *why;
     valid_ok = 0;
     nbatch = 0;
     target_now = ~0u;
+    ms_n = 0;                                   /* (D3: a new context's heap) */
     lay_n = lay_fog = -1;
     slot_cur = -1;
     if (tnt2_rankine_init(&why) != 0)
@@ -949,9 +967,92 @@ static void caps(dgl_caps *c)
         const char *e = getenv("DGL_NV_FILTOPT");  /* (the NV40's filter optimisation word, an experiment's) */
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TEX_FILTER's 13 bits: -16 to +15.996; Mesa's 15) */
+        c->max_samples = 4;                     /* (D3: 2 or 4: GL_SAMPLES says) */
         if (e && *e)
             tnt2_rk_filtopt40 = (uint32_t)strtoul(e, NULL, 0);
     }
+}
+
+/* (D3) The buffers for `samples` on the NV40 (2 or 4: the closest at or below the count asked; DGL_MSAA_MAX caps it,
+ * for probing), from the texture heap at the context's start: the count given, 0 none. */
+static int msaa(int samples)
+{
+    const char *e = getenv("DGL_MSAA_MAX");
+    int n = samples >= 4 ? 4 : 2, sy, bpp = rg_tnt2.bpp == 32 ? 4 : 2;
+    uint32_t bytes;
+    if (tnt2.arch != 40)
+        return 0;
+    if (e && *e && atoi(e) < n)
+        n = atoi(e) >= 2 ? 2 : 0;
+    if (!n)
+        return 0;
+    sy = n == 4 ? 2 : 1;
+    ms_pitch = ((rg_tnt2.width * 2 * bpp) + 63) & ~63;
+    bytes = (uint32_t)ms_pitch * (uint32_t)(rg_tnt2.height * sy);
+    if (dgl_vram_alloc(bytes + 64u, &ms_col_blk) != 0)
+        return 0;
+    if (rg_tnt2.z_off && dgl_vram_alloc(bytes + 64u, &ms_z_blk) != 0) {
+        dgl_vram_free(ms_col_blk);
+        return 0;
+    }
+    ms_col = (ms_col_blk + 63u) & ~63u;
+    ms_z = rg_tnt2.z_off ? (ms_z_blk + 63u) & ~63u : 0u;
+    ms_n = n;
+    valid_ok = 0;
+    target_now = ~0u;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET;
+    DGL_WARN("DGL-MSAA %d samples: colour at %08lx, depth at %08lx, %lu KB", n, (unsigned long)ms_col,
+             (unsigned long)ms_z, (unsigned long)((rg_tnt2.z_off ? 2u : 1u) * bytes >> 10));
+    return n;
+}
+
+/* (D3) The samples averaged into the buffer GL draws to: the doubled image as a linear texture, bilinear, a quad over
+ * the window whose pixel centres fall midway between each pixel's samples (2x: across; 4x: both ways), with
+ * multisampling off, in a plain state; GL's state sent again after. */
+static void resolve(void)
+{
+    tnt2_stage st[1];
+    float env[2][4], q[4 * 12];
+    const float w = (float)rg_tnt2.width, h = (float)rg_tnt2.height;
+    int i;
+    if (!ms_n)
+        return;
+    flush();
+    tnt2_rk_ms = 0;
+    tnt2_rankine_target(rg_tnt2_color_off(dgl_ctx.draw_front), rg_tnt2.z_off, rg_tnt2.pitch_bytes, rg_tnt2.width,
+                        rg_tnt2.height, rg_tnt2.bpp);
+    target_now = ~0u;
+    tnt2_rankine_ms_control(0xffff0000u);      /* (multisampling off, every sample written: a mask of 0 writes none) */
+    tnt2_rankine_scissor(0, 0, rg_tnt2.width, rg_tnt2.height);
+    tnt2_rankine_blend(0, GL_ONE, GL_ZERO);
+    tnt2_rankine_alpha_test(0, GL_ALWAYS, 0);
+    tnt2_rankine_depth(0, GL_ALWAYS, 0);
+    tnt2_rankine_stencil(0, GL_ALWAYS, 0, 0, 0, GL_KEEP, GL_KEEP, GL_KEEP);
+    tnt2_rankine_color_mask(15);
+    tnt2_rankine_unit_linear(0, ms_col, rg_tnt2.bpp == 32 ? TNT2_RK_X888 : TNT2_RK_565, rg_tnt2.width * 2,
+                             rg_tnt2.height * (ms_n == 4 ? 2 : 1), ms_pitch);
+    tnt2_rankine_unit_off(1);
+    memset(st, 0, sizeof st);
+    memset(env, 0, sizeof env);
+    st[0].env = TNT2_ENV_REPLACE;
+    st[0].family = TNT2_FAM_RGB;
+    layout(1, 0);
+    program(1, st, env, 0, 0.0f, 1.0f, NULL);
+    for (i = 0; i < 4; i++) {
+        float *v = q + 12 * i;
+        const int r = i == 1 || i == 2, b = i >= 2;
+        v[0] = r ? w : 0.0f, v[1] = b ? h : 0.0f, v[2] = 0.0f, v[3] = 1.0f;
+        v[4] = v[5] = v[6] = v[7] = 1.0f;
+        v[8] = r ? 1.0f : 0.0f, v[9] = b ? 1.0f : 0.0f, v[10] = 0.0f, v[11] = 1.0f;
+    }
+    {
+        float t[6 * 12];                        /* (two triangles: 0 1 2, 0 2 3) */
+        memcpy(t, q, 12 * 4), memcpy(t + 12, q + 12, 12 * 4), memcpy(t + 24, q + 24, 12 * 4);
+        memcpy(t + 36, q, 12 * 4), memcpy(t + 48, q + 24, 12 * 4), memcpy(t + 60, q + 36, 12 * 4);
+        tnt2_rankine_tris(t, 6, 12);
+    }
+    valid_ok = 0;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG;
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
@@ -1057,6 +1158,8 @@ const dgl_backend dgl_nv30_backend = {
     .install = install,
     .clear = clear,
     .synced = synced,
+    .msaa = msaa,
+    .resolve = resolve,
     .tex_sub = tex_sub,
     .tex_free = tex_free,
     .tex_info = tex_info,
