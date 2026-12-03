@@ -482,9 +482,10 @@ int radeon_cp_idle_poll(void)
         return radeon_idle();
     if (radeon_dead)
         return 0;
-    if (purge_at != wptr || sys_time_us() - purge_t > 2000u) {
-        /* (again every 2 ms the engine still reads busy: the X1650 Pro's FW1 waited out the poll's 200 ms some frames
-         * while the blocking wait's own purge found it idle at once, R5-5) */
+    if (purge_at != wptr || (r300 && sys_time_us() - purge_t > 2000u)) {
+        /* (the R300 family: again every 2 ms the engine still reads busy: the X1650 Pro's FW1 waited out the poll's
+         * 200 ms some frames while the blocking wait's own purge found it idle at once, R5-5; the R100s as they were,
+         * no 7500 on a bench to prove it on) */
         queue_purge();
         purge_at = wptr, purge_t = sys_time_us();
     }
