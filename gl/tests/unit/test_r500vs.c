@@ -1,0 +1,295 @@
+/* test_r500vs.c - the R500 vertex shader compiler (hal/src/radeon/r500vs.c, D2): its PVS words run by an interpreter
+ * of the encoding (Mesa's r300_reg.h fields: each opcode reading the operands Mesa gives it, VE_ADD the first two,
+ * POWER_FUNC the first and third, LIGHT_COEFF Mesa's arrangement of x, y and w; the DX math ops of |x| themselves)
+ * that refuses what the hardware can't do (two different input registers or two different or relative constants in
+ * one instruction, a plain MAD of three different temps, a temp's component read before it is written, SIN and COS
+ * past [-pi, pi], an alternate temp, a destination out of range), against pir's interpreter: the fixed-function
+ * programs of random GL states (ffstate.h) and random programs (randprog.h). */
+#include "unit.h"
+#include "../../src/gl/gl_prog.h"
+#include "radeon/r500vs.h"
+#include "ffstate.h"
+#include "randprog.h"
+#include <string.h>
+
+static float R[32][4], O[16][4], C[256][4], IN[16][4];
+static unsigned Rdef[32];
+static int A0, A0def, bad;
+
+static void complain(const char *why, int pc)
+{
+    if (bad++ < 5)
+        fprintf(stderr, "pvs interpreter: %s at instruction %d\n", why, pc);
+}
+
+/* An operand's value; need: the components the result depends on (a component read only for one the mask drops
+ * may be anything: the hardware computes it and throws it away) */
+static void operand(uint32_t s, float v[4], int pc, unsigned need)
+{
+    const int type = (int)(s & 3u), abs = (int)(s >> 3 & 1u), rel = (int)(s >> 4 & 1u);
+    int off = (int)(s >> 5 & 0xFFu), c;
+    const float *reg = C[0];
+    if (type == 0) {
+        if (off >= 32)
+            complain("a temp out of range", pc), off = 0;
+        reg = R[off];
+    } else if (type == 1) {
+        if (off >= 16)
+            complain("an input out of range", pc), off = 0;
+        reg = IN[off];
+    } else if (type == 2) {
+        if (rel) {
+            if (!A0def)
+                complain("a relative constant before ARL", pc);
+            off += A0;
+        }
+        if (off < 0 || off > 255)
+            complain("a constant out of range", pc), off = 0;
+        reg = C[off];
+    } else
+        complain("an alternate temp", pc);
+    for (c = 0; c < 4; c++) {
+        const int sel = (int)(s >> (13 + 3 * c) & 7u);
+        float x;
+        if (sel <= 3) {
+            if (type == 0 && (need >> c & 1u) && !(Rdef[off] >> sel & 1u))
+                complain("a temp's component read before it is written", pc);
+            x = reg[sel];
+        } else if (sel == 4)
+            x = 0;
+        else if (sel == 5)
+            x = 1;
+        else {
+            complain("a selector past 1", pc);
+            x = 0;
+        }
+        if (abs)
+            x = fabsf(x);
+        v[c] = (s >> (25 + c) & 1u) ? -x : x;
+    }
+}
+
+static int run_pvs(const r500_vs *v)
+{
+    int pc, i, j;
+    memset(Rdef, 0, sizeof Rdef), A0def = 0;
+    for (pc = 0; pc < v->n; pc++) {
+        const uint32_t *w = v->w + 4 * pc;
+        const int op = (int)(w[0] & 0x3Fu), math = (int)(w[0] >> 6 & 1u), macro = (int)(w[0] >> 7 & 1u);
+        const int dtype = (int)(w[0] >> 8 & 15u), doff = (int)(w[0] >> 13 & 0x7Fu);
+        const unsigned mask = w[0] >> 20 & 15u;
+        const int sat = (int)(math ? w[0] >> 25 & 1u : w[0] >> 24 & 1u);
+        float a[4], b[4], c[4], r[4] = { 0, 0, 0, 0 };
+        float *d;
+        /* the source rules: no two different inputs, no two different (or relative) constants */
+        for (i = 1; i < 4; i++)
+            for (j = i + 1; j < 4; j++) {
+                const uint32_t x = w[i], y = w[j];
+                if ((x & 3u) == (y & 3u) && ((x & 3u) == 1 || (x & 3u) == 2) &&
+                    ((x >> 5 & 0xFFu) != (y >> 5 & 0xFFu) || (x >> 4 & 1u) || (y >> 4 & 1u)))
+                    complain("two different inputs or constants", pc);
+            }
+        {
+            /* (what each operand's components feed: a componentwise result's own component; a dot product every one;
+             * DST's y from both, z from the first, w from the second; the math unit's x (LIGHT_COEFF: x, y and w;
+             * POWER_FUNC: the first's x and the third's)) */
+            unsigned n1 = mask, n2 = mask, n3 = mask;
+            if (macro || (!math && op == R500VS_VE_MULTIPLY_ADD))
+                ;
+            else if (!math && op == R500VS_VE_DOT_PRODUCT)
+                n1 = n2 = 15u, n3 = 0;
+            else if (!math && op == R500VS_VE_DISTANCE_VECTOR)
+                n1 = mask & 6u, n2 = mask & 10u, n3 = 0;
+            else if (!math && op == R500VS_VE_FLT2FIX_DX)
+                n1 = 1u, n2 = n3 = 0;
+            else if (!math && (op == R500VS_VE_FRACTION))
+                n2 = n3 = 0;
+            else if (!math)
+                n3 = 0;
+            else if (op == R500VS_ME_LIGHT_COEFF_DX)
+                n1 = 11u, n2 = n3 = 0;
+            else if (op == R500VS_ME_POWER_FUNC_FF)
+                n1 = 1u, n2 = 0, n3 = 1u;
+            else
+                n1 = 1u, n2 = n3 = 0;
+            operand(w[1], a, pc, n1), operand(w[2], b, pc, n2), operand(w[3], c, pc, n3);
+        }
+        if (macro) {
+            if (math || op != 0)
+                complain("a macro other than 2CLK_MADD", pc);
+            pir_eval(PIR_MAD, a, b, c, r);
+        } else if (!math) {
+            switch (op) {
+            case R500VS_VE_ADD: pir_eval(PIR_ADD, a, b, b, r); break;
+            case R500VS_VE_MULTIPLY: pir_eval(PIR_MUL, a, b, b, r); break;
+            case R500VS_VE_MULTIPLY_ADD:
+                if ((w[1] & 3u) == 0 && (w[2] & 3u) == 0 && (w[3] & 3u) == 0 &&
+                    (w[1] >> 5 & 0xFFu) != (w[2] >> 5 & 0xFFu) && (w[1] >> 5 & 0xFFu) != (w[3] >> 5 & 0xFFu) &&
+                    (w[2] >> 5 & 0xFFu) != (w[3] >> 5 & 0xFFu))
+                    complain("a plain MAD of three different temps", pc);
+                pir_eval(PIR_MAD, a, b, c, r);
+                break;
+            case R500VS_VE_DOT_PRODUCT: pir_eval(PIR_DP4, a, b, b, r); break;
+            case R500VS_VE_DISTANCE_VECTOR: pir_eval(PIR_DST, a, b, b, r); break;
+            case R500VS_VE_FRACTION: pir_eval(PIR_FRC, a, a, a, r); break;
+            case R500VS_VE_MAXIMUM: pir_eval(PIR_MAX, a, b, b, r); break;
+            case R500VS_VE_MINIMUM: pir_eval(PIR_MIN, a, b, b, r); break;
+            case R500VS_VE_SET_GREATER_THAN_EQUAL: pir_eval(PIR_SGE, a, b, b, r); break;
+            case R500VS_VE_SET_LESS_THAN: pir_eval(PIR_SLT, a, b, b, r); break;
+            case R500VS_VE_FLT2FIX_DX:
+                if (dtype != 1)
+                    complain("FLT2FIX not to A0", pc);
+                A0 = (int)floorf(a[0]), A0def = 1;
+                continue;
+            default: complain("an unknown vector opcode", pc); continue;
+            }
+        } else {
+            const float x = a[0];
+            float l[4];
+            switch (op) {
+            case R500VS_ME_RECIP_DX: r[0] = 1.0f / x; break;
+            case R500VS_ME_RECIP_SQRT_DX: r[0] = 1.0f / sqrtf(fabsf(x)); break;
+            case R500VS_ME_EXP_BASE2_FULL_DX: r[0] = powf(2.0f, x); break;
+            case R500VS_ME_LOG_BASE2_FULL_DX: r[0] = logf(fabsf(x)) * 1.44269504088896341f; break;
+            case R500VS_ME_EXP_BASE2_DX: pir_eval(PIR_EXP, a, a, a, r); break;
+            case R500VS_ME_LOG_BASE2_DX: pir_eval(PIR_LOG, a, a, a, r); break;
+            case R500VS_ME_POWER_FUNC_FF: r[0] = powf(2.0f, c[0] * logf(x) * 1.44269504088896341f); break;
+            case R500VS_ME_LIGHT_COEFF_DX:   /* (Mesa's operand 1: x, the exponent, 0, y) */
+                l[0] = a[0], l[1] = a[3], l[2] = 0, l[3] = a[1];
+                pir_eval(PIR_LIT, l, l, l, r);
+                break;
+            case R500VS_ME_SIN: case R500VS_ME_COS:
+                if (fabsf(x) > 3.14159265f * 1.0001f)
+                    complain("SIN or COS past [-pi, pi]", pc);
+                r[0] = op == R500VS_ME_SIN ? sinf(x) : cosf(x);
+                break;
+            default: complain("an unknown math opcode", pc); continue;
+            }
+            if (op != R500VS_ME_EXP_BASE2_DX && op != R500VS_ME_LOG_BASE2_DX && op != R500VS_ME_LIGHT_COEFF_DX)
+                r[1] = r[2] = r[3] = r[0];
+        }
+        if (sat)
+            for (i = 0; i < 4; i++)
+                r[i] = r[i] < 0 ? 0.0f : r[i] > 1 ? 1.0f : r[i];
+        if (dtype == 0) {
+            if (doff >= 32) {
+                complain("a temp out of range", pc);
+                continue;
+            }
+            d = R[doff], Rdef[doff] |= mask;
+        } else if (dtype == 2) {
+            if (doff >= 16) {
+                complain("an output out of range", pc);
+                continue;
+            }
+            d = O[doff];
+        } else {
+            complain("a destination of another kind", pc);
+            continue;
+        }
+        for (i = 0; i < 4; i++)
+            if (mask >> i & 1u)
+                d[i] = r[i];
+    }
+    return bad == 0;
+}
+
+static int compared, programs;
+static int in_map[PIR_VI_COUNT], out_map[PIR_VO_COUNT];
+
+static int close(float got, float want)
+{
+    /* (infinities and NaNs alike: a random program's RSQ of 0 met by FLR or a product by 0, whose results at
+     * infinity are no card's promise) */
+    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (!isfinite(got) && !isfinite(want));
+}
+
+static int compare(const pir_prog *p, const float (*k)[4], const char *what)
+{
+    static r500_vs v;
+    float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
+    pir_env e;
+    int i, c, ok = 1, vtx, base = 5;
+    if (r500_vs_compile(p, in_map, out_map, base, &v) < 0) {
+        unit_failures++;
+        fprintf(stderr, "%s: no compile: %s\n", what, v.error);
+        return 0;
+    }
+    programs++;
+    for (i = 0; i < p->nconsts; i++)
+        memcpy(C[base + i], k[i], sizeof k[i]);
+    if (v.kconst >= 0)
+        C[v.kconst][0] = 0.159154943f, C[v.kconst][1] = 0.5f, C[v.kconst][2] = 6.28318531f, C[v.kconst][3] = -3.14159265f;
+    for (vtx = 0; vtx < 8; vtx++) {
+        memset(in, 0, sizeof in), memset(out, 0, sizeof out), memset(O, 0, sizeof O);
+        for (i = 0; i < 16; i++)
+            for (c = 0; c < 4; c++)
+                in[i][c] = IN[i][c] = rr(-2, 2);
+        memset(&e, 0, sizeof e);
+        e.in = (const float (*)[4])in, e.out = out, e.k = k;
+        pir_run(p, &e);
+        bad = 0;
+        if (!run_pvs(&v))
+            ok = 0;
+        for (i = 0; i < PIR_VO_COUNT; i++) {
+            if (!(p->outputs >> i & 1u) || out_map[i] < 0)
+                continue;
+            if (!(v.outputs >> out_map[i] & 1u))
+                ok = 0, fprintf(stderr, "%s: output %d not written\n", what, i);
+            for (c = 0; c < 4; c++)
+                if (!close(O[out_map[i]][c], out[i][c])) {
+                    if (ok)
+                        fprintf(stderr, "%s: output %d.%d %g, want %g\n", what, i, c, O[out_map[i]][c], out[i][c]);
+                    ok = 0;
+                }
+        }
+        compared++;
+    }
+    if (!ok) {
+        static const char *const fn[] = { "-", "r", "v", "o", "c", "a" };
+        unit_failures++;
+        for (i = 0; i < p->n; i++) {
+            const pir_inst *q = &p->ins[i];
+            int j;
+            fprintf(stderr, "  %2d %s%s %s%d.%x", i, pir_op_name(q->op), q->sat ? "_SAT" : "", fn[q->d.file], q->d.index,
+                    q->d.mask);
+            for (j = 0; j < pir_op_srcs(q->op); j++)
+                fprintf(stderr, ", %s%d.%04x/n%x", fn[q->s[j].file], q->s[j].index, q->s[j].swz, q->s[j].neg);
+            fprintf(stderr, "\n");
+        }
+    }
+    return ok;
+}
+
+void unit_run(void)
+{
+    static pir_prog p;
+    static dgl_ptable t;
+    float k[16][4];
+    int s, i, lo, hi, prog;
+    char what[64];
+    for (i = 0; i < PIR_VI_COUNT; i++)
+        in_map[i] = i < 16 ? i : -1;
+    for (i = 0; i < PIR_VO_COUNT; i++)          /* (the clip distances: the VAP's planes, not the program's) */
+        out_map[i] = i < PIR_VO_CLIP0 ? i : -1;
+    rng = 999u;
+    for (s = 0; s < 300; s++) {
+        dgl_ffv_key key;
+        rand_state();
+        dgl_ffv_key_make(&key);
+        CHECK(dgl_ffv_build(&key, &p, &t) == 0);
+        dgl_ptable_update(&t, &lo, &hi);
+        snprintf(what, sizeof what, "fixed-function state %d", s);
+        if (!compare(&p, (const float (*)[4])t.v, what))
+            break;
+    }
+    rng = 31337u;
+    for (prog = 0; prog < 400; prog++) {
+        rand_vprog(&p, k);
+        snprintf(what, sizeof what, "random program %d", prog);
+        if (!compare(&p, (const float (*)[4])k, what))
+            break;
+    }
+    fprintf(stderr, "%d programs, %d vertices compared\n", programs, compared);
+    CHECK(programs >= 700);
+}
