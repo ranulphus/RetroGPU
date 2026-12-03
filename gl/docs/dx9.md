@@ -17,8 +17,8 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 
 | Step | What | State |
 |---|---|---|
-| D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | sources archived 2026-12-02 |
-| D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | |
+| D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | merged e90cdf8, sources archived; baselines: the X1650's ECHB done |
+| D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, branch `d2` |
 | D3 | Multisampling and alpha-to-coverage | |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | |
@@ -27,6 +27,23 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
 | D9 | Point sprites, two-sided stencil, occlusion queries | |
 | D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | |
+
+## D1: anisotropic and trilinear filtering, the LOD bias (athlon64 and p4cuda, 2026-12-03)
+
+- **Offered:** `GL_EXT_texture_filter_anisotropic` to 16 and `GL_EXT_texture_lod_bias` to +-15, on the R500 and arch
+  40 only. The HAL's unit calls gain `_q` forms (`r300_unit_tex_q`, `tnt2_rankine_unit_q`) taking both.
+- **The X1650 Pro:** above 1:1 the linear filters become anisotropic, TX_FILTER0's MAX_ANISO the ratio;
+  `DGL_ANISO_HQ=1` adds the R500's own ratio and HIGH_QUALITY in TX_FILTER1 (Mesa keeps it for a debug flag). The
+  bias in TX_FILTER1, 32nds of a level, rounded. Trilinear was already exact.
+- **The 7600 GT:** TEX_ENABLE's ratio; the bias in TEX_FILTER's 256ths. **Trilinear made exact:**
+  TEX_FILTER_OPTIMIZATION 0x2dc0, Mesa's 0x2dc4 ("the binary driver's defaults") with its trilinear optimisation
+  off. With it on, t37's isotropic floor greyed a band early (1% of the frame, up to 49 levels from Mesa's).
+  `DGL_NV_FILTOPT` sets the word for experiments.
+- **Checks:** conformance 46/46 at 16 and 32 bits on both cards with t36 and t37 drawn (skipped before), both Mesa's
+  to the pixel; the far rows' stripe contrast at 16:1 84.7 (X1650; 88.9 with `DGL_ANISO_HQ=1`) and 84.5 (7600 GT)
+  against 0.0 isotropic.
+- **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
+  FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
 
 ## D2: the program IR and the vertex programs (host, 2026-12-02/03)
 
