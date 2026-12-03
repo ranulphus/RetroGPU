@@ -73,6 +73,10 @@ static const struct {
     { 0x5147, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
     { 0x5157, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
     { 0x5158, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
+    /* (the M7: the RV200 as a laptop's, family RV200 with the mobility flag in xf86-video-ati's chipinfo; the T42's
+       is a 4C57) */
+    { 0x4C57, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon Mobility 7500 (M7)" },
+    { 0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)" },
     { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
