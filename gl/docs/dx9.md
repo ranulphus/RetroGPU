@@ -17,7 +17,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 
 | Step | What | State |
 |---|---|---|
-| D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | merged e90cdf8, sources archived; baselines: the X1650's ECHB done |
+| D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | done |
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, branch `d2` |
 | D3 | Multisampling and alpha-to-coverage | |
@@ -27,6 +27,47 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
 | D9 | Point sprites, two-sided stencil, occlusion queries | |
 | D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | |
+
+## D0: the baselines (athlon64 and p4cuda, 2026-12-03)
+
+- **Echoes' ECHB** (c5a0099, dgk 8474d1a, RetroGPU e90cdf8; fps low / medium / high; the CPU transforms, tnl/s 0):
+
+  | | X1650 Pro (Athlon 64 X2) | 7600 GT (Pentium 4) |
+  |---|---|---|
+  | space | 838 / 786 / 499 | 528 / 473 / 286 |
+  | fly | 300 / 243 / 194 | 218 / 168 / 124 |
+  | walk | 271 / 199 / 150 | 183 / 132 / 100 |
+  | walk, `EV_ENGINE=1` | within 2% | 187 / 138 / 104 |
+
+  The EV-ENGINE lines, triangles and draws are the same cell for cell on both cards and the 7500 (walk high 3,477
+  triangles in 134 draws; 3,951 in 167 with the engine path, by design). Logs:
+  `~/bench-archive/{athlon64/echb-x1650,p4cuda/echb-7600}-20261203`.
+- **Where the time goes:** the `PROF=1` library (d9899b4) with `DGL_STATS=2`, summed by `tools/perf/profsum.py`;
+  shares of the whole frame, the game's own work in "app" (logs: `~/bench-archive/*/prof-d0-20261203`):
+
+  | Run | Card | fps | app | xform | proj | setup | valid | swap | library | triangles / draws a frame |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | ECHB walk high | X1650 | 136 | 69.7% | 9.4% | 8.6% | 2.6% | 4.5% | 3.9% | 29.0% | 2,144 / 121 |
+  | | 7600 GT | 90 | 56.6% | 12.2% | 11.2% | 11.2% | 2.6% | 4.8% | 42.1% | 2,141 / 119 |
+  | ECHB fly high | X1650 | 178 | 68.9% | 9.5% | 10.5% | 4.7% | 1.4% | 4.1% | 30.0% | 2,298 / 34 |
+  | | 7600 GT | 113 | 51.8% | 9.2% | 13.8% | 18.2% | 0.6% | 5.2% | 47.1% | 2,294 / 35 |
+  | ECHB space high | X1650 | 455 | 47.9% | 25.6% | 11.5% | 4.0% | 3.2% | 5.4% | 49.8% | 761 / 29 |
+  | | 7600 GT | 261 | 36.0% | 20.0% | 13.5% | 18.3% | 1.4% | 8.8% | 62.1% | 804 / 28 |
+  | FW1H | X1650 | 340 | 18.7% | 34.7% | 22.8% | 13.1% | 1.9% | 4.9% | 77.4% | 1,428 / 30 |
+  | | 7600 GT | 201 | 12.5% | 31.4% | 23.4% | 21.2% | 0.7% | 6.9% | 83.7% | 1,415 / 30 |
+  | FW1H, `FW_ENGINE=1` | X1650 | 214 | 9.2% | 38.8% | 25.9% | 19.1% | 1.0% | 4.3% | 89.0% | 2,822 / 43 |
+  | | 7600 GT | 110 | 4.8% | 30.4% | 23.1% | 32.2% | 0.4% | 6.2% | 92.3% | 2,738 / 42 |
+
+  - **What the engines can take away:** the transform and projection (with clipping: the guard band leaves the clip
+    stage at 0) and the CPU's part of the set-up. That is a fifth to two fifths of Echoes' frame (walk high 21% on
+    the X1650, 35% on the 7600 GT) and two thirds to nine tenths of Fifth Wheel's HIGH. Echoes' own work ("app") is
+    the larger part of its frame on both cards.
+  - **Vertices transformed a triangle drawn:** 2.1 in Echoes' walk, but 4.5-6 in Fifth Wheel and in space (culled
+    triangles' vertices are transformed too).
+  - **Per draw:** validation stays at 0.4-5.5% with 120-170 draws a frame; at D4 the generated program's constants
+    must stay within that.
+  - FW1 alone isn't the same content on both cards: Fifth Wheel's default detail follows `GL_RENDERER` (HIGH on a
+    Radeon, LOW on the 7600 GT: 1,404 against 335 triangles a frame); FW1H is the same on both.
 
 ## D1: anisotropic and trilinear filtering, the LOD bias (athlon64 and p4cuda, 2026-12-03)
 
