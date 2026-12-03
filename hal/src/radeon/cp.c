@@ -474,7 +474,7 @@ int radeon_cp_idle_wait(uint32_t timeout_us)
  * last thing sent, then 1 when the ring is fetched and the engine idle. Without the purge the engine stays active
  * while its caches hold drawing (athlon64's X700, XR3: Fifth Wheel waited out the poll's 200 ms every frame, 4.9 fps;
  * bench F's X550 read 84000140 the same way in FW1) */
-static uint32_t purge_at = 0xFFFFFFFFu;
+static uint32_t purge_at = 0xFFFFFFFFu, purge_t;
 
 int radeon_cp_idle_poll(void)
 {
@@ -482,9 +482,11 @@ int radeon_cp_idle_poll(void)
         return radeon_idle();
     if (radeon_dead)
         return 0;
-    if (purge_at != wptr) {
+    if (purge_at != wptr || sys_time_us() - purge_t > 2000u) {
+        /* (again every 2 ms the engine still reads busy: the X1650 Pro's FW1 waited out the poll's 200 ms some frames
+         * while the blocking wait's own purge found it idle at once, R5-5) */
         queue_purge();
-        purge_at = wptr;
+        purge_at = wptr, purge_t = sys_time_us();
     }
     if ((radeon_rd(RADEON_CP_RB_RPTR) & ring_mask) == wptr && radeon_idle()) {
         rptr_seen = wptr;

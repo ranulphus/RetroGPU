@@ -862,6 +862,25 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   units in turn, fog's three modes per pixel (within 3), mipmap levels and bilinear (within 4), depth, blending and the
   alpha test, Z24S8 stencil exact; through the ring (64 KB, the PCIe GART): the triangle, the texture, the
   environments, 3D_DRAW_IMMD_2; RGB565 too. The R300 generators' programs, translated, run as the host test says.
+- **R5-5 on athlon64 (2026-12-03):**
+  - **DOS-GL conformance:** 46/46 at 16 and 32 bits (40 and 42 drawn; t33/t45 need 32-bit stencil, t34 is the soft
+    renderer's, t36/t37/t42 skip without LOD bias, anisotropy and cube maps, as on the X700).
+  - **Glide:** 26/27 (t22 wants a capture device, as everywhere); the GTA replay within 36 every frame (0 pixels past
+    40), Screamer Rally's 0.08-0.22% past 40 (the limit 5%).
+  - **GLQuake** (`DGL_VSYNC=0`; vsync on: 75.02 fps every way, the 75 Hz display):
+
+    | Run | fps |
+    |---|---|
+    | 640x480 | 393.2 |
+    | 640x480 `-mtex` | 337.6 |
+    | 320x200 | 606.9 |
+    | 320x200 `-mtex` | 411.6 |
+  - **Fifth Wheel** (built against this branch, dgk 8474d1a, RESULTS.TXT to HX_OUT): FW1 427.2 fps (median 2.20 ms,
+    max 13.9), FW1H 422.4 (median 2.20, max 3.9).
+  - **The idle poll queues its purge again** every 2 ms the engine still reads busy: FW1 first ran 336 fps, a few frames
+    in its first seconds waiting out DOS-GL's 200 ms poll (max 202-214 ms, up to 1 s of drain a second) while the
+    blocking wait's own purge found the engine idle at once; with the purge again, 427 fps, max 13.9 ms. (The X550's and
+    X700's poll takes it too: the same code.)
 - **A fix for every R300-family chip:** two texture units with fog are five vertex streams; `r300_layout_fog` kept two
   stream pairs, so the fifth stream's words (its last-stream flag with them) went past the arrays and never to the chip.
   Three pairs now (PROG_STREAM_CNTL_2/EXT_2, Mesa's). Found by the host test under the address sanitiser; the
