@@ -899,6 +899,8 @@ static uint32_t trast_last[6];
 static pir_prog tnl_prog;
 static nv40_vp tnl_vp;
 static unsigned long tnl_draws_n, tnl_tris_n, tnl_streamed_n;
+static unsigned long tnl_no[4];                 /* (refused: the primitive or count, the state, flat polygons/quads, the
+                                                   program: DGL_NV_RING's line) */
 
 /* (D5) The streaming area: each draw's vertices written into video memory once (as the inline ones are packed), the
  * indices through the ring; fenced a quarter at a time (the NV10 back end's vertex area). Taken from the heap at the
@@ -1244,18 +1246,22 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     tnl_vpc *c = NULL;
     int lo, hi, i, ci, sig, comps[16], fl, nb;
     unsigned long tris;
-    if (!tnl_enabled() || count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON || !dgl_ctx.active ||
-        !rg_tnt2.active)
+    if (!tnl_enabled() || !dgl_ctx.active || !rg_tnt2.active)
         return 0;
+    if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON) {
+        tnl_no[0]++;
+        return 0;
+    }
     if (tnt2_ring_stuck) {
         warn_once(10, "the ring stopped moving: the card's transform no longer used (DGL_TNL_TRACE=1 names the "
                       "programs sent)");
         return 0;
     }
     if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || (dgl_gl.lighting && dgl_gl.light_two_side) ||
-        dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1] ||
-        (dgl_gl.shade_model == GL_FLAT && (mode == GL_POLYGON || mode == GL_QUADS || mode == GL_QUAD_STRIP)))
-        return 0;                               /* (the CPU's path: its widths, offsets, faces and provoking vertices) */
+        dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) {
+        tnl_no[1]++;
+        return 0;                               /* (the CPU's path: its offsets and faces) */
+    }
     if (!tnl_now) {
         flush();                                /* (the CPU path's triangles first) */
         tnl_now = 1;
@@ -1265,6 +1271,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     }
     validate();
     if (!(e = dgl_ffv_current(&lo, &hi))) {
+        tnl_no[3]++;
         cpu_mode();
         return 0;
     }
@@ -1329,7 +1336,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         uint32_t r[6];
         r[0] = (uint32_t)!!dgl_gl.cull_face, r[1] = (uint32_t)dgl_gl.cull_mode;
         r[2] = (uint32_t)dgl_gl.front_face;
-        r[3] = (uint32_t)(dgl_gl.shade_model == GL_FLAT), r[4] = 0, r[5] = 0;
+        /* (flat: GL's provoking vertex, a polygon's first (FLATSHADE_FIRST), the rest's last: t49) */
+        r[3] = dgl_gl.shade_model != GL_FLAT ? 0u : mode == GL_POLYGON ? 2u : 1u, r[4] = 0, r[5] = 0;
         for (i = 0; i < 6; i++)
             if (e->key.clip >> i & 1u)
                 r[5] |= 2u << (4 * i);
@@ -1702,7 +1710,8 @@ static void stats(dgl_be_stats *s)
                  (unsigned long)(tnt2_ring_words - w0), (unsigned long)(tnt2_ring_waits - n0),
                  (unsigned long)((tnt2_ring_wait_us - us0) / 1000u), (unsigned long)((sys_time_us() - t0) / 1000u),
                  tnl_draws_n, tnl_streamed_n);
-        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made", bc_hits, bc_made);
+        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made; refused: primitive %lu, state %lu, flat %lu, program %lu",
+                 bc_hits, bc_made, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
         w0 = tnt2_ring_words, n0 = tnt2_ring_waits, us0 = tnt2_ring_wait_us, t0 = sys_time_us();
     }
     memset(s, 0, sizeof *s);

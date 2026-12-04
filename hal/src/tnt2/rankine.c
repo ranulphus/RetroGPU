@@ -429,7 +429,8 @@ void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, 
 }
 
 /* (D4) Culling (GL's enums; front_face GL_CW 0x900 / GL_CCW 0x901 as the card sees the window), flat or smooth
- * shading (the last vertex: FLATSHADE_FIRST 0), VERTEX_TWO_SIDE_ENABLE, VP_CLIP_PLANES_ENABLE (2 << 4i a plane) */
+ * shading (flat 2: the first vertex gives the colour, FLATSHADE_FIRST 1, GL's for a polygon; 1 the last),
+ * VERTEX_TWO_SIDE_ENABLE, VP_CLIP_PLANES_ENABLE (2 << 4i a plane) */
 void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en)
 {
     uint32_t v[2];
@@ -437,6 +438,7 @@ void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int fl
     tnt2_methods(RK, 0x1830, v, 2);
     m1(0x183c, cull ? 1u : 0u);
     m1(0x0368, flat ? 0x1d00u : 0x1d01u);
+    m1(0x1454, flat == 2 ? 1u : 0u);
     m1(0x142c, two_side ? 1u : 0u);
     m1(0x1478, clip_en);
 }

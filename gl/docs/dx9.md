@@ -114,6 +114,20 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 
   FW1H's ring went from 27M words a second (D4 first) to about 4M streamed; Echoes' walk keeps 98% of its draws in
   the cache (6,472 hits to 146 copies in its first seconds). Space high loses 1.5% to the cache's key on its few draws.
+- **Flat shading:** GL's provoking vertex is a polygon's first, the others' last (each quad's fourth, a quad strip's
+  2i + 4, each triangle's third): the card does quads that way itself, and FLATSHADE_FIRST (0x1454) gives polygons
+  theirs, so flat polygons and quads no longer go to the CPU's path (Quake 2's world is flat polygons). t49 draws each
+  primitive flat with a colour a vertex, against Mesa: exact on both paths.
+- **The ports on p4cuda, `DGL_TNL=1` against 0** (frames compared at fixed steps):
+  - GLQuake's timedemo demo1 at 640x480: 230.3 -> 259.4 fps (+12.6%), with -mtex 213.5 -> 238.4; frames within 0.022%
+    of pixels, 9 levels at most;
+  - Quake 2's demo1 timedemo: 113.3 -> 218.7 fps (+93%); within 0.033%, 25 levels;
+  - PrBoom-plus's OpenGL renderer, Doom's demos 1-3: +11.3, +14.7, +12.8%; within 0.002%;
+  - ClassiCube: the game's own 18.2 fps both ways, textured and right;
+  - Half-Life's hlbench1: about the same speed; frame 200 identical, frame 400 one surface near the camera sampled
+    slightly otherwise (1.7% of pixels, 33 levels at most). Its model textures' GL_INVALID_ENUM uploads happen on both
+    paths (an older matter, open).
+  - `DGL_NV_RING=1` also counts the draws the card's path refused, by reason.
 - **The soak:** Fifth Wheel's autopilot at high detail with `DGL_TNL=1`, 400,000 ticks: 628 s, up to 96,816 triangles a
   frame on the route's busy end; 14.1M draws by the card, 4.3M of them streamed, 7.4M from the cache (773 copies made);
   no warning, no stuck ring, exit 0. (A first, 231 s: the same.) Host and smoke tiers PASS.
