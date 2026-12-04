@@ -21,7 +21,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's branch `d3g` |
-| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 on branch `d4` (DGL_TNL=1) |
+| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 merged 48d37aa; D5 on branch `d5` (DGL_TNL=1) |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
@@ -87,6 +87,36 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D5: the 7600 GT's vertices in video memory (2026-12-04)
+
+- **The streaming area** (`gl/src/backend/nv30`, 2 MB of the heap at the first draw that uses it, fenced a quarter at
+  a time as the NV10 back end's vertex area): a draw of more than 8 vertices has its vertices vmin..vmax written there
+  once, packed as D4's inline ones, and the slots pointed at them (VTXBUF, the vertex cache invalidated); the indices
+  go through the ring as pairs (VB_ELEMENT_U16, rebased to vmin) or as runs (VB_VERTEX_BATCH). A sparse range (more
+  than 4 vertices an index), a huge one or a small draw stays inline. `DGL_TNL_STREAM=0`: every draw inline.
+- **The buffer objects' cache:** a draw whose every array it reads is in a `GL_STATIC_DRAW` buffer has its vertices
+  0..its highest index packed once into a cache area (16 MB, or 8 or 4) and drawn from there, indices only, while its
+  key holds: the arrays (buffer, serial, generation, layout), the current values standing for arrays that are off,
+  the packed layout. The card transforms, so nothing in the copy depends on the matrices (the NV10's cache does).
+  Full: everything kept goes once the chip has drawn. `DGL_TNL_VBO=0`: every draw streamed. `DGL_NV_RING=1` adds the
+  card's draws, the streamed ones and the cache's hits and copies to its line.
+- **On p4cuda:** conformance 48/48 at 16 and 32 bits with `DGL_TNL=1`, after each part (t24, t33, t45 drawn).
+- **Same-content A/B** (as D4's: `EV_ENGINE=1`, `FW_ENGINE=1`; two rounds each, equal to 0.1%):
+
+| Scene | CPU transform | D4 inline | Streamed | Streamed and cached |
+|---|---|---|---|---|
+| ECHB walk high | 105.4 fps | 114.4 | 119.9 | 133.9 (+27%) |
+| ECHB fly high | 123.9 | 156.3 | 161.0 | 175.6 (+42%) |
+| ECHB space high | 289.2 | 364.6 | 408.8 | 402.6 (+39%) |
+| FW1 | 681.6 | 838.6 | 1099.1 | 1326.8 (+95%) |
+| FW1H | 128.6 | 148.9 | 317.9 | 685.1 (5.3 times) |
+
+  FW1H's ring went from 27M words a second (D4 first) to about 4M streamed; Echoes' walk keeps 98% of its draws in
+  the cache (6,472 hits to 146 copies in its first seconds). Space high loses 1.5% to the cache's key on its few draws.
+- **The soak:** Fifth Wheel's autopilot at high detail with `DGL_TNL=1`, 400,000 ticks: 628 s, up to 96,816 triangles a
+  frame on the route's busy end; 14.1M draws by the card, 4.3M of them streamed, 7.4M from the cache (773 copies made);
+  no warning, no stuck ring, exit 0. (A first, 231 s: the same.) Host and smoke tiers PASS.
 
 ## D4: the 7600 GT's own transform, inline (2026-12-03)
 

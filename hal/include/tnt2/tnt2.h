@@ -140,6 +140,12 @@ void tnt2_rankine_attrs(const int comps[16], const int bytes[16]);
 void tnt2_rankine_prim_begin(int gl_mode);
 void tnt2_rankine_prim_data(const float *v, int nverts, int floats_per_vertex);
 void tnt2_rankine_prim_end(void);
+/* (D5) Vertices from video memory: the slots' offsets (VTXBUF, after tnt2_rankine_attrs), indices inside a primitive as
+ * pairs (b << 16 | a) and an odd last, or runs from a start */
+void tnt2_rankine_vtxbuf(const uint32_t off[16]);
+void tnt2_rankine_elements16(const uint32_t *pairs, int npairs);
+void tnt2_rankine_element32(uint32_t index);
+void tnt2_rankine_batch(uint32_t start, uint32_t count);
 void tnt2_rankine_ms_control(uint32_t ctrl);
 void tnt2_rankine_unit_linear(int u, uint32_t off, int fmt, int w, int h, int pitch_bytes);
 /* The per-fragment state after the program (Mesa's nv30_state.c; the functions, factors and operations GL's enums):

@@ -530,6 +530,42 @@ void tnt2_rankine_prim_data(const float *v, int nverts, int floats_per_vertex)
     }
 }
 
+/* (D5) Vertices from video memory: each attribute slot's offset (VTXBUF 0x1680 + 4i, DMA0: the 3D object's VTXBUF0 is
+ * video memory; Mesa's nv30_vbo.c), the vertex cache invalidated (0x1710: the data were just written); indices inline
+ * as pairs (VB_ELEMENT_U16 0x180c, a b << 16 | a word) and an odd last (VB_ELEMENT_U32 0x1810); or runs of up to 256
+ * vertices from a start (VB_VERTEX_BATCH 0x1814: (count - 1) << 24 | start) */
+void tnt2_rankine_vtxbuf(const uint32_t off[16])
+{
+    tnt2_methods(RK, 0x1680, off, 16);
+    m1(0x1710, 0);
+}
+
+void tnt2_rankine_elements16(const uint32_t *pairs, int npairs)
+{
+    int i;
+    for (i = 0; i < npairs; i += 2000)
+        tnt2_methods_ni(RK, 0x180c, pairs + i, npairs - i < 2000 ? npairs - i : 2000);
+}
+
+void tnt2_rankine_element32(uint32_t index) { m1(0x1810, index); }
+
+void tnt2_rankine_batch(uint32_t start, uint32_t count)
+{
+    uint32_t w[256];
+    int n = 0;
+    while (count) {
+        const uint32_t k = count < 256u ? count : 256u;
+        w[n++] = (k - 1u) << 24 | start;
+        start += k, count -= k;
+        if (n == 256) {
+            tnt2_methods_ni(RK, 0x1814, w, n);
+            n = 0;
+        }
+    }
+    if (n)
+        tnt2_methods_ni(RK, 0x1814, w, n);
+}
+
 void tnt2_rankine_prim_end(void)
 {
     m1(0x1808, 0);
