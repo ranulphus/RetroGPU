@@ -62,6 +62,20 @@ uint32_t radeon_pll_rd(int index)
     return v;
 }
 
+/* A PLL register written (RADEONOUTPLL: the index with PLL_WR_EN, the same errata). Registers below 1000h: written
+ * even with the engine stuck. */
+void radeon_pll_wr(int index, uint32_t v)
+{
+    radeon.mmio[RADEON_CLOCK_CNTL_INDEX] = (uint8_t)((index & 0x3F) | RADEON_PLL_WR_EN);
+    if (radeon.flags & RADEON_PLL_DUMMYREADS) {
+        (void)radeon_rd(RADEON_CLOCK_CNTL_DATA);
+        (void)radeon_rd(RADEON_CRTC_GEN_CNTL);
+    }
+    radeon_wr(RADEON_CLOCK_CNTL_DATA, v);
+    if (radeon.flags & RADEON_PLL_DELAY)
+        sys_delay_us(5000);
+}
+
 static const struct {
     uint16_t id;
     unsigned flags;
@@ -79,6 +93,16 @@ static const struct {
     { 0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)" },
     { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
+    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h; the P3's is a 5961 (2026-12-04): TCL and tiled Z, no HiZ,
+       no PLL errata (the R200 plan)) */
+    { 0x5960, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9250 (RV280)" },
+    { 0x5961, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
+    { 0x5962, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
+    { 0x5964, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 SE (RV280)" },
+    { 0x5965, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
+    { 0x4C6E, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
+    { 0x5C61, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
+    { 0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
     /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
     { 0x5B60, RADEON_R300, "Radeon X300 / X550 (RV370)" },
     { 0x5B62, RADEON_R300, "Radeon X600 (RV370)" },
@@ -414,10 +438,17 @@ void radeon_text_mode(void)
     sys_rmregs r;
     if (radeon.mmio) {
         radeon_cp_stop();
-        radeon_flip_at_line(0);
-        if (radeon.flags & RADEON_TILED_Z)  /* (no surface left over a former depth buffer for the next user) */
-            radeon_depth_surface_off();
-        radeon_sync(100000);
+        if (!radeon_dead) {
+            radeon_flip_at_line(0);
+            if (radeon.flags & RADEON_TILED_Z)  /* (no surface left over a former depth buffer for the next user) */
+                radeon_depth_surface_off();
+            if (radeon_sync(1000000) != 0)
+                (void)radeon_engine_recover();
+        }
+        /* (no BIOS mode set on an engine that stayed stuck: the BIOS writes its registers into a full FIFO, which holds
+         * the PCI bus for good (the P3, 2026-11-25; GLOS skips its own mode set then too). The screen stays as it is.) */
+        if (radeon_dead)
+            return;
     }
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
@@ -433,7 +464,9 @@ int radeon_depth_surface(uint32_t off, uint32_t bytes, int pitch_bytes, int bits
     radeon_sync(500000);                /* (the DRM's radeon_apply_surface_regs: the engine idle first) */
     radeon_wr(RADEON_SURFACE_CNTL, radeon_rd(RADEON_SURFACE_CNTL) & ~RADEON_SURF_TRANSLATION_DIS);
     radeon_wr(RADEON_SURFACE0_INFO, (uint32_t)(pitch_bytes / 16) |
-                                    (bits == 16 ? RADEON_SURF_TILE_DEPTH_16BPP : RADEON_SURF_TILE_DEPTH_32BPP));
+                                    ((radeon.flags & RADEON_R200) ? (bits == 16 ? R200_SURF_TILE_DEPTH_16BPP
+                                                                                : R200_SURF_TILE_DEPTH_32BPP)
+                                     : (bits == 16 ? RADEON_SURF_TILE_DEPTH_16BPP : RADEON_SURF_TILE_DEPTH_32BPP)));
     radeon_wr(RADEON_SURFACE0_LOWER_BOUND, off);
     radeon_wr(RADEON_SURFACE0_UPPER_BOUND, off + bytes - 1u);
     return 0;

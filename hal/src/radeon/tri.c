@@ -80,6 +80,8 @@ void radeon_3d_init(uint32_t color_off, int pitch_bytes, int bpp, uint32_t z_off
     if (zbits)
         c->rb3d_cntl |= RADEON_Z_ENABLE;
     known = 0;
+    if (radeon.flags & RADEON_R200)
+        r200_3d_forget();
     radeon_3d_dirty = 1;
 }
 
@@ -116,6 +118,14 @@ MGA_HOT void radeon_3d_emit(void)
         /* (after 2D drawing: the queue held until the 2D engine is idle and its cache clean, RADEON_SWITCH_TO_3D) */
         out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN | RADEON_WAIT_HOST_IDLECLEAN);
         mode3d = 1;
+    }
+    if (radeon.flags & RADEON_R200) {   /* (the R100's words as the R200's registers: r200tri.c) */
+        r200_3d_emit(c, !known || tex_stale);
+        sent = *c;
+        known = 1;
+        tex_stale = 0;
+        radeon_3d_dirty = 0;
+        return;
     }
     W1(RADEON_SE_CNTL_STATUS, se_cntl_status);
     W1(RADEON_SE_COORD_FMT, se_coord_fmt);
@@ -242,6 +252,11 @@ MGA_HOT static void prim(uint32_t type, const radeon_vertex *const *v, int nv)
         radeon_tcl_on(0);               /* (window-space vertices after the engine's: its words off) */
     if (radeon_3d_dirty || !mode3d || !known)
         radeon_3d_emit();
+    if (radeon.flags & RADEON_R200) {
+        r200_prim(type, v, nv, vwhat);
+        fmt_known = 0;
+        return;
+    }
     if (radeon_cp_running()) {
         int words = vwords() * nv;
         uint32_t *d = radeon_cp_reserve(3 + words);

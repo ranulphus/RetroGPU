@@ -15,6 +15,7 @@
 #include "hx.h"
 #include "sw2d.h"
 #include "radeon/radeon.h"
+#include "radeon/regs_radeon.h"
 #include "mga/sys.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,12 +128,47 @@ static int differs(const surface *t, char *why)
     return 0;
 }
 
+/* (the R200 plan's R2-2) The last eight operations, and the engine's state when it never goes idle */
+static char hist[8][200];
+static int nhist;
+
+/* 1 once the engine stuck: no more cases (the card neither drawn on nor its memory read again), the hard recovery
+ * at once, and no text mode if it stays stuck (DTWOD's run 7 on the RV280 held the P3 past the kill hotkey, 12-04) */
+static int stuck;
+
+static void stuck_say(void)
+{
+    int k, r;
+    hx_log("DTWOD-STUCK rbbm_status=%08lx cp_csq_stat=%08lx cp_rb_rptr=%08lx cp_rb_wptr=%08lx sclk_cntl=%08lx",
+           (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_CP_CSQ_STAT),
+           (unsigned long)radeon_rd(RADEON_CP_RB_RPTR), (unsigned long)radeon_rd(RADEON_CP_RB_WPTR),
+           (unsigned long)radeon_pll_rd(RADEON_PLL_SCLK_CNTL));
+    for (k = nhist > 8 ? nhist - 8 : 0; k < nhist; k++)
+        hx_log("DTWOD-STUCK op %d: %s", k, hist[k % 8]);
+    {   /* the ring's words around the read pointer: what the command processor was at */
+        const uint32_t r = radeon_rd(RADEON_CP_RB_RPTR);
+        uint32_t a;
+        for (a = r >= 24u ? r - 24u : 0u; a < r + 8u; a += 8u)
+            hx_log("DTWOD-RING %04lx: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", (unsigned long)a,
+                   (unsigned long)radeon_cp_word(a), (unsigned long)radeon_cp_word(a + 1), (unsigned long)radeon_cp_word(a + 2),
+                   (unsigned long)radeon_cp_word(a + 3), (unsigned long)radeon_cp_word(a + 4), (unsigned long)radeon_cp_word(a + 5),
+                   (unsigned long)radeon_cp_word(a + 6), (unsigned long)radeon_cp_word(a + 7));
+    }
+    stuck = 1;
+    r = radeon_cp_running() ? radeon_cp_abandon() : radeon_engine_recover();
+    hx_log("DTWOD-STUCK recovery %s: rbbm_status=%08lx%s", r == 0 ? "came back" : "FAILED",
+           (unsigned long)radeon_rd(RADEON_RBBM_STATUS), radeon_dead ? ", the engine dead: no text mode" : "");
+}
+
 static int check(const char *name)
 {
     char why[240] = "";
     int bad;
+    if (stuck)
+        return 0;
     if (radeon_sync(2000000) < 0) {
         hx_test(name, 0, "the engine never went idle");
+        stuck_say();
         return 0;
     }
     bad = differs(&scr, why) || differs(&s1, why) || differs(&s2, why);
@@ -144,6 +180,12 @@ static int check(const char *name)
 
 static void name_of(char *out, const char *what) { sprintf(out, "%s-%d", what, bpp); }
 
+/* (the layer's steps at the CP's start: the R200's clocks forced on among them) */
+static void cp_trace(const char *stage, uint32_t a, uint32_t b)
+{
+    hx_log("DTWOD-CP %s: %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
+
 /* DTWOD each: the three surfaces compared after every operation, the first that leaves a difference named with its
  * numbers (DTWOD-OP lines, up to 12); the model then takes what the card has and the case goes on. */
 static int each_said;
@@ -153,6 +195,7 @@ static surface *op_t;
 static void after_op(void)
 {
     char why[240] = "";
+    strcpy(hist[nhist++ % 8], last_op);
     if (!each || each_said >= 12)
         return;
     if (radeon_sync(2000000) < 0) {
@@ -252,7 +295,8 @@ static void depth_cases(void)
         random_clip(t);
         do_fill(t);
     }
-    check(n);
+    if (!check(n) && stuck)
+        return;
 
     name_of(n, "copy");
     for (i = 0; i < 40; i++) {
@@ -269,7 +313,8 @@ static void depth_cases(void)
     sw_copy(&scr.s, 0, 0, &scr.s, 1, 0, SW - 1, SH);
     radeon_copy(0, 0, 1, 0, SW - 1, SH);
     sw_copy(&scr.s, 1, 0, &scr.s, 0, 0, SW - 1, SH);
-    check(n);
+    if (!check(n) && stuck)
+        return;
 
     name_of(n, "copy-from");
     for (i = 0; i < 30; i++) {
@@ -277,7 +322,8 @@ static void depth_cases(void)
         random_clip(t);
         do_copy_from(t, f);
     }
-    check(n);
+    if (!check(n) && stuck)
+        return;
 
     name_of(n, "mono");
     for (i = 0; i < 40; i++) {
@@ -287,7 +333,8 @@ static void depth_cases(void)
     }
     target(&scr, 0, 0, SW, SH);
     do_mono(&scr, 600, 300);
-    check(n);
+    if (!check(n) && stuck)
+        return;
 
     name_of(n, "image");
     for (i = 0; i < 30; i++) {
@@ -297,7 +344,8 @@ static void depth_cases(void)
     }
     target(&scr, 0, 0, SW, SH);
     do_image(&scr, SW, 200);
-    check(n);
+    if (!check(n) && stuck)
+        return;
 
     name_of(n, "mixed");
     for (i = 0; i < nops; i++) {
@@ -465,7 +513,9 @@ static int depth(int b)
     }
     hx_test(n, 1, "mode %03x, pitch %u", m.mode, m.pitch_bytes);
     if (use_ring) {
-        int rc = radeon_cp_init(NULL, 65536u);
+        int rc;
+        radeon_cp_trace = cp_trace;
+        rc = radeon_cp_init(NULL, 65536u);
         name_of(n, "cp");
         hx_test(n, rc == 0, rc == 0 ? "running from a 64 KB ring" : "did not start: plain register writes");
     }
@@ -481,7 +531,7 @@ static int depth(int b)
     radeon_set_start(vbase);                    /* (the test's screen shown) */
     memset(shadow, 0, used);
     depth_cases();
-    if (b == 16 && hx_ut_present()) {
+    if (b == 16 && hx_ut_present() && !stuck) {
         cursor_cases();
         start_case("start", (used + 4095) & ~4095u);           /* past 1 MB: CR69's bits */
         start_case("start-high", 3u << 20);                    /* bit 19 of the 4-byte units */
@@ -517,9 +567,9 @@ int main(int argc, char **argv)
         hx_done(1);
     if (d8)
         depth(8);
-    if (d16)
+    if (d16 && !stuck)
         depth(16);
-    if (d32)
+    if (d32 && !stuck)
         depth(32);
     radeon_text_mode();
     radeon_unmap();

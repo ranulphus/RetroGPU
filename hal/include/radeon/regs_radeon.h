@@ -26,6 +26,16 @@
 #define RADEON_CLOCK_CNTL_INDEX     0x0008
 #define     RADEON_PLL_WR_EN        (1u << 7)
 #define RADEON_CLOCK_CNTL_DATA      0x000C
+/* PLL registers (through the clock index; xf86-video-ati's radeon_reg.h) */
+#define RADEON_PLL_CLK_PIN_CNTL     0x01
+#define RADEON_PLL_SCLK_CNTL        0x0D
+#define     RADEON_SCLK_FORCE_DISP2 (1u << 15)
+#define     RADEON_SCLK_FORCE_CP    (1u << 16)
+#define     RADEON_SCLK_FORCE_DISP1 (1u << 18)
+#define     RADEON_SCLK_FORCE_VIP   (1u << 23)
+#define RADEON_PLL_MCLK_CNTL        0x12
+#define RADEON_PLL_CLK_PWRMGT_CNTL  0x14
+#define RADEON_PLL_SCLK_MORE_CNTL   0x35
 #define RADEON_CRTC_GEN_CNTL        0x0050
 #define     RADEON_CRTC_CUR_EN      (1u << 16)
 #define RADEON_CRTC_EXT_CNTL        0x0054
@@ -208,6 +218,8 @@ enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_D
 #define RADEON_SURFACE0_INFO        0x0B0C      /* (the pitch in 16-byte units, the tiling mode) */
 #define     RADEON_SURF_TILE_DEPTH_32BPP (2u << 16)
 #define     RADEON_SURF_TILE_DEPTH_16BPP (3u << 16)
+#define     R200_SURF_TILE_DEPTH_32BPP   (4u << 16)  /* (the R200 family's codes: xf86-video-ati's radeon_reg.h) */
+#define     R200_SURF_TILE_DEPTH_16BPP   (5u << 16)
 #define RADEON_ISYNC_CNTL           0x1724
 #define     RADEON_ISYNC_ANY2D_IDLE3D       (1u << 0)
 #define     RADEON_ISYNC_ANY3D_IDLE2D       (1u << 1)

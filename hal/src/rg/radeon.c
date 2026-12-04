@@ -169,9 +169,9 @@ static uint32_t file_pairs[512];
 static const uint32_t *microcode(void)
 {
     /* (the R300 family's: R300_CP.BIN, linux-firmware's radeon/R300_cp.bin, RX4) */
-    /* (no file for the R400s and R500s: their microcode is the embedded table's only, linux-firmware's R420/R520 files
-       aren't MIT) */
-    const char *name = (radeon.flags & (RADEON_R420 | RADEON_R500)) ? NULL
+    /* (no file for the R200s, R400s and R500s: their microcode is the embedded table's only, linux-firmware's
+       R200/R420/R520 files aren't MIT) */
+    const char *name = (radeon.flags & (RADEON_R200 | RADEON_R420 | RADEON_R500)) ? NULL
                      : (radeon.flags & RADEON_R300) ? "R300_CP.BIN" : "R100_CP.BIN";
     char path[160];
     unsigned char b[2048 + 1];

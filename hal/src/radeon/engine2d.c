@@ -77,6 +77,9 @@ static void settle(void)
 {
     radeon_2d_begin();                  /* (after 3D drawing: that engine idle and clean first) */
     fifo_wait(2);
+    /* (X.org's set-up for every chip, by registers or through the ring (radeon_accelfuncs.c). The RV280's CP sat in
+     * this WAIT_UNTIL now and then, only its command stream busy (RBBM_STATUS 80010140); without the wait, run 7 of
+     * DTWOD wedged the P3 (2026-12-04). The R200's CP now runs with its clock forced on, as Linux's: cp.c.) */
     eng_wr(RADEON_DSTCACHE_CTLSTAT, RADEON_RB2D_DC_FLUSH_ALL);
     eng_wr(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_DMA_GUI_IDLE);
 }
@@ -369,6 +372,48 @@ void radeon_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
     total = dwords * h;
     po = pitch_offset(t_off, t_pitch, &xa);
     settle();
+    if ((radeon.flags & RADEON_R200) && radeon_cp_running()) {
+        /* (the R200 plan's R2-2) The R200's microcode takes no HOST_DATA register writes in type-0 packets (DTWOD's
+         * colour expansion through the ring stopped the engine): CNTL_HOSTDATA_BLT packets instead, the DRM's and
+         * X.org's way, the destination clipped to the rows' real width; at most 4096 data dwords a packet. */
+        static uint32_t pk[10 + 4096];
+        const int per = 4096 / dwords;
+        int r0, r;
+        for (r0 = 0; r0 < h; r0 += per) {
+            const int rows = h - r0 < per ? h - r0 : per;
+            uint32_t *d = pk + 10;
+            pk[0] = RADEON_CP_PACKET3(RADEON_CNTL_HOSTDATA_BLT, (uint32_t)(dwords * rows) + 8u);
+            pk[1] = master(RADEON_GMC_DST_CLIPPING | RADEON_GMC_BRUSH_NONE | RADEON_GMC_SRC_DATATYPE_MONO_FG_LA |
+                           RADEON_GMC_BYTE_MSB_TO_LSB | RADEON_ROP3_S | RADEON_DP_SRC_SOURCE_HOST_DATA |
+                           RADEON_GMC_WR_MSK_DIS);
+            pk[2] = po;
+            pk[3] = yx(x + xa, y + r0);
+            pk[4] = yx(x + xa + w, y + r0 + rows);
+            pk[5] = pixel(fg), pk[6] = pixel(bg);
+            pk[7] = yx(x + xa, y + r0);
+            pk[8] = (uint32_t)rows << 16 | (uint32_t)(dwords * 32);
+            pk[9] = (uint32_t)(dwords * rows);
+            for (r = 0; r < rows; r++) {
+                const uint8_t *src = bits + (long)(dy + r0 + r) * stride;
+                uint8_t *o = (uint8_t *)d;
+                memset(d, 0, (size_t)dwords * 4);
+                if ((dx & 7) == 0)
+                    memcpy(o, src + dx / 8, (size_t)((w + 7) / 8));
+                else
+                    for (i = 0; i < w; i++) {
+                        int b = dx + i;
+                        if (src[b >> 3] & (0x80 >> (b & 7)))
+                            o[i >> 3] |= (uint8_t)(0x80 >> (i & 7));
+                    }
+                if (w & 7)
+                    o[(w - 1) >> 3] &= (uint8_t)(0xFF00 >> (w & 7));
+                d += dwords;
+            }
+            radeon_cp_out(pk, 10 + dwords * rows);
+        }
+        (void)n, (void)total, (void)j;
+        return;
+    }
     fifo_wait(6);
     eng_wr(RADEON_DP_GUI_MASTER_CNTL, master(RADEON_GMC_BRUSH_NONE | RADEON_GMC_SRC_DATATYPE_MONO_FG_LA |
                                             RADEON_GMC_BYTE_MSB_TO_LSB | RADEON_ROP3_S | RADEON_DP_SRC_SOURCE_HOST_DATA));

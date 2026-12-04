@@ -60,6 +60,10 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
                                          * docs/radeon.md's R500 part): the memory controller by index (MC_IND), the
                                          * AVIVO display (D1), its own fragment unit and CP microcode (R520's) */
 #define RADEON_PCIE             512u    /* on PCI Express (a PCIe capability on PCI): BUS_CNTL's address is PCIE_INDEX */
+#define RADEON_R200             1024u   /* the R200 family (the P3's Radeon 9200, an RV280 since 2026-12-04: the R200 plan;
+                                         * ~/bench-archive/radeon-src/notes/r200.md): the R100's 2D engine, display,
+                                         * cursor, memory controller, CP ring, GART and reset; its own CP microcode
+                                         * (R200_cp_microcode), surface tile codes and 3D engine (not tri.c's: R2-3) */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
@@ -74,8 +78,10 @@ void     radeon_wr(uint32_t off, uint32_t v);
  * the host's last written lines in its cache: docs/rage128.md, bench A). */
 void     radeon_vram_written(uint32_t last);
 /* A PLL register read through the clock index, then the 5 ms the RV100 needs after every PLL access (X.org's
- * CHIP_ERRATA_PLL_DELAY: "the chip could hang on a subsequent access"). No PLL writes in this layer. */
+ * CHIP_ERRATA_PLL_DELAY: "the chip could hang on a subsequent access"). The layer's one PLL write: the R200's
+ * SCLK_CNTL while its command processor runs (cp.c), put back at the stop. */
 uint32_t radeon_pll_rd(int index);
+void     radeon_pll_wr(int index, uint32_t v);
 
 typedef struct {
     uint16_t mode, width, height, bpp, pitch_bytes;
@@ -86,7 +92,7 @@ int  radeon_list_modes(radeon_mode *out, int max);
 int  radeon_find_mode(int w, int h, int bpp, radeon_mode *out);
 /* The mode set by the BIOS with its linear window, then the 2D engine reset and set up for it: 0, or -1. */
 int  radeon_set_mode(const radeon_mode *m);
-void radeon_text_mode(void);
+void radeon_text_mode(void);             /* (none with the engine dead: radeon_dead set, the screen as it is) */
 extern int radeon_mode_bpp;             /* the mode's bits a pixel: 8, 15, 16 or 32 */
 
 /* The display: the first byte shown (a multiple of 8, from the next frame), the rows' length in bytes (a multiple
@@ -179,6 +185,12 @@ void radeon_3d_format(int what);
 void radeon_tri(const radeon_vertex *a, const radeon_vertex *b, const radeon_vertex *c);
 void radeon_poly(const radeon_vertex *v, int n);     /* a convex polygon of 3 to 16 vertices as one triangle fan */
 void radeon_2d_begin(void);             /* (engine2d.c calls it: 2D after 3D waits for the 3D engine) */
+/* r200tri.c: tri.c on the R200 family (RADEON_R200): radeon_3d's R100 words as the R200's registers (units 0-2 and
+ * stages 0-2), the vertices homogeneous in 3D_DRAW_IMMD_2 packets. tri.c calls these; the R100's TCL (tcl.c) is not
+ * the R200's and isn't used there. */
+void r200_3d_forget(void);
+void r200_3d_emit(const radeon_ctx3d *c, int all);
+void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what);
 
 /* tcl.c: the transform engine (RADEON_HAS_TCL chips; gl/docs/dx7.md X3), through the command processor only.
  * radeon_tcl's words are SE_TCL_OUTPUT_VTX_FMT's and the consecutive registers after it, written at radeon_tcl_emit
@@ -239,6 +251,7 @@ void radeon_depth_surface_off(void);
  * register writes). While it runs, every drawing-engine register goes as a packet (radeon_out), and radeon_sync
  * waits for the ring. */
 extern const uint32_t radeon_cp_microcode[256 * 2];
+extern const uint32_t radeon_cp_microcode_r200[256 * 2];   /* (the R200 family's) */
 extern const uint32_t radeon_cp_microcode_r300[256 * 2];   /* (the R300 family's: radeon_cp_init's default there) */
 extern const uint32_t radeon_cp_microcode_r420[256 * 2];   /* (the R400 family's) */
 extern const uint32_t radeon_cp_microcode_r520[256 * 2];   /* (the R500 family's: R5-2) */
@@ -253,6 +266,7 @@ extern uint32_t radeon_cp_gart_start;
 int  radeon_cp_init(const uint32_t *pairs, uint32_t bytes);
 int  radeon_cp_running(void);
 void radeon_cp_out(const uint32_t *d, int n);
+uint32_t radeon_cp_word(uint32_t at);       /* the ring's word at a position, for a stuck engine's dump */
 void radeon_cp_reg(uint32_t reg, uint32_t v);
 uint32_t *radeon_cp_reserve(int n);     /* n contiguous dwords at the write index to fill (NULL: not running) */
 void radeon_cp_advance(int n);          /* ... and given to the ring */

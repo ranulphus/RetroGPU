@@ -27,6 +27,9 @@
 static int running;
 static volatile uint32_t *ring;
 static uint32_t ring_dw, ring_mask, wptr, wptr_given, rptr_seen;
+
+/* (the R200 plan's R2-2) The ring's word at a position (masked), for a stuck engine's dump; 0 with no ring */
+uint32_t radeon_cp_word(uint32_t at) { return ring ? ring[at & ring_mask] : 0u; }
 static void *block;
 static uint32_t saved_aic, saved_bus, saved_agp_loc, saved_pcie_cntl;
 static int r300;                        /* (the R300 family: the PCIe GART, its own caches) */
@@ -63,6 +66,34 @@ void (*radeon_cp_trace)(const char *stage, uint32_t a, uint32_t b);    /* (a tes
 #define TRACE(s, a, b) do { if (radeon_cp_trace) radeon_cp_trace(s, a, b); } while (0)
 
 int radeon_cp_running(void) { return running; }
+
+/* The R200's clocks while its command processor runs: the CP's, VIP's and both displays' forced on, as Linux's
+ * r100_clock_startup does for the RV280 from the start ("We need to force on some of the block"; X.org: "Some ASICs
+ * have bugs with dynamic-on feature"). The RV280's CP stalled now and then at a WAIT_UNTIL with its BIOS's clocks:
+ * DTWOD at 32 bits, the R200 plan's R2-2. SCLK_CNTL as it was put back at the stop. */
+static uint32_t sclk_was;
+static int sclk_forced;
+
+static void clocks_on(void)
+{
+    if (!(radeon.flags & RADEON_R200) || sclk_forced)
+        return;
+    sclk_was = radeon_pll_rd(RADEON_PLL_SCLK_CNTL);
+    radeon_pll_wr(RADEON_PLL_SCLK_CNTL, sclk_was | RADEON_SCLK_FORCE_CP | RADEON_SCLK_FORCE_VIP |
+                                        RADEON_SCLK_FORCE_DISP1 | RADEON_SCLK_FORCE_DISP2);
+    sclk_forced = 1;
+    sys_delay_us(15000u);               /* (Linux's mdelay(15) after its clock changes) */
+    TRACE("R200 clocks forced on: SCLK_CNTL was, now", sclk_was, radeon_pll_rd(RADEON_PLL_SCLK_CNTL));
+}
+
+static void clocks_back(void)
+{
+    if (!sclk_forced)
+        return;
+    radeon_pll_wr(RADEON_PLL_SCLK_CNTL, sclk_was);  /* (a PLL register, below 1000h: safe with the engine stuck) */
+    sclk_forced = 0;
+    sys_delay_us(15000u);
+}
 
 static int engine_idle_wait(uint32_t timeout_us)
 {
@@ -134,6 +165,7 @@ static void stop_now(void)
     running = 0;
     ring = NULL;
     radeon_engine_reset();
+    clocks_back();
     release();
 }
 
@@ -198,7 +230,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     if (!pairs)
         pairs = (radeon.flags & RADEON_R500) ? radeon_cp_microcode_r520
               : (radeon.flags & RADEON_R420) ? radeon_cp_microcode_r420 : r300 ? radeon_cp_microcode_r300
-              : radeon_cp_microcode;
+              : (radeon.flags & RADEON_R200) ? radeon_cp_microcode_r200 : radeon_cp_microcode;
+    clocks_on();
     TRACE("microcode: table, ring (physical)", tbl, rb);
     radeon_wr(RADEON_CP_ME_RAM_ADDR, 0);
     for (i = 0; i < 256; i++) {
@@ -502,7 +535,13 @@ void radeon_cp_stop(void)
 {
     if (!running)
         return;
-    radeon_cp_idle_wait(1000000u);
+    /* (a ring that never drains: the hard recovery, not the brief reset, which can leave a stuck engine stuck with
+     * bus mastering on and its ring freed under it; DTWOD's run 7 on the RV280 wedged the P3's session past the kill
+     * hotkey that way or another, 2026-12-04) */
+    if (radeon_cp_stuck || radeon_cp_idle_wait(1000000u) != 0) {
+        (void)radeon_cp_abandon();
+        return;
+    }
     stop_now();
 }
 
@@ -517,6 +556,7 @@ int radeon_cp_abandon(void)
     running = 0;
     ring = NULL;
     r = radeon_engine_recover();
+    clocks_back();
     if (r == 0)
         release();
     else {

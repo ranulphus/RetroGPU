@@ -83,6 +83,12 @@ static const char *radeon_name(uint16_t id)
     case 0x4C57: case 0x4C58: return "Radeon Mobility M7";
     case 0x4136: case 0x4336: return "Radeon IGP 320 (RS100)";
     case 0x4137: case 0x4337: case 0x4237: case 0x4437: return "Radeon IGP 330/340/350 (RS200)";
+    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h: the P3's 9200 since 2026-12-04; the R200 plan's R2-0) */
+    case 0x5960: return "Radeon RV280 (9250)";
+    case 0x5961: case 0x5962: return "Radeon RV280 (9200)";
+    case 0x5964: return "Radeon RV280 (9200 SE)";
+    case 0x5965: case 0x4C6E: return "FireMV 2200 (RV280)";
+    case 0x5C61: case 0x5C63: return "Radeon Mobility 9200 (M9+, RV280)";
     /* (the R300 family's PCIe RV370 and RV380, by xf86-video-ati's list: X300, X550, X600, X1050) */
     case 0x5B60: case 0x5B62: case 0x5B63: case 0x5B64: case 0x5B65: return "Radeon RV370 (X300/X550/X1050)";
     case 0x3E50: case 0x3E54: return "Radeon RV380 (X600)";
@@ -344,7 +350,7 @@ int main(int argc, char **argv)
         r500_lines(bx, dx, modeset);
     if (nopll == 0 && !strstr(radeon_name(did), "R100") && !strstr(radeon_name(did), "RV100")
         && !strstr(radeon_name(did), "RV200") && !strstr(radeon_name(did), "RS1") && !strstr(radeon_name(did), "RS2")
-        && !strstr(radeon_name(did), "M6") && !strstr(radeon_name(did), "M7")) {
+        && !strstr(radeon_name(did), "M6") && !strstr(radeon_name(did), "M7") && !strstr(radeon_name(did), "RV280")) {
         hx_log("DPROBE-PLL skipped: not an R100-family chip (DPROBE pll reads them)");
         nopll = 1;
     }
@@ -359,6 +365,8 @@ int main(int argc, char **argv)
         len = sprintf(line, "DPROBE-PLL index_was=%08lx", (unsigned long)idx_was);
         for (i = 0; i < (int)sizeof which; i++)
             len += sprintf(line + len, " %02x=%08lx", which[i], (unsigned long)rd_pll(which[i]));
+        if (strstr(radeon_name(did), "RV280"))  /* (the R200 family's clock gating: CLK_PWRMGT_CNTL 14, SCLK_MORE_CNTL 35) */
+            len += sprintf(line + len, " 14=%08lx 35=%08lx", (unsigned long)rd_pll(0x14), (unsigned long)rd_pll(0x35));
         hx_log("%s", line);
         ((volatile uint8_t *)mmio)[RADEON_CLOCK_CNTL_INDEX] = (uint8_t)(idx_was & 0xFF);
         sys_delay_us(5000);
