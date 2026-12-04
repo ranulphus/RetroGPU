@@ -45,7 +45,7 @@ out=$root/out/$name
 common=(--games-file "$here/games.json" --game duke3d --card "$card" --out "$out"
         --pre "SET DGK_SERIAL=1" --pre "SET LFN=n"
         --file "$b/DUKEDGL.EXE=D:/DUKE3D/DUKEDGL.EXE"
-        --mem "${MEM:-64}" --timeout 2400 --idle 300)
+        --mem "${MEM:-64}" --timeout "${TIMEOUT:-2400}" --idle 300)
 case $mode in sound|play) SOUND=${SOUND:-sb16} ;; esac
 if [ "${SOUND:-none}" != none ]; then
   common+=(--sound "$SOUND" --pre "SET BLASTER=A220 I5 D1 H5 T6")
@@ -123,9 +123,11 @@ def check(what, good):
 check("E1L1 started from the menus", "DUKE-LEVEL v=1 l=1" in serial)
 check("saved in slot 1", "DUKE-SAVE slot=0" in serial)
 check("loaded slot 1", "DUKE-LOAD slot=0" in serial)
-check("quit to DOS: HX-DONE 0", bool(re.search(r"^HX-DONE 0", serial, re.M)))
-check("interrupt vectors as before (VECCHK)", "HX-VECCHK ok" in serial or "VECCHK ok" in serial)
-check("a key through the BIOS afterwards (KEYWAIT)", "HX-KEYWAIT got" in serial or "KEYWAIT got" in serial)
+check("quit to DOS through the menus: HX-DONE 0", "DUKE-EXIT" in serial and bool(re.search(r"^HX-DONE 0", serial, re.M)))
+check("interrupt vectors as before (VECCHK)", "HX-VECCHK ok" in serial)
+check("a key through the BIOS afterwards (KEYWAIT)", bool(re.search(r"^HX-KEY scan=", serial, re.M)))
+check("the Sound Blaster stopped (SBCHK)", bool(re.search(r"^HX-SBCHK .*stopped", serial, re.M)))
+check("text mode again (VMODE)", bool(re.search(r"^HX-VMODE bios=03", serial, re.M)) or "HX-VMODE" not in serial)
 sys.exit(0 if ok else 1)
 PYEOF
 fi

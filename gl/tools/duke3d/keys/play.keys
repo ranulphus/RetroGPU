@@ -1,25 +1,32 @@
 # JFDuke3D play test (run.sh play): one Loop A --keys item per line: seconds, then the set 1 scancode
 # (":down"/":up" hold and release). Each @TEXT line waits for TEXT on COM1 and times the lines after it from there,
-# so the script keeps its order however slowly 86Box runs. The DUKE- lines are the fork's (src/dos/dkhook.c).
-@DUKE-START                   # the game is up; the logo, then the main menu (no demo it can play)
-20.0:0x1c                     # Enter: New Game
-23.0:0x1c                     # Enter: the episode
-26.0:0x1c                     # Enter: the skill (the default)
+# so the script keeps its order however slowly 86Box runs. The DUKE- lines are the fork's (src/dos/dkhook.c):
+# DUKE-MENU id= is the menu open (current_menu: 0 main, 100 episode, 110 skill, 351 save (360+slot while naming),
+# 300 load, 500 quit).
+@DUKE-MENU id=0               # the main menu, after the logo and the title
+3.0:0x1c                      # Enter: New Game
+@DUKE-MENU id=100
+3.0:0x1c                      # Enter: the episode
+@DUKE-MENU id=110
+3.0:0x1c                      # Enter: the skill (the default)
 @DUKE-LEVEL v=1 l=1           # E1L1 is running
 6.0:0x48:down                 # Up held: forward
 8.0:0x48:up
 9.0:0x3c                      # F2: the save menu
-12.0:0x1c                     # Enter: slot 1
-14.0:0x1e                     # a: its name
-15.0:0x1c                     # Enter: save
+@DUKE-MENU id=351
+3.0:0x1c                      # Enter: slot 1
+5.0:0x1e                      # a: its name
+6.0:0x1c                      # Enter: save
 @DUKE-SAVE slot=0
-5.0:0x3d                      # F3: the load menu
-8.0:0x1c                      # Enter: slot 1
-10.0:0x15                     # y: load it
+3.0:0x3d                      # F3: the load menu
+@DUKE-MENU id=300
+3.0:0x1c                      # Enter: slot 1
+5.0:0x15                      # y: load it (if it asks)
 @DUKE-LOAD slot=0
-6.0:0x44                      # F10: quit?
-9.0:0x15                      # y
-13.0:0x39                     # space: past the shareware screens
-16.0:0x39                     # space
+5.0:0x44                      # F10: quit?
+@DUKE-MENU id=500
+3.0:0x15                      # y
+8.0:0x39                      # space: past the shareware screens
+12.0:0x39                     # space
 @HX-KEYWAIT ready             # back in DOS: a key through the BIOS
 1.0:0x39                      # space
