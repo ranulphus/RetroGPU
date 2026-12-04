@@ -69,7 +69,9 @@ common+=(--file "$cfg=D:/DUKE3D/DUKE3D.CFG")
 case $mode in
   hash)
     tics=${TICS:-300} shot=${SHOT:-150}
-    args=(-nosetup -ns -nm -v1 -l1 -s2 -dktest DUKEHASH -dknoexit -dktics "$tics" -dkshot "$shot:HASH")
+    # -dkfixed: one tic a frame, so the frames do not depend on the clock (without it the captured frame interpolates
+    # moving things by the real time since the last tic, and two runs differed in about 100 pixels)
+    args=(-nosetup -ns -nm -v1 -l1 -s2 -dktest DUKEHASH -dknoexit -dkfixed -dktics "$tics" -dkshot "$shot:HASH")
     if [ -n "${INPUT:-}" ]; then
       f=$here/input/$INPUT.txt
       [ -f "$f" ] || { echo "run.sh: no $f" >&2; exit 2; }
