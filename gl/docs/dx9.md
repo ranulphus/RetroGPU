@@ -21,7 +21,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's branch `d3g` |
-| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 merged 48d37aa; D5 on branch `d5` (DGL_TNL=1) |
+| D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 48d37aa, D5 1be03d4/980bf00; on by default (the owner, 12-04; `DGL_TNL=0` off) |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
@@ -90,6 +90,8 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 
 ## D5: the 7600 GT's vertices in video memory (2026-12-04)
 
+- **On by default on the 7600 GT** (the owner, 2026-12-04, after the ports below): `DGL_TNL=0` keeps the CPU's
+  transform; no other card changes. Programs see `GL_DGL_hw_tnl` there (Echoes' and Fifth Wheel's engine paths).
 - **The streaming area** (`gl/src/backend/nv30`, 2 MB of the heap at the first draw that uses it, fenced a quarter at
   a time as the NV10 back end's vertex area): a draw of more than 8 vertices has its vertices vmin..vmax written there
   once, packed as D4's inline ones, and the slots pointed at them (VTXBUF, the vertex cache invalidated); the indices
@@ -134,7 +136,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 
 ## D4: the 7600 GT's own transform, inline (2026-12-03)
 
-- **What draws there** (`gl/src/backend/nv30`, `DGL_TNL=1`; D5 decides the default): every triangle draw of GL's
+- **What draws there** (`gl/src/backend/nv30`, `DGL_TNL=1` at D4; on by default since D5): every triangle draw of GL's
   (triangles, strips, fans, quads, quad strips, polygons), immediate mode's too (`dgl_sinks.tnl_imm`: one transform
   for every draw, so multipass stays exact). D2's fixed-function program (`progff.c`) runs on the card
   (`nv40vp.c`'s words). Object-space vertices go inline, and the card clips and transforms to the viewport.

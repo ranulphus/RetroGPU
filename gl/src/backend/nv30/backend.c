@@ -882,8 +882,9 @@ static void resolve(void);
 /* ---- D4: the NV40's own transform (gl/docs/dx9.md) ------------------------------------------------------------ */
 
 /* GL's fixed function as a vertex program (progff.c's, nv40vp.c's words) run by the card: object-space vertices
- * inline, the card clipping and transforming to the viewport, the fog distance per pixel. DGL_TNL=1 (D4: asked for;
- * D5 decides the default) sends every triangle draw this way, immediate mode's too (one transform for every draw:
+ * inline, the card clipping and transforming to the viewport, the fog distance per pixel. On by default on the NV40
+ * (the owner, 2026-12-04, after D5's ports; DGL_TNL=0: the CPU's transform), every triangle draw this way, immediate
+ * mode's too (one transform for every draw:
  * multipass stays exact); lines, points, polygon modes, polygon offset, two-sided lighting and cube maps the CPU's
  * path. The programs sit at slots from 16 (the CPU path's pass-through at 0), several resident by the generator's
  * serial and the sets' mapping; constants from 0, all of them on a program change, else the groups that moved. */
@@ -931,7 +932,7 @@ static int tnl_enabled(void)
 {
     if (tnl_on < 0) {
         const char *e = getenv("DGL_TNL"), *t = getenv("DGL_TNL_TRACE");
-        tnl_on = tnt2.arch == 40 && e && *e == '1';
+        tnl_on = tnt2.arch == 40 && !(e && *e == '0');     /* (on by default on the NV40: the owner, 2026-12-04) */
         tnl_trace = t && *t == '1';
     }
     return tnl_on;
