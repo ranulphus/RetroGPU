@@ -1,0 +1,13 @@
+{
+ "_about": "The shareware Duke Nukem 3D 1.3D (3D Realms' freely distributable episode one), as JonoF publishes it unmodified (dn3dsw13.zip); fixtures.py fetches it into the cache and installs the files the port reads. Sizes and sha256 only: the data itself is never committed.",
+ "archive": {
+  "url": "https://www.jonof.id.au/files/jfduke3d/dn3dsw13.zip",
+  "size": 5832759,
+  "sha256": "60dd401e6fcada65d080fb40d00173cd65c5213e7f70b0c08464522fbc2e406d"
+ },
+ "files": {
+  "DUKE3D.GRP": {"size": 11035779, "sha256": "f943d0c2e2a0803a644a2107c81ea897dec87596d9dd1a6a432131ad6f5818d6", "what": "the data (JFDuke3D: Shareware Version, CRC-32 983AD923)"},
+  "DUKE.RTS": {"size": 188954, "sha256": "3fbc1d9b221f2a6952825a511ed63756f8eac4f98001eb094a81f17cb0fd05e5", "what": "remote ridicule sounds"},
+  "LICENSE.TXT": {"size": 9108, "sha256": "38cd7edf73ba672db785a2c30ae0f2cceded7f94a6297397548ee8ce5312547d", "what": "3D Realms' shareware licence"}
+ }
+}

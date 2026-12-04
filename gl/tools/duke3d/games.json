@@ -1,0 +1,11 @@
+{
+ "_about": "Game disk for JFDuke3D in Loop A (RetroGPU's tools/loopa/run.py --games-file). The fixture comes from tools/duke3d/fixtures.py (the shareware 1.3D data, fetched); cylinders size the D: image (63 x 16 x cylinders sectors): the data needs about 23, the program about 12, the rest is room for configs, saves, logs and frames.",
+ "duke3d": {
+  "title": "Duke Nukem 3D shareware (JFDuke3D)",
+  "fixture": "games/duke3d/DUKE3D",
+  "dir": "DUKE3D",
+  "cwd": "DUKE3D",
+  "run": [],
+  "cylinders": 80
+ }
+}
