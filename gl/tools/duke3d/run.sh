@@ -11,6 +11,13 @@
 #                 frames compared within a tolerance: at most DIFFMAX (default 5) per cent of the pixels more than
 #                 DIFFTOL (default 64) levels apart in a channel (a 16-bit card, its filtering and its alpha-tested
 #                 edges against Mesa's; a missing texture, a black frame or wrong fog is far beyond it).
+#          sound  E1L1 for TICS tics (default 600) with sound and music (SOUND defaults to sb16 here): the music on
+#                 the card's FM chip through dgk/midi.h, SDL's Sound Blaster underruns counted (UNDERRUNS, the most
+#                 that may, default 10%), HX-DONE 0. Sound is off in the hash runs: a CON script may ask whether a
+#                 sound still plays, which depends on the clock.
+#          play   the menus by keys (tools/duke3d/keys/PLAY.keys, default play: New Game, E1L1, save, load,
+#                 quit), with sound and music (SOUND defaults to sb16 here), then VECCHK, SBCHK and KEYWAIT; checked
+#                 from the log. KEYS replaces the script.
 #          cmd    DUKEDGL.EXE with ARGS (default -nosetup)
 #   CARD   g450 (default), g400 or g200
 # The program's output is in out/NAME/files (C:\OUT: its log and frames) and on the serial log (DUKE- lines
@@ -39,10 +46,13 @@ common=(--games-file "$here/games.json" --game duke3d --card "$card" --out "$out
         --pre "SET DGK_SERIAL=1" --pre "SET LFN=n"
         --file "$b/DUKEDGL.EXE=D:/DUKE3D/DUKEDGL.EXE"
         --mem "${MEM:-64}" --timeout 2400 --idle 300)
+case $mode in sound|play) SOUND=${SOUND:-sb16} ;; esac
 if [ "${SOUND:-none}" != none ]; then
   common+=(--sound "$SOUND" --pre "SET BLASTER=A220 I5 D1 H5 T6")
 else
-  common+=(--sound "" --pre "SET SDL_AUDIO_DRIVER=dummy")
+  # no card and no BLASTER: SDL finds no audio device and the game goes on silent (SDL's dummy driver, set by
+  # SDL_AUDIO_DRIVER=dummy, hung the game once its audio stream opened: 2026-12-04, play mode)
+  common+=(--sound "")
 fi
 common+=(--mouse "${MOUSE:-none}")
 [ -n "${PRE:-}" ] && common+=(--pre "$PRE")
@@ -53,6 +63,8 @@ mkdir -p "$(dirname "$cfg")"
 if [ "${VIDMODE:-}" = gl ]; then bpp=${BPP:-16}; else bpp=8; fi
 printf '[Screen Setup]\r\nScreenWidth = %s\r\nScreenHeight = %s\r\nScreenMode = 1\r\nScreenBPP = %s\r\n' \
   "${WIDTH:-640}" "${HEIGHT:-480}" "$bpp" > "$cfg"
+snd=0; case $mode in sound|play) snd=1 ;; esac
+printf '[Sound Setup]\r\nFXDevice = 0\r\nMusicDevice = 0\r\nSoundToggle = %s\r\nMusicToggle = %s\r\n' "$snd" "$snd" >> "$cfg"
 common+=(--file "$cfg=D:/DUKE3D/DUKE3D.CFG")
 case $mode in
   hash)
@@ -66,6 +78,16 @@ case $mode in
     fi
     set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE ${args[*]} $* > C:\\OUT\\DUKE.LOG" \
       --cmd "COPY HASH*.* C:\\OUT > NUL" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL" ;;
+  sound)
+    args=(-nosetup -v1 -l1 -s2 -dktest DUKESND -dknoexit -dktics "${TICS:-600}")
+    set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE ${args[*]} $* > C:\\OUT\\DUKE.LOG" \
+      --cmd "SBCHK" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL" ;;
+  play)
+    KEYS=${KEYS:-$(sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$here/keys/${PLAY:-play}.keys" | grep -v '^$' | paste -sd, -)}
+    set -- "${common[@]}" --keys "$KEYS" ${SHOTS:+--shots "$SHOTS"} "${start[@]}" --cmd "VECCHK save" \
+      --cmd "DUKEDGL.EXE -nosetup -dktest DUKEPLAY -dknoexit $* > C:\\OUT\\DUKE.LOG" --cmd "VECCHK check" \
+      --cmd "SBCHK" --cmd "KEYWAIT 20" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL" --cmd "COPY DUKE3D.CFG C:\\OUT > NUL" \
+      --cmd "COPY GAME0.SAV C:\\OUT > NUL" ;;
   cmd)
     args=${*:-"-nosetup"}
     set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE $args > C:\\OUT\\DUKE.LOG" \
@@ -88,6 +110,50 @@ if [ "$mode" = hash ] && [ -z "${NORUN:-}" ]; then
      "$h" "${args[@]}" > host.log 2>&1) || { echo "run.sh: the Linux reference run failed (see $ref/host.log)" >&2; exit 1; }
 fi
 [ -n "${NORUN:-}" ] || "$hal/tools/dev" python3 "$hal/tools/loopa/run.py" --name "$name" "$@" || rc=$?
+if [ "$mode" = play ]; then
+  python3 - "$out" <<'PYEOF' || rc=1
+import os, re, sys
+out = sys.argv[1]
+serial = open(os.path.join(out, "serial.log"), "rb").read().decode("latin-1").replace("\r", "")
+ok = True
+def check(what, good):
+    global ok
+    ok &= good
+    print("play: %-4s %s" % ("ok" if good else "FAIL", what))
+check("E1L1 started from the menus", "DUKE-LEVEL v=1 l=1" in serial)
+check("saved in slot 1", "DUKE-SAVE slot=0" in serial)
+check("loaded slot 1", "DUKE-LOAD slot=0" in serial)
+check("quit to DOS: HX-DONE 0", bool(re.search(r"^HX-DONE 0", serial, re.M)))
+check("interrupt vectors as before (VECCHK)", "HX-VECCHK ok" in serial or "VECCHK ok" in serial)
+check("a key through the BIOS afterwards (KEYWAIT)", "HX-KEYWAIT got" in serial or "KEYWAIT got" in serial)
+sys.exit(0 if ok else 1)
+PYEOF
+fi
+if [ "$mode" = sound ]; then
+  python3 - "$out" "${UNDERRUNS:-10}" <<'PYEOF' || rc=1
+import os, re, sys
+out, most = sys.argv[1], float(sys.argv[2])
+serial = open(os.path.join(out, "serial.log"), "rb").read().decode("latin-1").replace("\r", "")
+ok = True
+def check(what, good, detail=""):
+    global ok
+    ok &= good
+    print("sound: %-4s %s%s" % ("ok" if good else "FAIL", what, "  " + detail if detail else ""))
+m = re.search(r"DGKMIDIDrv: music on (.*)", serial)
+check("music on %s" % (m.group(1).strip() if m else "nothing"), bool(m))
+m = re.search(r"^DUKE-MIDI messages=(\d+)", serial, re.M)
+check("%s MIDI messages" % (m.group(1) if m else "no"), bool(m) and int(m.group(1)) > 0)
+m = re.search(r"(\d+) of (\d+) chunks underran", serial)
+if m:
+    u, n = int(m.group(1)), int(m.group(2))
+    check("%d of %d chunks underran (at most %g%%)" % (u, n, most), n > 0 and 100.0 * u / n <= most)
+else:
+    check("the Sound Blaster's underrun count", False, "no SDL line")
+m = re.search(r"^HX-DONE (-?\d+)", serial, re.M)
+check("HX-DONE %s" % (m.group(1) if m else "missing"), bool(m) and m.group(1) == "0")
+sys.exit(0 if ok else 1)
+PYEOF
+fi
 if [ "$mode" = hash ]; then
   python3 - "$out" "$out.ref" "${VIDMODE:-}" "${DIFFMAX:-5}" "$here/pngdiff.py" "${DIFFTOL:-64}" <<'PYEOF' || rc=1
 import os, re, subprocess, sys
@@ -119,6 +185,9 @@ if shots and refs:
         check("frame within %s%% of Linux's (GL 1.1 on Mesa): %s" % (diffmax, r.stdout.strip()), share <= float(diffmax))
     else:
         check("frame the same as Linux's: %s" % r.stdout.strip(), m is not None and share == 0.0)
+if vidmode == "gl":
+    bad = sorted(set(re.findall(r"^(DGL-(?:STUB|GLERR)[^\n]*)", serial, re.M)))
+    check("no GL call DOS-GL refuses or only stubs (DGL-STUB, DGL-GLERR)", not bad, "; ".join(bad[:5]))
 sys.exit(0 if ok else 1)
 PYEOF
 fi

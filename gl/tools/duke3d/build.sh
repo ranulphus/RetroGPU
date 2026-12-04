@@ -6,8 +6,8 @@
 # Source: the head of branch DUKE_BRANCH (tools/duke3d/deps.mk) of the fork $DUKE_DIR (default
 # ~/jfduke3d-dos; a local repository, not published), exported with git archive into build/duke3d/src (trunk:
 # no pinned commit). --work builds the checkout's working tree as it is (tracked and new files) instead.
-# dgk's log and test reporting come from the checkout beside this tree ($DGK, default ~/dgk), the Loop A shim
-# from this tree (tests/shim).
+# dgk's log, test reporting and music come from the checkout beside this tree ($DGK, default ~/dgk), the music's
+# FM driver and instruments from GLOS's ($GLOS, default ~/GLOS), the Loop A shim from this tree (tests/shim).
 # --host also builds the game for Linux against build/sdl/host: build/duke3d/host/duke3d with the same renderers
 # as the DOS build (the classic one and Polymost on GL 1.1: the reference the DOS runs' DUKE-HASH lines and frames
 # are compared with) and build/duke3d/host-gl2/duke3d with upstream's GLSL Polymost (USE_OPENGL=1), the
@@ -40,8 +40,10 @@ fork=${DUKE_DIR:-$(dep DUKE_DIR)}
 fork=${fork/#\~/$HOME}
 branch=${DUKE_BRANCH:-$(dep DUKE_BRANCH)}
 dgk=${DGK:-$HOME/dgk}
+glos=${GLOS:-$HOME/GLOS}          # GLOS's FM driver and instruments for dgk/midi.h (dgk's libs.mk)
 [ -d "$fork/.git" ] || { echo "duke3d: no fork checkout at $fork (DUKE_DIR)" >&2; exit 1; }
 [ -f "$dgk/src/log.c" ] || { echo "duke3d: no dgk checkout at $dgk (DGK)" >&2; exit 1; }
+[ -f "$glos/kernel/drv/fm.c" ] || { echo "duke3d: no GLOS checkout at $glos (GLOS)" >&2; exit 1; }
 for f in "$root/build/sdl/dos/lib/libSDL3.a" "$root/build/lib/libGL.a"; do
   [ -f "$f" ] || { echo "duke3d: no $f (make lib sdl)" >&2; exit 1; }
 done
@@ -81,7 +83,7 @@ if [ $host = 1 ]; then
   for v in host:11 host-gl2:1; do
     d=$out/${v%:*}
     rm -rf "$d"; cp -a "$src" "$d"
-    mk "$d" SDLVERSION=3 WITHOUT_GTK=1 USE_ASM=0 USE_POLYMOST=1 USE_OPENGL=${v#*:} DGK="$dgk" \
+    mk "$d" SDLVERSION=3 WITHOUT_GTK=1 USE_ASM=0 USE_POLYMOST=1 USE_OPENGL=${v#*:} DGK="$dgk" GLOS="$glos" \
       "SDLCONFIG_CFLAGS=$(PKG_CONFIG_PATH=$pc pkg-config --cflags sdl3)" \
       "SDLCONFIG_LIBS=$(PKG_CONFIG_PATH=$pc pkg-config --static --libs sdl3)"
     echo "duke3d: build/duke3d/${v%:*}/duke3d (Linux, USE_OPENGL=${v#*:})"
@@ -93,7 +95,7 @@ export PATH=$D/bin:$PATH LD_LIBRARY_PATH=$D/hostlib
 p=i586-pc-msdosdjgpp
 exe=.exe
 mk "$src" CC=$p-gcc CXX=$p-g++ AR=$p-ar RANLIB=$p-ranlib HOSTCC=gcc HOSTCXX=g++ HOSTCXXFLAGS=-O2 \
-  USE_POLYMOST=1 USE_OPENGL=11 USE_ASM=0 RETROGPU="$top" DGK="$dgk" \
+  USE_POLYMOST=1 USE_OPENGL=11 USE_ASM=0 RETROGPU="$top" DGK="$dgk" GLOS="$glos" \
   "SDLCONFIG_CFLAGS=-I$root/build/sdl/dos/include -I$root/include" \
   "SDLCONFIG_LIBS=-L$root/build/sdl/dos/lib -L$root/build/lib -lSDL3 -lGL -lm" \
   "CFLAGS=-O2 -march=pentium -fomit-frame-pointer ${DUKE_CFLAGS:-}" "CXXFLAGS=-O2 -march=pentium -fomit-frame-pointer"

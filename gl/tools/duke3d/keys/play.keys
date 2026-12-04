@@ -1,0 +1,25 @@
+# JFDuke3D play test (run.sh play): one Loop A --keys item per line: seconds, then the set 1 scancode
+# (":down"/":up" hold and release). Each @TEXT line waits for TEXT on COM1 and times the lines after it from there,
+# so the script keeps its order however slowly 86Box runs. The DUKE- lines are the fork's (src/dos/dkhook.c).
+@DUKE-START                   # the game is up; the logo, then the main menu (no demo it can play)
+20.0:0x1c                     # Enter: New Game
+23.0:0x1c                     # Enter: the episode
+26.0:0x1c                     # Enter: the skill (the default)
+@DUKE-LEVEL v=1 l=1           # E1L1 is running
+6.0:0x48:down                 # Up held: forward
+8.0:0x48:up
+9.0:0x3c                      # F2: the save menu
+12.0:0x1c                     # Enter: slot 1
+14.0:0x1e                     # a: its name
+15.0:0x1c                     # Enter: save
+@DUKE-SAVE slot=0
+5.0:0x3d                      # F3: the load menu
+8.0:0x1c                      # Enter: slot 1
+10.0:0x15                     # y: load it
+@DUKE-LOAD slot=0
+6.0:0x44                      # F10: quit?
+9.0:0x15                      # y
+13.0:0x39                     # space: past the shareware screens
+16.0:0x39                     # space
+@HX-KEYWAIT ready             # back in DOS: a key through the BIOS
+1.0:0x39                      # space

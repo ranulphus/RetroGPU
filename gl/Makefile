@@ -6,6 +6,7 @@
 #   make quake / loopa-quake GAME=quake2   the Quake ports (tools/quake)
 #   make halflife / loopa-halflife MODE=play   Half-Life on Xash3D FWGS (tools/halflife)
 #   make doom / loopa-doom MODE=timedemo   PrBoom-plus on SDL3 and DOS-GL (tools/doom)
+#   make duke3d / loopa-duke3d MODE=hash   JFDuke3D on SDL3, dgk and DOS-GL (tools/duke3d)
 #   make sdl / sdl-examples / loopa-sdl   SDL3 on DOS with DOS-GL (tools/sdl, docs/sdl.md)
 #   make conform-bench PC=bench-g400 [TESTS=...]   the conformance suite on a bench PC
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
@@ -71,7 +72,7 @@ DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backen
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c)
 LIB := build/lib/libGL.a
 
-.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom setup-djgpp setup-ow dostools 86box clean help
+.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom duke3d loopa-duke3d setup-djgpp setup-ow dostools 86box clean help
 all: lib examples
 
 build/djgpp/%.o: %.c build/prof_mode
@@ -225,6 +226,15 @@ doom: lib sdl
 	tools/doom/build.sh
 loopa-doom: doom dostools
 	tools/doom/run.sh $(MODE) $(CARD)
+
+# JFDuke3D (tools/duke3d): the fork's dos branch (a local repository, ~/jfduke3d-dos) on SDL3 (build/sdl/dos and,
+# for the Linux reference, build/sdl/host), libGL.a, dgk (~/dgk) and GLOS's FM driver (~/GLOS), run in 86Box on the
+# shareware data (tools/duke3d/fixtures.py fetches it; never committed).
+#   make loopa-duke3d MODE=hash|sound|play|cmd [CARD=g450] [VIDMODE=gl]
+duke3d: lib sdl sdl-host
+	tools/duke3d/build.sh --host
+loopa-duke3d: duke3d dostools
+	tools/duke3d/run.sh $(MODE) $(CARD)
 
 # Host unit tests.
 HOST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -Iinclude -I$(MGAHAL)/hal/include
