@@ -8,13 +8,16 @@
 # no pinned commit). --work builds the checkout's working tree as it is (tracked and new files) instead.
 # dgk's log and test reporting come from the checkout beside this tree ($DGK, default ~/dgk), the Loop A shim
 # from this tree (tests/shim).
-# --host also builds the game for Linux (build/duke3d/host/duke3d) against build/sdl/host: the reference the
-# DOS runs' DUKE-HASH lines are compared with.
+# --host also builds the game for Linux against build/sdl/host: build/duke3d/host/duke3d with the same renderers
+# as the DOS build (the classic one and Polymost on GL 1.1: the reference the DOS runs' DUKE-HASH lines and frames
+# are compared with) and build/duke3d/host-gl2/duke3d with upstream's GLSL Polymost (USE_OPENGL=1), the
+# reference for the GL 1.1 back end's frames.
 #
 # DUKE_CFLAGS adds C flags to the DOS build.
 #
 # Output in build/duke3d:
-#   DUKEDGL.EXE  the game (stripped; the classic renderer)    DUKEDGL.SYM  the same, with symbols
+#   DUKEDGL.EXE  the game (stripped): the classic renderer in 8-bit modes, Polymost on DOS-GL (OpenGL 1.1
+#                fixed function, USE_OPENGL=11) in 16- and 32-bit ones     DUKEDGL.SYM  the same, with symbols
 #   STAGED.TXT   the commit the build used
 set -euo pipefail
 unset MAKEFLAGS MFLAGS MAKELEVEL
@@ -73,21 +76,24 @@ mk() {
 
 if [ $host = 1 ]; then
   [ -f "$root/build/sdl/host/lib/libSDL3.a" ] || { echo "duke3d: no build/sdl/host (make sdl-host)" >&2; exit 1; }
-  rm -rf "$out/host"; cp -a "$src" "$out/host"
   pc="$root/build/sdl/host/lib/pkgconfig"
   exe=
-  mk "$out/host" SDLVERSION=3 WITHOUT_GTK=1 USE_ASM=0 USE_POLYMOST=1 USE_OPENGL=1 DGK="$dgk" \
-    "SDLCONFIG_CFLAGS=$(PKG_CONFIG_PATH=$pc pkg-config --cflags sdl3)" \
-    "SDLCONFIG_LIBS=$(PKG_CONFIG_PATH=$pc pkg-config --static --libs sdl3)"
-  echo "duke3d: build/duke3d/host/duke3d (Linux)"
+  for v in host:11 host-gl2:1; do
+    d=$out/${v%:*}
+    rm -rf "$d"; cp -a "$src" "$d"
+    mk "$d" SDLVERSION=3 WITHOUT_GTK=1 USE_ASM=0 USE_POLYMOST=1 USE_OPENGL=${v#*:} DGK="$dgk" \
+      "SDLCONFIG_CFLAGS=$(PKG_CONFIG_PATH=$pc pkg-config --cflags sdl3)" \
+      "SDLCONFIG_LIBS=$(PKG_CONFIG_PATH=$pc pkg-config --static --libs sdl3)"
+    echo "duke3d: build/duke3d/${v%:*}/duke3d (Linux, USE_OPENGL=${v#*:})"
+  done
 fi
 
-# DOS: DJGPP with SDL3 and DOS-GL from this tree; the classic renderer (OpenGL comes with USE_OPENGL=11, J3).
+# DOS: DJGPP with SDL3 and DOS-GL from this tree; the classic renderer and Polymost on GL 1.1.
 export PATH=$D/bin:$PATH LD_LIBRARY_PATH=$D/hostlib
 p=i586-pc-msdosdjgpp
 exe=.exe
-mk "$src" CC=$p-gcc CXX=$p-g++ AR=$p-ar RANLIB=$p-ranlib HOSTCC=gcc HOSTCXX=g++ \
-  USE_POLYMOST=0 USE_OPENGL=0 USE_ASM=0 RETROGPU="$top" DGK="$dgk" \
+mk "$src" CC=$p-gcc CXX=$p-g++ AR=$p-ar RANLIB=$p-ranlib HOSTCC=gcc HOSTCXX=g++ HOSTCXXFLAGS=-O2 \
+  USE_POLYMOST=1 USE_OPENGL=11 USE_ASM=0 RETROGPU="$top" DGK="$dgk" \
   "SDLCONFIG_CFLAGS=-I$root/build/sdl/dos/include -I$root/include" \
   "SDLCONFIG_LIBS=-L$root/build/sdl/dos/lib -L$root/build/lib -lSDL3 -lGL -lm" \
   "CFLAGS=-O2 -march=pentium -fomit-frame-pointer ${DUKE_CFLAGS:-}" "CXXFLAGS=-O2 -march=pentium -fomit-frame-pointer"
