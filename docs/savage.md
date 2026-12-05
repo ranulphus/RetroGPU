@@ -170,4 +170,5 @@ put back. It leaves the register window as the BIOS set it.
   exact.
 - **Bilinear (filterMode 1):** GL's model with texel centres at +0.5 fits (mean 1.5 levels, worst 3 at 32 bits); the
   model with centres at 0 is far off (mean 42). With the whole-pixel sample points (S4-3's triangles) this is
-  Direct3D's convention exactly: the back ends shift x and y by half a pixel, as Mesa does (−0.5).
+  Direct3D's convention exactly: the back ends shift vertices by half a pixel. Mesa shifts x by −0.5 and y by −0.375
+  (savagecontext.h's SUBPIXEL_X/Y); which y suits GL's edge rule is for S4-5's conformance to settle.
