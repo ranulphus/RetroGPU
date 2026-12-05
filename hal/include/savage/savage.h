@@ -45,11 +45,19 @@ void savage_text_mode(void);        /* the BCI stopped, then mode 3 by the BIOS 
 int  savage_vsync_wait(uint32_t timeout_us);           /* the next vertical retrace's start (3DA bit 3) */
 /* The display start by the CRTC: CR0D, CR0C and CR69's low bits, in 4-byte units (the ViRGE's; CR69 bit 7 clear) */
 int  savage_set_start(uint32_t byte_off);
-/* ... or by the primary stream: CR69 bit 7 set, MM81C0/81C4 (X's way); S4-1 measures which the CRTC follows */
-int  savage_set_start_ps(uint32_t byte_off);
+/* ... or by the primary stream: CR69 bit 7 set, MM81C0/81C4 and the stride (X's way, linear); S4-1 measures which the
+ * CRTC follows */
+int  savage_set_start_ps(uint32_t byte_off, int pitch_bytes);
 /* X's SavageGEReset: CR66 bit 1 pulsed (10 ms each way), up to nine times, until the queue is empty and the engine
  * idle; the timeout registers kept; 0, or -1 (savage_dead) */
 int  savage_engine_reset(void);
+
+/* cursor.c: the hardware cursor, 64 x 64, its 1 KB image at off (a multiple of 1 KB); colours 0xRRGGBB at 16/32 bits */
+int  savage_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512]);
+void savage_cursor_colours(uint32_t c0, uint32_t c1);
+void savage_cursor_show(int on);
+void savage_cursor_move(int x, int y);
+uint32_t savage_cursor_off(void);           /* the layer's place for it: the 4 KB under the COB */
 
 /* bci.c */
 /* The BCI on: the COB at the top of VRAM (128 KB; cob = 0: none, X's DisableCOB), the shadow status 32 bytes below

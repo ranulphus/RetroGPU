@@ -30,3 +30,25 @@ put back. It leaves the register window as the BIOS set it.
     width x bytes).
   - That includes 320x240, 400x300, 512x384, 640x400, 640x480, 720x480/576, 800x600, 1024x768, 1152x864, 1280x1024
     and 1600x1200, plus text modes 132x25 and 132x43 and the 4-bit 800x600.
+
+## S4-1: the command interface (bench E, 2026-12-05)
+
+- **The layer** (`hal/src/savage/chip.c`, `bci.c`, `cursor.c`; `libsavage.a`):
+  - the S3 keys and CR40 are kept and put back;
+  - the register window is switched on (CR40 bit 0);
+  - after the BIOS's mode set come X's settings (`SavageModeInit`'s VBE path);
+  - the display start works by the CRTC (CR0D/0C/69) or the primary stream (CR69 bit 7, 81C0/81C4, the stride);
+  - X's engine reset.
+- **The BCI** (X's `SavageInitialize2DEngine` for the Savage4):
+  - the COB is 128 KB at the top of VRAM (01FE0000 on 32 MB; COB_CNTL 40003FC0).
+  - **Shadow status in VRAM:** the chip writes its queue count and event tag into the last 32 bytes of the 4 KB
+    under the COB (01FDFFE0), X's place without DRI. The layer never polls the status register, since X's man page
+    warns that can lock the bus. The chip writes nothing into the PC's memory.
+  - Room is checked against X's high threshold (a command is at most 2560 entries), and idleness by an event tag
+    after a wait for both engines. Every wait is bounded; a queue that never drains is left alone (`savage_dead`).
+  - Without the COB, it writes 16 entries at a time after an idle queue, so nothing relies on PCI retries.
+- **SBCI** (640x480x16):
+  - the mode and colour bars;
+  - the BCI on: BCI_CNTL 0000000E, the first event back (shadow word 0 5C000000 = queue empty, word 1 the tag);
+  - 1,000 event round trips in 7.5 ms (7.5 µs each);
+  - 100 floods of 2,000 NOPs, each with an event, in 13.8 ms.

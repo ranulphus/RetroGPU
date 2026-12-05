@@ -241,14 +241,21 @@ int savage_set_start(uint32_t byte_off)
 
 /* The primary stream's start (X savage_accel.c:349-386): CR69 bit 7, both frame buffer addresses (multiples of 8:
  * X's MX branch masks with ~3; its Savage4 line ORs, likely a typo) and the stride in bytes, linear */
-int savage_set_start_ps(uint32_t byte_off)
+int savage_set_start_ps(uint32_t byte_off, int pitch_bytes)
 {
+    const uint32_t ld = (uint32_t)pitch_bytes;
     if ((byte_off & 7u) || byte_off >= savage.vram_bytes || !savage.mmio)
         return -1;
-    savage_cr_write(SAVAGE_CR_START_HI, (uint8_t)(savage_cr_read(SAVAGE_CR_START_HI) | 0x80));
+    savage_wr(SAVAGE_PS_STRIDE, (((ld * 2u) << 16) & 0x3FFFE000u) | (ld & 0x1FFFu));  /* (linear: X's, untiled) */
     savage_wr(SAVAGE_PS_ADDR0, byte_off);
     savage_wr(SAVAGE_PS_ADDR1, byte_off);
+    savage_cr_write(SAVAGE_CR_START_HI, (uint8_t)(savage_cr_read(SAVAGE_CR_START_HI) | 0x80));
     return 0;
+}
+
+uint32_t savage_cursor_off(void)
+{
+    return ((savage.vram_bytes - 0x20000u) & ~0x1FFFFu) - 4096u;
 }
 
 /* ---- The engine reset (X's SavageGEReset, not from a time-out's path) -------------------------------------- */
