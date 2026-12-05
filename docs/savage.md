@@ -92,3 +92,22 @@ put back. It leaves the register window as the BIOS set it.
     + (y % 8) x 4 x bytes a pixel + (x % 4) x bytes a pixel.
 - **The round trip:** tiled and back to linear, byte-exact at both depths. So a frame can be shown by a BCI blit from
   a tiled back buffer to the VBE screen, and read back the same way.
+
+## S4-3: the first triangles (bench E, 2026-12-05)
+
+- **STRI0** (DTRI0's scenes and reference): three overlapping Gouraud triangles at depths 0.5, 0.25 and 0.75 (LESS,
+  written), into a tiled 565 back buffer (DestCtrl: 10 tiles wide, Mesa's bit 7) with a tiled 16-bit depth buffer
+  (ZBufOffset).
+  - The state is Mesa 7.11.2's Savage4 start state (`savageDDInitState_s4`) as raw words for registers 0x1E-0x39,
+    after a WAIT_3D: the units off (TexCtrl 0x0020F040, NoTexMap / NoTexMap1), Z Less with Mesa's wToZEn, the
+    watermarks (0x1818, 0x4F000000), dPerfAccelEn, the scissor to 639,479, culling off.
+  - DRAW_PRIM with the DRM's skip flags (the specular and both units' coordinates skipped, 0xF8): x, y, z, 1/w and
+    the colour a vertex. The DRM's flags are the Savage4's: bit 0 Z, 1 W, 2 colour, 3 specular, 4-7 the two U/V
+    pairs. Mesa's own `Reg_DrawPrimitive` struct (no Z bit) is the Savage3D's.
+  - Then the BCI blit to the linear screen and read back.
+- **Results, first run:**
+  - the engine went idle;
+  - coverage: 20 pixels differing with centres at **whole pixels**, 570 at halves. The Savage4 samples at integer
+    pixel centres (Direct3D's rule), as Mesa's −0.5 x offset implies;
+  - colours: 999 in 1,000 within 8 levels, mean 2.40;
+  - depth: 10 pixels with another triangle's colour, all at shared edges.
