@@ -124,3 +124,27 @@ put back. It leaves the register window as the BIOS set it.
   (histogram of the largest channel error 0/1/2/3: 2080, 23392, 24704, 15360). The same over a texel's four pixels,
   so not dithering. The 32-bit texture path seems to keep 6 bits a channel inside. Within DOS-GL's tolerances;
   STEX's 32-bit check is that bound.
+
+## S4-3: mipmap levels (bench E, 2026-12-05)
+
+- **SMIP** (DMIP's twin): a 128 x 128 texture whose eight levels are each one colour, uploaded level by level in the
+  tiled layout (the last three, 4 x 4, 2 x 2 and 1 x 1, in their shared area), point-sampled with mipmaps (TexCtrl
+  filterMode 0, mipmapEnable, dMax 7) on 22-pixel quads of constant footprint. Sweeps of the scale k: isotropic (to
+  256, every level), turned 45 and 30 degrees, and k along one axis only.
+- **The packed small levels are right:** all eight levels taken in order, each exactly its colour, at 16 bits (565)
+  and 32 bits (8888). So `tex.c`'s tiny-level offsets (Mesa's) hold for both formats.
+- **The footprint is the area,** not the longer axis: the turned sweeps step where the isotropic one does, and k
+  along one axis takes the level the isotropic sweep takes at √k. λ = ½ log2 |det J| (texels a pixel).
+- **dBias is 1/32 of a level of λ,** positive blurrier: +32 halves every threshold's k, −32 doubles it. useDFraction
+  (TexCtrl bit 20, which Mesa never sets) changes nothing.
+- **The level is floor(1.25 (λ + dBias/32)):** level n is taken from λ = 0.8 n, not where GL rounds λ (n − 0.5). All
+  four runs (dBias 0, 10, ±32) fit this to within the sweep's eighth-octave steps: thresholds at k = 2^0.8n
+  (1.74, 3.03, 5.28, 9.19, 16.0, 27.9, 48.5).
+  - Mesa's +10 (its SAVAGE4_LOD_OFFSET, "~0.3 to get somewhere close to software") puts the first step at GL's
+    λ = 0.5. Past that the Savage4 goes to the smaller levels sooner than GL: level 7 from λ 5.3, GL's from 6.5.
+- **Per pixel:** down a quad in perspective (1/w from 1/8 to 1) the level steps 4, 3, 2, 1, 0 in one triangle; it
+  matches the area rule computed from that triangle's own mapping at each sampled row.
+- **No trilinear on one unit:** filterMode 3 (TFM_Trilin, as Mesa sets for LINEAR_MIPMAP_LINEAR), with or without
+  useDFraction, draws as nearest-level. A texture whose levels encode their number (green 32 n, red in odd levels)
+  shows pure levels over each quad's whole interior, at the same thresholds as point sampling: no blend, no dither.
+  Bilinear modes (1, 2) likewise. Whether the second unit (TexDescr's texBLoopEn) gives a blend is S4-4's question.
