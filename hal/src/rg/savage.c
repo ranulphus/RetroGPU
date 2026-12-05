@@ -1,12 +1,15 @@
-/* savage.c - the S3 Savage4 device (rg/device.h; docs/savage.md, the Savage4 plan's S4-2): the Savage layer
+/* savage.c - the S3 Savage4 device (rg/device.h; docs/savage.md, the Savage4 plan's S4-2 and S4-5): the Savage layer
  * (hal/src/savage, libsavage's calls) behind the device table, after the ViRGE's.
  *
  * Modes are the BIOS's (VBE), 16 or 32 bits a pixel, with X's settings after each set; the BCI started after it
- * (the COB and the cursor's 4 KB at the top of VRAM are the layer's: the heap ends below them). VRAM layout for
- * now: colour buffer A at 0, B (double buffering), a 16-bit depth buffer, then the heap, each 4 KB aligned, all
- * linear. The 3D engine wants its colour and depth buffers tiled: S4-3 changes the back and depth buffers to tiled
- * and the swap to a BCI blit from the back; until then a swap shows the hidden buffer by the CRTC's display start. */
+ * (the COB and the cursor's 4 KB at the top of VRAM are the layer's: the heap ends below them). The 3D engine draws
+ * only into tiled buffers (S4-3), so VRAM holds two linear screens (the BIOS's layout, shown by the display start),
+ * a tiled back buffer and a tiled depth buffer (Z16 with 16-bit colour, Z24 with an 8-bit stencil with 32: Mesa's
+ * pairs), then the heap. A swap blits the back into the hidden screen through the BCI (the DRM's swap), then shows
+ * it; the back keeps its picture. The back is RG_SURF_BACK for 2D (the descriptor's tile code set for it), and reads
+ * of it untile on the CPU. */
 #include "rg/device.h"
+#include "rg/savage_dev.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
 #include "mga/sys.h"
@@ -17,22 +20,17 @@
 #define MAX_MODES 32
 #define TEXTURE_RESERVE (512u * 1024u)   /* kept for textures when judging fit */
 
-static struct {
-    int      active;
-    int      width, height, pitch_bytes, bpp, z_pitch;
-    int      double_buffer, depth_bits;
-    uint32_t front_off, back_off, z_off, heap_off, heap_end;
-    int      front_is_a, draw_front;
-    savage_mode mode;
-    rg_open  hooks;
-} st;
+rg_savage_ctx rg_savage;
+#define st rg_savage
+static rg_open hooks;
+static savage_mode cur_mode;
 static int found;                       /* 0 not yet, 1 found, -1 none */
 static int mapped, graphics;
 static rg_info info;
 static rg_mode modes[MAX_MODES];
 static savage_mode smodes[MAX_MODES];
 static int nmodes;
-static uint32_t retrace_us;
+static uint32_t retrace_us, present_us;
 
 static int bytes_of(int bpp) { return bpp == 32 ? 4 : bpp == 8 ? 1 : 2; }
 static uint32_t vram_end(void) { return savage_cursor_off(); }     /* (the cursor, the shadow status, the COB above) */
@@ -79,14 +77,23 @@ static void caps(rg_caps *c)
     c->cursor = 1;
 }
 
-/* Whether double buffering and a depth buffer fit, with room for textures. */
+/* A tiled buffer's size: whole tiles (64 x 16 pixels at 16 bits, 32 x 16 at 32), 2 KB each */
+static int tile_w(int bpp) { return bpp == 32 ? 32 : 64; }
+static int tiled_pitch(int width, int bpp) { return (width + tile_w(bpp) - 1) / tile_w(bpp) * tile_w(bpp) * bytes_of(bpp); }
+static uint32_t tiled_bytes(int width, int height, int bpp)
+{
+    return (uint32_t)tiled_pitch(width, bpp) * (uint32_t)((height + 15) & ~15);
+}
+
+/* Whether double buffering and a depth buffer fit, with room for textures: the screens, the tiled back, the depth */
 static void judge(rg_mode *d)
 {
-    const uint32_t colour = (uint32_t)d->pitch_px * (uint32_t)bytes_of(d->color_bits) * (uint32_t)d->height;
-    const uint32_t z = (uint32_t)((d->width * 2 + 7) & ~7) * (uint32_t)d->height;
-    d->can_double_buffer = 2u * ALIGN4K(colour) + TEXTURE_RESERVE <= vram_end();
-    d->max_depth_bits = (d->can_double_buffer ? 2u : 1u) * ALIGN4K(colour) + ALIGN4K(z) + TEXTURE_RESERVE <=
-                        vram_end() ? 16 : 0;
+    const uint32_t colour = ALIGN4K((uint32_t)d->pitch_px * (uint32_t)bytes_of(d->color_bits) * (uint32_t)d->height);
+    const uint32_t back = ALIGN4K(tiled_bytes(d->width, d->height, d->color_bits));
+    const uint32_t z = ALIGN4K(tiled_bytes(d->width, d->height, d->color_bits));
+    d->can_double_buffer = 2u * colour + back + TEXTURE_RESERVE <= vram_end();
+    d->max_depth_bits = (d->can_double_buffer ? 2u : 1u) * colour + back + z + TEXTURE_RESERVE <= vram_end() ?
+                        (d->color_bits == 32 ? 24 : 16) : 0;
 }
 
 static int list_modes(rg_mode *out, int max)
@@ -121,19 +128,25 @@ static int list_modes(rg_mode *out, int max)
 
 /* ---- Buffers and showing ------------------------------------------------- */
 
-static uint32_t color_off(int front)
+uint32_t rg_savage_tiled_at(uint32_t off, int x, int y, int bpp)
 {
-    if (!st.double_buffer)
-        return st.front_off;
-    return st.front_is_a == !!front ? st.front_off : st.back_off;
+    const int bpb = bytes_of(bpp), tw = tile_w(bpp), across = st.tile_pitch_bytes / bpb / tw;
+    const uint32_t t = (uint32_t)(y / 16) * (uint32_t)across + (uint32_t)(x / tw);
+    const uint32_t sub = (uint32_t)((y % 16) / 8) * (uint32_t)(tw / 4) + (uint32_t)((x % tw) / 4);
+    return off + t * 2048u + sub * 32u * (uint32_t)bpb + (uint32_t)(y % 8) * 4u * (uint32_t)bpb + (uint32_t)(x % 4) * (uint32_t)bpb;
 }
 
 static int surface(int which, rg_surface *s)
 {
     if (!st.active)
         return -1;
-    s->off = color_off(which == RG_SURF_FRONT);
-    s->pitch_bytes = st.pitch_bytes;
+    if (which == RG_SURF_FRONT) {
+        s->off = st.screen_off[st.shown];
+        s->pitch_bytes = st.pitch_bytes;
+    } else {
+        s->off = st.back_off;
+        s->pitch_bytes = st.tile_pitch_bytes;
+    }
     s->bpp = st.bpp;
     s->width = st.width;
     s->height = st.height;
@@ -148,29 +161,35 @@ static int sync(void)
 {
     if (savage_sync(500000) != 0)
         return -1;
-    if (st.hooks.on_sync)
-        st.hooks.on_sync();
+    if (hooks.on_sync)
+        hooks.on_sync();
     return 0;
 }
 
-/* The hidden buffer shown by the CRTC's start, the engine idle first; with vsync, written then the retrace waited
- * for (SFLIP to confirm the Savage4's latch) */
+/* The back blitted into the hidden screen, the engine idle, then that screen shown (with vsync: the retrace waited
+ * for after the start is written, the order RGDEV and SFLIP used); single-buffered, into the one screen */
 static int swap(int vsync)
 {
-    uint32_t show;
-    if (!st.active || !st.double_buffer)
+    const int to = st.double_buffer ? !st.shown : 0;
+    uint32_t t0;
+    if (!st.active)
         return 0;
-    show = st.front_is_a ? st.back_off : st.front_off;
+    t0 = sys_time_us();
+    savage_set_target(st.screen_off[to], st.pitch_bytes, st.bpp);
+    savage_copy_from_tiled(st.back_off, st.tile_pitch_bytes, 0, 0, 0, 0, st.width, st.height);
     (void)savage_sync(500000);
-    savage_set_start(show);
+    present_us += sys_time_us() - t0;
+    if (!st.double_buffer)
+        return RG_SWAP_TARGET;
+    savage_set_start(st.screen_off[to]);
     if (vsync) {
-        const uint32_t t0 = sys_time_us();
-        if (st.hooks.wait)
-            st.hooks.wait();
+        t0 = sys_time_us();
+        if (hooks.wait)
+            hooks.wait();
         (void)savage_vsync_wait(50000);
         retrace_us += sys_time_us() - t0;
     }
-    st.front_is_a = !st.front_is_a;
+    st.shown = to;
     return RG_SWAP_TARGET;
 }
 
@@ -180,7 +199,9 @@ static int present_front(void) { return 0; }   /* (no scaled modes) */
 
 static void target(const rg_surface *s)
 {
-    savage_set_target(s->off, s->pitch_bytes, s->bpp);
+    /* (the tiled buffers by their offsets: the back for colour, the depth buffer for its clears) */
+    savage_set_target_tiled(s->off, s->pitch_bytes, s->bpp, st.active && (s->off == st.back_off ||
+                            (st.depth_bits && s->off == st.z_off)));
     savage_set_clip(0, 0, s->width, s->height);
 }
 
@@ -199,7 +220,7 @@ static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
 static int open_screen(const rg_open *o, rg_opened *out)
 {
     int bpp = o->color_bits ? o->color_bits : 16, i;
-    uint32_t colour, z;
+    uint32_t colour, end;
     rg_surface s;
     if (probe() != 0)
         return -1;
@@ -214,14 +235,15 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     memset(&st, 0, sizeof st);
-    st.hooks = *o;
-    st.mode = smodes[i];
+    hooks = *o;
+    cur_mode = smodes[i];
     st.width = o->width;
     st.height = o->height;
     st.bpp = bpp;
     st.pitch_bytes = smodes[i].pitch_bytes;
+    st.tile_pitch_bytes = tiled_pitch(st.width, bpp);
     st.double_buffer = o->double_buffer != 0;
-    st.depth_bits = o->depth_bits ? 16 : 0;
+    st.depth_bits = o->depth_bits ? (bpp == 32 ? 24 : 16) : 0;
     if (!mapped) {
         if (savage_map() != 0) {
             rg_set_error("cannot map the Savage4's frame buffer and registers");
@@ -230,8 +252,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
         mapped = 1;
     }
     graphics = 1;                       /* (about to leave text mode) */
-    if (savage_set_mode(&st.mode) != 0) {
-        rg_set_error("VBE mode %03x failed", st.mode.mode);
+    if (savage_set_mode(&cur_mode) != 0) {
+        rg_set_error("VBE mode %03x failed", cur_mode.mode);
         return -1;                      /* (the caller closes: the screen goes back) */
     }
     if (savage_bci_init(1) != 0) {
@@ -239,13 +261,15 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     savage_bci_gbd(0, st.pitch_bytes / bytes_of(bpp), bpp, SAVAGE_BD_TILE_NONE);
-    colour = (uint32_t)st.pitch_bytes * (uint32_t)st.height;
-    st.z_pitch = (st.width * 2 + 7) & ~7;
-    z = (uint32_t)st.z_pitch * (uint32_t)st.height;
-    st.front_off = 0;
-    st.back_off = st.double_buffer ? ALIGN4K(colour) : 0;
-    st.z_off = st.depth_bits ? ALIGN4K((st.double_buffer ? st.back_off : 0) + colour) : 0;
-    st.heap_off = ALIGN4K(st.depth_bits ? st.z_off + z : (st.double_buffer ? st.back_off : 0) + colour);
+    colour = ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
+    st.screen_off[0] = 0;
+    st.screen_off[1] = st.double_buffer ? colour : 0;
+    st.back_off = (st.double_buffer ? 2u : 1u) * colour;
+    end = st.back_off + ALIGN4K(tiled_bytes(st.width, st.height, bpp));
+    st.z_off = st.depth_bits ? end : 0;
+    if (st.depth_bits)
+        end += ALIGN4K(tiled_bytes(st.width, st.height, bpp));
+    st.heap_off = end;
     st.heap_end = vram_end();
     if (st.heap_off > st.heap_end) {
         rg_set_error("%dx%dx%d with these buffers needs %lu bytes of VRAM; %lu are free", st.width, st.height,
@@ -255,27 +279,29 @@ static int open_screen(const rg_open *o, rg_opened *out)
     if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
         st.heap_end = st.heap_off + o->heap_kb * 1024u;
     st.active = 1;
-    /* Everything clear: both colour buffers black, depth at its farthest; then the first buffer shown. */
-    st.front_is_a = 1;
+    /* Everything clear: the screens and the back black, depth at its farthest (stencil 0); the first screen shown */
     for (i = 0; i < (st.double_buffer ? 2 : 1); i++) {
-        s.off = i ? st.back_off : st.front_off;
-        s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
+        s.off = st.screen_off[i], s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
         target(&s);
         savage_fill(0, 0, st.width, st.height, 0);
     }
+    s.off = st.back_off, s.pitch_bytes = st.tile_pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
+    target(&s);
+    savage_fill(0, 0, st.width, st.height, 0);
     if (st.depth_bits) {
-        s.off = st.z_off, s.pitch_bytes = st.z_pitch, s.bpp = 16, s.width = st.width, s.height = st.height;
+        s.off = st.z_off;
         target(&s);
-        savage_fill(0, 0, st.width, st.height, 0xFFFF);
+        savage_fill(0, 0, st.width, st.height, st.depth_bits == 16 ? 0xFFFFu : 0x00FFFFFFu);
     }
     (void)savage_sync(500000);
-    savage_set_start(st.front_off);
+    savage_set_start(st.screen_off[0]);
     memset(out, 0, sizeof *out);
     out->width = st.width;
     out->height = st.height;
     out->pitch_px = st.pitch_bytes / bytes_of(bpp);
     out->double_buffer = st.double_buffer;
     out->depth_bits = st.depth_bits;
+    out->stencil_bits = st.depth_bits == 24 ? 8 : 0;
     out->color_bits = st.bpp;
     out->vsync = o->vsync != 0;
     out->mem_start = st.heap_off;
@@ -314,17 +340,19 @@ static int read_px(int front, int x, int y, int w, int h, uint8_t *rgba, int str
     if (!st.active)
         return -1;
     (void)savage_sync(500000);
-    fb = savage.fb + color_off(front);
+    fb = savage.fb + st.screen_off[st.shown];
     for (j = 0; j < h; j++, rgba += stride) {
         int sy = y + j;
         uint8_t *p = rgba;
-        if ((j & 15) == 15 && st.hooks.yield)
-            st.hooks.yield();
+        if ((j & 15) == 15 && hooks.yield)
+            hooks.yield();
         for (i = 0; i < w; i++, p += 4) {
             int sx = x + i;
             unsigned r = 0, g = 0, b = 0;
             if (sx >= 0 && sx < st.width && sy >= 0 && sy < st.height) {
-                const volatile uint8_t *q = fb + (uint32_t)sy * (uint32_t)st.pitch_bytes + (uint32_t)sx * (uint32_t)bpb;
+                /* (the screen shown, linear; the back untiled) */
+                const volatile uint8_t *q = front ? fb + (uint32_t)sy * (uint32_t)st.pitch_bytes + (uint32_t)sx * (uint32_t)bpb
+                                                  : savage.fb + rg_savage_tiled_at(st.back_off, sx, sy, st.bpp);
                 if (st.bpp == 32) {
                     b = q[0], g = q[1], r = q[2];
                 } else {
@@ -353,6 +381,7 @@ static void get_stats(rg_stats *s)
 {
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
+    s->present_us = present_us;
 }
 
 static void crash_lines(void) { }

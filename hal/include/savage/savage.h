@@ -58,10 +58,13 @@ int  savage_engine_reset(void);
 int  savage_sync(uint32_t timeout_us);
 int  savage_idle(void);
 void savage_set_target(uint32_t off, int pitch_bytes, int bpp);
+void savage_set_target_tiled(uint32_t off, int pitch_bytes, int bpp, int tiled);   /* (the 3D engine's buffers:
+                                            the chip's tiles, pitch_bytes a row of whole tiles' pixels) */
 void savage_set_clip(int x0, int y0, int x1, int y1);
 void savage_fill(int x, int y, int w, int h, uint32_t value);
 void savage_copy(int sx, int sy, int dx, int dy, int w, int h);
 void savage_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
+void savage_copy_from_tiled(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
 #define SAVAGE_MONO_TRANSPARENT 1u
 void savage_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg,
                  unsigned flags);

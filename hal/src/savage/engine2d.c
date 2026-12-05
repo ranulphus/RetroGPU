@@ -28,24 +28,30 @@
 #define REG_SBD     0xE4u
 #define BAND        2400            /* (words a command: under the BCI's 2560) */
 
-static uint32_t t_off;
+static uint32_t t_off, t_tile;
 static int t_pitch, t_bpp, t_bpb;
 static int c_x0, c_y0, c_x1 = 4095, c_y1 = 4095;
 
 static uint32_t xy(int x, int y) { return ((uint32_t)y << 16 | (uint32_t)x) & 0x0FFF0FFFu; }
-static uint32_t bd_hi(int pitch_bytes, int bpp)
+/* (a tiled surface's stride is its width in pixels, whole tiles: STILE's) */
+static uint32_t bd_hi(int pitch_bytes, int bpp, uint32_t tile)
 {
-    return SAVAGE_BD_STRIDE(pitch_bytes / (bpp / 8)) | SAVAGE_BD_BPP(bpp) | SAVAGE_BD_TILE_NONE | SAVAGE_BD_BW_DISABLE;
+    return SAVAGE_BD_STRIDE(pitch_bytes / (bpp / 8)) | SAVAGE_BD_BPP(bpp) | tile | SAVAGE_BD_BW_DISABLE;
 }
 static uint32_t pixel(uint32_t v) { return t_bpp == 8 ? v & 0xFFu : t_bpp == 16 ? v & 0xFFFFu : v; }
 
 int savage_sync(uint32_t timeout_us) { return savage_bci_idle_wait(timeout_us); }
 int savage_idle(void) { return savage_bci_idle_wait(2000u) == 0; }
 
-void savage_set_target(uint32_t off, int pitch_bytes, int bpp)
+void savage_set_target(uint32_t off, int pitch_bytes, int bpp) { savage_set_target_tiled(off, pitch_bytes, bpp, 0); }
+
+/* A target in the chip's tiles (tiled != 0: the 3D engine's colour and depth buffers, S4-3's layout), its pitch
+ * bytes a row of whole tiles' pixels */
+void savage_set_target_tiled(uint32_t off, int pitch_bytes, int bpp, int tiled)
 {
     uint32_t p[2];
     t_off = off, t_pitch = pitch_bytes, t_bpp = bpp, t_bpb = bpp / 8;
+    t_tile = !tiled ? SAVAGE_BD_TILE_NONE : bpp == 32 ? SAVAGE_BD_TILE_32 : SAVAGE_BD_TILE_16;
     c_x0 = c_y0 = 0, c_x1 = c_y1 = 4095;
     p[0] = SAVAGE_BCI_SET_REG(REG_WMASK, 1), p[1] = 0xFFFFFFFFu;  /* (every plane written: X's planemask) */
     (void)savage_bci_out(p, 2);
@@ -78,7 +84,7 @@ void savage_fill(int x, int y, int w, int h, uint32_t value)
     if (w <= 0 || h <= 0 || !trim(&x, &y, &w, &h, &dx, &dy))
         return;
     p[0] = SAVAGE_BCI_RECT | RECT_XP | RECT_YP | DEST_PBD_NEW | SRC_SOLID | SEND_COLOR | ROP_S;
-    p[1] = t_off, p[2] = bd_hi(t_pitch, t_bpp);
+    p[1] = t_off, p[2] = bd_hi(t_pitch, t_bpp, t_tile);
     p[3] = pixel(value);
     p[4] = xy(x, y), p[5] = xy(w, h);
     (void)savage_bci_out(p, 6);
@@ -86,7 +92,7 @@ void savage_fill(int x, int y, int w, int h, uint32_t value)
 
 /* A copy from a surface (src_off, src_pitch) to the target, the two possibly the same and overlapping: the direction
  * chosen so the source is read before it is written (EXA's SavageCopy: going left or up, from the last pixel) */
-static void copy(uint32_t src_off, int src_pitch, int sx, int sy, int dx, int dy, int w, int h)
+static void copy(uint32_t src_off, int src_pitch, uint32_t src_tile, int sx, int sy, int dx, int dy, int w, int h)
 {
     uint32_t p[10], cmd = SAVAGE_BCI_RECT | DEST_PBD | SRC_SBD_COLOR | ROP_S;
     int ox, oy, ddx, ddy;
@@ -104,20 +110,26 @@ static void copy(uint32_t src_off, int src_pitch, int sx, int sy, int dx, int dy
         sx += w - 1, dx += w - 1;
     if (!(cmd & RECT_YP))
         sy += h - 1, dy += h - 1;
-    p[0] = SAVAGE_BCI_SET_REG(REG_SBD, 2), p[1] = src_off, p[2] = bd_hi(src_pitch, t_bpp);
-    p[3] = SAVAGE_BCI_SET_REG(REG_PBD, 2), p[4] = t_off, p[5] = bd_hi(t_pitch, t_bpp);
+    p[0] = SAVAGE_BCI_SET_REG(REG_SBD, 2), p[1] = src_off, p[2] = bd_hi(src_pitch, t_bpp, src_tile);
+    p[3] = SAVAGE_BCI_SET_REG(REG_PBD, 2), p[4] = t_off, p[5] = bd_hi(t_pitch, t_bpp, t_tile);
     p[6] = cmd, p[7] = xy(sx, sy), p[8] = xy(dx, dy), p[9] = xy(w, h);
     (void)savage_bci_out(p, 10);
 }
 
 void savage_copy(int sx, int sy, int dx, int dy, int w, int h)
 {
-    copy(t_off, t_pitch, sx, sy, dx, dy, w, h);
+    copy(t_off, t_pitch, t_tile, sx, sy, dx, dy, w, h);
 }
 
 void savage_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h)
 {
-    copy(src_off, src_pitch_bytes, sx, sy, dx, dy, w, h);
+    copy(src_off, src_pitch_bytes, SAVAGE_BD_TILE_NONE, sx, sy, dx, dy, w, h);
+}
+
+/* ... from a tiled source (the 3D engine's back buffer to a linear screen: the device's swap) */
+void savage_copy_from_tiled(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h)
+{
+    copy(src_off, src_pitch_bytes, t_bpp == 32 ? SAVAGE_BD_TILE_32 : SAVAGE_BD_TILE_16, sx, sy, dx, dy, w, h);
 }
 
 /* One-bit pixels (X's SavageWriteBitmapCPUToScreenColorExpand): the command, the destination's descriptor, the
@@ -135,7 +147,7 @@ void savage_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
         n = 0;
         p[n++] = SAVAGE_BCI_RECT | RECT_XP | RECT_YP | SEND_COLOR | CLIP_LR | DEST_PBD_NEW | SRC_MONO | ROP_S |
                  ((flags & SAVAGE_MONO_TRANSPARENT) ? SRC_TRANSP : 0u);
-        p[n++] = t_off, p[n++] = bd_hi(t_pitch, t_bpp);
+        p[n++] = t_off, p[n++] = bd_hi(t_pitch, t_bpp, t_tile);
         p[n++] = xy(x, x + w - 1);              /* (left, right: BCI_CLIP_LR) */
         p[n++] = pixel(fg);
         if (!(flags & SAVAGE_MONO_TRANSPARENT))
@@ -174,7 +186,7 @@ void savage_image(int x, int y, int w, int h, const void *px, int stride)
         const int rows = (BAND - 8) / dw < h - j ? (BAND - 8) / dw : h - j;
         n = 0;
         p[n++] = SAVAGE_BCI_RECT | RECT_XP | RECT_YP | CLIP_LR | DEST_PBD_NEW | SRC_COLOR | ROP_S;
-        p[n++] = t_off, p[n++] = bd_hi(t_pitch, t_bpp);
+        p[n++] = t_off, p[n++] = bd_hi(t_pitch, t_bpp, t_tile);
         p[n++] = xy(x, x + w - 1);
         p[n++] = xy(x, y + j), p[n++] = xy(w, rows);
         for (i = 0; i < rows; i++) {
