@@ -1,0 +1,73 @@
+/* savage.h - RetroGPU's S3 Savage4 register layer (docs/savage.md, the Savage4 plan S4-0..S4-8): finding and mapping
+ * the chip, modes through its BIOS and X's settings after them, the display start, the engine reset, and the Burst
+ * Command Interface (BCI) every command goes through: its window, the command overflow buffer (COB) in VRAM, the
+ * status the chip writes into VRAM (shadow status: X's man page warns that reading the status register can lock the
+ * bus), and event tags as fences. Port-neutral: only mga/sys.h's platform calls. */
+#ifndef SAVAGE_SAVAGE_H
+#define SAVAGE_SAVAGE_H
+#include <stdint.h>
+
+typedef struct {
+    int      bus, dev;
+    uint16_t device_id;
+    uint8_t  revision;
+    uint32_t mmio_phys, fb_phys;    /* BAR0 (the registers, 512 KB), BAR1 (the frame buffer) */
+    uint32_t vram_bytes;            /* from CR36/CR68 (32 MB on bench E's card) */
+    volatile uint8_t *mmio;
+    volatile uint8_t *fb;           /* vram_bytes of BAR1 (not the tiled windows after them) */
+} savage_chip;
+
+extern savage_chip savage;
+/* 1 once the engine stayed busy through savage_engine_reset or a wait ran out on a stuck queue: from then on the layer
+ * neither writes the BCI nor waits on it (a write into a full queue holds the PCI bus) */
+extern int savage_dead;
+
+/* chip.c */
+int  savage_find(void);             /* 0: a Savage4 on PCI (buses 0-7); savage's PCI fields filled */
+int  savage_map(void);              /* 0: the registers and the frame buffer mapped, the extended registers unlocked */
+void savage_unmap(void);            /* the BCI stopped, the window and keys as found */
+uint8_t savage_cr_read(uint8_t index);
+void    savage_cr_write(uint8_t index, uint8_t value);
+uint8_t savage_sr_read(uint8_t index);
+void    savage_sr_write(uint8_t index, uint8_t value);
+static inline uint32_t savage_rd(uint32_t off) { return *(volatile uint32_t *)(savage.mmio + off); }
+static inline void savage_wr(uint32_t off, uint32_t v) { *(volatile uint32_t *)(savage.mmio + off) = v; }
+
+typedef struct {
+    uint16_t mode, width, height, bpp, pitch_bytes;
+} savage_mode;
+int  savage_list_modes(savage_mode *out, int max);
+int  savage_find_mode(int w, int h, int bpp, savage_mode *out);    /* bpp 8, 16 or 32 */
+/* The BIOS's mode set, then X's settings after it (savage_driver.c's SavageModeInit with VBE): the linear window,
+ * the register window, the engine on, the FIFO fetch delay, block write as the memory allows; 0 or -1 */
+int  savage_set_mode(const savage_mode *m);
+void savage_text_mode(void);        /* the BCI stopped, then mode 3 by the BIOS */
+int  savage_vsync_wait(uint32_t timeout_us);           /* the next vertical retrace's start (3DA bit 3) */
+/* The display start by the CRTC: CR0D, CR0C and CR69's low bits, in 4-byte units (the ViRGE's; CR69 bit 7 clear) */
+int  savage_set_start(uint32_t byte_off);
+/* ... or by the primary stream: CR69 bit 7 set, MM81C0/81C4 (X's way); S4-1 measures which the CRTC follows */
+int  savage_set_start_ps(uint32_t byte_off);
+/* X's SavageGEReset: CR66 bit 1 pulsed (10 ms each way), up to nine times, until the queue is empty and the engine
+ * idle; the timeout registers kept; 0, or -1 (savage_dead) */
+int  savage_engine_reset(void);
+
+/* bci.c */
+/* The BCI on: the COB at the top of VRAM (128 KB; cob = 0: none, X's DisableCOB), the shadow status 32 bytes below
+ * the cursor's 4 KB under it, written by the chip; the GBD for a target (see savage_bci_gbd). 0, or -1. */
+int  savage_bci_init(int cob);
+void savage_bci_stop(void);
+int  savage_bci_running(void);
+/* n dwords (at most 2560, X's largest command) into the BCI window, room waited for (bounded): 0, or -1 */
+int  savage_bci_out(const uint32_t *d, int n);
+/* An event tag after the 2D and 3D engines are idle: its number (never 0: the BIOS clears the tag at mode sets) */
+uint16_t savage_bci_event(void);
+int  savage_bci_event_wait(uint16_t tag, uint32_t timeout_us);         /* 0 when the chip has passed it */
+int  savage_bci_idle_wait(uint32_t timeout_us);                         /* an event, waited for */
+uint32_t savage_shadow_word(int k);         /* the shadow status's word k (0 the queue count, 1 the event tag) */
+uint32_t savage_bci_vram_top(void);         /* the first byte of VRAM the layer keeps (cursor, shadow, COB) */
+/* The global bitmap descriptor (the default target): a surface at off, stride_px pixels a row, bpp 8/16/32,
+ * tile SAVAGE_BD_TILE_*; set through the BCI (X's SavageSetGBD order: after the mode set) */
+int  savage_bci_gbd(uint32_t off, int stride_px, int bpp, uint32_t tile);
+extern void (*savage_trace)(const char *stage, uint32_t a, uint32_t b);       /* (a test's log of the set-up's steps) */
+
+#endif
