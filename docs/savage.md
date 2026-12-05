@@ -229,8 +229,9 @@ put back. It leaves the register window as the BIOS set it.
   are each one stage, on colour and alpha separately. GL's DECAL is Mesa's DecalAlpha (texel lerped over the
   diffuse by the texel's alpha). GL's BLEND, a lerp by a colour, needs two stages (Mesa's Blend0/Blend1).
 - Results are within about 4 levels of the exact arithmetic (the 32-bit path's precision, as in STEX).
-- **Not found yet:** trilinear filtering. TFM_Trilin draws the nearer level only on one unit (SMIP); arg2Sel 5-7
-  or the second unit (texBLoopEn) may be the way, untried.
+- **No trilinear found:** TFM_Trilin draws the nearer level only, on one unit (SMIP) and with the same texture in
+  both units under texBLoopEn, unit 1 passing unit 0's result on or taking its own texel (SMIP tri=2, 3: Mesa's
+  two-unit set-up). Every quad's interior is one level. GL's *_MIPMAP_LINEAR draw the nearer level.
 
 ## S4-4: blending, alpha test, specular, fog and the colour key (SBLEND, bench E, 2026-12-05)
 
