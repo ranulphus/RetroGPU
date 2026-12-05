@@ -231,3 +231,26 @@ put back. It leaves the register window as the BIOS set it.
 - Results are within about 4 levels of the exact arithmetic (the 32-bit path's precision, as in STEX).
 - **Not found yet:** trilinear filtering. TFM_Trilin draws the nearer level only on one unit (SMIP); arg2Sel 5-7
   or the second unit (texBLoopEn) may be the way, untried.
+
+## S4-4: blending, alpha test, specular, fog and the colour key (SBLEND, bench E, 2026-12-05)
+
+- **SBLEND:** a tiled 32-bit back buffer filled with Cd (A0 30 90 E0), quads of Cs (60 C8 50 30) over it, each against
+  GL's arithmetic.
+- **Blending:** all 64 pairs of DrawLocalCtrl's source (6:4) and destination (2:0) factors in Mesa's orders (source:
+  Zero, One, DstColour, 1−DstColour, SrcAlpha, 1−SrcAlpha, DstAlpha, 1−DstAlpha; destination: the same with SrcColour)
+  are GL's, colour and alpha, within 2 levels. The two high bits (9 and 8) change nothing: modes 8-15 are modes 0-7,
+  so there is no SRC_ALPHA_SATURATE. dstMinusSrc (bit 3) gives Cd − Cs whatever the factors (four pairs tried):
+  GL's REVERSE_SUBTRACT with ONE, ONE only.
+- **Alpha test** (DrawCtrl1 bit 31, its function in 30:28, the reference in DrawCtrl0 31:24): the eight functions are
+  GL's (7F, 80, 81 against 80).
+- **Specular** (DrawLocalCtrl's specShadeEn, bit 29): the specular colour added to the colour, alpha untouched.
+- **Fog** (FogCtrl: fogEn 28, the colour in 23:0):
+  - fogMode 1 (Mesa's): the specular's top byte f per vertex, the result C·f + fog·(1 − f), GL's convention (f = FF
+    no fog).
+  - fogMode 0, the table (registers 0x28-0x2F, 32 bytes, entry 0 nearest): per pixel, indexed by 32 z, or by 32 w
+    when wToZEn is off (the W buffer's w), byte FF no fog. So GL's fog per pixel by eye distance is possible with
+    the W buffer. FogCtrl's expShift (26:24) and fogEndShift (31:30) move the index (z 0.5 reads entry 0 with any
+    shift set); not measured further.
+- **No colour key:** texXprEn with TexXprClr equal to a texel (RGB565, both halves, byte-swapped, unit 0's half only,
+  with binaryFinalAlpha) draws the texel unchanged and opaque. Glide's chroma key takes the TNT2's way: keyed texture
+  variants with alpha 0 and the alpha test.
