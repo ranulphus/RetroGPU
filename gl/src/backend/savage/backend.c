@@ -79,7 +79,7 @@ typedef struct {
 
 static unsigned stamp;
 static uint32_t tris, lines_, points_;
-static int warned[12];
+static int warned[16];
 
 static void warn_once(int k, const char *what)
 {
@@ -515,8 +515,12 @@ static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GL
         if (colour && (op[2] == GL_SRC_COLOR || op[2] == GL_ONE_MINUS_SRC_COLOR))
             warn_once(6, "GL_INTERPOLATE_ARB by a colour: by its alpha");
         b |= colour ? TB_BLEND | TB_ADD_A2 : TB_ABLEND | TB_AADD_A2;
-        if (op[2] == GL_ONE_MINUS_SRC_ALPHA || op[2] == GL_ONE_MINUS_SRC_COLOR)
-            warn_once(7, "GL_INTERPOLATE_ARB by one minus an alpha: by the alpha");
+        if (op[2] == GL_ONE_MINUS_SRC_ALPHA || op[2] == GL_ONE_MINUS_SRC_COLOR) {
+            if (colour)
+                b |= TB_INVALPHA;       /* (the colour's alpha inverted, as with mod2 1; unmeasured with doBlend) */
+            else
+                warn_once(7, "GL_INTERPOLATE_ARB's alpha by one minus an alpha: by the alpha");
+        }
         c |= colour ? TC_CBLENDSEL(sel) : TC_ABLENDSEL(sel);
         break;
     }
@@ -709,8 +713,17 @@ static void validate(void)
         zb |= SAVAGE_ZB_ENABLE | SAVAGE_CF_ALWAYS;  /* (the stencil test needs the depth unit on: Mesa) */
     else
         zb |= SAVAGE_CF_ALWAYS;
-    if (dgl_gl.alpha_test)
-        dlc |= 1u << 25;                /* (Z written after the alpha test: Mesa's) */
+    if (dgl_gl.alpha_test) {
+        /* (DrawLocalCtrl bit 25, Mesa's wrZafterAlphaTst: fragments the alpha test rejects then write no depth, as GL
+         * wants; but with it the stencil isn't written at all (SDEPTH's sfail cases). With stencil writes it stays
+         * off, and rejected fragments write stencil and depth as passing ones do.) */
+        const int swrites = stencil && (dgl_gl.stencil_writemask & 255u) &&
+                            (sop(dgl_gl.stencil_fail) | sop(dgl_gl.stencil_zfail) | sop(dgl_gl.stencil_zpass));
+        if (!swrites)
+            dlc |= 1u << 25;
+        else
+            warn_once(12, "the alpha test with stencil writes: rejected fragments write the stencil and depth too");
+    }
     if (stencil) {
         zb |= ((uint32_t)dgl_gl.stencil_ref & 255u) << 16;
         SAVAGE_3D(SAVAGE_R_STENCILCTRL) = cf_of(dgl_gl.stencil_func) | 1u << 3 | (dgl_gl.stencil_mask & 255u) << 4 |
@@ -1082,14 +1095,21 @@ static void clear(GLbitfield mask)
         uint32_t v = rg_savage.depth_bits == 24
                    ? ((unsigned)dgl_gl.clear_stencil & 255u) << 24 | (uint32_t)(d * 16777215.0 + 0.5)
                    : (uint32_t)(d * 65535.0 + 0.5);
-        if (!((mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask) && rg_savage.depth_bits == 24)
-            warn_once(7, "a stencil clear clears the depth buffer too");
-        if ((mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && !(mask & GL_STENCIL_BUFFER_BIT) &&
-            rg_savage.depth_bits == 24 && dgl_gl.stencil_test)
-            warn_once(7, "a depth clear clears the stencil too");
         savage_set_target_tiled(rg_savage.z_off, rg_savage.tile_pitch_bytes, rg_savage.bpp, 1);
-        savage_set_clip(c[0], c[1], c[2], c[3]);
-        savage_fill(c[0], c[1], c[2] - c[0], c[3] - c[1], v);
+        if (rg_savage.depth_bits == 24) {   /* (by plane: the depth's 23-0, the stencil's 31-24 under its write mask) */
+            uint32_t planes = (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask ? 0x00FFFFFFu : 0;
+            if (mask & GL_STENCIL_BUFFER_BIT)
+                planes |= (dgl_gl.stencil_writemask & 255u) << 24;
+            savage_set_planemask(planes);
+            if (planes) {
+                savage_set_clip(c[0], c[1], c[2], c[3]);
+                savage_fill(c[0], c[1], c[2] - c[0], c[3] - c[1], v);
+            }
+            savage_set_planemask(0xFFFFFFFFu);
+        } else {
+            savage_set_clip(c[0], c[1], c[2], c[3]);
+            savage_fill(c[0], c[1], c[2] - c[0], c[3] - c[1], v);
+        }
     }
     savage_3d_wait_engines();
 }

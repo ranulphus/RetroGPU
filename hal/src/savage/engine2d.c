@@ -57,6 +57,14 @@ void savage_set_target_tiled(uint32_t off, int pitch_bytes, int bpp, int tiled)
     (void)savage_bci_out(p, 2);
 }
 
+/* The planes 2D writes (X's planemask: a fill or copy changes only the bits set; savage_set_target puts all back) */
+void savage_set_planemask(uint32_t mask)
+{
+    uint32_t p[2];
+    p[0] = SAVAGE_BCI_SET_REG(REG_WMASK, 1), p[1] = mask;
+    (void)savage_bci_out(p, 2);
+}
+
 void savage_set_clip(int x0, int y0, int x1, int y1)
 {
     c_x0 = x0, c_y0 = y0, c_x1 = x1, c_y1 = y1;

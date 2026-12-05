@@ -254,3 +254,40 @@ put back. It leaves the register window as the BIOS set it.
 - **No colour key:** texXprEn with TexXprClr equal to a texel (RGB565, both halves, byte-swapped, unit 0's half only,
   with binaryFinalAlpha) draws the texel unchanged and opaque. Glide's chroma key takes the TNT2's way: keyed texture
   variants with alpha 0 and the alpha test.
+
+## S4-5: DOS-GL's back end (bench E, 2026-12-05)
+
+- **The device** (`hal/src/rg/savage.c`, `rg/savage_dev.h`): two linear screens (the BIOS's mode), a tiled back
+  buffer and a tiled depth buffer (Z16 with 16-bit colour, Z24 with an 8-bit stencil with 32, Mesa's pairs), then the
+  heap. A swap blits the back into the hidden screen through the BCI and shows it by the display start. The back is
+  RG_SURF_BACK for 2D (the descriptors' tile code set for it); reads untile it on the CPU. RGDEV 8 of 8 at 16 bits;
+  STWOD unchanged.
+- **The back end** (`gl/src/backend/savage/backend.c`) has the TNT2 back end's shape: the shared clipper with a guard
+  band, window-space vertices (half a pixel up and left: whole-pixel centres), culling and polygon offset on the CPU,
+  polygons whole as fans. On top of S4-3 and S4-4's measurements:
+  - **Textures:** tiled by `tex.c` in RGB565, ARGB1555, ARGB4444 or ARGB8888. TexAddr is sent again after every
+    upload, so a texture made where a freed one was doesn't draw the old texels from the cache. dBias is +10 (the
+    first level step at GL's lambda 0.5) plus GL's LOD bias. One filter for both directions: GL's magnification
+    filter's.
+  - **Combiner:** GL's environments and GL_ARB_texture_env_combine (REPLACE, MODULATE, ADD, ADD_SIGNED, SUBTRACT,
+    INTERPOLATE by an alpha) on the stage table. GL_BLEND on one unit uses Mesa's two stages, the second multiplying by
+    unit 0's texel (mod2Sel 3). On unit 1, or with two textures, it's one stage, Cp (1 − Ct), exact for a black
+    environment colour (GLQuake's lightmaps).
+  - **The scales are on the final result** (SCOMB sweep 5): TexBlendCtrl0's LeftShiftVal scales the final colour and
+    TexBlendCtrl1's the final alpha, whichever stage they belong to. Unit 1's ×2 on unit 0's ×1 (Xash3D's overbright
+    lightmaps) is therefore exact.
+  - **Fog** per vertex in the specular's top byte, triangles split where the factor changes by more than a tenth
+    (the TNT2's).
+  - **Clears** by 2D fills on the tiled buffers, depth and stencil by plane (the 2D write mask, register 0xD7).
+  - **Stencil with the alpha test:** DrawLocalCtrl bit 25 (Mesa's wrZafterAlphaTst) makes fragments the alpha test
+    rejects write no depth, but with it the stencil isn't written at all, even by passing fragments. Without it,
+    rejected fragments run the stencil's operations and write depth. (SDEPTH's sfail cases: fail, depth-fail and
+    depth-pass operations with the bit on and off, passing and rejected fragments.) The back end sets it with the
+    alpha test unless the stencil is written, and says so once when it isn't set.
+- **Conformance on bench E:**
+  - **16 bits:** 49 of 49. The first run failed t21 (unit 1's GL_BLEND), t25 (unit 1's scales) and t36; the first two
+    were fixed as above. t36 is the hardware: the level rule (λ 2 biased +1 draws level 4, GL's 3) and no trilinear.
+    Its two regions are ignored for the Savage4 in the manifest.
+  - **32 bits** (`SET CT_BPP=32`): 49 of 49, then t33 and t45 (stencil) added to the Savage4's tests. t33 passes. t45
+    passes with two regions ignored, each recorded in the manifest: per-channel colour masks (the chip writes all
+    channels or none: Mesa falls back to software), and the alpha test before the stencil's operations (above).

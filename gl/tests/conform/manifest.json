@@ -27,9 +27,10 @@
    "g550",
    "r300",
    "nv30",
-   "radeon"
+   "radeon",
+   "savage"
   ],
-  "_why": "Stencil (8 bits): the software renderer's, and the G400 family's Z24+S8 at 32 bits (X5a.3; it skips itself where there is no stencil, as at 16 bits). The other cards with a stencil at 32 bits are to be added as each is checked. The R100 family (radeon: the T42's Mobility 7500, Z24S8 at 32 bits) added when checked (2026-12-03)."
+  "_why": "Stencil (8 bits): the software renderer's, and the G400 family's Z24+S8 at 32 bits (X5a.3; it skips itself where there is no stencil, as at 16 bits). The other cards with a stencil at 32 bits are to be added as each is checked. The R100 family (radeon: the T42's Mobility 7500, Z24S8 at 32 bits) added when checked (2026-12-03). The S3 Savage4 (Z24 with an 8-bit stencil at 32 bits) added when checked (2026-12-05)."
  },
  "t45": {
   "only": [
@@ -39,7 +40,8 @@
    "g550",
    "r300",
    "nv30",
-   "radeon"
+   "radeon",
+   "savage"
   ],
   "_why": "More stencil (GL_NEVER with a depth-fail operation, saturation, clears by plane), 24-bit depth, and the alpha test before the stencil's operations (t45_1): where t33 runs, skipping itself without 8 stencil and 24 depth bits."
  },
@@ -107,6 +109,54 @@
   }
  },
  "t36_0": {
-  "savage": {"ignore": [[424, 96, 488, 160], [136, 224, 584, 288]], "_why": "The Savage4's level rule (docs/savage.md, SMIP): level floor(1.25 (lambda + dBias/32)) where GL rounds lambda, so the top row's fifth square (lambda 2 biased by +1: GL's level 3) shows level 4; and no trilinear filter (TFM_Trilin draws the nearer level), so the middle row's mixes of two levels (squares 2-6) show one. Measured on bench E, 2026-12-05; the rest of the frame is compared."}
+  "savage": {
+   "ignore": [
+    [
+     424,
+     96,
+     488,
+     160
+    ],
+    [
+     136,
+     224,
+     584,
+     288
+    ]
+   ],
+   "_why": "The Savage4's level rule (docs/savage.md, SMIP): level floor(1.25 (lambda + dBias/32)) where GL rounds lambda, so the top row's fifth square (lambda 2 biased by +1: GL's level 3) shows level 4; and no trilinear filter (TFM_Trilin draws the nearer level), so the middle row's mixes of two levels (squares 2-6) show one. Measured on bench E, 2026-12-05; the rest of the frame is compared."
+  }
+ },
+ "t45_0": {
+  "savage": {
+   "ignore": [
+    [
+     20,
+     10,
+     300,
+     220
+    ]
+   ],
+   "_why": "The top-left panel draws through per-channel colour masks (green alone, then blue alone): the Savage4 writes every channel or none (Mesa's driver falls back to software for them), so its triangle shows blue, not cyan; said once (DGL-WARN). The other three panels (saturation, 24-bit depth, clears by plane) are compared."
+  }
+ },
+ "t45_1": {
+  "savage": {
+   "ignore": [
+    [
+     20,
+     140,
+     160,
+     340
+    ],
+    [
+     340,
+     140,
+     480,
+     340
+    ]
+   ],
+   "_why": "The alpha test before the stencil's operations: the Savage4 can't. With DrawLocalCtrl's wrZafterAlphaTst a rejected fragment writes nothing, but then the stencil isn't written at all; without it the stencil works but rejected fragments run its operations (and write depth) too (docs/savage.md, SDEPTH's sfail cases). DOS-GL takes the latter where the stencil is written, so each ramp's left half (which the alpha test rejects) shows the stencil's colour as well. Said once (DGL-WARN)."
+  }
  }
 }

@@ -357,6 +357,58 @@ int main(int argc, char **argv)
         hx_test("stencil", sok, sok ? "the eight ops and eight functions as GL's (Mesa's encodings)" :
                 "a stencil op or function differs (SDEPTH-STENCIL lines)");
 
+        {   /* sfail: what runs the stencil's fail and depth-fail operations (t45_1's case): stencil 0 and depth far
+             * (or near, 0, for the depth-fail cases), a 16-pixel quad at z 0.5, alpha FF (00 in the four "rejected"
+             * ones, which the alpha test rejects), each case alone */
+            static const struct { const char *what; int never, zfail, draw, atest, wrz; } cs[] = {
+                { "never/fail-op, drawing", 1, 0, 1, 0, 0 }, { "never/fail-op, no drawing", 1, 0, 0, 0, 0 },
+                { "never/fail-op, atest, wrZ", 1, 0, 0, 1, 1 }, { "never/fail-op, atest", 1, 0, 0, 1, 0 },
+                { "never/fail-op, drawing, atest", 1, 0, 1, 1, 0 },
+                { "zfail-op, drawing", 0, 1, 1, 0, 0 }, { "zfail-op, no drawing", 0, 1, 0, 0, 0 },
+                { "zfail-op, atest, wrZ", 0, 1, 0, 1, 1 }, { "zfail-op, atest", 0, 1, 0, 1, 0 },
+                { "z written, no drawing", 0, 0, 0, 0, 0 },
+                /* (alpha 0, the alpha test rejecting: GL changes neither stencil nor depth) */
+                { "rejected: zpass-op, z write", 0, 0, 1, 1, 0 }, { "rejected: zpass-op, z write, wrZ", 0, 0, 1, 1, 1 },
+                { "rejected: never/fail-op", 1, 0, 1, 1, 0 }, { "rejected: zfail-op", 0, 1, 1, 1, 0 },
+                { "passing: zpass-op, z write, wrZ", 0, 0, 1, 1, 1 },
+            };
+            const int n = (int)(sizeof cs / sizeof cs[0]);
+            clear_back();
+            zfill(0x00FFFFFFu);
+            for (k = 0; k < n; k++) {
+                int x, y;
+                if (cs[k].zfail)
+                    for (y = 0; y < 16; y++)
+                        for (x = 0; x < 16; x++)
+                            zwrite(8 + k * 24 + x, 300 + y, 0u);        /* (depth 0 there: z 0.5 fails LESS) */
+            }
+            for (k = 0; k < n; k++) {
+                uint32_t dlc = dlc0 & ~(SAVAGE_DLC_DRAW_UPDATE | SAVAGE_DLC_Z_UPDATE | 1u << 25);
+                if (cs[k].draw) dlc |= SAVAGE_DLC_DRAW_UPDATE;
+                if (cs[k].wrz) dlc |= 1u << 25;
+                if (k == 9 || (k >= 10 && !cs[k].never && !cs[k].zfail)) dlc |= SAVAGE_DLC_Z_UPDATE;
+                SAVAGE_3D(SAVAGE_R_DRAWLOCALCTRL) = dlc;
+                SAVAGE_3D(SAVAGE_R_ZBUFCTRL) = (zb0 & ~(0xFFu << 16)) | (cs[k].zfail || k >= 9 ? SAVAGE_CF_LESS :
+                                               SAVAGE_CF_ALWAYS) | (3u + (uint32_t)cs[k].zfail) << 16;
+                SAVAGE_3D(SAVAGE_R_STENCILCTRL) = (cs[k].never ? SAVAGE_CF_NEVER : SAVAGE_CF_ALWAYS) | 1u << 3 |
+                                                  0xFFu << 4 | 0xFFu << 12 | (cs[k].never ? 2u << 20 : 0u) |
+                                                  (cs[k].zfail ? 2u << 23 : 0u) |
+                                                  (k >= 10 && !cs[k].never && !cs[k].zfail ? 2u << 26 : 0u);
+                SAVAGE_3D(SAVAGE_R_DRAWCTRL1) = (SAVAGE_3D(SAVAGE_R_DRAWCTRL1) & 0x0FFFFFFFu) |
+                                                (cs[k].atest ? 1u << 31 | (uint32_t)SAVAGE_CF_GREATER << 28 : 0u);
+                SAVAGE_3D(SAVAGE_R_DRAWCTRL0) = (SAVAGE_3D(SAVAGE_R_DRAWCTRL0) & 0x00FFFFFFu) | 0x80u << 24;
+                quad(8 + k * 24, 300, 16, 16, 0.5f, 1.0f, k >= 10 && k < 14 ? 0x00FFFFFFu : 0xFFFFFFFFu);
+            }
+            SAVAGE_3D(SAVAGE_R_DRAWLOCALCTRL) = dlc0;
+            SAVAGE_3D(SAVAGE_R_DRAWCTRL1) &= 0x0FFFFFFFu;
+            SAVAGE_3D(SAVAGE_R_STENCILCTRL) = 7u | 0xFFu << 4 | 0xFFu << 12;
+            savage_bci_idle_wait(2000000u);
+            for (k = 0; k < n; k++) {
+                const uint32_t w = zread(16 + k * 24, 308);
+                hx_log("SDEPTH-SFAIL %-30s: stencil %02lx depth %06lx", cs[k].what, (unsigned long)(w >> 24),
+                       (unsigned long)(w & 0xFFFFFFu));
+            }
+        }
         {   /* edges: a fan of 16 around (200, 300) and a grid of 32 at (360, 220), integer vertices */
             static int tris[48][6];
             int nt = 0, x, y, r, twice = 0, missed = 0, wrong[4] = { 0, 0, 0, 0 };

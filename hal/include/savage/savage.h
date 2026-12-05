@@ -61,6 +61,7 @@ void savage_set_target(uint32_t off, int pitch_bytes, int bpp);
 void savage_set_target_tiled(uint32_t off, int pitch_bytes, int bpp, int tiled);   /* (the 3D engine's buffers:
                                             the chip's tiles, pitch_bytes a row of whole tiles' pixels) */
 void savage_set_clip(int x0, int y0, int x1, int y1);
+void savage_set_planemask(uint32_t mask);   /* (the bits 2D writes; savage_set_target: all) */
 void savage_fill(int x, int y, int w, int h, uint32_t value);
 void savage_copy(int sx, int sy, int dx, int dy, int w, int h);
 void savage_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
