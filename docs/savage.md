@@ -196,3 +196,37 @@ put back. It leaves the register window as the BIOS set it.
 - **The edge rule:** 48 triangles with integer vertices (a fan and a grid, edges through pixel centres), stencil
   incremented by each: no pixel drawn twice, none missed, and the outline exactly Direct3D's top-left rule at
   whole-pixel centres (the other three tie rules miss 246 to 540 pixels).
+
+## S4-4: the texture combiner (SCOMB, bench E, 2026-12-05)
+
+- **SCOMB** draws a small quad for each of 488 combiner words, unit 0 alone and unit 1 after unit 0, with distinct
+  inputs: the diffuse colour D (A0 28 48 88), the specular S (FF 10 20 30, its top byte the fog factor), the texels
+  T0 (60 C8 18 50) and T1 (D0 30 68 98), the constant K in TexBlendColor (38 58 B8 28). 32 bits, no blending; the
+  results logged and read by hand against the inputs.
+- **TexCtrl's texXprEn (bit 21) must be set for the texel's alpha:** without it the texel's alpha reads as FF (Mesa
+  sets it always: "needed to get alphatest and alpha blending working"). Its colour key then applies too (S4-4's
+  next probe).
+- **One stage (TexBlendCtrl, with TexCtrl's argument bits), measured:**
+
+| Field | Values |
+|---|---|
+| arg1Sel (bits 1:0; alpha 17:16) | 0 this unit's texel, 1 diffuse, 2 K, 3 the stage before (0 on unit 0) |
+| arg2Sel (4:2; alpha 20:18) | 0 the stage before (0 on unit 0), 1 diffuse, 2 K, 3 specular (alpha: the fog byte), 4 this unit's texel; 5-7 undetermined (not needed) |
+| TexCtrl clrArg1/2CopyAlpha (24, 25) | the argument's colour replaced by its alpha |
+| TexCtrl clrArg1Invert (26), alphaArg1/2Invert (30, 31); TBC invArg2 (6) | 1 − the argument (TexCtrl's clrArg2Invert, bit 27, showed no effect) |
+| TexCtrl clrBlendAlphaSel (23:22), alphaBlendAlphaSel (29:28) | the alpha α: 0 the texel's, 1 diffuse's, 2 K's, 3 the stage before's; TBC invAlpha (5): 1 − α |
+| mod2Sel (10:9; alpha 23:22) | the product M = arg1 × 0: arg2, 1: α, 2: 1 (3: not used: a stale factor on unit 0) |
+| doBlend (13; alpha 25) | M = arg1 × α, and the added arg2 is weighted 1 − α: a lerp arg1·α + arg2·(1 − α) |
+| mod1Sel (8; alpha 21) | 1: M = 0 (with addSel 1, arg2 alone) |
+| addSel (12:11; alpha add0Sel 24) | 0 nothing, 1 + arg2, 2 and 3 + the texel's alpha as a colour (alpha: + arg2's alpha) |
+| do2sCompl (14; alpha 26) | M − the added term (Direct3D's SUBTRACT: arg1 − arg2), each channel clamped at 0 |
+| addBiasEn (15) | − 0.5 (colour only): ADDSIGNED |
+| LeftShiftVal (31:30) | × 1, 2, 4 (3: × 1) |
+| colorDoDiffMul (29) | the colour result × the diffuse colour again |
+| premodSel (7), the stage clamps (27, 28) | no effect seen |
+
+- So Direct3D's SELECTARG1/2, MODULATE (2X, 4X), ADD, ADDSIGNED, SUBTRACT and BLEND{DIFFUSE,TEXTURE,FACTOR,CURRENT}ALPHA
+  are each one stage, on colour and alpha separately. GL's DECAL is Mesa's DecalAlpha (texel lerped over the
+  diffuse by the texel's alpha). GL's BLEND, a lerp by a colour, needs two stages (Mesa's Blend0/Blend1).
+- Results are within about 4 levels of the exact arithmetic (the 32-bit path's precision, as in STEX).
+- **Not found:** trilinear filtering. TFM_Trilin draws the nearer level only (SMIP), also with both units on.
