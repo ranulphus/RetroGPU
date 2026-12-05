@@ -250,21 +250,30 @@ void r200_3d_emit(const radeon_ctx3d *c, int all)
     W1(R200_RB3D_ROPCNTL, rb3d_ropcntl);
     for (i = 0; i < 3; i++) {
         const int cube = (now.tex[i].txformat | sent.tex[i].txformat) & RADEON_TXFORMAT_CUBIC_MAP_ENABLE;
-        W1(tx[i], tex[i].txfilter);
-        W1(tx[i] + 4u, tex[i].txformat);
-        W1(tx[i] + 8u, tex[i].txformat_x);
-        W1(tx[i] + 0x14u, tex[i].border_color);
-        if (all || cube) {
-            W1(tx[i] + 0x18u, tex[i].cubic_faces);
-            for (k = 0; k < 5; k++)
-                W1(to[i] + 4u + 4u * (uint32_t)k, tex[i].cubic_off[k]);
+        /* (a unit's words and a stage's four go together when any of them changed, as Mesa's r200 emits them in
+         * atoms: a stage's change sent alone (one register) was not taken for the next primitive, which drew with
+         * the stage before's words: Glide's conformance t13 on the P3, cells 8, 15 and 22) */
+        const int unit = all || memcmp(&now.tex[i], &sent.tex[i], sizeof now.tex[i]) != 0;
+        const int stage = all || memcmp(&now.st[i], &sent.st[i], sizeof now.st[i]) != 0;
+        if (unit) {
+            radeon_out(tx[i], now.tex[i].txfilter);
+            radeon_out(tx[i] + 4u, now.tex[i].txformat);
+            radeon_out(tx[i] + 8u, now.tex[i].txformat_x);
+            radeon_out(tx[i] + 0x14u, now.tex[i].border_color);
+            if (all || cube) {
+                radeon_out(tx[i] + 0x18u, now.tex[i].cubic_faces);
+                for (k = 0; k < 5; k++)
+                    radeon_out(to[i] + 4u + 4u * (uint32_t)k, now.tex[i].cubic_off[k]);
+            }
+            radeon_out(to[i], now.tex[i].txoffset);
         }
-        W1(to[i], tex[i].txoffset);
         W1(R200_PP_TFACTOR_0 + 4u * (uint32_t)i, tfactor[i]);
-        W1(R200_PP_TXCBLEND_0 + 0x10u * (uint32_t)i, st[i].cblend);
-        W1(R200_PP_TXCBLEND2_0 + 0x10u * (uint32_t)i, st[i].cblend2);
-        W1(R200_PP_TXABLEND_0 + 0x10u * (uint32_t)i, st[i].ablend);
-        W1(R200_PP_TXABLEND2_0 + 0x10u * (uint32_t)i, st[i].ablend2);
+        if (stage) {
+            radeon_out(R200_PP_TXCBLEND_0 + 0x10u * (uint32_t)i, now.st[i].cblend);
+            radeon_out(R200_PP_TXCBLEND2_0 + 0x10u * (uint32_t)i, now.st[i].cblend2);
+            radeon_out(R200_PP_TXABLEND_0 + 0x10u * (uint32_t)i, now.st[i].ablend);
+            radeon_out(R200_PP_TXABLEND2_0 + 0x10u * (uint32_t)i, now.st[i].ablend2);
+        }
     }
     sent = now;
     known = 1;

@@ -530,12 +530,22 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
     with the alpha scaled as the colour, as Mesa does. The RV280 draws DOT3_RGBA's alpha right; the 7500 couldn't.
 - **Conformance on the P3:**
   - **16 bits:** 49 of 49 (t34 runs on the software renderer only, as on every card).
-  - **32 bits** (`SET CT_BPP=32`): t01-t39 pass. After the P3's cold start at about 22:55 on 12-04, every GL program
-    there stalls in its first frame file's last write, with the VM inside the video BIOS's retrace wait. That
-    includes t01, and it happens at 16 bits too, with or without the ring. The layer's probes, RGDEV and DFLIP still
-    pass, and the R200 code is unchanged since the passing runs. With GLOS (2026-12-05).
+  - **32 bits** (`SET CT_BPP=32`): 49 of 49. After the P3's cold start on 12-04 every GL program there stalled in its
+    first frame file's last write: GLOS's IDE driver timing out, not the card. On GLOS's workaround kernel (main
+    25ace7a5: BIOS disk calls after three timeouts) the whole suite passed.
 - **A test killed with its ring running leaves the RV280's CP fetching from freed DOS memory:** GLOS's session-end
   guard doesn't know the RV280 yet. The next program's CP start resets it; GLOS adds the R200's IDs to its guard.
+
+### R2-5: Glide's back end (the R100's, on the R200)
+
+- Glide's R100 back end runs on the RV280 through the same translation; its probe refuses only the R300 family.
+- **Conformance t13 (the combine matrix) had three wrong cells**, 8, 15 and 22. Each drew with the cell before's
+  combine (cell 22 like cell 21, cell 8's DIFFUSE_ALPHA argument as nothing). `r200tri.c` sent only the registers
+  that changed, so between those cells one word of a stage went alone. Mesa's r200 sends a stage's four words
+  (TXCBLEND, TXCBLEND2, TXABLEND, TXABLEND2) and a unit's words as one atom. Sending them together whenever any of
+  them changed fixed all three cells: t13 passes.
+- The whole suite with that change: owed (the P3 went to GLOS's IDE work after t09). Before it: 25 of 27, t22
+  needing a capture device as everywhere, and t13.
 
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 
