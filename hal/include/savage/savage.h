@@ -52,6 +52,21 @@ int  savage_set_start_ps(uint32_t byte_off, int pitch_bytes);
  * idle; the timeout registers kept; 0, or -1 (savage_dead) */
 int  savage_engine_reset(void);
 
+/* engine2d.c: 2D drawing through the BCI, with the ViRGE layer's meaning (virge/virge.h): a target in VRAM (off and
+ * pitch_bytes multiples of 8, bpp 8/16/32), a clip (inclusive-exclusive) trimming everything; colours are pixel
+ * values of the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first byte */
+int  savage_sync(uint32_t timeout_us);
+int  savage_idle(void);
+void savage_set_target(uint32_t off, int pitch_bytes, int bpp);
+void savage_set_clip(int x0, int y0, int x1, int y1);
+void savage_fill(int x, int y, int w, int h, uint32_t value);
+void savage_copy(int sx, int sy, int dx, int dy, int w, int h);
+void savage_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
+#define SAVAGE_MONO_TRANSPARENT 1u
+void savage_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg,
+                 unsigned flags);
+void savage_image(int x, int y, int w, int h, const void *px, int stride);
+
 /* cursor.c: the hardware cursor, 64 x 64, its 1 KB image at off (a multiple of 1 KB); colours 0xRRGGBB at 16/32 bits */
 int  savage_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512]);
 void savage_cursor_colours(uint32_t c0, uint32_t c1);

@@ -147,12 +147,13 @@ DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgp
 DJ_SRC_VPROBE := tests/virge/vprobe.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
 DJ_SRC_SPROBE := tests/savage/sprobe.c
-SAVAGE_SRCS := hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c
+SAVAGE_SRCS := hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c hal/src/savage/engine2d.c
 build/djgpp/libsavage.a: $(SAVAGE_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_SBCI := tests/savage/sbci.c build/djgpp/libsavage.a
 DJ_SRC_SFLIP := tests/savage/sflip.c build/djgpp/libsavage.a
+DJ_SRC_STWOD := tests/savage/stwod.c tests/hal/sw2d.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
@@ -257,6 +258,8 @@ build/djgpp/VPROBE.EXE: tests/virge/vprobe.c
 build/djgpp/SPROBE.EXE: tests/savage/sprobe.c
 build/djgpp/SBCI.EXE: tests/savage/sbci.c build/djgpp/libsavage.a
 build/djgpp/SFLIP.EXE: tests/savage/sflip.c build/djgpp/libsavage.a
+build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libsavage.a
+build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
