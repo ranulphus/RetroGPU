@@ -724,5 +724,5 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 
 const mg_backend mg_radeon_backend = {
     "radeon", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
-    clear, swap, present_front, radeon_be_tri, tex_write, 32, 0, 0, 1, 16
+    clear, swap, present_front, radeon_be_tri, tex_write, 32, 0, 0, 1, 16, NULL, NULL
 };

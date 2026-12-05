@@ -52,7 +52,16 @@ typedef struct mg_backend {
                                          * can't be): no engine sync before it */
     int tex_min_w;                      /* a level's shortest row in video memory, in texels (0: 8); the Radeon's
                                          * rows are 32 bytes at least: 16 */
+
+    /* Buffers the core can't use as they are (the Savage4's tiled ones, kept with a linear copy at mg.buf_off and
+     * mg.aux_off): before the core reads or writes a buffer's linear copy (an LFB lock, a region read or write),
+     * lfb_access brings it up to date; after the core wrote it, lfb_done takes the writes back. flags: MG_LFB_WRITE,
+     * and MG_LFB_DEPTH where a colour lock's mode writes depth as well (the *_DEPTH modes). NULL: nothing. */
+    void (*lfb_access)(GrBuffer_t buffer, int flags);
+    void (*lfb_done)(GrBuffer_t buffer, int flags);
 } mg_backend;
+#define MG_LFB_WRITE 1
+#define MG_LFB_DEPTH 2
 
 extern const mg_backend *mg_be;         /* the back end of the card found (sst.c) */
 extern volatile uint8_t *mg_vram;       /* its video memory mapped (texture records, the LFB): set after probe */
@@ -64,5 +73,6 @@ extern const mg_backend mg_r128_backend; /* the ATI Rage 128 (backend/r128) */
 extern const mg_backend mg_radeon_backend; /* the ATI Radeon, R100 family (backend/radeon) */
 extern const mg_backend mg_r300_backend; /* the ATI Radeon, R300 family (backend/r300) */
 extern const mg_backend mg_nv30_backend; /* the NVIDIA NV30 family, Rankine (backend/nv30) */
+extern const mg_backend mg_savage_backend; /* the S3 Savage4 (backend/savage) */
 
 #endif

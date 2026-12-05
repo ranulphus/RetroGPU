@@ -698,5 +698,5 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 
 const mg_backend mg_nv30_backend = {
     "nv30", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
-    clear, swap, present_front, nv30_be_tri, tex_write, 256, 0, 0, 0, 0
+    clear, swap, present_front, nv30_be_tri, tex_write, 256, 0, 0, 0, 0, NULL, NULL
 };

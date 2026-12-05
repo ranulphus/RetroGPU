@@ -52,6 +52,10 @@ int mg_device_open(void)
         mg_be = &mg_nv30_backend;
         return 0;
     }
+    if (mg_savage_backend.probe() == 0) {
+        mg_be = &mg_savage_backend;
+        return 0;
+    }
     return -1;
 }
 

@@ -57,6 +57,7 @@ typedef struct {
     int         width, height, pitch_px;
     int         bpp;                 /* colour depth: 16, or 32 with MGAGLIDE bpp=32 */
     int         screen555;           /* 16-bit pixels are RGB555, not 565 (the ViRGE/DX: its 3D engine's only one) */
+    int         lfb_shadow;          /* every LFB lock through the shadow (the Savage4: screens at the BIOS's pitch) */
     int         scaled;              /* MGAGLIDE res=WxH: rendering larger than the game's size */
     double      sx, sy;              /* hardware pixels per game pixel */
     int         nbuffers, has_aux;

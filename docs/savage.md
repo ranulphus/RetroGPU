@@ -292,3 +292,42 @@ put back. It leaves the register window as the BIOS set it.
   - **32 bits** (`SET CT_BPP=32`): 49 of 49, then t33 and t45 (stencil) added to the Savage4's tests. t33 passes. t45
     passes with two regions ignored, each recorded in the manifest: per-channel colour masks (the chip writes all
     channels or none: Mesa falls back to software), and the alpha test before the stencil's operations (above).
+
+## S4-6: Glide's back end (bench E, 2026-12-05)
+
+- **`glide/src/backend/savage/savage.c`**, from the Radeon back end's shape: Glide's validated state into the 3D
+  registers, the Voodoo's level per triangle (one level bound; triangles split where it or table fog changes:
+  `share.c`), depth as the TNT2's (Z: ooz; W: a linear 1/w, compares reversed) in Z16, fog per vertex.
+- **Buffers:** each of Glide's two colour buffers is a tiled buffer (the device's back, and one more from the heap)
+  beside a linear screen (`mg.buf_off`); a swap blits the tiled back into its screen and shows it. The depth buffer
+  is tiled, with a linear copy for the LFB (`mg.aux_off`). Every LFB lock goes through the core's shadow
+  (`mg.lfb_shadow`: the screens' pitch isn't 2048 bytes). Two new back-end hooks, `lfb_access` and `lfb_done`
+  (NULL elsewhere), blit a buffer's tiled copy to its linear one before the core reads or writes it and back after
+  a write. The depth buffer goes with a colour lock whose mode writes depth (the `*_DEPTH` modes, conformance
+  t18's third frame). Drawing into the front buffer is blitted to the screen at each sync.
+- **Sampling:** the Voodoo samples at pixel centres, the Savage4 at whole pixels (S4-3), so the vertices move half a
+  pixel up and left. A further 3/64 left made t04's fill rule exact: −32/64 left 198 of its edge pixels different,
+  −33 132, −34 64, −35 none, −36 58; y −31 to −33 were worse than −32. The texture's mapping moves back by the extra
+  shift along its gradients. `MGL_SAVAGE_BIAS=x,y` (64ths) tries others.
+- **Combines on the two stages:** a stage is arg1 × (arg2, an alpha, or 1) plus or minus arg2, or a lerp by an
+  alpha, with the same texture level in both units so either stage reads the texel. Two things the conformance
+  showed:
+  - **Each stage must clamp** (TexBlendCtrl bits 27 and 28, Mesa's ADD words): without them an add wraps around
+    (0x88 + 0xA0 gives 0x28, SCOMB sweep 7), and t13's texture − iterated cell drew garbage through the second
+    stage.
+  - **mod2Sel 3 isn't used:** its multiplier was unit 0's texel in SCOMB's sweep 0 but the diffuse colour in
+    sweep 7 (the same words after other draws). A product whose factor and added term both want arg2 (Glide's
+    TEXTURE_TIMES_ITRGB_ADD_ALPHA) takes two stages instead: x × f, then the stage before + y.
+  - What can't be expressed is drawn as the nearest form and said once.
+- **Chroma key:** keyed texture variants (alpha 0) and the alpha test greater than 0, the TNT2's way (the chip's
+  colour key does nothing, SBLEND).
+- **Conformance on bench E:** 26 of 27, t22 needing a capture device as everywhere. The first run gave 21: t04 and
+  t08 (the sample point), t18 (depth from a colour lock), t13 (the stage clamps, the two-stage products) were
+  fixed as above. Two entries in the manifest for the Savage4:
+  - t07, W-buffering, doesn't gate (as on the TNT2, Rage 128 and R100). The chip's float Z encodes the stored value
+    with a mantissa linear in it; the Voodoo's W code's is linear in 1/w within each octave, so no scale makes
+    them agree.
+  - t13's cell 4 (the texel alone) is approximate: 55 pixels of one column at a texel boundary take the
+    neighbouring texel on alternate rows.
+- **The replays** (GLPLAY, against the G450's frames at tolerance 40, 5%): GTA (frames 60, 150, 240, 295) every
+  pixel within 40; Screamer Rally (60, 150, 250, 300) at most 0.23% of pixels beyond 40.

@@ -67,6 +67,10 @@
    "nv30": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the R300's): Glide's aux buffer is 16-bit, and Rankine's depth matches the colour's size"
+   },
+   "savage": {
+    "gate": false,
+    "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): the chip's float Z encodes the value stored with a mantissa linear in it, where the Voodoo's W code's is linear in 1/w within each octave, so no scale makes them agree (docs/savage.md)"
    }
   }
  },
@@ -196,6 +200,9 @@
       "r128": [
        12,
        13
+      ],
+      "savage": [
+       4
       ]
      },
      "names": [
@@ -223,7 +230,8 @@
       "texel x (1 - constant)",
       "texel x constant alpha",
       "iterated alpha as grey"
-     ]
+     ],
+     "why_savage": "cell 4 (the texel alone): one column of 55 pixels at a texel boundary takes the neighbouring texel on alternate rows, the chip's coordinate precision resolving a tie the other way (bench E, 2026-12-05)"
     }
    },
    "t13_1.png": {

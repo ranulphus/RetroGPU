@@ -11,6 +11,7 @@
  *   sweep 2  unit 0: arg1 1, arg2 4, doBlend 0/1, mod2Sel 0/2; each of TexCtrl's combiner fields alone
  *   sweep 3  unit 1 (unit 0 Copy, T0 through): arg1Sel x arg2Sel x mod2Sel as sweep 0
  *   sweep 5  the scale (LeftShiftVal) on unit 1 after unit 0's Copy, and on unit 0 with unit 1 after it
+ *   sweep 7  arg2's copy-alpha with a real texel alpha; D x T0 by mod2 3 with an add
  *   sweep 6  the lerp by each alpha select, with and without TexBlendCtrl's invAlpha
  *   sweep 4  unit 0, arg1 3 (zero on unit 0) and mod2 2, so the product is 0: what addSel 0-3 adds for each arg2,
  *            alone and with doBlend under clrBlendAlphaSel 0-2; then 2sCompl and addBias with addSel 1; premodSel
@@ -148,6 +149,15 @@ int main(int argc, char **argv)
             add(6, args(1, 4, 2) | 1u << 11 | 1u << 13 | 1u << 24 | 1u << 25 | 1u << 5, SAVAGE_TBC_NOTEXMAP1,
                 ctrl | k << 22 | k << 28, SAVAGE_TEXCTRL_OFF);
         }
+    }
+    {   /* sweep 7: arg2's copy-alpha (TexCtrl 25) with a real texel alpha, and D x T0 (mod2 3) + arg2 */
+        add(7, args(1, 4, 0), SAVAGE_TBC_NOTEXMAP1, ctrl, SAVAGE_TEXCTRL_OFF);                    /* D x T0 */
+        add(7, args(1, 4, 0), SAVAGE_TBC_NOTEXMAP1, ctrl | 1u << 25, SAVAGE_TEXCTRL_OFF);         /* D x T0.aaa */
+        add(7, args(1, 1, 2) | 1u << 11, SAVAGE_TBC_NOTEXMAP1, ctrl | 1u << 25, SAVAGE_TEXCTRL_OFF); /* D + D.aaa */
+        add(7, args(1, 1, 3), SAVAGE_TBC_NOTEXMAP1, ctrl, SAVAGE_TEXCTRL_OFF);                    /* D x T0 (m2 3) */
+        add(7, args(1, 1, 3) | 1u << 11, SAVAGE_TBC_NOTEXMAP1, ctrl, SAVAGE_TEXCTRL_OFF);         /* + D */
+        add(7, args(1, 1, 3) | 1u << 11, SAVAGE_TBC_NOTEXMAP1, ctrl | 1u << 25, SAVAGE_TEXCTRL_OFF); /* + D.aaa */
+        add(7, args(1, 2, 3) | 1u << 11, SAVAGE_TBC_NOTEXMAP1, ctrl, SAVAGE_TEXCTRL_OFF);         /* D x T0 + K */
     }
     /* the textures: one colour each */
     for (i = 0; i < 16; i++)

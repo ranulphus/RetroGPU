@@ -226,8 +226,9 @@ static uint32_t rdaux(uint32_t x, uint32_t y)
 
 static int need_shadow(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t mode, GrOriginLocation_t origin, FxBool pipe)
 {
-    if (mg.screen555)
-        return 1;                /* (the ViRGE: 555 pixels at the BIOS's pitch, not the Voodoo's 2048-byte stride) */
+    if (mg.screen555 || mg.lfb_shadow)
+        return 1;                /* (the ViRGE: 555 pixels at the BIOS's pitch, not the Voodoo's 2048-byte stride;
+                                  * the Savage4: its screens at the BIOS's pitch, its buffers tiled) */
     if ((type & 1) == GR_LFB_READ_ONLY) {
         if (buffer == GR_BUFFER_AUXBUFFER)
             return mg.zbits != 16 || origin == GR_ORIGIN_LOWER_LEFT || mg.scaled;
@@ -295,6 +296,11 @@ static FxBool lock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
         origin = mg.st.origin;
     if (writeMode == GR_LFBWRITEMODE_ANY)
         writeMode = buffer == GR_BUFFER_AUXBUFFER ? GR_LFBWRITEMODE_ZA16 : GR_LFBWRITEMODE_565;
+    if (mg_be->lfb_access)
+        mg_be->lfb_access(buffer, ((type & 1) == GR_LFB_WRITE_ONLY ? MG_LFB_WRITE : 0) |
+                                  (buffer != GR_BUFFER_AUXBUFFER && (writeMode == GR_LFBWRITEMODE_565_DEPTH ||
+                                   writeMode == GR_LFBWRITEMODE_555_DEPTH || writeMode == GR_LFBWRITEMODE_1555_DEPTH)
+                                   ? MG_LFB_DEPTH : 0));
     off = mg_buffer_offset(buffer);
     lk.active = 1;
     lk.buffer = buffer;
@@ -741,6 +747,10 @@ GR_ENTRY(FxBool, grLfbUnlock, (GrLock_t type, GrBuffer_t buffer))
         PROF_BACK(ps);
         MGA_UNUSED(ps);
     }
+    if ((type & 1) == GR_LFB_WRITE_ONLY && mg_be->lfb_done)
+        mg_be->lfb_done(lk.buffer, MG_LFB_WRITE | (lk.buffer != GR_BUFFER_AUXBUFFER &&
+                        (lk.mode == GR_LFBWRITEMODE_565_DEPTH || lk.mode == GR_LFBWRITEMODE_555_DEPTH ||
+                         lk.mode == GR_LFBWRITEMODE_1555_DEPTH) ? MG_LFB_DEPTH : 0));
     if ((type & 1) == GR_LFB_WRITE_ONLY && lk.buffer == GR_BUFFER_FRONTBUFFER)
         mg_present_front();
     lk.active = 0;
@@ -756,6 +766,8 @@ GR_ENTRY(FxBool, grLfbReadRegion, (GrBuffer_t src_buffer, FxU32 src_x, FxU32 src
     if (!mg.open || src_x + src_width > (FxU32)mg.width || src_y + src_height > (FxU32)mg.height)
         return FXFALSE;
     mg_be->sync();
+    if (mg_be->lfb_access)
+        mg_be->lfb_access(src_buffer, 0);
     off = mg_buffer_offset(src_buffer);
     pitch = (uint32_t)mg.pitch_px;
     for (y = 0; y < src_height; y++) {
@@ -793,6 +805,8 @@ GR_ENTRY(FxBool, grLfbWriteRegion, (GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 ds
     if (!mg.open || dst_x + src_width > (FxU32)mg.width || dst_y + src_height > (FxU32)mg.height)
         return FXFALSE;
     mg_be->sync();
+    if (mg_be->lfb_access)
+        mg_be->lfb_access(dst_buffer, MG_LFB_WRITE);
     off = mg_buffer_offset(dst_buffer);
     pitch = (uint32_t)mg.pitch_px;
     for (y = 0; y < src_height; y++) {
@@ -825,6 +839,8 @@ GR_ENTRY(FxBool, grLfbWriteRegion, (GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 ds
             }
         }
     }
+    if (mg_be->lfb_done)
+        mg_be->lfb_done(dst_buffer, MG_LFB_WRITE);
     if (dst_buffer == GR_BUFFER_FRONTBUFFER)
         mg_present_front();
     return FXTRUE;

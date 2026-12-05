@@ -161,6 +161,38 @@ static int covers(const int *t, int px, int py, int r)
     return 1;
 }
 
+/* Coverage of pixel centre (px, py) by a triangle with vertices in sixteenths (v16), the vertices first snapped to
+ * 1/q of a pixel (q 16: as given; 4, 8: rounded to nearest), the top-left rule */
+static int covers_q(const int *v16, int px, int py, int q)
+{
+    long ax, ay, bx, by, cx, cy, area;
+    int i, k = 16 / q;
+    long v[6];
+    for (i = 0; i < 6; i++)
+        v[i] = ((long)v16[i] + (v16[i] >= 0 ? k / 2 : -(k / 2))) / k * k;   /* (sixteenths, snapped) */
+    ax = v[0], ay = v[1], bx = v[2], by = v[3], cx = v[4], cy = v[5];
+    area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (area == 0)
+        return 0;
+    if (area < 0) {
+        long tx = bx, ty = by;
+        bx = cx, by = cy, cx = tx, cy = ty;
+    }
+    for (i = 0; i < 3; i++) {
+        const long x0 = i == 0 ? ax : i == 1 ? bx : cx, y0 = i == 0 ? ay : i == 1 ? by : cy;
+        const long x1 = i == 0 ? bx : i == 1 ? cx : ax, y1 = i == 0 ? by : i == 1 ? cy : ay;
+        const long e = (x1 - x0) * ((long)py * 16 - y0) - (y1 - y0) * ((long)px * 16 - x0);
+        if (e < 0)
+            return 0;
+        if (e == 0) {
+            const long dx = x1 - x0, dy = y1 - y0;
+            if (!((dy == 0 && dx > 0) || dy < 0))
+                return 0;
+        }
+    }
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     static const char *cf[8] = { "never", "less", "equal", "lequal", "greater", "notequal", "gequal", "always" };
@@ -408,6 +440,41 @@ int main(int argc, char **argv)
                 hx_log("SDEPTH-SFAIL %-30s: stencil %02lx depth %06lx", cs[k].what, (unsigned long)(w >> 24),
                        (unsigned long)(w & 0xFFFFFFu));
             }
+        }
+        {   /* subpix: 40 triangles, vertices at random sixteenths in (100..300, 220..420), each counted by the stencil
+             * (increment), against the top-left rule with the vertices as given and snapped to 1/8 and 1/4 */
+            static int tv[40][6];
+            uint32_t r = 12345u;
+            int nt = 40, x, y, q, wrong[3] = { 0, 0, 0 }, twice = 0;
+            for (k = 0; k < nt; k++)
+                for (i = 0; i < 6; i++) {
+                    r = r * 1664525u + 1013904223u;
+                    tv[k][i] = (int)((i & 1 ? 220u : 100u) * 16u + (r >> 8) % (200u * 16u));
+                }
+            clear_back();
+            zfill(0x00FFFFFFu);
+            SAVAGE_3D(SAVAGE_R_ZBUFCTRL) = zb0 | SAVAGE_CF_ALWAYS;
+            SAVAGE_3D(SAVAGE_R_STENCILCTRL) = SAVAGE_CF_ALWAYS | 1u << 3 | 0xFFu << 4 | 0xFFu << 12 | 3u << 26;
+            for (k = 0; k < nt; k++)
+                tri(tv[k][0] / 16.0f, tv[k][1] / 16.0f, tv[k][2] / 16.0f, tv[k][3] / 16.0f, tv[k][4] / 16.0f,
+                    tv[k][5] / 16.0f, 0.5f, 1.0f, 0xFFFFFFFFu);
+            SAVAGE_3D(SAVAGE_R_STENCILCTRL) = 7u | 0xFFu << 4 | 0xFFu << 12;
+            savage_bci_idle_wait(2000000u);
+            for (y = 215; y < 425; y++)
+                for (x = 95; x < 305; x++) {
+                    const int sv = (int)(zread(x, y) >> 24);
+                    static const int qs[3] = { 16, 8, 4 };
+                    for (q = 0; q < 3; q++) {
+                        int cnt = 0;
+                        for (k = 0; k < nt; k++)
+                            cnt += covers_q(tv[k], x, y, qs[q]);
+                        if (cnt != sv)
+                            wrong[q]++;
+                    }
+                    (void)twice;
+                }
+            hx_log("SDEPTH-SUBPIX pixels differing from the top-left rule with vertices in 1/16: %d, snapped to 1/8: %d, "
+                   "to 1/4: %d", wrong[0], wrong[1], wrong[2]);
         }
         {   /* edges: a fan of 16 around (200, 300) and a grid of 32 at (360, 220), integer vertices */
             static int tris[48][6];

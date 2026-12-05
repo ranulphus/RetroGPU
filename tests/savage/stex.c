@@ -4,7 +4,7 @@
  * (Mesa's Decal): with whole-pixel centres every pixel must be texel ((x - 100) / 4, (y - 100) / 4) exactly, outside
  * the quad the clear colour. Through the 3D layer (tri.c) into a tiled back buffer, blitted to the screen.
  *
- *   STEX [bpp=16|32]
+ *   STEX [bpp=16|32] [off=N]     (the texture N bytes past 8 MB: its base's alignment)
  *
  * HX-TEST lines: find, drawn, texels, outside; STEX-PIX the first wrong pixels. */
 #include "hx.h"
@@ -18,7 +18,7 @@
 #define W 640
 #define H 480
 #define BACK (4u << 20)
-#define TEX (8u << 20)
+static uint32_t TEX = 8u << 20;
 #define TS 64
 
 static uint32_t texel(int u, int v, int bpp)
@@ -36,6 +36,7 @@ int main(int argc, char **argv)
     static int ehist[16];
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "bpp=", 4)) bpp = atoi(argv[i] + 4);
+        else if (!strncmp(argv[i], "off=", 4)) TEX += (uint32_t)atoi(argv[i] + 4);
     hx_init(1, argv, "stex");
     if (savage_find() != 0 || savage_map() != 0 || savage_find_mode(W, H, bpp, &m) != 0 || savage_set_mode(&m) != 0 ||
         savage_bci_init(1) != 0) {
