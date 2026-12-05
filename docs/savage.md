@@ -69,3 +69,12 @@ put back. It leaves the register window as the BIOS set it.
 - **STWOD** (VTWOD's twin against `tests/hal/sw2d.c`): every case byte-exact at 8, 16 and 32 bits (fill, copy,
   copy-from, mono, image, mixed) on the first run. 32-bit fills keep all four bytes, despite EXA's "HW seems to
   ignore alpha".
+- **The device** (`hal/src/rg/savage.c`, `rg_savage_device`, after the ViRGE's in the device table):
+  - modes are the BIOS's, 16 and 32 bits; the BCI starts after each mode set;
+  - the heap ends below the layer's cursor, shadow-status and COB area;
+  - front, back and depth are linear for now, the swap by the CRTC's start (S4-3 makes back and depth tiled, the swap
+    a BCI blit);
+  - the probe leaves the chip as found (DOS-GL falls back to VBE software rendering while the Savage4 has no GL back
+    end).
+- **RGDEV** (`dev=savage bpp=16`): 8 of 8. Chosen, 27 modes, open with a double buffer and Z16 (heap 1843200 to
+  33419264), clears, 200 operations the same as the model, the swap, the cursor, close.
