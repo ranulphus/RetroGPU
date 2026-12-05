@@ -172,3 +172,27 @@ put back. It leaves the register window as the BIOS set it.
   model with centres at 0 is far off (mean 42). With the whole-pixel sample points (S4-3's triangles) this is
   Direct3D's convention exactly: the back ends shift vertices by half a pixel. Mesa shifts x by −0.5 and y by −0.375
   (savagecontext.h's SUBPIXEL_X/Y); which y suits GL's edge rule is for S4-5's conformance to settle.
+
+## S4-3: depth, W buffer, stencil, culling and the edge rule (bench E, 2026-12-05)
+
+- **SDEPTH** (DTRI32's twin): a tiled colour buffer with a tiled Z16 (16 bits) or Z24 + 8-bit stencil (32 bits; the
+  stencil in bits 31-24), the depth buffer read raw by the CPU, the colour through the blit.
+- **The depth buffer's tiles are the colour buffer's** (STILE's layout, 64 x 16 at 16 bits, 32 x 16 at 32).
+- **Z:** stored as z (2^n − 1) exactly (z = k/8 reads back as k·0x2000 or k·0x200000), whatever 1/w is, while
+  ZBufCtrl's wToZEn (bit 31) is set, as Mesa always has it.
+- **A W buffer with wToZEn off:** the chip then stores w = 1/(1/w), linear, clamped to 1: 1/w = 1, 2, 4 ... 256
+  stores FFFF, 8000, 4000 ... 0100 (and the same in 24 bits), z ignored. Glide's W buffering can use it directly,
+  with 1/w scaled by a constant so that w stays at or below 1 (a constant scale changes neither the perspective nor
+  the order).
+- **The eight compare functions** (Mesa's CF_ order: never, less, equal, lequal, greater, notequal, gequal, always)
+  are GL's, the incoming value against the stored one, for depth and for stencil. Mesa reverses its depth range
+  (near 1, far 0) and the functions with it for float Z's sake; the integer formats need neither.
+- **Float Z** (floatZEn, zExpOffset 16 for Z16 or 32 for Z24): Z16 exactly Mesa's encoding (4-bit exponent, 12-bit
+  mantissa); Z24 Mesa's (5 and 19 bits) with the mantissa's low 3 bits left 0.
+- **Stencil:** the eight ops in Mesa's STENCIL_ order (keep, zero, replace, incr clamped, decr clamped, invert, incr
+  wrapping, decr wrapping) and the eight functions with the reference in ZBufCtrl bits 23-16, all as GL's.
+- **Culling:** DrawCtrl1's cullMode 1 draws both, 2 culls triangles clockwise on the screen (y down), 3
+  anticlockwise ones.
+- **The edge rule:** 48 triangles with integer vertices (a fan and a grid, edges through pixel centres), stencil
+  incremented by each: no pixel drawn twice, none missed, and the outline exactly Direct3D's top-left rule at
+  whole-pixel centres (the other three tie rules miss 246 to 540 pixels).

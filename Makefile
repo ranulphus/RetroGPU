@@ -161,6 +161,7 @@ DJ_SRC_STRI0 := tests/savage/stri0.c build/djgpp/libsavage.a
 DJ_SRC_STEX := tests/savage/stex.c build/djgpp/libsavage.a
 DJ_SRC_SMIP := tests/savage/smip.c build/djgpp/libsavage.a
 DJ_SRC_SFMT := tests/savage/sfmt.c build/djgpp/libsavage.a
+DJ_SRC_SDEPTH := tests/savage/sdepth.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
@@ -270,6 +271,7 @@ build/djgpp/STRI0.EXE: tests/savage/stri0.c build/djgpp/libsavage.a
 build/djgpp/STEX.EXE: tests/savage/stex.c build/djgpp/libsavage.a
 build/djgpp/SMIP.EXE: tests/savage/smip.c build/djgpp/libsavage.a
 build/djgpp/SFMT.EXE: tests/savage/sfmt.c build/djgpp/libsavage.a
+build/djgpp/SDEPTH.EXE: tests/savage/sdepth.c build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
