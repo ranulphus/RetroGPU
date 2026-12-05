@@ -78,6 +78,8 @@ extern savage_ctx3d savage_3d;
 void savage_3d_init(uint32_t color_off, int width, int height, int bpp, uint32_t z_off, int zbits);
 void savage_3d_emit(void);
 void savage_3d_forget(void);                /* (every register sent at the next emit) */
+void savage_3d_tex_written(void);           /* (texels written: TexAddr sent again, the texture cache flushed) */
+void savage_3d_wait_engines(void);          /* (2D and 3D finished before what follows) */
 typedef struct {
     float x, y, z, rhw;                     /* window coordinates (whole-pixel centres), z 0..1, 1/w */
     uint32_t argb, spec;                    /* the colour; the specular, its top byte the fog factor */

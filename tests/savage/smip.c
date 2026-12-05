@@ -16,7 +16,9 @@
  *   SMIP tri=1 [...]                       (trilinear, TFM_Trilin: level n's green is 32 n and its red full in odd
  *                                           levels, so a quad's green / 32 is the level the chip blended to, its red
  *                                           the fraction; SMIP-LOD lines instead of the level tests; filt=N sets
- *                                           filterMode itself)
+ *                                           filterMode itself; tri=2 and 3: the same texture in unit 1 as well,
+ *                                           texBLoopEn, unit 1 passing unit 0's result on (2) or taking its own
+ *                                           texel (3): Mesa's two-unit set-up)
  *
  * Lines: SMIP-SWEEP NAME: a digit for each j (the level, or ? for a pixel that is no level's colour), SMIP-STEP NAME:
  * the k at which each level is first taken. Tests: find, drawn, levels (iso takes every level 0-7 in order, each
@@ -88,6 +90,7 @@ static void quad(float x, float y, const double m[4])
         v[i].x = x + (float)(dx + Q / 2.0), v[i].y = y + (float)(dy + Q / 2.0), v[i].z = 0.5f, v[i].rhw = 1.0f;
         v[i].argb = 0xFFFFFFFFu;
         v[i].u0 = (float)(0.5 + (m[0] * dx + m[1] * dy) / TS), v[i].v0 = (float)(0.5 + (m[2] * dx + m[3] * dy) / TS);
+        v[i].u1 = v[i].u0, v[i].v1 = v[i].v0;
     }
     savage_prim(SAVAGE_PRIM_LIST, v, 6);
 }
@@ -133,6 +136,15 @@ int main(int argc, char **argv)
     SAVAGE_3D(SAVAGE_R_TEXADDR0) = TEX | 2u;
     SAVAGE_3D(SAVAGE_R_TEXBLEND0) = SAVAGE_TBC_DECAL;
     savage_3d_skip(SAVAGE_SKIP_C1 | SAVAGE_SKIP_ST1);
+    if (tri >= 2) {     /* (tri=2: unit 1 too, the same texture, texBLoopEn, trilinear on both; unit 1 passes unit 0's
+                         * result (tri=2) or takes its own texel (tri=3)) */
+        SAVAGE_3D(SAVAGE_R_TEXDESCR) |= (7u | 7u << 4 | (bpp == 16 ? SAVAGE_TFT_RGB565 : SAVAGE_TFT_ARGB8888) << 8) << 12 |
+                                        1u << 26 | 1u << 24;
+        SAVAGE_3D(SAVAGE_R_TEXCTRL1) = SAVAGE_3D(SAVAGE_R_TEXCTRL0);
+        SAVAGE_3D(SAVAGE_R_TEXADDR1) = TEX | 2u;
+        SAVAGE_3D(SAVAGE_R_TEXBLEND1) = tri == 2 ? SAVAGE_TBC_NOTEXMAP1 : 0x00870410u;    /* (Mesa's Decal1) */
+        savage_3d_skip(SAVAGE_SKIP_C1);
+    }
     for (s = 0, idx = 0; s < NS; s++)
         for (j = 0; j < sweep_len(s); j++, idx++) {
             const double k = pow(2.0, (j - 4) / 8.0), a = s == 1 ? 0.78539816 : 0.52359878;

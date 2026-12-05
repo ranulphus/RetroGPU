@@ -10,6 +10,7 @@
  *   sweep 1  unit 0: arg1 1, arg2 4, each mod2Sel; every other TexBlendCtrl field alone at each of its values
  *   sweep 2  unit 0: arg1 1, arg2 4, doBlend 0/1, mod2Sel 0/2; each of TexCtrl's combiner fields alone
  *   sweep 3  unit 1 (unit 0 Copy, T0 through): arg1Sel x arg2Sel x mod2Sel as sweep 0
+ *   sweep 5  the scale (LeftShiftVal) on unit 1 after unit 0's Copy, and on unit 0 with unit 1 after it
  *   sweep 4  unit 0, arg1 3 (zero on unit 0) and mod2 2, so the product is 0: what addSel 0-3 adds for each arg2,
  *            alone and with doBlend under clrBlendAlphaSel 0-2; then 2sCompl and addBias with addSel 1; premodSel
  *            and mod1Sel against mod2 and doBlend
@@ -127,6 +128,17 @@ int main(int argc, char **argv)
                        (v & 8 ? 1u << 13 | 1u << 25 : 0u),
                 SAVAGE_TBC_NOTEXMAP1, ctrl, SAVAGE_TEXCTRL_OFF);
     }
+    {   /* sweep 5: the scale on unit 1 (unit 0 Copy): unit 1 prev x T1 with LeftShiftVal 0-3, with the stage clamps,
+         * with colorDoDiffMul; then the shift on unit 0 with unit 1 passing (NoTexMap1) or multiplying */
+        unsigned k;
+        for (k = 0; k < 4; k++) {
+            add(5, SAVAGE_TBC_COPY, args(3, 4, 0) | k << 30, ctrl, ctrl);
+            add(5, SAVAGE_TBC_COPY, args(3, 4, 0) | k << 30 | 1u << 27 | 1u << 28, ctrl, ctrl);
+            add(5, SAVAGE_TBC_COPY | k << 30, SAVAGE_TBC_NOTEXMAP1, ctrl, ctrl);
+            add(5, SAVAGE_TBC_COPY | k << 30, args(3, 4, 0), ctrl, ctrl);
+            add(5, SAVAGE_TBC_COPY | k << 30, args(3, 4, 0) | k << 30, ctrl, ctrl);
+        }
+    }
     /* the textures: one colour each */
     for (i = 0; i < 16; i++)
         tex[i] = T0_ARGB;
@@ -150,8 +162,8 @@ int main(int argc, char **argv)
         if (only >= 0 && cfg[i].sweep != only)
             continue;
         SAVAGE_3D(SAVAGE_R_TEXDESCR) = 2u | 2u << 4 | SAVAGE_TFT_ARGB8888 << 8 |
-                                       (cfg[i].sweep == 3 ? 2u | 2u << 4 | SAVAGE_TFT_ARGB8888 << 8 : 0u) << 12 |
-                                       1u << 25 | (cfg[i].sweep == 3 ? 1u << 26 | 1u << 24 : 0u) | 3u << 29;
+                                       (cfg[i].sweep >= 3 ? 2u | 2u << 4 | SAVAGE_TFT_ARGB8888 << 8 : 0u) << 12 |
+                                       1u << 25 | (cfg[i].sweep >= 3 ? 1u << 26 | 1u << 24 : 0u) | 3u << 29;
         SAVAGE_3D(SAVAGE_R_TEXCTRL0) = cfg[i].ctrl0;
         SAVAGE_3D(SAVAGE_R_TEXCTRL1) = cfg[i].ctrl1;
         SAVAGE_3D(SAVAGE_R_TEXBLEND0) = cfg[i].tbc0;

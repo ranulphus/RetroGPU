@@ -164,6 +164,8 @@ static const dgl_backend *backend_for(const rg_device *d)
                                                  * family's its own, RX5; the R200 family's the R100's, its words made
                                                  * the R200's by the layer: hal/src/radeon/r200tri.c, R2-4) */
         return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
+    if (d == dgl_savage_backend.dev)            /* (the S3 Savage4's: RetroGPU's docs/savage.md, S4-5) */
+        return &dgl_savage_backend;
     return NULL;
 }
 

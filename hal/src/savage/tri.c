@@ -12,9 +12,21 @@
 savage_ctx3d savage_3d;
 static savage_ctx3d sent;
 static int known;                       /* (0: every register sent at the next emit) */
+static int tex_dirty;                   /* TexAddr0/1 sent again at the next emit (the texture cache flushed) */
 static uint32_t skip_flags = SAVAGE_SKIP_C1 | SAVAGE_SKIP_ST0 | SAVAGE_SKIP_ST1;
 
 void savage_3d_forget(void) { known = 0; }
+
+/* Texels were written by the CPU: TexAddr0 and 1 go again at the next emit, which flushes the chip's texture cache
+ * (a texture made where a freed one was would otherwise be drawn with the old one's cached texels) */
+void savage_3d_tex_written(void) { tex_dirty = 1; }
+
+/* Both engines finished before what follows (2D between 3D: the clears, the swap's blit) */
+void savage_3d_wait_engines(void)
+{
+    const uint32_t w = SAVAGE_BCI_WAIT | SAVAGE_BCI_WAIT_2D | SAVAGE_BCI_WAIT_3D;
+    (void)savage_bci_out(&w, 1);
+}
 
 /* The state for a tiled colour buffer at color_off (16 or 32 bits) and a tiled depth buffer at z_off (16 bits, or 24
  * with 8 of stencil at 32 bits; zbits 0: none), width x height: Mesa's Savage4 start state, the units off, Gouraud */
@@ -50,13 +62,14 @@ void savage_3d_emit(void)
 {
     uint32_t p[2 + 2 + 28];
     int k = 0, n = 0, global = 0;
+#define CHANGED(i) (!known || savage_3d.r[i] != sent.r[i] || (tex_dirty && ((i) == 4 || (i) == 5)))
     while (k < 28) {
         int j;
-        if (known && savage_3d.r[k] == sent.r[k]) {
+        if (!CHANGED(k)) {
             k++;
             continue;
         }
-        for (j = k; j < 28 && (!known || savage_3d.r[j] != sent.r[j]); j++)
+        for (j = k; j < 28 && CHANGED(j); j++)
             ;
         if (k + 0x1E >= SAVAGE_R_FOGTABLE || j + 0x1E > SAVAGE_R_FOGTABLE)
             global = 1;
@@ -74,6 +87,8 @@ void savage_3d_emit(void)
     }
     sent = savage_3d;
     known = 1;
+    tex_dirty = 0;
+#undef CHANGED
 }
 
 void savage_3d_skip(uint32_t skip) { skip_flags = skip; }

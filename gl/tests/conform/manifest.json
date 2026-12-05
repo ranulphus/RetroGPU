@@ -105,5 +105,8 @@
    "frac": 0.02,
    "_why": "8 bits: as t38's: the textures are nearest-filtered at 2.25 pixels a texel with steps of up to 200 levels between neighbouring texels, so texel edges fall inside the 4x4 boxes that compare dithered frames; 0.46% (this PC) to 0.56% (devserver's merge tier, 2026-11-24) of pixels differ beyond 24, where the 16- and 32-bit frames match Mesa to 0.01%."
   }
+ },
+ "t36_0": {
+  "savage": {"ignore": [[424, 96, 488, 160], [136, 224, 584, 288]], "_why": "The Savage4's level rule (docs/savage.md, SMIP): level floor(1.25 (lambda + dBias/32)) where GL rounds lambda, so the top row's fifth square (lambda 2 biased by +1: GL's level 3) shows level 4; and no trilinear filter (TFM_Trilin draws the nearer level), so the middle row's mixes of two levels (squares 2-6) show one. Measured on bench E, 2026-12-05; the rest of the frame is compared."}
  }
 }
