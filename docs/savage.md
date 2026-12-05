@@ -148,3 +148,26 @@ put back. It leaves the register window as the BIOS set it.
   useDFraction, draws as nearest-level. A texture whose levels encode their number (green 32 n, red in odd levels)
   shows pure levels over each quad's whole interior, at the same thresholds as point sampling: no blend, no dither.
   Bilinear modes (1, 2) likewise. Whether the second unit (TexDescr's texBLoopEn) gives a blend is S4-4's question.
+
+## S4-3: texture formats, wraps and the bilinear filter (bench E, 2026-12-05)
+
+- **SFMT:** a 32 x 32 texture with every texel random, in each format Mesa uses on the Savage4, drawn twice size
+  with TBC_Copy, against the texels decoded (channels widened by repeating their bits); a 4 x 4 texture over four
+  periods in each wrap mode; the same texture magnified 16 times through the bilinear filter.
+- **Formats:** RGB565, ARGB1555, ARGB4444, ARGB8888, L8, I8, A8 and A4L4 all right, within 8 levels at 16 bits (the
+  565 screen's steps) and 3 at 32 (565 exact at 16 bits). Under Copy, A8's colour is white. At 32 bits the texel's
+  alpha is written to the colour buffer.
+- **DXT decodes S3's way, not D3D's:** a block with c0 ≤ c1 is three-colour in DXT3 and DXT5 as well as DXT1, and its
+  code 3 is the half colour, the same as code 2 (in DXT1 with alpha 0, where GL and D3D give transparent black).
+  - With that rule as SFMT's reference every texel is right in all three (within 4 levels at 32 bits for the
+    interpolated colours; DXT5's alpha within about 5 of the spec's eighths).
+  - **For DXT3/5, an exact fix at upload:** a block with c0 < c1 gets c0 and c1 swapped and its colour indices XORed
+    with 1, which makes it four-colour with the same four colours (c0 = c1 blocks are one colour either way).
+  - **DXT1:** RGBA textures differ only in a transparent texel's colour, which only blending with source factor ONE
+    shows. RGB DXT1 (opaque black for code 3) can't be put right in the block; S4-5 decodes those blocks that use
+    code 3 in three-colour mode.
+- **Wraps:** wrap, clamp (to the edge texel) and mirror (TAM 0, 1, 2), on each axis independently: every pixel
+  exact.
+- **Bilinear (filterMode 1):** GL's model with texel centres at +0.5 fits (mean 1.5 levels, worst 3 at 32 bits); the
+  model with centres at 0 is far off (mean 42). With the whole-pixel sample points (S4-3's triangles) this is
+  Direct3D's convention exactly: the back ends shift x and y by half a pixel, as Mesa does (−0.5).
