@@ -78,3 +78,17 @@ put back. It leaves the register window as the BIOS set it.
     end).
 - **RGDEV** (`dev=savage bpp=16`): 8 of 8. Chosen, 27 modes, open with a double buffer and Z16 (heap 1843200 to
   33419264), clears, 200 operations the same as the model, the swap, the cursor, close.
+
+## S4-3: tiled surfaces (bench E, 2026-12-05)
+
+- **STILE:** a linear pattern blitted by the BCI into a tiled surface (destination descriptor tile code 2 at 16 bits,
+  3 at 32), the tiled memory read raw, then blitted back.
+- **The layout, measured:** 2 KB tiles of 64 x 16 pixels at 16 bits and 32 x 16 at 32, row-major across the
+  surface's width in tiles, as X's `savage_driver.h` gives.
+- **But inside each tile, subtiles of 4 x 8 pixels,** row-major (16 x 2 subtiles at 16 bits, 8 x 2 at 32), each
+  subtile row-major. This is the layout Mesa's `savagetex.c` uses for textures. Pixel (0, 1) is 4 pixels into the
+  tile, not a row of 128 bytes.
+  - byte = tile x 2048 + ((y % 16) / 8 x (tile width / 4) + (x % tile width) / 4) x 32 x bytes a pixel
+    + (y % 8) x 4 x bytes a pixel + (x % 4) x bytes a pixel.
+- **The round trip:** tiled and back to linear, byte-exact at both depths. So a frame can be shown by a BCI blit from
+  a tiled back buffer to the VBE screen, and read back the same way.
