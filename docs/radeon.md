@@ -544,8 +544,12 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
   that changed, so between those cells one word of a stage went alone. Mesa's r200 sends a stage's four words
   (TXCBLEND, TXCBLEND2, TXABLEND, TXABLEND2) and a unit's words as one atom. Sending them together whenever any of
   them changed fixed all three cells: t13 passes.
-- The whole suite with that change: owed (the P3 went to GLOS's IDE work after t09). Before it: 25 of 27, t22
-  needing a capture device as everywhere, and t13.
+- **The whole suite** after GLOS's IDE fix (2026-12-05, P3 kernel main 25ace7a5 + kill-stack): 26 of 27, t22 needing
+  a capture device as everywhere. DOS-GL's suite again with the change: 49 of 49 at 16 and at 32 bits (t33 and t45,
+  the stencil, run).
+- **The replays** (GLPLAY on the P3, against the G450's frames at tolerance 40, 5%):
+  - GTA (frames 60, 150, 240, 295): every pixel within 40 (worst 36).
+  - Screamer Rally (frames 60, 150, 250, 300): within, at most 0.22% of pixels beyond 40 (frame 250).
 
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 
