@@ -161,9 +161,9 @@ static const dgl_backend *backend_for(const rg_device *d)
     if (d == dgl_r128_backend.dev)              /* (the ATI Rage 128's: RetroGPU's docs/rage128.md, R4) */
         return &dgl_r128_backend;
     if (d == dgl_radeon_backend.dev)            /* (the ATI Radeon's, R100 family: RetroGPU's docs/radeon.md, RD5; the R300
-                                                 * family's its own, RX5) */
-        return dgl_r300_wanted() ? &dgl_r300_backend : dgl_r200_found() ? NULL : &dgl_radeon_backend;   /* (the
-                                                 * R200 family: VBE's software renderer until its own back end, R2-4) */
+                                                 * family's its own, RX5; the R200 family's the R100's, its words made
+                                                 * the R200's by the layer: hal/src/radeon/r200tri.c, R2-4) */
+        return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
     return NULL;
 }
 

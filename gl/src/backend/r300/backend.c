@@ -1157,7 +1157,6 @@ static void stats(dgl_be_stats *s)
 
 /* The Radeon device found an R300-family chip: this back end, not the R100's (context.c's backend_for). */
 int dgl_r300_wanted(void) { return (radeon.flags & RADEON_R300) != 0; }
-int dgl_r200_found(void) { return (radeon.flags & RADEON_R200) != 0; }   /* (the R200 plan: no back end yet) */
 
 const dgl_backend dgl_r300_backend = {
     .name = "r300",

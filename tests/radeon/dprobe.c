@@ -20,6 +20,7 @@
 #include "mga/hal.h"
 #include "mga/sys.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ATI_VENDOR 0x1002
@@ -237,6 +238,7 @@ static void r500_lines(int bx, int dx, int modeset)
 int main(int argc, char **argv)
 {
     int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0, modeset = 0;
+    unsigned rom_at = 0;
     uint16_t did = 0, list[160];
     uint32_t bar0, bar1, bar2, cmd, idx_was;
     sys_rmregs r;
@@ -249,7 +251,21 @@ int main(int argc, char **argv)
             nopll = -1;
         else if (!strcmp(argv[i], "modeset"))
             modeset = 1;                        /* (R500: a VBE mode set and the AVIVO registers after it) */
+        else if (!strncmp(argv[i], "rom=", 4))  /* (rom=HEX: 256 bytes of the video BIOS's shadow from HEX - 64, for a
+                                                 * place a program was stopped at: the R200 plan's R2-4) */
+            rom_at = (unsigned)strtoul(argv[i] + 4, NULL, 16);
     hx_init(1, argv, "dprobe");                 /* (its own arguments only) */
+    if (rom_at) {
+        const uint8_t *rom = (const uint8_t *)sys_real_ptr(0xC000, 0);
+        unsigned a, k, from = rom_at >= 64u ? rom_at - 64u : 0u;
+        for (a = from; rom && a < from + 256u && a + 16u <= 0x10000u; a += 16u) {
+            char line[80];
+            int len = sprintf(line, "DPROBE-ROM c000:%04x", a);
+            for (k = 0; k < 16u; k++)
+                len += sprintf(line + len, " %02x", rom[a + k]);
+            hx_log("%s", line);
+        }
+    }
     cpu_line();
     for (bus = 0; bus < 8 && !found; bus++)       /* (an AGP card sits behind the AGP bridge, bus 1; a PCIe one
                                                      behind its root port, wherever the BIOS numbered it) */

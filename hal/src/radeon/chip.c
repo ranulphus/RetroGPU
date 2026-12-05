@@ -93,16 +93,16 @@ static const struct {
     { 0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)" },
     { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
     { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
-    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h; the P3's is a 5961 (2026-12-04): TCL and tiled Z, no HiZ,
-       no PLL errata (the R200 plan)) */
-    { 0x5960, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9250 (RV280)" },
-    { 0x5961, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
-    { 0x5962, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
-    { 0x5964, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 SE (RV280)" },
-    { 0x5965, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
-    { 0x4C6E, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
-    { 0x5C61, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
-    { 0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
+    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h; the P3's is a 5961 (2026-12-04): tiled Z, no HiZ, no PLL
+       errata (the R200 plan). Its transform engine isn't the R100's (tcl.c): no RADEON_HAS_TCL until its own) */
+    { 0x5960, RADEON_R200 | RADEON_TILED_Z, "Radeon 9250 (RV280)" },
+    { 0x5961, RADEON_R200 | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
+    { 0x5962, RADEON_R200 | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
+    { 0x5964, RADEON_R200 | RADEON_TILED_Z, "Radeon 9200 SE (RV280)" },
+    { 0x5965, RADEON_R200 | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
+    { 0x4C6E, RADEON_R200 | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
+    { 0x5C61, RADEON_R200 | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
+    { 0x5C63, RADEON_R200 | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
     /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
     { 0x5B60, RADEON_R300, "Radeon X300 / X550 (RV370)" },
     { 0x5B62, RADEON_R300, "Radeon X600 (RV370)" },

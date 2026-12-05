@@ -150,6 +150,10 @@ typedef struct {
         uint32_t txfilter, txformat, txoffset, txcblend, txablend, tfactor, border_color;
         uint32_t cubic_faces, cubic_off[5];     /* a cube map's faces 1-4 sizes, 0-4 offsets (TXOFFSET: face 5) */
     } tex[3];
+    /* (the R200 only, r200tri.c: units whose colour combine is DOT3_RGBA, its product replicated into the alpha. The
+     * R100's own bit for that, DOT_ALPHA_DONT_REPLICATE, sits inside its alpha word's C argument, so it can't be read
+     * back from the word; never written to an R100) */
+    uint32_t dot_rgba;
 } radeon_ctx3d;
 extern radeon_ctx3d radeon_3d;
 extern int radeon_3d_dirty;             /* (set by a caller that changed radeon_3d's words) */

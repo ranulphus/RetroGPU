@@ -102,15 +102,12 @@ static void op_of(uint32_t w, int alpha, uint32_t *op, uint32_t *scale)
  * register, -1 for the first) */
 static void stage_of(const radeon_ctx3d *c, int i, int prev, int out, r200_words *r)
 {
-    const uint32_t cw = c->tex[i].txcblend;
-    uint32_t aw = c->tex[i].txablend, op, scale, dot_alpha = 0;
-    const int cdot = (cw & RADEON_BLEND_CTL_MASK) == RADEON_BLEND_CTL_DOT3;
-    if (cdot) {
-        /* (RADEON_DOT_ALPHA_DONT_REPLICATE sits in the alpha word's C field on the R100: taken off it here) */
-        if (!(aw & RADEON_DOT_ALPHA_DONT_REPLICATE))
-            dot_alpha = R200_TXA_DOT_ALPHA;
-        aw &= ~RADEON_DOT_ALPHA_DONT_REPLICATE;
-    }
+    const uint32_t cw = c->tex[i].txcblend, aw = c->tex[i].txablend;
+    uint32_t op, scale, dot_alpha = 0;
+    /* (DOT3_RGBA: the colour's product into the alpha too, Mesa's R200_TXA_DOT_ALPHA, the alpha scaled as the colour;
+     * the caller says which units: radeon_3d.dot_rgba, as the R100's word can't) */
+    if (((c->dot_rgba >> i) & 1u) && (cw & RADEON_BLEND_CTL_MASK) == RADEON_BLEND_CTL_DOT3)
+        dot_alpha = R200_TXA_DOT_ALPHA;
     op_of(cw, 0, &op, &scale);
     r->st[i].cblend = csrc(cw & 0x1Fu, prev) | csrc((cw >> 5) & 0x1Fu, prev) << 5 | csrc((cw >> 10) & 0x1Fu, prev) << 10 |
                       ((cw & RADEON_COMP_ARG_A) ? R200_TXC_COMP_ARG_A : 0u) |
@@ -118,7 +115,12 @@ static void stage_of(const radeon_ctx3d *c, int i, int prev, int out, r200_words
                       ((cw & RADEON_COMP_ARG_C) ? R200_TXC_COMP_ARG_C : 0u) | op;
     r->st[i].cblend2 = (uint32_t)i << R200_TXC_TFACTOR_SEL_SHIFT | scale << R200_TXC_SCALE_SHIFT | R200_TXC_CLAMP_0_1 |
                        (uint32_t)(out + 1) << R200_TXC_OUTPUT_REG_SHIFT;
-    op_of(aw, 1, &op, &scale);
+    {
+        uint32_t cscale = scale;
+        op_of(aw, 1, &op, &scale);
+        if (dot_alpha)
+            scale = cscale;
+    }
     r->st[i].ablend = asrc(aw & 0xFu, prev) | asrc((aw >> 4) & 0xFu, prev) << 5 | asrc((aw >> 8) & 0xFu, prev) << 10 |
                       ((aw & RADEON_COMP_ARG_A) ? R200_TXA_COMP_ARG_A : 0u) |
                       ((aw & RADEON_COMP_ARG_B) ? R200_TXA_COMP_ARG_B : 0u) |
@@ -181,6 +183,10 @@ static void words_of(const radeon_ctx3d *c, r200_words *r)
         } else
             r->tex[i].txoffset = c->tex[i].txoffset;
         r->tfactor[i] = c->tex[i].tfactor;
+        /* (a cube map's unit: its third coordinate r, not q: RE_CNTL's VTX_STQn_D3D, Mesa's set_re_cntl_d3d. Without it
+         * the chip divided by r and sampled one face: conformance t42 on the P3) */
+        if (t & RADEON_TXFORMAT_CUBIC_MAP_ENABLE)
+            r->re_cntl |= R200_VTX_STQ0_D3D << (2 * i);
         if (r->pp_cntl & (RADEON_TEX_BLEND_0_ENABLE << i))
             last = i;
     }

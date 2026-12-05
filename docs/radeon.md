@@ -422,6 +422,121 @@ researched twice. Only the RV100 has been on a bench; the rest of this section i
   textures (`TXFORMAT` 12, 14, 15), cube maps (`PP_CUBIC_FACES_0-2` at 0x1D24), textures to 2048 a side, and a
   combiner per unit with add, subtract, signed add, blend, dot3 and a scale of 2 or 4.
 
+## The R200 family: the P3's Radeon 9200 (RV280)
+
+The P3 (bench B) has had a Radeon 9200 since 2026-12-04: 1002:5961 rev 01, an RV280 of the R200 family, with its
+second function 5941. The R200 keeps the R100's 2D engine, CRTC, cursor, memory controller, CP ring, PCI GART and
+engine reset, and adds its own CP microcode, depth tile codes and a new 3D engine: six texture units, 16 combiner
+stages, and vertices described by SE_VTX_FMT_0/1. The plan is R2-0 to R2-6. The research notes, MIT sources only,
+are in `~/bench-archive/radeon-src/notes/r200.md`.
+
+### R2-0: DPROBE (the P3, 2026-12-04)
+
+- **The card:** subsystem 2002:1002, BIOS "RADEON 9200 133-ASA0621-204", 128 MB, apertures at d0000000 and c8000000,
+  registers at dfef0000. MC_FB_LOCATION is 1fff0000; AGP 2.0 is offered but left off (PCI bus mastering through the
+  GART, as the 7500's). RBBM_STATUS reads 00000140 (idle) and the CP is off. DMEM over all 128 MB: clean.
+- **Clocks** (PLL): SCLK_CNTL 0x00007FFA has no FORCE bit set. The BIOS leaves every block dynamically clocked, the CP
+  included, with DYN_STOP_LAT at its maximum. CLK_PWRMGT_CNTL reads 0x00011100, SCLK_MORE_CNTL 0x000A0607 and
+  MCLK_CNTL 0xFF3F1212. This matters for R2-2.
+
+### R2-1: the layer and 2D by registers
+
+- `RADEON_R200` with the RV280's IDs (5960-5965, 4C6E, 5C61, 5C63): tiled Z, no HiZ, no PLL errata. There is no
+  `RADEON_HAS_TCL`: the R200's transform engine isn't the R100's (`tcl.c`).
+- The depth surface uses the R200's tile codes (DEPTH_32BPP 4, DEPTH_16BPP 5, against the R100's 2 and 3).
+- **DTWOD** passes byte-exact at 8, 16 and 32 bits.
+
+### R2-2: the command processor
+
+- **Microcode:** the R200's own table, `R200_cp_microcode` from Linux 2.6.29's radeon_microcode.h (MIT, AMD's notice).
+  246 of its 256 words differ from the R100's. There is no override file (linux-firmware's isn't MIT). The first
+  fetch works.
+- **Colour expansion:** type-0 HOST_DATA register writes, the R100 path's, stopped the R200's CP. On the R200 ring it
+  goes as CNTL_HOSTDATA_BLT packets (at most 4096 data dwords each, clipped to the rows' real width). Texture uploads
+  already used that packet.
+- **The intermittent stall:** at 32 bits through the ring, about 2 runs in 8-12 left the CP sitting at the 2D
+  set-up's WAIT_UNTIL (2D idle and clean). RBBM_STATUS read 80010140 (only the command stream busy), with the read
+  pointer just past the WAIT_UNTIL, always at the same place.
+  - Neither a different wait nor the 3D cache's purge helped.
+  - Removing the wait gave six clean runs, then run 7 wedged the P3's session past GLOS's kill hotkey, and the owner
+    power-cycled it.
+  - **The cause was dynamic clocking.** Linux's `r100_clock_startup` forces SCLK_CNTL's CP and VIP clocks on, plus
+    both display clocks on the RV250/RV280 ("We need to force on some of the block"). X.org once did the same: "Some
+    ASICs have bugs with dynamic-on feature". The layer now forces those four on while the R200's CP runs (0x0085FFFA)
+    and puts SCLK_CNTL back at the stop.
+  - With X.org's own set-up sequence restored (the 0x1714 flush and the WAIT_UNTIL), 27 runs in a row were clean:
+    12 at 32 bits and 15 at all three depths.
+- **A stuck ring** at the stop now gets the hard recovery (bus mastering off, the engines and the CP held), not the
+  brief reset. `radeon_text_mode` makes no BIOS mode set while the engine stays dead (the BIOS's register writes into
+  a full FIFO hold the bus: the 7500, 2026-11-25). DTWOD stops at the first stall with the engine's state, the ring
+  around the read pointer and SCLK_CNTL, then recovers.
+- **RGDEV** at 16 bits: 8 of 8. At 32 bits its draw and swap fail, as they do on every card: RGDEV's own model is
+  16-bit only (the TNT1 fails with the same numbers).
+- **DFLIP:** 479 frames in each phase at 60 Hz, no missed retraces. **DCURSOR** ran too. The owner watched both:
+  right.
+
+### R2-3: 3D through the R100's words (`r200tri.c`)
+
+- **The approach:** the plan had separate R200 back ends. Instead, on an R200 `tri.c` hands `radeon_3d`'s R100 words to
+  `r200tri.c`, which turns them into the R200's registers at each emit. The R100 probes, and DOS-GL's and Glide's
+  R100 back ends, then run on the RV280 as they are. R200-only abilities (six units, more stages, exact Glide
+  combines) can be added as extensions later.
+- **Why the translation is exact:** Mesa 7.11's r200 driver builds its stages from GL's texture environments argument
+  for argument as its radeon driver builds the R100's units (r200_texstate.c against radeon_texstate.c). The source
+  codes are the same (texture n is register Rn), and the ops map as follows:
+
+| R100 op | R200 stage |
+|---|---|
+| ADD | MADD |
+| SUBTRACT | MADD, C negated |
+| ADDSIGNED | MADD, C biased |
+| BLEND | LERP (same slots) |
+| DOT3 | DOT3 with A and B biased and scaled; the R100's ×4 is the R200's ×1 |
+
+- **The stages:** each stage writes R3 or R4 in turn, and the last writes R0 (the result). "Current" is the stage
+  before's register, or the vertex's colour at the first stage. TFACTOR_SEL is the unit.
+- **The units:** filters, anisotropy, wraps and levels sit at the R100's bits. The R100's LOD bias (a 128th of a level)
+  goes into TXFORMAT_X as Mesa's r200 writes it (0x08000000 a level, plus its 0x00600000 correction). A cube map's
+  faces move from the R100's arrangement (faces 0-4 in CUBIC_OFFSET, face 5 in TXOFFSET) to the R200's (face 0 in
+  TXOFFSET, faces 1-5 in CUBIC_OFFSET_F1-F5).
+- **Vertices:** homogeneous, (x·w, y·w, z·w, w), with the vertex engine dividing (VTE W0_FMT). This is the X550's
+  lesson (window coordinates with 1/w drew perspective wrong there) and Mesa's r200 software path with textures.
+  Without 1/w they are window coordinates with W forced to one. RE_CNTL's PERSPECTIVE bit is always on, as in Mesa.
+  Through the ring they go in 3D_DRAW_IMMD_2 packets (no format dword); by registers, as SE_VF_CNTL with
+  WALK_DATA (no R100 mode bit), then SE_PORT_DATA0. SE_TCL_STATE_FLUSH is written before every SE_VAP_CNTL.
+- **What carried over unchanged:** PP_MISC (less the R100's shadow bits), fog, blending, depth and stencil, colour
+  target, scissor and SE_CNTL (less bits 24-25). RB3D_CNTL loses ZBLOCK16 (the DRM sets it for the R100's microcode
+  only). The packed vertex colour reads right as the R100's ARGB dword, with no colour-order bit.
+- `hal/include/radeon/r200_reg.h` is Mesa 7.11.2's, vendored unchanged with its notice.
+- **On the card:**
+  - **DTRI0:** coverage exact, colours a mean of 2.24 off, depth right.
+  - **DTRI:** all 14 cases (random, mesh, Z, blend, every texture case), by registers and through the ring.
+  - **DTRI32:** Z24S8 with Z in bits 23-0 and stencil in 31-24, blend, stencil, alpha test, three units multiplied,
+    and the blend form A·(1−C) + B·C.
+  - **DMIP:** the level follows the largest single derivative, stepping at a footprint of 1.54 (rot45: 2.18).
+
+### R2-4: DOS-GL's back end (the R100's, on the R200)
+
+- **The R100 back end on the R200:** `backend_for` gives the R200 the R100 back end, and the layer translates its
+  words. The R200 entries carry no `RADEON_HAS_TCL`, so the R100's transform engine (`tcl.c`) is never used there.
+  GL_RENDERER says "Radeon 9200 (RV280)". The P3's bench card is "radeon" (the R100 class's tolerances).
+- **Two translations fixed by conformance:**
+  - **t42, cube maps:** the R200 reads a coordinate set's third component as q unless RE_CNTL's VTX_STQn_D3D bit is
+    set for the unit (Mesa's set_re_cntl_d3d for cube and 3D textures). Without it the chip divided by r and drew
+    one face.
+  - **t38, DOT3_RGBA:** the R100's DOT_ALPHA_DONT_REPLICATE (bit 9) sits inside its alpha word's C argument (in
+    X.org's header too), so the word can't say it. On the R200 the back end leaves that bit out and names its
+    DOT3_RGBA units in `radeon_3d.dot_rgba`, which never reaches an R100. The layer sets R200_TXA_DOT_ALPHA there,
+    with the alpha scaled as the colour, as Mesa does. The RV280 draws DOT3_RGBA's alpha right; the 7500 couldn't.
+- **Conformance on the P3:**
+  - **16 bits:** 49 of 49 (t34 runs on the software renderer only, as on every card).
+  - **32 bits** (`SET CT_BPP=32`): t01-t39 pass. After the P3's cold start at about 22:55 on 12-04, every GL program
+    there stalls in its first frame file's last write, with the VM inside the video BIOS's retrace wait. That
+    includes t01, and it happens at 16 bits too, with or without the ring. The layer's probes, RGDEV and DFLIP still
+    pass, and the R200 code is unchanged since the passing runs. With GLOS (2026-12-05).
+- **A test killed with its ring running leaves the RV280's CP fetching from freed DOS memory:** GLOS's session-end
+  guard doesn't know the RV280 yet. The next program's CP start resets it; GLOS adds the R200's IDs to its guard.
+
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 
 The owner's plan of 2026-11-25 (RX0-RX7: the probe, the 2D engine, a first triangle by register writes, the scenes

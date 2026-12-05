@@ -821,6 +821,7 @@ MGA_HOT static void validate(void)
     two = x1 != NULL;
     any_cube = (x0 && cube_unit[swap_st]) || (two && cube_unit[1]);
     pp = RADEON_SCISSOR_ENABLE | RADEON_ANTI_ALIAS_NONE | RADEON_TEX_BLEND_0_ENABLE;
+    c->dot_rgba = 0;
     for (i = 0; i < 2; i++) {
         rtex *x = i ? x1 : x0;
         int glu = swap_st ? 1 : i;
@@ -836,8 +837,12 @@ MGA_HOT static void validate(void)
         env_combines(glu, e, x->family, &rgb, &al, xlat);
         c->tex[i].txcblend = combine_word(&rgb, 0, i, i == 0);
         c->tex[i].txablend = combine_word(&al, 1, i, i == 0);
-        if (__builtin_expect(rgb.fn == GL_DOT3_RGB_ARB || rgb.fn == GL_DOT3_RGBA_ARB, 0))
-            c->tex[i].txablend = dot3_alpha(rgb.fn, c->tex[i].txablend);
+        if (__builtin_expect(rgb.fn == GL_DOT3_RGB_ARB || rgb.fn == GL_DOT3_RGBA_ARB, 0)) {
+            if (radeon.flags & RADEON_R200)     /* (its own dot-alpha bit: r200tri.c, from dot_rgba) */
+                c->dot_rgba |= rgb.fn == GL_DOT3_RGBA_ARB ? 1u << i : 0u;
+            else
+                c->tex[i].txablend = dot3_alpha(rgb.fn, c->tex[i].txablend);
+        }
         c->tex[i].tfactor = ub(e->color[3]) << 24 | ub(e->color[0]) << 16 | ub(e->color[1]) << 8 | ub(e->color[2]);
         pp |= i ? RADEON_TEX_1_ENABLE | RADEON_TEX_BLEND_1_ENABLE : RADEON_TEX_0_ENABLE;
     }
