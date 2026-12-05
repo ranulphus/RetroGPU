@@ -214,7 +214,7 @@ put back. It leaves the register window as the BIOS set it.
 | arg2Sel (4:2; alpha 20:18) | 0 the stage before (0 on unit 0), 1 diffuse, 2 K, 3 specular (alpha: the fog byte), 4 this unit's texel; 5-7 undetermined (not needed) |
 | TexCtrl clrArg1/2CopyAlpha (24, 25) | the argument's colour replaced by its alpha |
 | TexCtrl clrArg1Invert (26), alphaArg1/2Invert (30, 31); TBC invArg2 (6) | 1 − the argument (TexCtrl's clrArg2Invert, bit 27, showed no effect) |
-| TexCtrl clrBlendAlphaSel (23:22), alphaBlendAlphaSel (29:28) | the alpha α: 0 the texel's, 1 diffuse's, 2 K's, 3 the stage before's; TBC invAlpha (5): 1 − α |
+| TexCtrl clrBlendAlphaSel (23:22), alphaBlendAlphaSel (29:28) | the alpha α: 0 the texel's, 1 diffuse's, 2 K's, 3 the stage before's; TBC invAlpha (5): 1 − α, in the product and in the lerp (sweep 6) |
 | mod2Sel (10:9; alpha 23:22) | the product M = arg1 × 0: arg2, 1: α, 2: 1 (3: not used: a stale factor on unit 0) |
 | doBlend (13; alpha 25) | M = arg1 × α, and the added arg2 is weighted 1 − α: a lerp arg1·α + arg2·(1 − α) |
 | mod1Sel (8; alpha 21) | 1: M = 0 (with addSel 1, arg2 alone) |

@@ -517,7 +517,7 @@ static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GL
         b |= colour ? TB_BLEND | TB_ADD_A2 : TB_ABLEND | TB_AADD_A2;
         if (op[2] == GL_ONE_MINUS_SRC_ALPHA || op[2] == GL_ONE_MINUS_SRC_COLOR) {
             if (colour)
-                b |= TB_INVALPHA;       /* (the colour's alpha inverted, as with mod2 1; unmeasured with doBlend) */
+                b |= TB_INVALPHA;       /* (the lerp's alpha inverted: SCOMB sweep 6) */
             else
                 warn_once(7, "GL_INTERPOLATE_ARB's alpha by one minus an alpha: by the alpha");
         }
