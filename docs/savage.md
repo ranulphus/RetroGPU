@@ -52,3 +52,20 @@ put back. It leaves the register window as the BIOS set it.
   - the BCI on: BCI_CNTL 0000000E, the first event back (shadow word 0 5C000000 = queue empty, word 1 the tag);
   - 1,000 event round trips in 7.5 ms (7.5 µs each);
   - 100 floods of 2,000 NOPs, each with an event, in 13.8 ms.
+- **The soak** (SBCI secs=600): 6,220,802 rounds of NOP floods (1-2500 entries) and event tags in 600 s. No stall and
+  no bus lock: S4-1's exit for the BCI.
+- **Without the COB** (X's DisableCOB; STWOD `nocob`), the first event never came back within 50 ms: the shadow
+  status may not be written without the COB on this card, or 16-entry writes after an idle queue meet something
+  else. The COB is X's default and is needed for 3D anyway, so the layer runs with it. The no-COB path is unproven.
+
+## S4-2: 2D through the BCI (bench E, 2026-12-05)
+
+- **engine2d.c**, with the ViRGE layer's calls' meaning:
+  - fills: SRC_SOLID with the colour sent, ROP 0xCC (the DRM's clears' form);
+  - copies: both descriptors loaded by SET_REGISTER, the direction chosen for overlaps (EXA's SavageCopy);
+  - colour expansion (XAA's form: one row a rectangle, the left-right clip, MSB leftmost as given) and images (EXA's
+    upload): in bands of rows under the BCI's largest command, each band its own command;
+  - the clip applied exactly before anything is sent.
+- **STWOD** (VTWOD's twin against `tests/hal/sw2d.c`): every case byte-exact at 8, 16 and 32 bits (fill, copy,
+  copy-from, mono, image, mixed) on the first run. 32-bit fills keep all four bytes, despite EXA's "HW seems to
+  ignore alpha".
