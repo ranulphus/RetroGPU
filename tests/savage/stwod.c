@@ -421,7 +421,7 @@ static int depth(int b)
 int main(int argc, char **argv)
 {
     int i, d8 = 0, d16 = 0, d32 = 0;
-    hx_init(argc, argv, "stwod");
+    hx_init(1, argv, "stwod");                 /* (its own arguments only) */
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "8")) d8 = 1;
         else if (!strcmp(argv[i], "16")) d16 = 1;
