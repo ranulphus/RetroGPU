@@ -145,6 +145,8 @@ build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
                 build/djgpp/libr128.a build/djgpp/libradeon.a
 DJ_SRC_VPROBE := tests/virge/vprobe.c
+# The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
+DJ_SRC_SPROBE := tests/savage/sprobe.c
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -245,6 +247,7 @@ build/djgpp/FOGPROBE.EXE: tests/hal/fogprobe.c
 build/djgpp/CLOCKMON.EXE: tests/hal/clockmon.c
 build/djgpp/MSPLIT.EXE: tests/hal/msplit.c
 build/djgpp/VPROBE.EXE: tests/virge/vprobe.c
+build/djgpp/SPROBE.EXE: tests/savage/sprobe.c
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
