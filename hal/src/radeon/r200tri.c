@@ -251,8 +251,8 @@ void r200_3d_emit(const radeon_ctx3d *c, int all)
     for (i = 0; i < 3; i++) {
         const int cube = (now.tex[i].txformat | sent.tex[i].txformat) & RADEON_TXFORMAT_CUBIC_MAP_ENABLE;
         /* (a unit's words and a stage's four go together when any of them changed, as Mesa's r200 emits them in
-         * atoms: a stage's change sent alone (one register) was not taken for the next primitive, which drew with
-         * the stage before's words: Glide's conformance t13 on the P3, cells 8, 15 and 22) */
+         * atoms: with one word of a stage sent alone, the next primitive drew with the combine before it: Glide's
+         * conformance t13 on the P3, cells 8, 15 and 22) */
         const int unit = all || memcmp(&now.tex[i], &sent.tex[i], sizeof now.tex[i]) != 0;
         const int stage = all || memcmp(&now.st[i], &sent.st[i], sizeof now.st[i]) != 0;
         if (unit) {
