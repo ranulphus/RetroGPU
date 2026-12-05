@@ -89,4 +89,87 @@
 #define SAVAGE_BD_BW_DISABLE        (1u << 28)      /* block write off */
 #define SAVAGE_GBD_BCI_ENABLE       8u              /* (ORed into the GBD's high dword on the Savage4) */
 
+
+/* The 3D engine's state registers (BCI indices for SET_REGISTER; Mesa savage_3d_reg.h:602-623). 0x1E-0x27 are local
+ * (DrawLocalCtrl and the texture registers), 0x28 up global: a WAIT_3D before a global one changes (the DRM) */
+#define SAVAGE_R_DRAWLOCALCTRL      0x1E
+#define SAVAGE_R_TEXPALADDR         0x1F
+#define SAVAGE_R_TEXCTRL0           0x20
+#define SAVAGE_R_TEXCTRL1           0x21
+#define SAVAGE_R_TEXADDR0           0x22    /* the address | 2 (local; bit 0 AGP), the bit 2 clear */
+#define SAVAGE_R_TEXADDR1           0x23
+#define SAVAGE_R_TEXBLEND0          0x24
+#define SAVAGE_R_TEXBLEND1          0x25
+#define SAVAGE_R_TEXXPRCLR          0x26
+#define SAVAGE_R_TEXDESCR           0x27
+#define SAVAGE_R_FOGTABLE           0x28    /* 0x28-0x2F */
+#define SAVAGE_R_FOGCTRL            0x30
+#define SAVAGE_R_STENCILCTRL        0x31
+#define SAVAGE_R_ZBUFCTRL           0x32
+#define SAVAGE_R_ZBUFOFF            0x33
+#define SAVAGE_R_DESTCTRL           0x34
+#define SAVAGE_R_DRAWCTRL0          0x35
+#define SAVAGE_R_DRAWCTRL1          0x36
+#define SAVAGE_R_ZWATERMARK         0x37
+#define SAVAGE_R_DESTTEXWATERMARK   0x38
+#define SAVAGE_R_TEXBLENDCOLOR      0x39
+/* DrawLocalCtrl */
+#define     SAVAGE_DLC_SRC_ONE          (1u << 4)       /* srcAlphaMode One (bits 6:4); dstAlphaMode bits 2:0 */
+#define     SAVAGE_DLC_DRAW_UPDATE      (1u << 26)
+#define     SAVAGE_DLC_Z_UPDATE         (1u << 27)
+#define     SAVAGE_DLC_FLAT             (1u << 28)
+#define     SAVAGE_DLC_SPECULAR         (1u << 29)
+#define     SAVAGE_DLC_FLUSH_DEST       (1u << 30)
+#define     SAVAGE_DLC_FLUSH_Z          (1u << 31)
+/* TexCtrl: filterMode 1:0 (point 0, bilinear 1, trilinear 3), mipmapEnable 2, dBias 11:3 (1/32 level), dMax 15:12,
+ * uMode 17:16, vMode 19:18 (wrap 0, clamp 1, mirror 2), texXprEn 21, the combiner's alpha selects and inverts above */
+#define     SAVAGE_TEXCTRL_OFF          0x0020F040u     /* (Mesa's disabled unit) */
+/* TexBlendCtrl (Mesa's constants; their fields' meanings are S4-4's to measure) */
+#define     SAVAGE_TBC_NOTEXMAP         0x00850405u
+#define     SAVAGE_TBC_NOTEXMAP1        0x00870407u
+#define     SAVAGE_TBC_DECAL            0x00850410u
+#define     SAVAGE_TBC_MODUL            0x00850011u
+#define     SAVAGE_TBC_COPY             0x00840410u
+#define     SAVAGE_TBC_MODULALPHA       0x00110011u
+/* TexDescr: unit 0's log2 width 3:0, height 7:4, format 11:8, unit 1's at 15:12, 19:16, 23:20; texBLoopEn 24,
+ * tex0En 25, tex1En 26, palSize 30:29 */
+#define     SAVAGE_TFT_RGB565           6u
+#define     SAVAGE_TFT_ARGB8888         3u
+#define     SAVAGE_TFT_ARGB1555         4u
+#define     SAVAGE_TFT_ARGB4444         5u
+#define     SAVAGE_TFT_DXT1             0u
+#define     SAVAGE_TFT_DXT3             8u
+#define     SAVAGE_TFT_DXT5             9u
+#define     SAVAGE_TFT_L8               12u
+#define     SAVAGE_TFT_I8               14u
+#define     SAVAGE_TFT_A8               15u
+/* Compare functions (Z, alpha test, stencil) */
+#define     SAVAGE_CF_NEVER             0u
+#define     SAVAGE_CF_LESS              1u
+#define     SAVAGE_CF_EQUAL             2u
+#define     SAVAGE_CF_LEQUAL            3u
+#define     SAVAGE_CF_GREATER           4u
+#define     SAVAGE_CF_NOTEQUAL          5u
+#define     SAVAGE_CF_GEQUAL            6u
+#define     SAVAGE_CF_ALWAYS            7u
+/* ZBufCtrl: zCmpFunc 2:0, zBufEn 5, zExpOffset 14:7, stencilRefVal 23:16, floatZEn 30, wToZEn 31 */
+#define     SAVAGE_ZB_ENABLE            (1u << 5)
+#define     SAVAGE_ZB_W_TO_Z            (1u << 31)
+/* DrawCtrl1: scissor x end 10:0, y end 23:12, ditherEn 24, cullMode 27:26 (none 1, CW 2, CCW 3), alpha test 30:28/31 */
+#define     SAVAGE_CULL_NONE            (1u << 26)
+#define     SAVAGE_DITHER               (1u << 24)
+
+/* DRAW_PRIM (the DRM's savage_drv.h): | type << 25 | count << 16 | skip; the skip flags (savage_drm.h) */
+#define SAVAGE_BCI_DRAW_PRIM        0x80000000u
+#define SAVAGE_PRIM_LIST            0
+#define SAVAGE_PRIM_STRIP           1
+#define SAVAGE_PRIM_FAN             2
+#define SAVAGE_SKIP_Z               0x01u
+#define SAVAGE_SKIP_W               0x02u
+#define SAVAGE_SKIP_C0              0x04u
+#define SAVAGE_SKIP_C1              0x08u
+#define SAVAGE_SKIP_ST0             0x30u
+#define SAVAGE_SKIP_ST1             0xC0u
+
+
 #endif

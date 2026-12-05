@@ -111,3 +111,16 @@ put back. It leaves the register window as the BIOS set it.
     pixel centres (Direct3D's rule), as Mesa's −0.5 x offset implies;
   - colours: 999 in 1,000 within 8 levels, mean 2.40;
   - depth: 10 pixels with another triangle's colour, all at shared edges.
+
+## S4-3: the first texture (bench E, 2026-12-05)
+
+- **STEX** (DTRI3's tex scene): a 64 x 64 texture with every texel different, written in the chip's tiled layout by
+  `hal/src/savage/tex.c` (Mesa's savagetex.c, the Savage4's tile table), on a 256 x 256 quad (u, v 0 to 1) at
+  (100, 100), nearest, Decal, through the 3D layer (`tri.c`: Mesa's start state, the unit in TexDescr/TexCtrl/TexAddr,
+  DRAW_PRIM with x, y, z, 1/w, the colour and unit 0's u, v).
+- **16 bits (RGB565 texture):** all 65,536 pixels exactly their texel, nothing outside the quad, on the first run. So
+  the tiled upload, the unit's words and the whole-pixel centres are confirmed together.
+- **32 bits (ARGB8888 texture):** every pixel the right texel, but within 3 levels a channel, never more
+  (histogram of the largest channel error 0/1/2/3: 2080, 23392, 24704, 15360). The same over a texel's four pixels,
+  so not dithering. The 32-bit texture path seems to keep 6 bits a channel inside. Within DOS-GL's tolerances;
+  STEX's 32-bit check is that bound.

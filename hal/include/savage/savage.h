@@ -67,6 +67,29 @@ void savage_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
                  unsigned flags);
 void savage_image(int x, int y, int w, int h, const void *px, int stride);
 
+/* tri.c: the 3D engine. savage_3d holds the 28 state registers 0x1E-0x39 as words (regs_savage.h's SAVAGE_R_*); a
+ * caller changes them and the next primitive (or savage_3d_emit) sends those that changed. */
+typedef struct { uint32_t r[28]; } savage_ctx3d;
+extern savage_ctx3d savage_3d;
+#define SAVAGE_3D(reg) (savage_3d.r[(reg) - 0x1E])
+void savage_3d_init(uint32_t color_off, int width, int height, int bpp, uint32_t z_off, int zbits);
+void savage_3d_emit(void);
+void savage_3d_forget(void);                /* (every register sent at the next emit) */
+typedef struct {
+    float x, y, z, rhw;                     /* window coordinates (whole-pixel centres), z 0..1, 1/w */
+    uint32_t argb, spec;                    /* the colour; the specular, its top byte the fog factor */
+    float u0, v0, u1, v1;                   /* the two units' coordinates, normalised */
+} savage_vertex;
+void savage_3d_skip(uint32_t skip);         /* what a vertex leaves out: SAVAGE_SKIP_* */
+void savage_prim(int type, const savage_vertex *v, int n);     /* SAVAGE_PRIM_LIST, _STRIP, _FAN */
+void savage_tri(const savage_vertex *a, const savage_vertex *b, const savage_vertex *c);
+
+/* tex.c: textures in VRAM in the chip's tiled layout (Mesa's savagetex.c), written by the CPU */
+enum { SAVAGE_TEX_8, SAVAGE_TEX_16, SAVAGE_TEX_32, SAVAGE_TEX_DXT1, SAVAGE_TEX_DXTN };
+uint32_t savage_tex_bytes(int kind, unsigned w, unsigned h, int levels);
+uint32_t savage_tex_level_offset(int kind, unsigned w, unsigned h, int level);
+void savage_tex_upload(volatile uint8_t *base, int kind, unsigned w0, unsigned h0, int level, const void *texels);
+
 /* cursor.c: the hardware cursor, 64 x 64, its 1 KB image at off (a multiple of 1 KB); colours 0xRRGGBB at 16/32 bits */
 int  savage_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512]);
 void savage_cursor_colours(uint32_t c0, uint32_t c1);
