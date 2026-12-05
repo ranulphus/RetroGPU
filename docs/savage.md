@@ -272,7 +272,8 @@ put back. It leaves the register window as the BIOS set it.
     filter's.
   - **Combiner:** GL's environments and GL_ARB_texture_env_combine (REPLACE, MODULATE, ADD, ADD_SIGNED, SUBTRACT,
     INTERPOLATE by an alpha) on the stage table. GL_BLEND on one unit uses Mesa's two stages, the second multiplying by
-    unit 0's texel (mod2Sel 3). On unit 1, or with two textures, it's one stage, Cp (1 − Ct), exact for a black
+    unit 0's texel (mod2Sel 3, Mesa's Blend1; conformance t21 confirms it there, with unit 0's texture in unit 1 as
+    well; on unit 0 alone mod2Sel 3's multiplier varied, SCOMB sweep 7, so nothing else uses it). On unit 1, or with two textures, it's one stage, Cp (1 − Ct), exact for a black
     environment colour (GLQuake's lightmaps).
   - **The scales are on the final result** (SCOMB sweep 5): TexBlendCtrl0's LeftShiftVal scales the final colour and
     TexBlendCtrl1's the final alpha, whichever stage they belong to. Unit 1's ×2 on unit 0's ×1 (Xash3D's overbright
