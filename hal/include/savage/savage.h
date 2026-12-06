@@ -26,6 +26,8 @@ extern int savage_dead;
 int  savage_find(void);             /* 0: a Savage4 on PCI (buses 0-7); savage's PCI fields filled */
 int  savage_map(void);              /* 0: the registers and the frame buffer mapped, the extended registers unlocked */
 void savage_unmap(void);            /* the BCI stopped, the window and keys as found */
+uint16_t savage_pci_command(void);       /* (the PCI command register: bus mastering) */
+void     savage_pci_set_command(uint16_t v);
 uint8_t savage_cr_read(uint8_t index);
 void    savage_cr_write(uint8_t index, uint8_t value);
 uint8_t savage_sr_read(uint8_t index);
@@ -114,6 +116,11 @@ int  savage_bci_out(const uint32_t *d, int n);
 /* An event tag after the 2D and 3D engines are idle: its number (never 0: the BIOS clears the tag at mode sets) */
 uint16_t savage_bci_event(void);
 int  savage_bci_event_wait(uint16_t tag, uint32_t timeout_us);         /* 0 when the chip has passed it */
+/* Command DMA (S4-7): commands collected in DOS memory and fetched by the chip (bus mastering), kicked when half the
+ * buffer fills and before every event and idle wait. on 1 / 0; 0, or -1 (no COB, or no DOS memory: the window stays) */
+int  savage_bci_dma(int on);
+int  savage_bci_dma_on(void);
+void savage_bci_dma_kick(uint32_t entries);                              /* (0: the default, 256) */
 int  savage_bci_idle_wait(uint32_t timeout_us);                         /* an event, waited for */
 uint32_t savage_shadow_word(int k);         /* the shadow status's word k (0 the queue count, 1 the event tag) */
 uint32_t savage_bci_vram_top(void);         /* the first byte of VRAM the layer keeps (cursor, shadow, COB) */

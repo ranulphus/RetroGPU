@@ -28,6 +28,7 @@
 #include "rg/savage_dev.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
+#include "dll/config.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>
@@ -127,6 +128,12 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
         return FXFALSE;
     }
     mg_vram = savage.fb;
+    savage_bci_dma_kick((uint32_t)(mg_config.savage_kick > 0 ? mg_config.savage_kick : 0));
+    /* (the BCI window unless savage_dma=1: Glide's replays measured no faster by DMA, GTA 2% slower, docs/savage.md
+     * S4-7, its engine waits before each LFB access longer) */
+    if (!mg_config.savage_dma && savage_bci_dma_on())
+        savage_bci_dma(0);
+    mg_line("MGL-SAVAGE commands %s", savage_bci_dma_on() ? "by DMA from DOS memory" : "through the BCI window");
     {
         const char *e = mg_getenv("MGL_SAVAGE_BIAS");
         if (e && *e) {

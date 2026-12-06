@@ -260,8 +260,23 @@ static int open_screen(const rg_open *o, rg_opened *out)
         rg_set_error("the Savage4's command interface didn't start");
         return -1;
     }
+    /* Command DMA from a DOS-memory buffer (S4-7: twice the window's rate for small triangles), else the BCI window.
+     * DGL_SAVAGE_DMA=0: the window; DGL_SAVAGE_KICK=N: N entries collected before a kick (tests). */
+    {
+        int dma = 1;
+#if !defined(__WATCOMC__)
+        if (getenv("DGL_SAVAGE_DMA") && *getenv("DGL_SAVAGE_DMA") == '0')
+            dma = 0;
+        if (getenv("DGL_SAVAGE_KICK"))
+            savage_bci_dma_kick((uint32_t)strtoul(getenv("DGL_SAVAGE_KICK"), NULL, 0));
+#endif
+        if (dma && savage_bci_dma(1) == 0)
+            RG_WARN("DGL-SAVAGE command DMA from DOS memory");     /* (always said) */
+        else
+            RG_WARN("DGL-SAVAGE commands through the BCI window");
+    }
     savage_bci_gbd(0, st.pitch_bytes / bytes_of(bpp), bpp, SAVAGE_BD_TILE_NONE);
-    colour = ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
+    colour =ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
     st.screen_off[0] = 0;
     st.screen_off[1] = st.double_buffer ? colour : 0;
     st.back_off = (st.double_buffer ? 2u : 1u) * colour;

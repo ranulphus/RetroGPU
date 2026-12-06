@@ -51,6 +51,8 @@ static void set_opt(const char *key, const char *val)
     else if (!strcmp(key, "dma_ring")) mg_config.dma_ring_kb = to_int(val);
     else if (!strcmp(key, "dma_list")) mg_config.dma_list_div = to_int(val);
     else if (!strcmp(key, "dma_kick")) mg_config.dma_kick_kb = to_int(val);
+    else if (!strcmp(key, "savage_dma")) mg_config.savage_dma = to_int(val);
+    else if (!strcmp(key, "savage_kick")) mg_config.savage_kick = to_int(val);
     else if (!strcmp(key, "radeon_bias")) {
         const char *xp = val;
         mg_config.radeon_bias[0] = to_int(val);

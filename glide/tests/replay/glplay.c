@@ -1,9 +1,13 @@
-/* GLPLAY <trace> [frames] [--glide=PATH]: replay a Glide call trace (see
+/* GLPLAY <trace> [frames] [--glide=PATH] [--novsync]: replay a Glide call trace (see
  * docs/trace.md) through an OVL, capturing the back buffer before the
  * listed swaps (frame numbers counted from 1, comma separated) as
  * GLP_<n>.PPM. Ends after the last listed frame, or at the end of the
  * trace. The same trace through the retail OVL on the emulated Voodoo and
- * through MGA-Glide gives comparable frames of real game content. */
+ * through MGA-Glide gives comparable frames of real game content.
+ * The time from the first swap to the last is said too (HX-STAT glplay-time, the BIOS tick: 55 ms steps, so a
+ * replay of some seconds; the trace's reading from disk included): for speed comparisons of one card's settings,
+ * best without captures; --novsync swaps without waiting for the retrace (every grBufferSwap's interval 0), so
+ * the time is the card's and the CPU's, not the monitor's. */
 #include "hx.h"
 #include "replay.h"
 #include "trace/trace.h"
@@ -30,6 +34,8 @@ static uint8_t *blobs;
 static uint32_t blob_cap;
 
 static int rd(void *p, uint32_t n) { return fread(p, 1, n, tf) == n ? 0 : -1; }
+
+static volatile const uint32_t *const bios_ticks = (volatile const uint32_t *)0x46C;   /* 18.2 Hz */
 
 static int snap_list[64], nsnap, last_snap;
 
@@ -86,11 +92,15 @@ int main(int argc, char **argv)
 {
     char err[128] = "";
     const char *pos[2] = { NULL, NULL };
-    int npos = 0, missing, i;
-    uint32_t hdr[4], frame = 0, calls = 0, unknown = 0;
+    int npos = 0, missing, i, novsync = 0;
+    uint32_t hdr[4], frame = 0, calls = 0, unknown = 0, tick0 = 0, tick1 = 0;
     le_module *m;
     for (i = 1; i < argc;) {
-        if (argv[i][0] != '-' && npos < 2) {
+        if (!strcmp(argv[i], "--novsync")) {
+            novsync = 1;
+            memmove(&argv[i], &argv[i + 1], (size_t)(argc - i) * sizeof argv[0]);
+            argc--;
+        } else if (argv[i][0] != '-' && npos < 2) {
             pos[npos++] = argv[i];
             memmove(&argv[i], &argv[i + 1], (size_t)(argc - i) * sizeof argv[0]);
             argc--;
@@ -99,7 +109,7 @@ int main(int argc, char **argv)
     }
     hx_init(argc, argv, "glplay");
     if (!pos[0]) {
-        hx_log("usage: GLPLAY <trace> [frame,frame,...] [--glide=PATH]");
+        hx_log("usage: GLPLAY <trace> [frame,frame,...] [--glide=PATH] [--novsync]");
         hx_done(HX_BAD_ARGS);
     }
     if (pos[1])
@@ -182,7 +192,12 @@ int main(int argc, char **argv)
         if (op >= TR_OP_PSEUDO)
             continue;
         if (op == MGA_API_grBufferSwap) {
+            if (novsync && na >= 1)
+                A[0] = 0;
             frame++;
+            tick1 = *bios_ticks;
+            if (frame == 1)
+                tick0 = tick1;
             for (k = 0; k < nsnap; k++)
                 if ((int)frame == snap_list[k])
                     capture(frame);
@@ -201,6 +216,10 @@ int main(int argc, char **argv)
             break;
     }
     hx_stat("glplay calls=%u frames=%u unknown=%u", calls, frame, unknown);
+    if (frame > 1) {
+        const double ms = (double)(tick1 - tick0) * 54.9254;
+        hx_stat("glplay-time frames=%u ms=%.0f fps=%.1f", frame - 1, ms, ms > 0 ? (frame - 1) * 1000.0 / ms : 0.0);
+    }
     fclose(tf);
     gl.grGlideShutdown();
     hx_done(0);

@@ -332,3 +332,59 @@ put back. It leaves the register window as the BIOS set it.
     neighbouring texel on alternate rows.
 - **The replays** (GLPLAY, against the G450's frames at tolerance 40, 5%): GTA (frames 60, 150, 240, 295) every
   pixel within 40; Screamer Rally (60, 150, 250, 300) at most 0.23% of pixels beyond 40.
+
+## S4-7: speed (bench E, 2026-12-06)
+
+- **Command DMA** (`hal/src/savage/bci.c`, the DRM's `savage_dma_flush`): commands collect in a 64 KB DOS-memory
+  buffer in two halves (linear = physical there), and the chip fetches them by PCI bus mastering:
+  - a kick goes through the BCI window: SET_REGISTER 0x51 = the address | 1 (PCI), then 0xA8000000 | (n/2 − 1),
+    n padded to even with a wait for nothing;
+  - the next block starts on an 8-entry boundary;
+  - an event tag without a wait follows each kick; the chip writes it once the kick's commands are parsed, and a
+    half is written again only after its last kick's tag is back;
+  - kicks happen once 256 entries wait (`savage_bci_dma_kick`), when a half fills, and before every event and idle
+    wait;
+  - bus mastering (PCI command bit 2) is switched on with it and put back at the end.
+  `savage_bci_dma(1)` turns it on; without the COB or DOS memory the window stays.
+- **SPERF** (640x480, 8 × 8 Gouraud triangles in lists of 85, a 64 × 64 texture a texel a pixel; the same frames
+  through every path, by a sum of the tiled back):
+
+| | BCI window | DMA |
+|---|---|---|
+| NOP flood | 63.5 MB/s | 66.3 MB/s |
+| Triangles | 864k/s | 1,441k/s (+67%) |
+| Textured triangles | 675k/s | 1,438k/s (+113%, 121 MB/s of commands) |
+| 256 × 256 quads | 106.4 Mpixels/s | 106.3 Mpixels/s |
+
+  - The same at 32 bits (863k and 678k through the window; 1,441k and 1,438k by DMA): small triangles are bound by
+    the window's writes, and by DMA by the chip's set-up (about 1.43 million a second, textured or not).
+  - The kick size makes no difference here (128, 256, 1,024 and 4,096 entries all within 2%).
+  - CPU access to VRAM, uncached: writes 65.7 MB/s, reads 6.7 MB/s.
+- **GLQuake** (demo1's timedemo, 640x480, Quake's shareware data; each figure twice, within 0.05 fps; the timedemo
+  started from `ID1\AUTOEXEC.CFG`, since `+timedemo demo1` on the command line never took effect under bench E's
+  GLOS, cause not found):
+
+| | BCI window | DMA | |
+|---|---|---|---|
+| 16 bits, vsync | 41.87 fps | 43.29 fps (kick 1,024) | +3.4% |
+| 16 bits, no vsync | 57.87 fps | 61.55 fps | +6.4% (kick 1,024: 61.29; 128: 61.22) |
+| 32 bits, no vsync | 35.79 fps | 36.66 fps (kick 1,024) | +2.4% (fill-bound) |
+
+- **Glide's replays** (GLPLAY `--novsync`, the swaps without retrace waits; its new `glplay-time`, the BIOS tick from
+  the first swap to the last):
+  - GTA (300 frames): 42.5-43.5 fps through the window, 41.9-42.5 by DMA at every kick size from 64 to 1,024
+    entries, so about 2% slower.
+  - Screamer Rally (150 frames): 4.3 fps both ways; its time goes to the LFB.
+  - The profiling runtime shows why GTA loses. With DMA the CPU sends triangles in 21% less time, but the waits for
+    the engine before each LFB access (lfbsync) take 16% longer. The chip spends longer on the same commands fed
+    from PC memory than from its COB.
+  - Sending the flushes before waits through the window instead (an experiment, removed) changed nothing.
+  - The frames by DMA are those of S4-6: GTA's every pixel within 40, Screamer Rally's at most 0.23% beyond.
+- **So:**
+  - DOS-GL's device turns DMA on (`DGL-SAVAGE command DMA from DOS memory`; `DGL_SAVAGE_DMA=0` keeps the window,
+    `DGL_SAVAGE_KICK=N` sets the kick).
+  - Glide keeps the window (`MGL-SAVAGE`); `savage_dma=1` and `savage_kick=N` in its settings
+    (`glide/docs/config.md`).
+- **Write-combining on BAR1** is still to be measured. Bench E's hosted GLOS (API 2.14) refuses it (SPERF's vram test:
+  GLOS error 3, its old S3 rule taking BAR0 for the frame buffer). GLOS's branch radeon-savage has the Savage4's BAR1
+  rule; it isn't on GLOS main yet, and the Tualatin's move to native GLOS main waits for GLOS's IDE fix.

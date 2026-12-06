@@ -18,6 +18,20 @@ static uint32_t pci_read32(int bus, int dev, int reg)
     return sys_inl(0xCFC);
 }
 
+/* The PCI command register (bus mastering for command DMA: bci.c); the status half written as 0s, which clears no
+ * status bit */
+uint16_t savage_pci_command(void)
+{
+    sys_outl(0xCF8, 0x80000000u | ((uint32_t)savage.bus << 16) | ((uint32_t)savage.dev << 11) | 4u);
+    return (uint16_t)sys_inl(0xCFC);
+}
+
+void savage_pci_set_command(uint16_t v)
+{
+    sys_outl(0xCF8, 0x80000000u | ((uint32_t)savage.bus << 16) | ((uint32_t)savage.dev << 11) | 4u);
+    sys_outl(0xCFC, v);
+}
+
 uint8_t savage_cr_read(uint8_t index) { sys_outb(0x3D4, index); return sys_inb(0x3D5); }
 void savage_cr_write(uint8_t index, uint8_t value) { sys_outb(0x3D4, index); sys_outb(0x3D5, value); }
 uint8_t savage_sr_read(uint8_t index) { sys_outb(0x3C4, index); return sys_inb(0x3C5); }

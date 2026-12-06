@@ -41,6 +41,8 @@ typedef struct {
     int  radeon_bias[2];       /* a Radeon: vertices moved by this many 256ths of a pixel in x and y (radeon_bias=X,Y:
                                 * a test aid; set: radeon_bias_set) */
     int  radeon_bias_set;
+    int  savage_dma;           /* the Savage4: 0 (default) commands through the BCI window, 1 by DMA from DOS memory */
+    int  savage_kick;          /* the Savage4 with DMA: entries collected before a kick (0: the layer's) */
 } mg_config_t;
 
 extern mg_config_t mg_config;

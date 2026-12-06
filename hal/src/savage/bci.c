@@ -21,6 +21,25 @@ static uint32_t cob_off, cob_size, shadow_off, cursor_off;
 static uint32_t thresh_hi, thresh_lo;
 static uint16_t tag;
 
+/* Command DMA (S4-7, docs/savage.md: twice the BCI window's rate for small triangles, SPERF): commands collected in a
+ * DOS-memory buffer (linear = physical) of two halves and fetched by the chip, SET_REGISTER 0x51 = the address | 1
+ * (PCI), then 0xA8000000 | (n/2 - 1) (Linux's savage_dma_flush). Each kick is followed by an event tag without a
+ * wait, which the chip writes once it has parsed the kick's commands: a half is written again only after its last
+ * kick's tag has come back. Kicked once DMA_KICK entries wait, when a half fills, and before every event and idle
+ * wait. DOS-GL's device uses it (GLQuake 6% faster at 16 bits); Glide keeps the window unless savage_dma=1. */
+#define DMA_HALF 8192u                          /* (entries: 32 KB) */
+#define DMA_KICK 256u                           /* (kicked once this much is waiting: the chip starts while the CPU
+                                                 * fills on, not only at a sync) */
+static uint32_t *dma_buf, dma_phys;
+static void *dma_alloc;                         /* (as sys_dos_alloc gave it: freed so) */
+static uint32_t dma_wp, dma_kp;                 /* (the next entry to write; the first not yet kicked) */
+static uint16_t dma_tag[2];
+static int dma_on, dma_half;
+static uint32_t dma_kick = DMA_KICK;
+static uint16_t pci_cmd_was;
+
+static int passed(uint16_t t) { return (int16_t)((uint16_t)savage_shadow_word(1) - t) >= 0; }
+
 int savage_bci_running(void) { return running; }
 uint32_t savage_bci_vram_top(void) { return cursor_off; }
 
@@ -82,6 +101,102 @@ void savage_bci_stop(void)
     running = 0;
     savage_wr(SAVAGE_BCI_CNTL, savage_rd(SAVAGE_BCI_CNTL) & 0x3FF0u);
     savage_wr(SAVAGE_SHADOW_ADDR, 0);           /* (the chip writes no more status into VRAM) */
+    if (dma_on) {                               /* (bus mastering as it was; the buffer given back) */
+        dma_on = 0;
+        savage_pci_set_command(pci_cmd_was);
+        sys_dos_free(dma_alloc);
+        dma_buf = NULL;
+    }
+}
+
+/* Command DMA on (on: 1) or off: 0, or -1 without the BCI and its COB, or without DOS memory for the buffer */
+int savage_bci_dma(int on)
+{
+    if (!on) {
+        if (dma_on) {
+            (void)savage_bci_idle_wait(500000u);
+            dma_on = 0;
+            savage_pci_set_command(pci_cmd_was);
+            sys_dos_free(dma_alloc);
+            dma_buf = NULL;
+        }
+        return 0;
+    }
+    if (dma_on)
+        return 0;
+    if (!running || savage_dead || !cob_size)
+        return -1;
+    {
+        uint16_t seg;
+        uint32_t lin;
+        dma_alloc = sys_dos_alloc(2u * DMA_HALF * 4u + 32u, &seg);
+        if (!dma_alloc)
+            return -1;
+        dma_buf = (uint32_t *)dma_alloc;
+        lin = (uint32_t)seg << 4;
+        dma_phys = (lin + 31u) & ~31u;
+        dma_buf += (dma_phys - lin) / 4u;       /* (the buffer from a 32-byte boundary: DMA blocks start on 8 entries) */
+    }
+    pci_cmd_was = savage_pci_command();
+    savage_pci_set_command((uint16_t)(pci_cmd_was | 4u));     /* (bus mastering) */
+    dma_wp = dma_kp = 0;
+    dma_half = 0;
+    dma_tag[0] = dma_tag[1] = (uint16_t)savage_shadow_word(1);
+    dma_on = 1;
+    TRACE("command DMA on: buffer (physical), PCI command", dma_phys, pci_cmd_was);
+    return 0;
+}
+
+int savage_bci_dma_on(void) { return dma_on; }
+
+/* The early kick's threshold in entries (tests: SPERF's sweep); 0 restores the default */
+void savage_bci_dma_kick(uint32_t entries) { dma_kick = entries ? entries : DMA_KICK; }
+
+static int room(int n);
+
+/* What's collected and not yet kicked, kicked: through the window, then the tag that frees its half */
+static int dma_flush(void)
+{
+    volatile uint32_t *w = (volatile uint32_t *)(savage.mmio + SAVAGE_BCI_PORT);
+    uint32_t n;
+    if (!dma_on || dma_wp == dma_kp)
+        return 0;
+    if ((dma_wp - dma_kp) & 1u)
+        dma_buf[dma_wp++] = SAVAGE_BCI_WAIT;    /* (an even count: the DRM's pad, a wait for nothing) */
+    n = dma_wp - dma_kp;
+    if (room(4) != 0)
+        return -1;
+    tag = (uint16_t)(tag + 1u);
+    if (!tag)
+        tag = 1;
+    w[0] = SAVAGE_BCI_SET_REG(0x51, 1);
+    w[1] = (dma_phys + dma_kp * 4u) | 1u;
+    w[2] = 0xA8000000u | (n / 2u - 1u);
+    w[3] = SAVAGE_BCI_EVENT_TAG | tag;
+    dma_tag[dma_half] = tag;
+    dma_wp = dma_kp = (dma_wp + 7u) & ~7u;      /* (the next block from 8 entries on) */
+    return 0;
+}
+
+/* Room for n entries in the buffer: the other half when this one is full, once its last kick's tag is back */
+static int dma_room(uint32_t n)
+{
+    const uint32_t end = (uint32_t)(dma_half + 1) * DMA_HALF;
+    if (dma_wp + n <= end - 1u)                 /* (one spare for the pad) */
+        return 0;
+    if (dma_flush() != 0)
+        return -1;
+    dma_half ^= 1;
+    dma_wp = dma_kp = (uint32_t)dma_half * DMA_HALF;
+    {
+        const uint32_t t0 = sys_time_us();
+        while (!passed(dma_tag[dma_half]))
+            if (sys_time_us() - t0 >= 500000u) {
+                savage_dead = 1;
+                return -1;
+            }
+    }
+    return 0;
 }
 
 /* Room for n entries (X's ShadowWaitQueue): the queue's count below the high threshold, or, for a command too large
@@ -107,6 +222,15 @@ int savage_bci_out(const uint32_t *d, int n)
     int i, at = 0;
     if (!running || savage_dead || n <= 0 || n > 2560)
         return -1;
+    if (dma_on) {                               /* (into the buffer: fetched at the next kick) */
+        if (dma_room((uint32_t)n) != 0)
+            return -1;
+        memcpy(dma_buf + dma_wp, d, (size_t)n * 4u);
+        dma_wp += (uint32_t)n;
+        if (dma_wp - dma_kp >= dma_kick)
+            return dma_flush();
+        return 0;
+    }
     if (!cob_size) {
         /* (no COB: the chip's 32-entry queue alone. More than it holds would stall the bus on PCI retries, so 16
          * entries at a time, each after the queue is idle: slow, the fallback for X's DisableCOB) */
@@ -134,12 +258,19 @@ int savage_bci_out(const uint32_t *d, int n)
 uint16_t savage_bci_event(void)
 {
     uint32_t p[2];
+    if (dma_on)
+        (void)dma_flush();                      /* (what's collected first, so the tag comes after it) */
     tag = (uint16_t)(tag + 1u);
     if (!tag)
         tag = 1;                                /* (0 is the BIOS's: it clears the tag at mode sets) */
     p[0] = SAVAGE_BCI_WAIT | SAVAGE_BCI_WAIT_2D | SAVAGE_BCI_WAIT_3D;
     p[1] = SAVAGE_BCI_EVENT_TAG | tag;
-    (void)savage_bci_out(p, 2);
+    if (dma_on) {                               /* (straight into the window, after the kick) */
+        volatile uint32_t *w = (volatile uint32_t *)(savage.mmio + SAVAGE_BCI_PORT);
+        if (room(2) == 0)
+            w[0] = p[0], w[1] = p[1];
+    } else
+        (void)savage_bci_out(p, 2);
     return tag;
 }
 
@@ -148,7 +279,7 @@ int savage_bci_event_wait(uint16_t t, uint32_t timeout_us)
     const uint32_t t0 = sys_time_us();
     if (!running || savage_dead)
         return -1;
-    while ((savage_shadow_word(1) & 0xFFFFu) != t)
+    while (!passed(t))                          /* (the kicks' own tags come between: passed, not equal) */
         if (sys_time_us() - t0 >= timeout_us) {
             if (timeout_us >= 500000u)
                 savage_dead = 1;
@@ -164,6 +295,8 @@ int savage_bci_idle_wait(uint32_t timeout_us)
     volatile uint32_t *w = (volatile uint32_t *)(savage.mmio + SAVAGE_BCI_PORT);
     if (!running || savage_dead)
         return -1;
+    if (dma_on && dma_wp != dma_kp && dma_flush() != 0)
+        return -1;
     /* (an event straight into the window, not through savage_bci_out: room() calls this) */
     tag = (uint16_t)(tag + 1u);
     if (!tag)
@@ -171,7 +304,7 @@ int savage_bci_idle_wait(uint32_t timeout_us)
     p[0] = SAVAGE_BCI_WAIT | SAVAGE_BCI_WAIT_2D | SAVAGE_BCI_WAIT_3D;
     p[1] = SAVAGE_BCI_EVENT_TAG | tag;
     w[0] = p[0], w[1] = p[1];
-    while ((savage_shadow_word(1) & 0xFFFFu) != tag)
+    while (!passed(tag))
         if (sys_time_us() - t0 >= timeout_us) {
             if (timeout_us >= 500000u)
                 savage_dead = 1;
