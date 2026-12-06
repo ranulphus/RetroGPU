@@ -404,6 +404,24 @@ put back. It leaves the register window as the BIOS set it.
   - GTA's 597 locks are 555 writes through the pixel pipeline, so they keep the shadow on every card. Its time is the
     CPU's pipeline (6.06 million pixels in 300 frames, 1.5 s), the shadow fills (1.4 s) and the waits for the
     chip's drawing (2.7 s): 42 fps either way.
-- **Write-combining on BAR1** is still to be measured. Bench E's hosted GLOS (API 2.14) refuses it (SPERF's vram test:
-  GLOS error 3, its old S3 rule taking BAR0 for the frame buffer). GLOS's branch radeon-savage has the Savage4's BAR1
-  rule; it isn't on GLOS main yet, and the Tualatin's move to native GLOS main waits for GLOS's IDE fix.
+- **Write-combining on BAR1** (bench E on native GLOS main b233b719, 2026-12-06; `glos mtrr lfb on`: e0000000, 32 MB):
+
+| | Uncached | Write-combining |
+|---|---|---|
+| CPU writes to VRAM | 65.5 MB/s | 190.5 MB/s |
+| CPU reads from VRAM | 6.7 MB/s | 6.7 MB/s |
+| GLQuake demo1, 16 bits, no vsync | 61.36 / 61.44 fps | 67.87 / 67.86 fps (+10.5%) |
+| Fifth Wheel FW1 (MEDIUM, 3,536 triangles a frame) | 88.58 fps | 88.57 fps |
+
+  - With it on: DOS-GL's conformance 49/49 at 16 and at 32 bits; Glide's 26/27; GTA's and Screamer Rally's frames
+    as before; SPERF's 4 MB read back right. GLOS puts 5333:8A22 on its automatic list.
+  - GLOS's `DRAW` CACHE (API 2.11) is for a page of a card's registers (4-64 KB): SPERF's 4 MB request through it
+    gets error 3 (`GLOS_E_ARGUMENT`). The frame buffer's range is `glos mtrr lfb on` or `glos mtrr wc BASE MB`.
+- **Bus mastering:** the shadow status is a bus-master write (SHADOW_ADDR is the frame buffer's bus address), and
+  command DMA reads PC memory.
+  - `savage_bci_init` sets PCI command bit 2 itself and `savage_bci_stop` puts the register back.
+  - Before, the layer relied on the BIOS leaving it on. GLOS's session-end guard for the Savage4 (`savage_settle`:
+    the BCI off, CR66's reset with X's registers saved, bus mastering off against a killed program's DMA) left it
+    off until its fix of 2026-12-06 (GLOS main b233b719), and every later BCI start-up waited for a first event that
+    never came.
+  - With the fix, Fifth Wheel killed during command DMA, then RGDEV: 8/8.
