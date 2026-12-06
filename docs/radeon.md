@@ -550,6 +550,13 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
 - **The replays** (GLPLAY on the P3, against the G450's frames at tolerance 40, 5%):
   - GTA (frames 60, 150, 240, 295): every pixel within 40 (worst 36).
   - Screamer Rally (frames 60, 150, 250, 300): within, at most 0.22% of pixels beyond 40 (frame 250).
+- **Timings on the P3** (2026-12-06, RetroGPU aacfb9c, GLOS's test kernel API 2.18; 640x480, vsync off):
+  - GLQuake, demo1's timedemo (started from `ID1\AUTOEXEC.CFG`): 83.35 and 83.37 fps at 16 bits, 64.35 and 64.45
+    at 32. That's below the Radeon 7500's 89-91 fps in the same PC, so the R200 path's state traffic is worth a look
+    some day. (DOS's COPY of the pak on the P3 had one bit flipped, offset 0x1CCB01, which GLOS is looking at; one
+    lump byte, no effect on timing.)
+  - Fifth Wheel (FW main 93014f9, 3,000 autopilot frames): FW1 53.95 fps (its auto preset HIGH, 5,294 triangles a
+    frame, p99 29.1 ms), FW1H 52.22 fps (5,487, p99 29.8 ms).
 
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 

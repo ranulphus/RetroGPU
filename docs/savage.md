@@ -370,6 +370,13 @@ put back. It leaves the register window as the BIOS set it.
 | 16 bits, no vsync | 57.87 fps | 61.55 fps | +6.4% (kick 1,024: 61.29; 128: 61.22) |
 | 32 bits, no vsync | 35.79 fps | 36.66 fps (kick 1,024) | +2.4% (fill-bound) |
 
+- **Fifth Wheel** (FW main 93014f9; 3,000 autopilot frames at 640x480, vsync off; one run each):
+
+| | BCI window | DMA | |
+|---|---|---|---|
+| FW1 (its auto preset: LOW, 1,055 triangles a frame) | 95.11 fps | 94.12 fps | −1% |
+| FW1H (HIGH, the camera far back: 5,487 triangles a frame) | 57.32 fps | 62.24 fps | +8.6% |
+
 - **Glide's replays** (GLPLAY `--novsync`, the swaps without retrace waits; its new `glplay-time`, the BIOS tick from
   the first swap to the last):
   - GTA (300 frames): 42.5-43.5 fps through the window, 41.9-42.5 by DMA at every kick size from 64 to 1,024
