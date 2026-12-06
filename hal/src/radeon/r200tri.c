@@ -40,6 +40,15 @@ typedef struct {
     } st[3];
 } r200_words;
 
+void (*r200_trace)(uint32_t reg, uint32_t v);   /* (tests, DGL_R200_TRACE=1: every register this file writes, and
+                                                 * each primitive as 0xFFFF0000 | its type, its vertices) */
+static void out(uint32_t reg, uint32_t v)
+{
+    if (r200_trace)
+        r200_trace(reg, v);
+    radeon_out(reg, v);
+}
+
 static r200_words sent;
 static int known;                       /* (0: every register written at the next emit) */
 static uint32_t fmt0_sent, fmt1_sent, vte_sent, vap_sent;
@@ -209,7 +218,7 @@ static void words_of(const radeon_ctx3d *c, r200_words *r)
     }
 }
 
-#define W1(reg, f) do { if (all || now.f != sent.f) radeon_out(reg, now.f); } while (0)
+#define W1(reg, f) do { if (all || now.f != sent.f) out(reg, now.f); } while (0)
 
 /* The state's registers that differ from what the chip has (all: every one, after texels were written too) */
 void r200_3d_emit(const radeon_ctx3d *c, int all)
@@ -222,12 +231,12 @@ void r200_3d_emit(const radeon_ctx3d *c, int all)
     if (!known) {
         /* (xf86's RADEONInit3DEngine for the R200 and Mesa's defaults: no TCL, no second pass, no aux scissors;
          * stages 3-7 off by PP_CNTL) */
-        radeon_out(R200_SE_VAP_CNTL_STATUS, 0);
-        radeon_out(R200_SE_VTX_STATE_CNTL, 0);
-        radeon_out(R200_PP_CNTL_X, 0);
-        radeon_out(R200_RE_AUX_SCISSOR_CNTL, 0);
+        out(R200_SE_VAP_CNTL_STATUS, 0);
+        out(R200_SE_VTX_STATE_CNTL, 0);
+        out(R200_PP_CNTL_X, 0);
+        out(R200_RE_AUX_SCISSOR_CNTL, 0);
         for (i = 0; i < 6; i++)
-            radeon_out(R200_PP_TXMULTI_CTL_0 + 0x20u * (uint32_t)i, 0);
+            out(R200_PP_TXMULTI_CTL_0 + 0x20u * (uint32_t)i, 0);
         all = 1;
     }
     W1(R200_RE_CNTL, re_cntl);
@@ -256,23 +265,23 @@ void r200_3d_emit(const radeon_ctx3d *c, int all)
         const int unit = all || memcmp(&now.tex[i], &sent.tex[i], sizeof now.tex[i]) != 0;
         const int stage = all || memcmp(&now.st[i], &sent.st[i], sizeof now.st[i]) != 0;
         if (unit) {
-            radeon_out(tx[i], now.tex[i].txfilter);
-            radeon_out(tx[i] + 4u, now.tex[i].txformat);
-            radeon_out(tx[i] + 8u, now.tex[i].txformat_x);
-            radeon_out(tx[i] + 0x14u, now.tex[i].border_color);
+            out(tx[i], now.tex[i].txfilter);
+            out(tx[i] + 4u, now.tex[i].txformat);
+            out(tx[i] + 8u, now.tex[i].txformat_x);
+            out(tx[i] + 0x14u, now.tex[i].border_color);
             if (all || cube) {
-                radeon_out(tx[i] + 0x18u, now.tex[i].cubic_faces);
+                out(tx[i] + 0x18u, now.tex[i].cubic_faces);
                 for (k = 0; k < 5; k++)
-                    radeon_out(to[i] + 4u + 4u * (uint32_t)k, now.tex[i].cubic_off[k]);
+                    out(to[i] + 4u + 4u * (uint32_t)k, now.tex[i].cubic_off[k]);
             }
-            radeon_out(to[i], now.tex[i].txoffset);
+            out(to[i], now.tex[i].txoffset);
         }
         W1(R200_PP_TFACTOR_0 + 4u * (uint32_t)i, tfactor[i]);
         if (stage) {
-            radeon_out(R200_PP_TXCBLEND_0 + 0x10u * (uint32_t)i, now.st[i].cblend);
-            radeon_out(R200_PP_TXCBLEND2_0 + 0x10u * (uint32_t)i, now.st[i].cblend2);
-            radeon_out(R200_PP_TXABLEND_0 + 0x10u * (uint32_t)i, now.st[i].ablend);
-            radeon_out(R200_PP_TXABLEND2_0 + 0x10u * (uint32_t)i, now.st[i].ablend2);
+            out(R200_PP_TXCBLEND_0 + 0x10u * (uint32_t)i, now.st[i].cblend);
+            out(R200_PP_TXCBLEND2_0 + 0x10u * (uint32_t)i, now.st[i].cblend2);
+            out(R200_PP_TXABLEND_0 + 0x10u * (uint32_t)i, now.st[i].ablend);
+            out(R200_PP_TXABLEND2_0 + 0x10u * (uint32_t)i, now.st[i].ablend2);
         }
     }
     sent = now;
@@ -342,14 +351,14 @@ static void layout(int what)
 void r200_vtx_regs(uint32_t f0, uint32_t f1, uint32_t vte, uint32_t vap)
 {
     if (!fmt_known || f0 != fmt0_sent)
-        radeon_out(R200_SE_VTX_FMT_0, f0);
+        out(R200_SE_VTX_FMT_0, f0);
     if (!fmt_known || f1 != fmt1_sent)
-        radeon_out(R200_SE_VTX_FMT_1, f1);
+        out(R200_SE_VTX_FMT_1, f1);
     if (!fmt_known || vte != vte_sent)
-        radeon_out(R200_SE_VTE_CNTL, vte);
+        out(R200_SE_VTE_CNTL, vte);
     if (!fmt_known || vap != vap_sent) {
-        radeon_out(R200_SE_TCL_STATE_FLUSH, 0);
-        radeon_out(R200_SE_VAP_CNTL, vap);
+        out(R200_SE_TCL_STATE_FLUSH, 0);
+        out(R200_SE_VAP_CNTL, vap);
     }
     fmt0_sent = f0, fmt1_sent = f1, vte_sent = vte, vap_sent = vap, fmt_known = 1;
 }
@@ -360,6 +369,8 @@ void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what)
     uint32_t p[16 * 16];
     int n = 0, i;
     layout(what);
+    if (r200_trace)
+        r200_trace(0xFFFF0000u | type, (uint32_t)nv);
     if (radeon_cp_running()) {
         const int words = vwords(what) * nv;
         uint32_t *d = radeon_cp_reserve(2 + words);
@@ -376,7 +387,7 @@ void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what)
     }
     for (i = 0; i < nv; i++)
         n += pack(p + n, v[i], what);
-    radeon_out(R200_SE_VF_CNTL, type | R200_VF_PRIM_WALK_RING | (uint32_t)nv << R200_VF_VERTEX_NUMBER_SHIFT);
+    out(R200_SE_VF_CNTL, type | R200_VF_PRIM_WALK_RING | (uint32_t)nv << R200_VF_VERTEX_NUMBER_SHIFT);
     for (i = 0; i < n; i++)
-        radeon_out(RADEON_SE_PORT_DATA0, p[i]);
+        out(RADEON_SE_PORT_DATA0, p[i]);
 }

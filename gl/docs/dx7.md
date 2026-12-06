@@ -361,3 +361,18 @@ the CPU, batched or not.
 **The other programs.** In clean builds on the P3 against main: PrBoom-plus level, Quake 2 0.7% and GLQuake 1.8% below,
 the CPU's path's code the same (its hot sections main's size, the profiling builds level): the placement of the rest of
 the program, which has moved GLQuake by several percent before with no change in work.
+
+## The third T&L card: the Radeon 9200 (RV280, 2026-12-06)
+
+The R200 family's transform engine draws DOS-GL's engine path too (the R200 T&L plan, docs/radeon.md's "The R200's
+transform engine"). `hal/src/radeon/r200tcl.c` takes the words this path builds for the 7500 and gives the R200 its
+own registers. `GL_DGL_hw_tnl` is offered there as on the 7500, and `DGL_TNL=0` keeps the CPU.
+
+- **Conformance through the engine:** 50/50 at 16 and 32 bits, with the small-draw rule and forced. Two of the
+  R200's rules differ from the 7500's: its fog factor comes from the eye distance (the vector's third term negated
+  for linear and exp), and a generating unit's every input component comes from the generator.
+- **Write-combining is what makes the engine pay, on both Radeons.** The path writes every draw's vertices (client
+  arrays) and indices into video memory. Uncached, on the P3, a small draw cost about 50 µs of CPU and Fifth Wheel's
+  FW1 fell from 55.7 fps (CPU) to 29.4. With write-combining (GLOS's automatic list, which has had the 7500 all
+  along and has the 9200 from GLOS main 64700d3a) it rose to 80.7, and to 96.2 on FW's own engine path at 400 m. Under plain DOS, without
+  write-combining, `DGL_TNL=0` is the better choice on either card.

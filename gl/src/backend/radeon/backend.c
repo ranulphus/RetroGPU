@@ -2142,6 +2142,14 @@ static int rb_tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first
     const float *m0, *m1;
     if (!dgl_radeon_tnl_active() || count < 3 || !tnl_state_ok(mode))
         return 0;
+    if ((radeon.flags & RADEON_R200) && !r200_tcl_index_mem) {
+        /* (the R200's indexed engine draws read their indices from memory (3D_DRAW_INDX_2 + INDX_BUFFER: r200tcl.c),
+         * so 64 KB of video memory for them, used as a ring; none: the CPU's path) */
+        uint32_t off;
+        if (dgl_vram_alloc(65536u + 32u, &off) != 0)
+            return 0;
+        r200_tcl_index_mem = (off + 31u) & ~31u, r200_tcl_index_bytes = 65536u;
+    }
     {
         const float *mm = dgl_mvp()->m;
         for (i = 0; i < 16; i++)
@@ -2651,6 +2659,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     vc_block = 0, vc_used = 0, vc_count = 0, vc_bytes = 0;
     memset(vc_head, 0, sizeof vc_head);   /* (a new context: the vertex area and the engine's state anew) */
     va_used = 0, va_half = 0, va_fence[0] = va_fence[1] = 0;
+    r200_tcl_index_mem = 0, r200_tcl_index_bytes = 0;     /* (the heap anew: the R200's index ring with it) */
     memset(tnl_vp, 0, sizeof tnl_vp);
     radeon_tcl_forget();
     radeon_tcl_defaults();

@@ -58,13 +58,20 @@ int r200_tcl_index_mode;                /* (indexed draws: 0 3D_DRAW_INDX_2 + IN
 uint32_t r200_tcl_index_mem;            /* (mode 0: a video memory area (offset) for indices, r200_tcl_index_bytes of
                                          * it, used as a ring; the caller owns it) */
 uint32_t r200_tcl_index_bytes;
-static uint32_t index_at;
+static uint32_t index_at, index_fence[2];
+static int index_half;
 
 typedef struct {
     uint32_t out0, out1, compsel, msel[5], lm0, lm1, plc[4], tpc[5], ucp, inaddr[4];
 } r200_tcl_words;
 static r200_tcl_words sent;
 static int known;
+/* (the fog vector as DOS-GL's engine path gives it, the 7500's measured form: (0, e/(e-s), 1/(e-s), 0) linear,
+ * (0, 0, density, 0) exp, (0, 0, -density², 0) exp2, the factor from the eye's z, which is negative. The R200's is
+ * sent at emit for the fog mode then on, as Mesa's r200 writes it, from the eye distance: the third term negated in
+ * linear and exp fog (sheet §4.1; t44 settles it) */
+static float fog_v[4];
+static int fog_given, fog_sent_mode = -1;
 
 static uint32_t fbits(float f)
 {
@@ -76,7 +83,8 @@ static uint32_t fbits(float f)
 void r200_tcl_forget(void)
 {
     known = 0;
-    index_at = 0;
+    fog_sent_mode = -1;
+    index_at = 0, index_half = 0, index_fence[0] = index_fence[1] = 0;
 }
 
 /* An R100 vector address as the R200's (the regions DOS-GL's engine path uses: matrix slots 0-5 (MODEL_PROJ, MODEL,
@@ -149,7 +157,38 @@ static void scalars(unsigned start, unsigned stride, const float *v, int n)
 
 void r200_tcl_vectors(unsigned start, unsigned stride, const float *v, int n)
 {
+    if (start >= 12u && start < 24u && start % 4u == 0 && n == 16 && stride == 1) {
+        /* (a texture matrix, TEXMAT_0-2: the R100's rows s, t, q, r (Mesa's radeonUploadTexMatrix for a 2D texture)
+         * as the R200's s, t, r, q) */
+        float m[16];
+        memcpy(m, v, 8 * sizeof *v);
+        memcpy(m + 8, v + 12, 4 * sizeof *v);
+        memcpy(m + 12, v + 8, 4 * sizeof *v);
+        vectors(vec_addr(start), stride, m, n);
+        return;
+    }
+    if (start == RADEON_TCL_VEC_FOG_PARAM && n == 4) {     /* (kept; sent at emit for the mode then: fog_v) */
+        memcpy(fog_v, v, sizeof fog_v);
+        fog_given = 1, fog_sent_mode = -1;
+        return;
+    }
     vectors(vec_addr(start), stride, v, n);
+}
+
+/* The fog vector for the current mode, where it or the mode changed */
+static void fog_emit(void)
+{
+    const int mode = (int)((radeon_tcl.ucp_vert_blend_ctl & RADEON_TCL_FOG_MASK) >> 8);
+    float f[4];
+    if (!fog_given || mode == 0 || mode == fog_sent_mode)
+        return;
+    memcpy(f, fog_v, sizeof f);
+    if ((uint32_t)mode << 8 == RADEON_TCL_FOG_LINEAR || (uint32_t)mode << 8 == RADEON_TCL_FOG_EXP)
+        f[2] = -f[2];
+    if (radeon_tcl_sync >= 6)
+        radeon_tcl_settle();
+    vectors(V_FOG, 1, f, 4);
+    fog_sent_mode = mode;
 }
 
 void r200_tcl_scalars(unsigned start, unsigned stride, const float *v, int n)
@@ -237,8 +276,10 @@ static void words_of(r200_tcl_words *r)
              (uint32_t)R200_LM1_SOURCE_MATERIAL_1 << R200_BACK_DIFFUSE_SOURCE_SHIFT |
              (uint32_t)R200_LM1_SOURCE_MATERIAL_1 << R200_BACK_SPECULAR_SOURCE_SHIFT;
     memcpy(r->plc, t->per_light_ctl, sizeof r->plc);   /* (the R100's layout and addresses: sheet §3) */
-    /* (texture coordinates: TEX_PROC_CTL_2 the components not generated (Mesa's init, a unit's s and t cleared where
-     * it generates), _3 each unit from its own coordinates, _0 the R100's texgen/TEXMAT bits moved, _1 the inputs:
+    /* (texture coordinates: TEX_PROC_CTL_2 the input components taken from the vertex's coordinates rather than the
+     * generated vector (Mesa's init all); a generating unit's planes, concatenated into its TEXMAT, may use any of
+     * x, y, z and w, so all four from the generator ("the input will come from texcoord rather than tex gen
+     * equation": Mesa's r200_texstate.c; t41_1's t plane is the eye's z), _3 each unit from its own coordinates, _0 the R100's texgen/TEXMAT bits moved, _1 the inputs:
      * the R100's OBJ 4 / EYE 5 as the R200's 8 / 9, a coordinate set's index as it is) */
     r->tpc[0] = 0x00FFFFFFu;
     r->tpc[1] = 0u | 1u << 4 | 2u << 8 | 3u << 12 | 4u << 16 | 5u << 20;
@@ -248,7 +289,7 @@ static void words_of(r200_tcl_words *r)
         const uint32_t in = (t->texture_proc_ctl >> (RADEON_TEXGEN_0_INPUT_SHIFT + 4 * n)) & 0xFu;
         if (t->texture_proc_ctl & (RADEON_TEXGEN_TEXMAT_0_ENABLE << n)) {
             r->tpc[2] |= R200_TEXGEN_TEXMAT_0_ENABLE << n;
-            r->tpc[0] &= ~(3u << (4 * n));
+            r->tpc[0] &= ~(15u << (4 * n));
         }
         if (t->texture_proc_ctl & (RADEON_TEXMAT_0_ENABLE << n))
             r->tpc[2] |= R200_TEXMAT_0_ENABLE << n;
@@ -281,6 +322,7 @@ void r200_tcl_emit(void)
                            radeon_cp_reg(reg, now.f); } } while (0)
     if (radeon_3d_dirty)
         radeon_3d_emit();
+    fog_emit();
     words_of(&now);
     W(R200_SE_TCL_OUTPUT_VTX_FMT_0, out0);
     W(R200_SE_TCL_OUTPUT_VTX_FMT_1, out1);
@@ -381,19 +423,24 @@ void r200_tcl_draw(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int 
     radeon_tcl_pending = radeon_tcl_adjacent = radeon_tcl_sync >= 6;
 }
 
-/* Indices into the ring area (mode 0): n 16-bit indices, the area's offset, or 0 without one */
+/* Indices into the ring area (mode 0): n 16-bit indices, the area's offset, or 0 without one. The area in two
+ * halves, as the vertex area: a fence when one is left, waited on (from a frame or two before, as a rule passed)
+ * before it is written again, so the CPU never waits for the whole engine to go idle (it did at every wrap: Fifth
+ * Wheel's FW1 2026-12-06) */
 static uint32_t index_copy(const uint16_t *idx, int n)
 {
-    const uint32_t bytes = ((uint32_t)n * 2u + 31u) & ~31u;
+    const uint32_t bytes = ((uint32_t)n * 2u + 31u) & ~31u, half = (r200_tcl_index_bytes / 2u) & ~31u;
     uint32_t off;
-    if (!r200_tcl_index_mem || bytes > r200_tcl_index_bytes)
+    if (!r200_tcl_index_mem || bytes > half)
         return 0;
-    if (index_at + bytes > r200_tcl_index_bytes) {
-        radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);  /* (the ring's start reused: its draws done) */
-        (void)radeon_cp_idle_wait(500000u);
+    if (index_at + bytes > half) {
+        index_fence[index_half] = radeon_cp_fence();
+        index_half ^= 1;
         index_at = 0;
+        if (index_fence[index_half] && radeon_cp_fence_wait(index_fence[index_half], 1000000u) != 0)
+            return 0;
     }
-    off = r200_tcl_index_mem + index_at;
+    off = r200_tcl_index_mem + (uint32_t)index_half * half + index_at;
     memcpy((void *)(radeon.fb + off), idx, (size_t)n * 2u);
     (void)((volatile uint8_t *)radeon.fb)[off];
     index_at += bytes;

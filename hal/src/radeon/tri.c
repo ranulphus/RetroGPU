@@ -356,6 +356,13 @@ void radeon_3d_depth_clear(int x, int y, int w, int h, uint32_t z, int write_z, 
         v[i].z = fz, v[i].rhw = 1.0f, v[i].argb = 0xFF000000u;
     }
     radeon_poly(v, 4);
+    /* (the R200: the 3D engine idle and clean after the clear's quad, before the next draw's state. Without it, about
+     * one run in seven of conformance t45_1 at 32 bits drew as if the alpha test came after the stencil: the frame's
+     * alpha-rejected fragments still replaced the stencil (the P3's RV280, 2026-12-06: 5 of 36; with the wait 0 of 24;
+     * gone too when slow logging of every register write spaced the commands out). The Linux DRM's clear makes the
+     * client send its whole state again after one.) */
+    if (radeon.flags & RADEON_R200)
+        radeon_out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     radeon_3d = keep;
     radeon_3d_dirty = 1;
     radeon_3d_format(keep_what);

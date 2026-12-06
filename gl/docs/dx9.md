@@ -20,7 +20,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D0 | The X1650 Pro's bring-up merged; Mesa's r300 sources archived; baselines on both cards | done |
 | D1 | Anisotropic (+ the R500's HQ bits) and trilinear filtering | done, merged d9899b4 |
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
-| D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's branch `d3g` |
+| D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's merged d7abef9 |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 48d37aa, D5 1be03d4/980bf00; on by default (the owner, 12-04; `DGL_TNL=0` off) |
 | D6 | The X1650 Pro's, the same two parts | |
 | D7 | GL_ARB_vertex_program | |

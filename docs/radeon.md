@@ -584,6 +584,55 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
   - That settles three of the sheet's questions: a packed ARGB colour works as an engine input; MATRIX_SEL takes
     the matrix's index (the MVP at vector 0x88); 32-byte-aligned arrays at a 5-dword stride fetch right.
   - The R100's inline-index packets (DRAW_INDX, RNDR_GEN_INDX_PRIM) aren't tried: Mesa's form works.
+- **RT2, DOS-GL's draws through it:**
+  - The indexed draws read their indices from a 64 KB ring in video memory, which the back end takes from the heap
+    at the first engine draw. It is used in two halves behind fences, as the vertex area is.
+  - DTCL2 `alt=N` (engine, window-space, engine in one frame, 100 switches a frame) is exact.
+  - **Conformance t50**, new: one chunk of Fifth Wheel's world as the game draws it (`fw_chunk.h`, 412 triangles of
+    GL_SHORT positions and byte colours, one glDrawElements). It matches OSMesa exactly by the engine and by the
+    CPU, and it now checks every card.
+- **RT3, the engine's features against OSMesa (the conformance's t40-t44):** two translations needed fixing.
+  - **Fog:** the R200 takes the factor from the eye distance, which is positive, where the 7500 measured the eye's z.
+    The vector's third term is negated for linear and exp fog: Mesa's r200 form. It is kept and sent at emit, for
+    the fog mode then. t44 is exact.
+  - **Texture-coordinate generation:** TEX_PROC_CTL_2's bits pick the input components taken from the vertex's own
+    coordinates instead of the generated vector (Mesa's r200_texstate.c: "the input will come from texcoord"). A
+    generating unit clears all four, since its planes may use z and w: t41_1's t plane is the eye's z. Also the
+    texture matrix's rows go from the R100's s, t, q, r to the R200's s, t, r, q. t41 is exact.
+- **RT4, the default:**
+  - DOS-GL's conformance through the engine: 50/50 at 16 and at 32 bits, with the small-draw rule and forced
+    (`DGL_TNL_IMM=3`, `DGL_TNL_MINV=0`).
+  - `RADEON_HAS_TCL` is now set for the RV280's IDs, so `GL_DGL_hw_tnl` is offered; `DGL_TNL=0` keeps the CPU.
+- **RT5, speed (the P3, Fifth Wheel FW main c4bee22 on this branch, 640x480, no vsync):**
+  - **Write-combining decides it.** The engine path writes each draw's vertices and indices into video memory.
+    Uncached, that cost about 50 µs of CPU a small draw (DTCL2 `perf`: 300 indices; the CPU's loop the whole
+    time), and the engine lost to the CPU. With `glos mtrr lfb on` (d0000000, 32 MB), the same draw is 12 µs (16
+    with a matrix each). The engine's own rate is 41 million vertices a second either way.
+
+| FW1 (Fifth Wheel's preset HIGH) | Uncached | Write-combining |
+|---|---|---|
+| CPU transform (`DGL_TNL=0`) | 55.7 fps | 55.5 fps |
+| DOS-GL's engine under FW's CPU path (`FW_ENGINE=0`) | 29.4 fps | 80.7 fps |
+| FW's engine path (`FW_ENGINE=1`: 400 m, 8,203 triangles a frame) | 35.7 fps | 96.2 fps |
+
+  - The 7500 had GLOS's automatic write-combining all along. GLOS puts 1002:5961 on its list too, after these
+    checks with it on: DMEM's read-back exact, DOS-GL's conformance 50/50 at 16 bits, Glide's 26/27, both
+    replays within tolerance.
+  - **Without write-combining** (plain DOS, or a GLOS without the card on its list), `DGL_TNL=0` is the faster
+    choice on this card. The same holds for the 7500.
+  - GLQuake is unchanged (84.4 fps either way): its immediate mode stays on the CPU.
+  - The engine's waits (`DGL_TNL_SYNC` 6, 4 or 0) made no difference to FW1.
+- **A race found on the way (t45 at 32 bits):** about one run in seven of t45_1 drew as if the alpha test came after
+  the stencil. The frame's alpha-rejected fragments still replaced the stencil in both of its ramps (5 of 36 runs
+  with the engine path on).
+  - With `DGL_TNL=0` it was 0 of 20 (0 of 12 on the build before), though t45 makes no engine draw. The setting only
+    moves the timing.
+  - With `DGL_R200_TRACE=1` (a test switch, kept: r200tri.c's every register write to the log) it was 0 of 20: the
+    slow logging spaced the commands out.
+  - The RV280 clears depth and stencil by a 3D quad (`radeon_3d_depth_clear`; tiled Z), and the next draw's state
+    was written while that quad was still being drawn. A wait for the 3D engine (idle and clean) after the quad
+    cured it: 0 of 24, then 0 of 12 on the final build. The Linux DRM's clear makes the client send its whole
+    state again after one.
 
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 

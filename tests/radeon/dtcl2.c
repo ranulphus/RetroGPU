@@ -6,8 +6,15 @@
  * (0 DRAW_INDX_2 + INDX_BUFFER from video memory, 1 the R100's DRAW_INDX with inline indices, 2 RNDR_GEN_INDX_PRIM).
  * The frame is compared with the vertices taken through the same matrix in doubles, as DTCL0 does.
  *
- *   DTCL2 [rot=DEG] [idx=0|1|2] [nocheck]
+ *   DTCL2 [rot=DEG] [idx=0|1|2] [alt=N] [perf=N] [nocheck]
  *
+ * perf=N, after the checks (the plan's RT5): a 64 x 64 grid of small triangles (7,938, as a list from an array)
+ * drawn N times by the engine (DTCL2-PERF: vertices a second), then N x 100 indexed draws of 300 indices each with
+ * its own matrix, as Fifth Wheel's chunks come (DTCL2-DRAWS: draws a second).
+ *
+ * alt=N (the plan's RT2): triangles 0 and 2 by the engine, triangle 1 by the window-space path (tri.c's, which turns
+ * the engine off; r200tcl.c turns it on again), the frame drawn N times, so the shared layout registers switch back
+ * and forth 2N times in one frame.
  * nocheck: draw only (a mode the chip may not take: the frame and RBBM_STATUS are said, no pass or fail).
  * Needs the command processor. */
 #include "hx.h"
@@ -98,13 +105,15 @@ int main(int argc, char **argv)
     radeon_mode m;
     uint32_t zoff, coff, aoff;
     double rot = 0, P[4][4], R[4][4], obj[3][3][4];
-    int idx = -1, nocheck = 0, k, i, j, x, y, cov_half = 0, cov_whole = 0, worst = 0, wrong_winner = 0, drawn = 0, hist[256];
+    int idx = -1, nocheck = 0, alt = 0, perf = 0, k, i, j, x, y, cov_half = 0, cov_whole = 0, worst = 0, wrong_winner = 0, drawn = 0, hist[256];
     volatile uint32_t *arr;
     char where[96] = "";
     for (i = 1; i < argc; i++)
         if (!strncmp(argv[i], "rot=", 4)) rot = atof(argv[i] + 4);
         else if (!strncmp(argv[i], "idx=", 4)) idx = atoi(argv[i] + 4);
         else if (!strcmp(argv[i], "nocheck")) nocheck = 1;
+        else if (!strncmp(argv[i], "alt=", 4)) alt = atoi(argv[i] + 4);
+        else if (!strncmp(argv[i], "perf=", 5)) perf = atoi(argv[i] + 5);
     hx_init(1, argv, "dtcl2");
     if (radeon_find() < 0 || radeon_map() < 0) {
         hx_test("map", 0, "no Radeon mapped");
@@ -197,7 +206,26 @@ int main(int argc, char **argv)
         radeon_tcl_matrix(0, mgl);              /* (slot 0, MODEL_PROJ: the R200's MVP) */
         radeon_tcl_guard_band();
     }
-    if (idx < 0)
+    if (alt > 0) {
+        int r;
+        radeon_vertex wv[3];
+        for (i = 0; i < 3; i++) {
+            memset(&wv[i], 0, sizeof wv[i]);
+            wv[i].x = (float)tris[1][i].x, wv[i].y = (float)tris[1][i].y, wv[i].z = (float)tris[1][i].z;
+            wv[i].rhw = 1.0f;
+            wv[i].argb = 0xFF000000u | (uint32_t)win[1][i].r << 16 | (uint32_t)win[1][i].g << 8 | (uint32_t)win[1][i].b;
+        }
+        radeon_3d_format(RADEON_VTX_RHW | RADEON_VTX_ARGB);
+        for (r = 0; r < alt; r++) {
+            radeon_tcl_on(1);
+            radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
+                            RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + aoff, 5, 3);
+            radeon_tri(&wv[0], &wv[1], &wv[2]);
+            radeon_tcl_on(1);
+            radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
+                            RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + aoff + 6u * 5u * 4u, 5, 3);
+        }
+    } else if (idx < 0)
         radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 | RADEON_CP_VC_FRMT_PKCOLOR,
                         radeon.fb_location + aoff, 5, 9);
     else {
@@ -210,7 +238,7 @@ int main(int argc, char **argv)
     radeon_cp_flush();
     if (radeon_sync(2000000) != 0)
         hx_log("DTCL2 the engine did not go idle (rbbm_status=%08lx)", (unsigned long)radeon_rd(0x0E40));
-    hx_log("DTCL2-STAT rot=%g %s%d rbbm_status=%08lx", rot, idx < 0 ? "vbuf" : "idx=", idx < 0 ? 0 : idx,
+    hx_log("DTCL2-STAT rot=%g %s%d alt=%d rbbm_status=%08lx", rot, idx < 0 ? "vbuf" : "idx=", idx < 0 ? 0 : idx, alt,
            (unsigned long)radeon_rd(0x0E40));
     for (k = 0; k < 3; k++)
         hx_log("DTCL2-REF triangle %d: (%.3f, %.3f, %.4f) (%.3f, %.3f, %.4f) (%.3f, %.3f, %.4f)", k, tris[k][0].x,
@@ -264,6 +292,74 @@ int main(int argc, char **argv)
                 miss, cov_whole < cov_half ? "whole" : "half", drawn);
         hx_test("colour", drawn > 1000 && worst <= 24 && wrong_winner <= drawn / 200, "worst %d %s; %d beyond 40 "
                 "(another triangle's colour: depth or order)", worst, where, wrong_winner);
+    }
+    if (perf > 0) {
+        /* (the grid: 63 x 63 cells of 4 pixels, two triangles each, as a list: 23,814 vertices of 5 dwords) */
+        static const int corner[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        uint32_t goff = aoff + 65536u, t0, us, n = 0;
+        volatile uint32_t *g = (volatile uint32_t *)(radeon.fb + goff);
+        static uint16_t ix[300];
+        int r, cx, cy, c;
+        for (cy = 0; cy < 63; cy++)
+            for (cx = 0; cx < 63; cx++)
+                for (c = 0; c < 6; c++) {
+                    volatile uint32_t *v = g + n * 5;
+                    v[0] = fb((float)(192 + (cx + corner[c][0]) * 4.0)), v[1] = fb((float)(112 + (cy + corner[c][1]) * 4.0));
+                    v[2] = fb(0.1f), v[3] = fb(1.0f);
+                    v[4] = 0xFF000000u | (uint32_t)(cx * 4) << 16 | (uint32_t)(cy * 4) << 8 | 0x80u;
+                    n++;
+                }
+        (void)g[n * 5 - 1];
+        radeon_sync(1000000);
+        t0 = sys_time_us();
+        for (r = 0; r < perf; r++)
+            radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
+                            RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + goff, 5, (int)n);
+        radeon_cp_flush();
+        radeon_sync(10000000);
+        us = sys_time_us() - t0;
+        hx_log("DTCL2-PERF %d draws of %lu vertices in %lu us: %lu vertices a second", perf, (unsigned long)n,
+               (unsigned long)us, us ? (unsigned long)((double)perf * n * 1e6 / us) : 0ul);
+        /* (small draws: 100 indexed draws of 300 indices from the grid, each after a matrix of its own) */
+        for (i = 0; i < 300; i++)
+            ix[i] = (uint16_t)i;
+        r200_tcl_index_mode = 0;
+        r200_tcl_index_mem = aoff + 8192u, r200_tcl_index_bytes = 49152u;
+        {   /* (the same draws without a matrix between: what a matrix's load and its SE_TCL_STATE_FLUSH cost) */
+            uint32_t tc;
+            t0 = sys_time_us();
+            for (r = 0; r < perf * 100; r++)
+                radeon_tcl_draw_indexed(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
+                                        RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + goff +
+                                        (uint32_t)(r % 70) * 300u * 20u, 5, ix, 300);
+            tc = sys_time_us() - t0;
+            radeon_cp_flush();
+            radeon_sync(10000000);
+            us = sys_time_us() - t0;
+            hx_log("DTCL2-DRAWS0 %d draws of 300 indices, no matrix between: %lu us (the CPU's loop %lu us): %lu us each",
+                   perf * 100, (unsigned long)us, (unsigned long)tc, (unsigned long)(us / (unsigned long)(perf * 100)));
+        }
+        t0 = sys_time_us();
+        for (r = 0; r < perf * 100; r++) {
+            float mgl[16];
+            for (i = 0; i < 4; i++)
+                for (j = 0; j < 4; j++)
+                    mgl[j * 4 + i] = (float)M[i][j] + (i == 0 && j == 3 ? (float)(r % 7) * 0.001f : 0.0f);
+            radeon_tcl_matrix(0, mgl);
+            radeon_tcl_draw_indexed(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
+                                    RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + goff + (uint32_t)(r % 70) * 300u * 20u,
+                                    5, ix, 300);
+        }
+        {
+            const uint32_t tc = sys_time_us() - t0;
+            hx_log("DTCL2-DRAWS the CPU's loop %lu us", (unsigned long)tc);
+        }
+        radeon_cp_flush();
+        radeon_sync(10000000);
+        us = sys_time_us() - t0;
+        hx_log("DTCL2-DRAWS %d draws of 300 indices, a matrix each, in %lu us: %lu draws a second (%lu us each)",
+               perf * 100, (unsigned long)us, us ? (unsigned long)((double)perf * 100 * 1e6 / us) : 0ul,
+               (unsigned long)(us / (unsigned long)(perf * 100)));
     }
     radeon_cp_stop();
     radeon_text_mode();

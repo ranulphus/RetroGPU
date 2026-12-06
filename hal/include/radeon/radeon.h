@@ -196,6 +196,7 @@ void r200_3d_forget(void);
 void r200_3d_emit(const radeon_ctx3d *c, int all);
 void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what);
 void r200_vtx_regs(uint32_t f0, uint32_t f1, uint32_t vte, uint32_t vap);
+extern void (*r200_trace)(uint32_t reg, uint32_t v);   /* (tests: r200tri.c's register writes) */
 /* r200tcl.c: the R200's transform engine behind tcl.c's API (tcl.c branches here on RADEON_R200) */
 void r200_tcl_forget(void);
 void r200_tcl_emit(void);

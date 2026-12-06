@@ -36,6 +36,13 @@
 rg_radeon_ctx rg_radeon;                /* (the open context: rg/radeon_dev.h, for the drawing back ends) */
 int rg_radeon_vram_mb[2];               /* (megabytes A and B: the card's memory this device may use; 0, 0: all) */
 #define st rg_radeon
+#if !defined(__WATCOMC__)
+static void r200_trace_line(uint32_t reg, uint32_t v)
+{
+    RG_WARN("DGL-R200REG %04lx %08lx", (unsigned long)reg, (unsigned long)v);
+}
+#endif
+
 static radeon_mode st_mode;
 static rg_open st_hooks;
 static int found;                       /* 0 not yet, 1 found, -1 none */
@@ -424,6 +431,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
         long kb = e && *e ? strtol(e, NULL, 10) : 0;
         radeon_cp_varea_want = kb > 0 && kb <= 1024 ? (uint32_t)kb * 1024u : 0u;
     }
+    if ((radeon.flags & RADEON_R200) && getenv("DGL_R200_TRACE") && *getenv("DGL_R200_TRACE") == '1')
+        r200_trace = r200_trace_line;           /* (tests: the R200's 3D register writes to the log) */
     if (getenv("DGL_RADEON_RING") && *getenv("DGL_RADEON_RING") == '0')
         ring_on = 0;
     else
