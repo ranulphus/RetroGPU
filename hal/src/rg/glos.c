@@ -53,6 +53,13 @@ unsigned rg_glos_caps(void)
     return v.machine;
 }
 
+/* Whether GLOS runs the program (a GLOS that speaks 2.0). */
+int rg_glos_present(void)
+{
+    rg_glos_caps();
+    return found > 0;
+}
+
 int rg_glos_fits(int w, int h)
 {
     struct glos_screen scr;
@@ -119,6 +126,7 @@ void *rg_glos_ptr(unsigned linear)      /* a linear address GLOS gave, as a near
 
 int rg_glos_call(unsigned fn, void *s) { (void)fn; (void)s; return -1; }
 unsigned rg_glos_caps(void) { return 0; }
+int rg_glos_present(void) { return 0; }
 int rg_glos_fits(int w, int h) { (void)w; (void)h; return 0; }
 int rg_glos_full(unsigned glos_flags, int w, int h) { (void)glos_flags; (void)w; (void)h; return 0; }
 int rg_glos_win_create(void *w, unsigned glos_flags, int *full) { (void)w; (void)glos_flags; (void)full; return -1; }

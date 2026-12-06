@@ -33,6 +33,12 @@ Each check runs one short job through run.py and looks at its result:
           the PIT has wrapped and IRQ 0 hasn't yet counted it (the HAL's
           waits took that for a timeout)
 
+  wc      write-combining by the MTRRs (docs/write-combining.md) on the bf6's
+          Pentium II with a G400: WCSET sets, finds and takes away its range;
+          the HAL's mapping sets one under CWSDPR0 (PROBE) and gives it back
+          at exit, none under CWSDPMI; Glide's runtime under DOS/4GW the same
+          (CONFORM t01). The emulator keeps the MTRRs but not their effect.
+
 Runs inside the dev container (tools/dev). Arguments pick checks; the
 default is all of them. Exit status 1 if any check fails.
 """
@@ -233,6 +239,39 @@ def check_umbpci():
                                                                     out["umbpci"][0], out["umbpci"][1] or "no HX-UMB"))
 
 
+def check_wc():
+    r0 = os.path.join(os.environ.get("DJGPP_PREFIX", os.path.expanduser("~/.local/opt/djgpp-gcc1220")), "dos",
+                      "CWSDPR0.EXE")
+    if not os.path.exists(r0):
+        return report("wc", True, "skipped: no %s (make setup-djgpp)" % r0)
+    base = ("--machine", "bf6", "--card", "g400", "--file", "build/ow/dos/WCSET.COM=/HX/WCSET.COM")
+
+    def text(name, fn):
+        p = os.path.join(OUT, name, "files", fn)
+        return open(p, "rb").read().decode("latin-1") if os.path.exists(p) else ""
+    st1, _ = job("selftest-wc-wcset", *base, "--exe", "build/ow/dos/HELLO.EXE",
+                 "--pre", "WCSET > C:\\OUT\\W1.TXT", "--pre", "WCSET > C:\\OUT\\W2.TXT",
+                 "--pre", "WCSET /OFF > C:\\OUT\\W3.TXT", "--pre", "WCSET /LIST > C:\\OUT\\W4.TXT")
+    w = [text("selftest-wc-wcset", "W%d.TXT" % i) for i in (1, 2, 3, 4)]
+    good1 = st1 == "PASS" and "made so" in w[0] and "already" in w[1] and "spare again" in w[2] and \
+        " type 1" not in w[3]
+    after = ("--cmd", "WCSET /LIST > C:\\OUT\\A.TXT", "--cmd", "UTEXIT 0")
+    st2, s2 = job("selftest-wc-ring0", *base, "--file", r0 + "=/TEST/CWSDPMI.EXE",
+                  "--file", "build/djgpp/PROBE.EXE=/TEST/PROBE.EXE", "--cmd", "PROBE.EXE --noexit", *after)
+    good2 = st2 == "PASS" and "HX-STAT wc state=0 base=" in s2 and " type 1" not in text("selftest-wc-ring0", "A.TXT")
+    st3, s3 = job("selftest-wc-ring3", *base, "--exe", "build/djgpp/PROBE.EXE")
+    good3 = st3 == "PASS" and "HX-STAT wc state=-10 " in s3
+    st4, s4 = job("selftest-wc-glide", *base, "--file", "build/ow/dos/CONFORM.EXE=/TEST/CONFORM.EXE",
+                  "--file", "build/ow/GLIDE2X.OVL=/TEST/GLIDE2X.OVL", "--cmd", "CONFORM.EXE t01 --noexit", *after)
+    good4 = st4 == "PASS" and "MGL-WC on " in s4 and " type 1" not in text("selftest-wc-glide", "A.TXT")
+    return report("wc", good1 and good2 and good3 and good4,
+                  "WCSET %s (%s); CWSDPR0 %s %s; CWSDPMI %s %s; Glide %s %s" % (
+                      st1, "ok" if good1 else "|".join(x.strip()[:40] for x in w),
+                      st2, "ok" if good2 else (re.search(r"HX-STAT wc [^\n]*", s2) or ["no wc line"])[0],
+                      st3, "ok" if good3 else (re.search(r"HX-STAT wc [^\n]*", s3) or ["no wc line"])[0],
+                      st4, "ok" if good4 else (re.search(r"MGL-WC [^\n]*", s4) or ["no MGL-WC line"])[0]))
+
+
 def check_clock():
     st, serial = job("selftest-clock", "--exe", "build/djgpp/CLOCKMON.EXE", "--args", "60")
     stat = next((l for l in serial.split("\n") if l.startswith("HX-STAT clock ")), "")
@@ -304,7 +343,7 @@ def check_g100stall():
 
 
 CHECKS = {"486": check_486, "vbe": check_vbe, "net": check_net, "com2": check_com2, "himemx": check_himemx,
-          "cpu": check_cpu, "pci": check_pci, "rtc": check_rtc, "hazards": check_hazards, "clock": check_clock,
+          "cpu": check_cpu, "pci": check_pci, "rtc": check_rtc, "hazards": check_hazards, "clock": check_clock, "wc": check_wc,
           "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall}
 
 

@@ -167,6 +167,8 @@ static int open_vbe(const rg_open *o, rg_opened *out)
     if (cur.lfb_phys) {
         lfb_bytes = (uint32_t)cur.pitch_bytes * cur.height;
         lfb = (volatile uint8_t *)sys_map_phys(cur.lfb_phys, lfb_bytes);
+        if (lfb)
+            sys_wc_fb(cur.lfb_phys, lfb_bytes, 0);  /* (at ring 0, DGL_WC=1 only: any card's, some with registers near) */
         if (!lfb) {
             rg_sb_close();
             rg_set_error("the linear framebuffer at %08lx could not be mapped", (unsigned long)cur.lfb_phys);

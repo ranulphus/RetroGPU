@@ -4,6 +4,7 @@
 #include "mga/hal.h"
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
+#include "mga/sys.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -78,6 +79,8 @@ int main(int argc, char **argv)
     hx_test("map", ok, "mmio=%p fb=%p", (void *)mga_mmio, (void *)mga_fb);
     if (!ok)
         hx_done(HX_INIT_FAILED);
+    hx_log("HX-STAT wc state=%d base=%08lx kb=%lu (%s)", sys_wc_state, (unsigned long)sys_wc_base,
+           (unsigned long)(sys_wc_bytes >> 10), sys_wc_text(sys_wc_state));    /* (the mapping's MTRR: CWSDPR0) */
     hx_log("HX-STAT status=%08lx fifostatus=%08lx", (unsigned long)MGA_RD32(MGAREG_STATUS),
            (unsigned long)MGA_RD32(MGAREG_FIFOSTATUS));
     hx_log("HX-STAT vbe version=%04x total_memory=%lu", vbe_version(), (unsigned long)vbe_total_memory());

@@ -26,6 +26,8 @@
 #include "radeon/regs3d_radeon.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/sys.h"
+#include "rg/glos.h"
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -1233,8 +1235,22 @@ int dgl_radeon_tnl_active(void)
         const char *e = getenv("DGL_TNL");
         /* (on wherever the chip has the engine, DGL_TNL=0 turns it off: the owner's decision of 2026-11-26, once the
          * waits cured the 7500's hangs and video memory for its vertices made it faster than the P3's CPU in Echoes
-         * (+11-18%) and Fifth Wheel (+11-15%), level in GLQuake, Quake 2 and PrBoom-plus: gl/docs/dx7.md) */
-        tnl_mode = !(e && *e == '0');
+         * (+11-18%) and Fifth Wheel (+11-15%), level in GLQuake, Quake 2 and PrBoom-plus: gl/docs/dx7.md.
+         * Since the owner's choice of 2026-12-07, only where the card's memory is known to be write-combining: the
+         * engine's vertices and indices are written into it, about 50 us a draw uncached against 12 on the RV280,
+         * and Fifth Wheel's FW1 29.4 fps by the engine uncached against 55.5 by the CPU (80.7 by the engine with
+         * write-combining). Known: DOS-GL made it so at ring 0 or found it so (sys_wc_state), or GLOS runs the
+         * program (its automatic list has both Radeons with the engine: the 7500 since 2026-11-24, the 9200 since
+         * GLOS main 64700d3a). DGL_TNL=1: the engine whatever (WCSET.COM's range, which a program at ring 3 can't
+         * see); DGL_TNL=0: never.) */
+        if (e && (*e == '0' || *e == '1'))
+            tnl_mode = *e == '1';
+        else {
+            tnl_mode = sys_wc_state >= 0 || rg_glos_present();
+            if (!tnl_mode && (radeon.flags & RADEON_HAS_TCL))
+                DGL_WARN("DGL-INFO the transform engine off: the card's memory isn't write-combining here (%s); "
+                         "DGL_TNL=1 turns it on", sys_wc_text(sys_wc_state));
+        }
     }
     return tnl_mode && (radeon.flags & RADEON_HAS_TCL) && radeon_cp_running();
 }

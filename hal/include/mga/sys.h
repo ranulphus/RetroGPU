@@ -50,6 +50,36 @@ int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type);
 /* A pointer's linear address in the DPMI host's space (what physical mappings return and the cache calls take). */
 uint32_t sys_linear(const volatile void *p);
 
+/* A card's frame buffer phys..phys+bytes made write-combining by a variable MTRR (hal/include/mga/mtrr.h), by the
+ * program itself (hal/src/mtrr_fb.c). Only where it runs at ring 0: DJGPP under CWSDPR0, the owner's choice of
+ * 2026-12-07, and Glide's runtime under DOS/4GW without a memory manager (under CWSDPMI, EMM386, GLOS or Windows
+ * only the host can: GLOS does for the cards on its list). `checked`: a card already checked with its frame buffer
+ * write-combining (GLOS's list, kernel/core/config.c); sys_wc_mode says what else: 0 never, 1 checked cards (the
+ * default), 2 any card; DOS-GL's DGL_WC (0 never, 1 any) overrides it, Glide sets it from its wc setting. The range
+ * goes back as it was at exit. A range found write-combining already (WCSET.COM's, a BIOS's) is said, whatever the
+ * card. The result, kept in sys_wc_state too: MTRR_PLAN_SET or MTRR_PLAN_ALREADY (it is write-combining), an
+ * MTRR_E_ code, or one of these: */
+#define SYS_WC_SET       0              /* set by this call (MTRR_PLAN_SET) */
+#define SYS_WC_ALREADY   1              /* write-combining already (MTRR_PLAN_ALREADY) */
+#define SYS_WC_RING3     (-10)          /* not at ring 0 */
+#define SYS_WC_OFF       (-11)          /* DGL_WC=0 */
+#define SYS_WC_UNCHECKED (-12)          /* a card not checked with it, without DGL_WC=1 */
+#define SYS_WC_NOPORT    (-13)          /* this port doesn't (GLOS's kernel, the host, Linux, Open Watcom) */
+int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked);
+extern int sys_wc_state;                /* the last call's result: SYS_WC_NOPORT before any */
+extern int sys_wc_mode;
+extern uint32_t sys_wc_base, sys_wc_bytes;      /* ... while >= 0, the range write-combining */
+const char *sys_wc_text(int r);         /* a result as words, for the log */
+void sys_wc_release(void);              /* the range this program set given back (at exit; the port calls it) */
+void sys_wc_again(void);                /* ... and set again after a release (Glide: a game's init after its shutdown) */
+/* The privileged primitives mtrr_fb.c uses, from the ports that have them (DJGPP, Open Watcom). */
+int sys_cpu_ring0(void);
+int sys_cpu_mtrr(unsigned *phys_bits);  /* CPUID says MTRRs; the physical address width (0x80000008), 0 unknown */
+uint64_t sys_rdmsr(uint32_t msr);
+void sys_mtrr_var_write(unsigned reg, uint64_t base, uint64_t mask);    /* by the SDM's procedure */
+int sys_wc_env(void);                   /* DOS-GL's DGL_WC: 0, 1, or -1 not set (none in Glide's runtime) */
+void sys_wc_at_exit(void (*fn)(void));
+
 /* Pointer to real-mode memory seg:off (first megabyte). */
 void *sys_real_ptr(uint16_t seg, uint16_t off);
 

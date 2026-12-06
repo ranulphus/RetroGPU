@@ -29,8 +29,8 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
               hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c
-HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c
-HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c
+HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
+HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
 
 build/ow/mgahal.lib: $(HAL_OW:%.c=build/ow/%.obj)

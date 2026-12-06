@@ -199,6 +199,8 @@ int radeon_map(void)
         radeon_unmap();
         return -1;
     }
+    /* (at ring 0 only; the 7000, 7500, X550 and 9200 checked with it (GLOS's list), the X700 and X1650 not yet) */
+    sys_wc_fb(radeon.fb_phys, radeon.vram_bytes, !(radeon.flags & (RADEON_R420 | RADEON_R500)));
     fb_mapped = radeon.vram_bytes;
     if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
                                                    memory: cursor.c) */

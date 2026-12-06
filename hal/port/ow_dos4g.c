@@ -194,10 +194,12 @@ static void fault_dispatch(void)
 
 static void exit_dispatch(void)
 {
-    if (hk_busy || !exit_fn)
+    if (hk_busy)
         return;
     hk_busy = 1;
-    exit_fn();
+    if (exit_fn)
+        exit_fn();
+    sys_wc_release();                   /* (the MTRR range the runtime set, as it was before the game) */
     hk_busy = 0;
 }
 
@@ -381,6 +383,72 @@ int glos_far(void *entry, uint32_t fn, uint32_t b, uint32_t c, uint32_t d);    /
     parm [esi] [eax] [ebx] [ecx] [edx] value [eax] modify [ebx ecx edx esi edi];
 
 uint32_t sys_linear(const volatile void *p) { return (uint32_t)p; }   /* (DOS/4GW: flat, linear) */
+
+/* ---- the privileged primitives for write-combining by the MTRRs (hal/src/mtrr_fb.c's sys_wc_fb). DOS/4GW runs a
+ * game at ring 0 without a memory manager, and then without paging (Loop A's bf6, 2026-12-07: CS's RPL 0, CR3 0,
+ * DPMI 0800h's address the physical one), so an MTRR's type is the memory's type. Under EMM386 (VCPI) or a DPMI
+ * host (GLOS, Windows) the game is at ring 3 and none of this runs. */
+extern unsigned ow_has_cpuid(void);
+#pragma aux ow_has_cpuid = \
+    "pushfd" "pop eax" "mov ecx, eax" "xor eax, 200000h" "push eax" "popfd" "pushfd" "pop eax" "push ecx" "popfd" \
+    "xor eax, ecx" "shr eax, 21" "and eax, 1" __value [__eax] __modify [__ecx];
+extern void ow_cpuid(uint32_t *io);     /* io[0] the leaf in; EAX, EBX, ECX, EDX out */
+#pragma aux ow_cpuid = \
+    ".586" "push ebx" "mov eax, [esi]" "xor ecx, ecx" "cpuid" "mov [esi], eax" "mov [esi+4], ebx" "mov [esi+8], ecx" \
+    "mov [esi+12], edx" "pop ebx" __parm [__esi] __modify [__eax __ecx __edx];
+extern void ow_rdmsr(uint32_t msr, uint32_t *v);
+#pragma aux ow_rdmsr = ".586p" "rdmsr" "mov [ebx], eax" "mov [ebx+4], edx" __parm [__ecx] [__ebx] __modify [__eax __edx];
+/* By the SDM's procedure (11.11.7.2): interrupts off, caching off and the caches written back, the TLB flushed
+ * (CR4.PGE off and CR3 again; nothing when paging is off), the MTRRs off around the write; CR0 then CR4 back.
+ * v: base lo, hi, mask lo, hi. */
+extern void ow_var_write(uint32_t reg, const uint32_t *v);
+#pragma aux ow_var_write = \
+    ".586p" "pushfd" "cli" "mov eax, cr4" "push eax" "mov eax, cr0" "push eax" "or eax, 40000000h" \
+    "and eax, 0DFFFFFFFh" "mov cr0, eax" "wbinvd" "mov eax, [esp+4]" "and eax, 0FFFFFF7Fh" "mov cr4, eax" \
+    "mov eax, cr3" "mov cr3, eax" "mov ecx, 2FFh" "rdmsr" "push eax" "push edx" "and eax, 0FFFFF7FFh" "wrmsr" \
+    "lea ecx, [esi*2+200h]" "mov eax, [ebx]" "mov edx, [ebx+4]" "wrmsr" "inc ecx" "mov eax, [ebx+8]" \
+    "mov edx, [ebx+12]" "wrmsr" "wbinvd" "mov eax, cr3" "mov cr3, eax" "pop edx" "pop eax" "mov ecx, 2FFh" \
+    "wrmsr" "pop eax" "mov cr0, eax" "pop eax" "mov cr4, eax" "popfd" \
+    __parm [__esi] [__ebx] __modify [__eax __ecx __edx];
+
+int sys_cpu_ring0(void) { return (get_cs() & 3) == 0; }
+
+int sys_cpu_mtrr(unsigned *phys_bits)
+{
+    uint32_t r[4];
+    *phys_bits = 0;
+    if (!ow_has_cpuid())
+        return 0;
+    r[0] = 1;
+    ow_cpuid(r);
+    if (!(r[3] & (1ul << 12)))
+        return 0;
+    r[0] = 0x80000000ul;
+    ow_cpuid(r);
+    if (r[0] >= 0x80000008ul) {
+        r[0] = 0x80000008ul;
+        ow_cpuid(r);
+        *phys_bits = (unsigned)(r[0] & 0xFF);
+    }
+    return 1;
+}
+
+uint64_t sys_rdmsr(uint32_t msr)
+{
+    uint32_t v[2];
+    ow_rdmsr(msr, v);
+    return (uint64_t)v[1] << 32 | v[0];
+}
+
+void sys_mtrr_var_write(unsigned reg, uint64_t base, uint64_t mask)
+{
+    uint32_t v[4];
+    v[0] = (uint32_t)base, v[1] = (uint32_t)(base >> 32), v[2] = (uint32_t)mask, v[3] = (uint32_t)(mask >> 32);
+    ow_var_write(reg, v);
+}
+
+int sys_wc_env(void) { return -1; }     /* (Glide's runtime: its wc setting, sys_wc_mode) */
+void sys_wc_at_exit(void (*fn)(void)) { (void)fn; }     /* (exit_dispatch calls sys_wc_release) */
 int sys_cache_wc(uint32_t lin, uint32_t bytes) { return sys_cache_type(lin, bytes, 1); }
 int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
 {

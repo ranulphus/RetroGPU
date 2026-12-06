@@ -8,7 +8,7 @@ file; this file records what is built and what the cards showed.
 |---|---|---|
 | X1 | Picture-quality features, per card, and settings that apply them to programs that don't ask | under way |
 | X2 | GL 1.1's lighting, normals, texture-coordinate generation and clip planes on the CPU (accepted and ignored until now) | done |
-| X3 | Hardware transform and lighting on the Radeon 7500 (RV200) and 7200 (R100): `GL_DGL_hw_tnl`, on by default (`DGL_TNL=0` turns it off) | transform (X3a), the hangs cured and on by default since 2026-11-26; lighting, fog, linear texture-coordinate generation, user clip planes and static buffer objects on the engine (X3b, done 2026-11-26) |
+| X3 | Hardware transform and lighting on the Radeon 7500 (RV200) and 7200 (R100): `GL_DGL_hw_tnl`, on by default where the frame buffer is write-combining (since 2026-12-07, `docs/write-combining.md`; `DGL_TNL=0` turns it off, `DGL_TNL=1` on) | transform (X3a), the hangs cured and on by default since 2026-11-26; lighting, fog, linear texture-coordinate generation, user clip planes and static buffer objects on the engine (X3b, done 2026-11-26) |
 | X4 | SSE in the software transform (needs GLOS to enable it) | to do |
 
 ## X1: what each renderer offers
@@ -374,5 +374,6 @@ own registers. `GL_DGL_hw_tnl` is offered there as on the 7500, and `DGL_TNL=0` 
 - **Write-combining is what makes the engine pay, on both Radeons.** The path writes every draw's vertices (client
   arrays) and indices into video memory. Uncached, on the P3, a small draw cost about 50 µs of CPU and Fifth Wheel's
   FW1 fell from 55.7 fps (CPU) to 29.4. With write-combining (GLOS's automatic list, which has had the 7500 all
-  along and has the 9200 from GLOS main 64700d3a) it rose to 80.7, and to 96.2 on FW's own engine path at 400 m. Under plain DOS, without
-  write-combining, `DGL_TNL=0` is the better choice on either card.
+  along and has the 9200 from GLOS main 64700d3a) it rose to 80.7, and to 96.2 on FW's own engine path at 400 m.
+  Since 2026-12-07 (the owner's choice) the engine is on by default only where write-combining is known: DOS-GL set
+  it at ring 0 or found it, or GLOS runs the program; `DGL_TNL=1` forces it (`docs/write-combining.md`).

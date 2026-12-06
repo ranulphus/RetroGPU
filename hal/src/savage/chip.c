@@ -95,6 +95,7 @@ int savage_map(void)
         savage_unmap();
         return -1;
     }
+    sys_wc_fb(savage.fb_phys, savage.vram_bytes, 1);    /* (at ring 0 only; checked on bench E, 2026-12-06) */
     savage_dead = 0;
     return 0;
 }

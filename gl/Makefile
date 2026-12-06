@@ -53,7 +53,7 @@ endif
 # objects are built here, under build/*/mgahal/ (the root's hal/ is only read).
 HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c src/clocks.c src/vbe.c src/fifo.c \
               src/engine.c src/dac.c src/texhw.c src/present.c src/debug/regtrace.c src/setup/trap.c src/warp.c \
-              src/blit.c src/cursor.c \
+              src/blit.c src/cursor.c src/mtrr.c src/mtrr_fb.c \
               src/rg/device.c src/rg/log.c src/rg/glos.c src/rg/mga.c src/rg/mga_glos.c src/rg/tribuf.c \
               src/virge/chip.c src/virge/engine2d.c src/virge/cursor.c src/virge/tri.c src/rg/virge.c \
               src/tnt2/tnt2.c src/tnt2/rankine.c src/tnt2/rkfprog.c src/tnt2/ctxnv40.c src/tnt2/nv40vp.c src/rg/tnt2.c \
@@ -274,7 +274,7 @@ tests-host: build/host/test_gl_h_abi $(UNIT_TESTS:%=build/host/test_%)
 # dev container (gcc-multilib).
 RIG_CFLAGS := -std=gnu99 -O2 -m32 -march=i586 -mfpmath=387 -Wall -Wextra -Werror -Iinclude -I$(MGAHAL)/hal/include -I$(GLOS)/include \
               -DDGL_RIG=1 -DDGL_BUILD_ID='"$(BUILD_ID)-rig"'
-RIG_HAL := $(filter-out %/port/djgpp.c,$(HAL_SRCS)) $(MGAHAL)/hal/port/linux.c
+RIG_HAL := $(filter-out %/port/djgpp.c %/src/mtrr_fb.c,$(HAL_SRCS)) $(MGAHAL)/hal/port/linux.c
 build/rig/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -MMD -MP -c -o $@ $<

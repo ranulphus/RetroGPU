@@ -22,6 +22,7 @@ volatile uint8_t *mg_vram;
  * back end other than the Matrox one answers for itself without the Matrox one's search. */
 int mg_device_open(void)
 {
+    sys_wc_mode = mg_config.wc;         /* (the card's mapping makes its frame buffer write-combining where it can) */
     if (mg_be && mg_be != &mg_mga_backend)
         return mg_be->probe();
     if (mg_mga_backend.probe() == 0) {
@@ -83,6 +84,7 @@ GR_ENTRY(void, grGlideShutdown, (void))
         grSstWinClose();
     trace_flush();
     mg_line("MGL-SHUTDOWN frames=%u", mg.frame);
+    sys_wc_release();                   /* (the MTRR range as it was: games end here; a window opened again sets it) */
     mg.initialised = 0;
 }
 
@@ -166,7 +168,20 @@ GR_ENTRY(FxBool, grSstWinOpen, (FxU32 hWnd, GrScreenResolution_t screen_resoluti
             w = resolutions[r].w;
             h = resolutions[r].h;
         }
-    return mg_be->win_open(w, h, color_format, origin_location, nColBuffers, nAuxBuffers);
+    sys_wc_again();                     /* (after a shutdown that gave the range back) */
+    {
+        static int said;
+        FxBool ok = mg_be->win_open(w, h, color_format, origin_location, nColBuffers, nAuxBuffers);
+        if (ok && !said) {              /* (the frame buffer write-combining or not, once: where it could be) */
+            said = 1;
+            if (sys_wc_state >= 0)
+                mg_line("MGL-WC on %08lx %lu KB (%s)", (unsigned long)sys_wc_base, (unsigned long)(sys_wc_bytes >> 10),
+                        sys_wc_state == SYS_WC_SET ? "set at ring 0, given back at exit" : "already: WCSET.COM's or the BIOS's");
+            else if (sys_wc_state != SYS_WC_RING3 && sys_wc_state != SYS_WC_NOPORT)
+                mg_line("MGL-WC none: %s", sys_wc_text(sys_wc_state));
+        }
+        return ok;
+    }
 }
 
 /* A fault while the window is open: leave the screen readable (the host

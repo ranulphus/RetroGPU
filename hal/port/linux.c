@@ -117,3 +117,12 @@ int sys_cache_wc_err = -1;
 int sys_cache_wc(uint32_t lin, uint32_t bytes) { (void)lin; (void)bytes; return -1; }
 int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type) { (void)lin; (void)bytes; (void)type; return -1; }
 uint32_t sys_linear(const volatile void *p) { return (uint32_t)(uintptr_t)p; }
+
+/* (no MTRRs from here: sys.h) */
+int sys_wc_state = SYS_WC_NOPORT;
+int sys_wc_mode = 1;
+uint32_t sys_wc_base, sys_wc_bytes;
+int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked) { (void)phys; (void)bytes; (void)checked; return SYS_WC_NOPORT; }
+const char *sys_wc_text(int r) { (void)r; return "not from this port"; }
+void sys_wc_release(void) { }
+void sys_wc_again(void) { }

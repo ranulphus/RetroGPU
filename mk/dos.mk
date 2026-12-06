@@ -41,7 +41,7 @@ $(eval $(call dos_exe,GLPLAY,$(GLPLAY_OBJS)))
 $(eval $(call dos_exe,CONFORM,$(CONFORM_OBJS)))
 
 # 16-bit .COM helpers.
-DOS_TOOLS := UTEXIT SERSAY WAITSEC REBOOT VMODE KEYWAIT VECCHK SBCHK VBEINFO COM2ECHO XMSINFO RTCSET UMBINFO
+DOS_TOOLS := UTEXIT SERSAY WAITSEC REBOOT VMODE KEYWAIT VECCHK SBCHK VBEINFO COM2ECHO XMSINFO RTCSET UMBINFO WCSET
 define dos_com
 build/ow/dos/$(1).COM: tools/dos/$(2).c
 	@mkdir -p build/ow/dos/obj16
@@ -49,6 +49,12 @@ build/ow/dos/$(1).COM: tools/dos/$(2).c
 	$$(Q)$$(OWENV) $$(OWBIN)/wcc -bt=dos -ms -0 -os -zq -we -fo=build/ow/dos/obj16/$(2).obj $$<
 	$$(Q)$$(WLINK) system com option quiet name $$@ file build/ow/dos/obj16/$(2).obj
 endef
+# (WCSET: the frame buffer write-combining by an MTRR, with the HAL's planner: hal/src/mtrr.c)
+build/ow/dos/WCSET.COM: tools/dos/wcset.c hal/src/mtrr.c hal/include/mga/mtrr.h
+	@mkdir -p build/ow/dos/obj16
+	$(Q)echo "  WCC16   $<"
+	$(Q)$(OWENV) $(OWBIN)/wcc -bt=dos -ms -0 -os -zq -we -ihal/include -fo=build/ow/dos/obj16/wcset.obj $<
+	$(Q)$(WLINK) system com option quiet name $@ file build/ow/dos/obj16/wcset.obj
 $(eval $(call dos_com,UTEXIT,utexit))
 $(eval $(call dos_com,SERSAY,sersay))
 $(eval $(call dos_com,WAITSEC,waitsec))

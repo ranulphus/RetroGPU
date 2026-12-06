@@ -387,6 +387,15 @@ int dglInit(const DGLConfig *cfg)
     }
     if (fit_depth(&o, &op, c.exact) != 0)
         return -1;
+    /* (the card's memory write-combining or not: the device's mapping asked, sys_wc_fb; a line at ring 0, where it
+     * could be, and in the debug log otherwise) */
+    if (sys_wc_state >= 0)
+        DGL_WARN("DGL-WC on %08lx %lu KB (%s)", (unsigned long)sys_wc_base, (unsigned long)(sys_wc_bytes >> 10),
+                 sys_wc_state == SYS_WC_SET ? "set at ring 0, given back at exit" : "already: WCSET.COM's or the BIOS's");
+    else if (sys_wc_state != SYS_WC_RING3 && sys_wc_state != SYS_WC_NOPORT)
+        DGL_WARN("DGL-WC none: %s", sys_wc_text(sys_wc_state));
+    else
+        DGL_INFO("DGL-WC none: %s", sys_wc_text(sys_wc_state));
     return opened(&c, &op);
 }
 

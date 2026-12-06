@@ -618,8 +618,10 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
   - The 7500 had GLOS's automatic write-combining all along. GLOS puts 1002:5961 on its list too, after these
     checks with it on: DMEM's read-back exact, DOS-GL's conformance 50/50 at 16 bits, Glide's 26/27, both
     replays within tolerance.
-  - **Without write-combining** (plain DOS, or a GLOS without the card on its list), `DGL_TNL=0` is the faster
-    choice on this card. The same holds for the 7500.
+  - **Without write-combining** (plain DOS, or a GLOS without the card on its list) the CPU is the faster choice on
+    this card, and on the 7500. Since 2026-12-07 the engine is on by default only where write-combining is known
+    (DOS-GL set it at ring 0 or found it, or GLOS runs the program); `DGL_TNL=1` forces it
+    (`docs/write-combining.md`).
   - GLQuake is unchanged (84.4 fps either way): its immediate mode stays on the CPU.
   - The engine's waits (`DGL_TNL_SYNC` 6, 4 or 0) made no difference to FW1.
 - **A race found on the way (t45 at 32 bits):** about one run in seven of t45_1 drew as if the alpha test came after

@@ -16,6 +16,7 @@ UNIT_test_edges := $(UNIT_test_setupgold)
 # builds use: needs gcc-multilib (the dev container: tools/dev make tests-host).
 UNIT_test_fp :=
 UNIT_test_vram := hal/src/vram.c
+UNIT_test_mtrr := hal/src/mtrr.c
 UNIT_test_edid := hal/src/mode/edid.c
 UNIT_test_timing := hal/src/mode/timing.c
 UNIT_test_crtc := hal/src/crtc.c hal/src/mode/timing.c

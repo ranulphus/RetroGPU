@@ -43,6 +43,8 @@ typedef struct {
     int  radeon_bias_set;
     int  savage_dma;           /* the Savage4: 0 (default) commands through the BCI window, 1 by DMA from DOS memory */
     int  savage_kick;          /* the Savage4 with DMA: entries collected before a kick (0: the layer's) */
+    int  wc;                   /* the frame buffer write-combining by an MTRR where the game is at ring 0 (DOS/4GW
+                                  without a memory manager): 0 never, 1 cards checked with it (default), 2 any */
 } mg_config_t;
 
 extern mg_config_t mg_config;
