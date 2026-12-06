@@ -61,7 +61,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/r128/cce_ucode.c src/rg/r128.c \
               src/radeon/chip.c src/radeon/engine2d.c src/radeon/cursor.c src/radeon/tri.c src/radeon/cp.c \
               src/radeon/cp_ucode.c src/radeon/tcl.c src/radeon/r300tri.c src/radeon/r500fp.c src/radeon/r500vs.c \
-              src/radeon/r200tri.c \
+              src/radeon/r200tri.c src/radeon/r200tcl.c \
               src/rg/radeon.c src/pir/pir.c \
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \

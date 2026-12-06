@@ -7,7 +7,10 @@
  * processor: every write here is a packet.
  *
  * radeon_tcl_on switches radeon_3d between the window-space vertices radeon_3d_init sets up (tri.c) and the
- * engine's; the engine's own registers (radeon_tcl) go out at radeon_tcl_emit, those that changed. */
+ * engine's; the engine's own registers (radeon_tcl) go out at radeon_tcl_emit, those that changed.
+ *
+ * On the R200 family (RADEON_R200) these words are r200tcl.c's to translate: every entry point that writes an
+ * engine register goes there, since this file's register block lands on the R200's input addresses. */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
 #include "radeon/regs3d_radeon.h"
@@ -59,6 +62,8 @@ void radeon_tcl_defaults(void)
     radeon_tcl.matrix_select_1 = 0u << 0 | 3u << 16 | 4u << 20 | 5u << 24;
     radeon_tcl.ucp_vert_blend_ctl = RADEON_UCP_IN_CLIP_SPACE | RADEON_CULL_FRONT_IS_CCW;
     known = 0;
+    if (radeon.flags & RADEON_R200)
+        r200_tcl_forget();
 }
 
 void radeon_tcl_on(int yes)
@@ -71,8 +76,10 @@ void radeon_tcl_on(int yes)
         window_coord_fmt = radeon_3d.se_coord_fmt;
         window_cntl = radeon_3d.se_cntl;
         have_window = 1;
-        radeon_3d.se_coord_fmt = VTX_W0_IS_NOT_1_OVER_W0 | TEX1_W_ROUTING_USE_Q1;
-        radeon_3d.se_cntl |= VPORT_XY_XFORM_ENABLE | VPORT_Z_XFORM_ENABLE;
+        if (!(radeon.flags & RADEON_R200)) {    /* (the R200's engine is state of its own: r200tcl.c's arrays) */
+            radeon_3d.se_coord_fmt = VTX_W0_IS_NOT_1_OVER_W0 | TEX1_W_ROUTING_USE_Q1;
+            radeon_3d.se_cntl |= VPORT_XY_XFORM_ENABLE | VPORT_Z_XFORM_ENABLE;
+        }
     } else if (have_window) {
         radeon_3d.se_coord_fmt = window_coord_fmt;
         radeon_3d.se_cntl = window_cntl;
@@ -87,6 +94,8 @@ int radeon_tcl_is_on(void) { return on; }
 
 void radeon_tcl_forget(void)
 {
+    if (radeon.flags & RADEON_R200)
+        r200_tcl_forget();
     known = 0;
     have_window = 0;
     on = radeon_tcl_live = 0;
@@ -96,6 +105,10 @@ void radeon_tcl_emit(void)
 {
     const uint32_t *now = (const uint32_t *)&radeon_tcl, *was = (const uint32_t *)&sent;
     int k, n = (int)(sizeof radeon_tcl / 4);
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_emit();
+        return;
+    }
     if (radeon_3d_dirty)
         radeon_3d_emit();               /* (it settles first, 6) */
     for (k = 0; k < n; k++)                     /* (SE_TCL_OUTPUT_VTX_FMT on: the registers are consecutive) */
@@ -139,6 +152,10 @@ void radeon_tcl_vectors(unsigned start, unsigned stride, const float *v, int n)
 {
     uint32_t w[64];
     int i;
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_vectors(start, stride, v, n);
+        return;
+    }
     radeon_tcl_adjacent = 0;                    /* (a matrix between two engine draws keeps them apart) */
     radeon_cp_reg(SE_TCL_STATE_FLUSH, 0);
     radeon_cp_reg(SE_TCL_VECTOR_INDX_REG, start | stride << 16);
@@ -155,6 +172,10 @@ void radeon_tcl_scalars(unsigned start, unsigned stride, const float *v, int n)
 {
     uint32_t w[64];
     int i;
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_scalars(start, stride, v, n);
+        return;
+    }
     radeon_cp_reg(SE_TCL_SCALAR_INDX_REG, start | stride << 16);
     while (n > 0) {
         int k = n > 64 ? 64 : n;
@@ -172,6 +193,10 @@ void radeon_tcl_material(const float m[17])
 {
     uint32_t *d;
     int i;
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_material(m);
+        return;
+    }
     if (radeon_tcl_sync >= 6)
         radeon_tcl_settle();
     d = radeon_cp_reserve(18);
@@ -189,6 +214,10 @@ void radeon_tcl_material(const float m[17])
  * of 8 (0, the spot exponent, the cutoff's cosine, 0, the range cutoff, the constant attenuation's inverse). */
 void radeon_tcl_light(int i, const float vec[24], const float scl[6])
 {
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_light(i, vec, scl);
+        return;
+    }
     if (radeon_tcl_sync >= 6)
         radeon_tcl_settle();
     radeon_tcl_vectors(64u + (unsigned)i, 8, vec, 24);
@@ -212,12 +241,20 @@ void radeon_tcl_matrix_t(int slot, const float m[16])
 void radeon_tcl_guard_band(void)
 {
     static const float one[4] = { 1, 1, 1, 1 };     /* (radeonInitState's guard-band adjustments) */
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_guard_band();
+        return;
+    }
     radeon_tcl_scalars(48, 1, one, 4);
 }
 
 void radeon_tcl_draw(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int n)
 {
     uint32_t *d;
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_draw(prim, vfmt, addr, dwords, n);
+        return;
+    }
     radeon_tcl_emit();
     d = radeon_cp_reserve(7);
     if (!d)
@@ -280,6 +317,10 @@ void radeon_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int 
     /* (a strip or fan in one packet whatever its length: its pieces wouldn't join up, and a piece of one or two
      * vertices stopped the P3's 7500) */
     int whole = prim == RADEON_PRIM_TRI_STRIP || prim == RADEON_PRIM_TRI_FAN || prim == RADEON_PRIM_LINE_STRIP;
+    if (radeon.flags & RADEON_R200) {
+        r200_tcl_draw_indexed_s(prim, vfmt, addr, dwords, stride, idx, n);
+        return;
+    }
     radeon_tcl_emit();
     if (radeon_tcl_sync == 8 || (radeon_tcl_sync == 6 && radeon_tcl_adjacent))
         radeon_tcl_settle();                    /* (6: straight after an engine draw; 8, tests: after one at all) */

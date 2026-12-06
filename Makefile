@@ -26,7 +26,7 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
               hal/src/rg/radeon.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c \
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
-              hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c \
+              hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
               hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c
@@ -117,7 +117,7 @@ build/djgpp/libr128.a: $(R128_SRCS:%.c=build/djgpp/%.o)
 # The ATI Radeon (docs/radeon.md): its register layer, a library of its own as the Rage 128's.
 RADEON_SRCS := hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c hal/src/radeon/tri.c \
                hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c hal/src/radeon/r300tri.c \
-               hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c
+               hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c
 build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -232,6 +232,8 @@ DJ_SRC_DWC := tests/radeon/dwc.c build/djgpp/libradeon.a
 DJ_SRC_DCURSOR := tests/radeon/dcursor.c build/djgpp/libradeon.a
 # DTCL0 (X3, gl/docs/dx7.md: the 7500's transform engine's first triangles, from an array in video memory).
 DJ_SRC_DTCL0 := tests/radeon/dtcl0.c build/djgpp/libradeon.a
+# DTCL2 (the R200 T&L plan's RT1: the RV280's transform engine through r200tcl.c, DTCL0's scene).
+DJ_SRC_DTCL2 := tests/radeon/dtcl2.c build/djgpp/libradeon.a
 # RTWOD (R1: the 2D engine against sw2d.c at 8, 16 and 32 bits) and RFLIP (when the start is taken, watched).
 DJ_SRC_RTWOD := tests/r128/rtwod.c tests/hal/sw2d.c build/djgpp/libr128.a
 DJ_SRC_RFLIP := tests/r128/rflip.c build/djgpp/libr128.a
@@ -321,6 +323,7 @@ build/djgpp/DTRI32.EXE: tests/radeon/dtri32.c build/djgpp/libradeon.a
 build/djgpp/DWC.EXE: tests/radeon/dwc.c build/djgpp/libradeon.a
 build/djgpp/DCURSOR.EXE: tests/radeon/dcursor.c build/djgpp/libradeon.a
 build/djgpp/DTCL0.EXE: tests/radeon/dtcl0.c build/djgpp/libradeon.a
+build/djgpp/DTCL2.EXE: tests/radeon/dtcl2.c build/djgpp/libradeon.a
 build/djgpp/RTWOD.EXE: tests/r128/rtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libr128.a
 build/djgpp/RTWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/RFLIP.EXE: tests/r128/rflip.c build/djgpp/libr128.a

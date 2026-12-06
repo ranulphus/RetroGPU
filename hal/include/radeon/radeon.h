@@ -195,6 +195,21 @@ void radeon_2d_begin(void);             /* (engine2d.c calls it: 2D after 3D wai
 void r200_3d_forget(void);
 void r200_3d_emit(const radeon_ctx3d *c, int all);
 void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what);
+void r200_vtx_regs(uint32_t f0, uint32_t f1, uint32_t vte, uint32_t vap);
+/* r200tcl.c: the R200's transform engine behind tcl.c's API (tcl.c branches here on RADEON_R200) */
+void r200_tcl_forget(void);
+void r200_tcl_emit(void);
+void r200_tcl_vectors(unsigned start, unsigned stride, const float *v, int n);
+void r200_tcl_scalars(unsigned start, unsigned stride, const float *v, int n);
+void r200_tcl_material(const float m[17]);
+void r200_tcl_light(int i, const float vec[24], const float scl[6]);
+void r200_tcl_guard_band(void);
+void r200_tcl_draw(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int n);
+void r200_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int stride, const uint16_t *idx,
+                             int n);
+extern int r200_tcl_index_mode;         /* (indexed draws: 0 INDX_2 from r200_tcl_index_mem, 1 DRAW_INDX inline, 2
+                                         * RNDR_GEN_INDX_PRIM inline; DTCL2 settles which) */
+extern uint32_t r200_tcl_index_mem, r200_tcl_index_bytes;     /* (r200tri.c: shared with r200tcl.c) */
 
 /* tcl.c: the transform engine (RADEON_HAS_TCL chips; gl/docs/dx7.md X3), through the command processor only.
  * radeon_tcl's words are SE_TCL_OUTPUT_VTX_FMT's and the consecutive registers after it, written at radeon_tcl_emit

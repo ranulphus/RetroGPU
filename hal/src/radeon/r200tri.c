@@ -311,6 +311,14 @@ static int pack(uint32_t *d, const radeon_vertex *v, int what)
     return n;
 }
 
+/* A vertex's words (pack's count) */
+static int vwords(int what)
+{
+    return 3 + !!(what & RADEON_VTX_RHW) + !!(what & RADEON_VTX_ARGB) + !!(what & RADEON_VTX_SPEC) +
+           2 * (!!(what & RADEON_VTX_ST) + !!(what & RADEON_VTX_ST2) + !!(what & RADEON_VTX_ST3)) +
+           !!(what & RADEON_VTX_Q) + !!(what & RADEON_VTX_Q2) + !!(what & RADEON_VTX_Q3);
+}
+
 /* The vertex layout's registers for what a vertex carries, where they changed */
 static void layout(int what)
 {
@@ -325,6 +333,14 @@ static void layout(int what)
     /* (homogeneous: x, y and z divided by w, the W given 1/W'd; else window coordinates as they are, W one) */
     vte = w0 ? R200_VTX_W0_FMT : R200_VTX_XY_FMT | R200_VTX_Z_FMT;
     vap = 9u << R200_VAP_VF_MAX_VTX_NUM__SHIFT | (w0 ? 0u : R200_VAP_FORCE_W_TO_ONE);
+    r200_vtx_regs(f0, f1, vte, vap);
+}
+
+/* The input layout, the vertex engine's control and SE_VAP_CNTL, those that changed: window-space draws (layout) and
+ * the transform engine's (r200tcl.c) share what was sent, as they alternate within a frame (SE_VAP_CNTL after
+ * SE_TCL_STATE_FLUSH, the DRM's rule) */
+void r200_vtx_regs(uint32_t f0, uint32_t f1, uint32_t vte, uint32_t vap)
+{
     if (!fmt_known || f0 != fmt0_sent)
         radeon_out(R200_SE_VTX_FMT_0, f0);
     if (!fmt_known || f1 != fmt1_sent)
@@ -345,18 +361,17 @@ void r200_prim(uint32_t type, const radeon_vertex *const *v, int nv, int what)
     int n = 0, i;
     layout(what);
     if (radeon_cp_running()) {
-        int words = 0;
-        uint32_t *d;
-        for (i = 0; i < nv; i++)
-            words += pack(p + words, v[i], what);
-        d = radeon_cp_reserve(2 + words);
+        const int words = vwords(what) * nv;
+        uint32_t *d = radeon_cp_reserve(2 + words);
         if (!d)
             return;
-        /* (3D_DRAW_IMMD_2: the count the payload's dwords - 1, the control word, the vertices; no format dword) */
+        /* (3D_DRAW_IMMD_2: the count the payload's dwords - 1, the control word, the vertices; no format dword;
+         * the vertices packed straight into the ring) */
         d[0] = RADEON_CP_PACKET3(0x00003500u, (uint32_t)words);
         d[1] = type | R200_VF_PRIM_WALK_RING | (uint32_t)nv << R200_VF_VERTEX_NUMBER_SHIFT;
-        memcpy(d + 2, p, (size_t)words * 4u);
-        radeon_cp_advance(2 + words);
+        for (i = 0, n = 2; i < nv; i++)
+            n += pack(d + n, v[i], what);
+        radeon_cp_advance(n);
         return;
     }
     for (i = 0; i < nv; i++)

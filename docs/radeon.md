@@ -558,6 +558,33 @@ are in `~/bench-archive/radeon-src/notes/r200.md`.
   - Fifth Wheel (FW main 93014f9, 3,000 autopilot frames): FW1 53.95 fps (its auto preset HIGH, 5,294 triangles a
     frame, p99 29.1 ms), FW1H 52.22 fps (5,487, p99 29.8 ms).
 
+### The R200's transform engine (the R200 T&L plan, RT0 onwards, 2026-12-06)
+
+- **Why:** the owner asked about the RV280 trailing the 7500 in the same P3, and the profile answered it (PROF=2,
+  DGL_STATS=2, FW1).
+  - About two thirds of the CPU's time goes to DOS-GL's own vertex transform and projection (about 321k vertices a
+    second, about 500 cycles each). The R200's triangle set-up is about 10%; drains and swaps are small.
+  - The 7500's FW1 74.9 was with its engine on. With `DGL_TNL=0` it's 65.1 (gl/docs/dx7.md), against the RV280's
+    54.0.
+  - The source facts for the R200's engine (Mesa 7.11's r200, the Linux DRM, MIT) are in
+    `~/bench-archive/radeon-src/notes/r200-tcl.md`.
+- **RT0, the window-space path:**
+  - `r200_prim` packs a primitive's vertices straight into the ring (no copy: FW1 54.0 → 54.2).
+  - Mesa's software-T&L vertex form was tried and dropped: x, y, z with 1/w as W, `XY_FMT | Z_FMT` and W0_FMT clear,
+    no divide. It gave FW1 55.2 and conformance 49/49 at 32 bits, but at 16 bits t08 (the alpha test on an
+    interpolated alpha) failed with 4.1% of pixels off, and passed with the homogeneous form on the same build.
+- **RT1, the engine behind `tcl.c`'s API (`hal/src/radeon/r200tcl.c`):**
+  - The R100's engine words that DOS-GL builds are translated to the R200's registers, and R100 vector addresses to
+    the R200's. `tcl.c`'s entry points branch to it on `RADEON_R200`.
+  - Window-space and engine draws share the input-layout registers (SE_VTX_FMT_0/1, SE_VTE_CNTL, SE_VAP_CNTL)
+    through `r200_vtx_regs`.
+  - **DTCL2** (DTCL0's scene through the API, 2026-12-06): 0 pixels from the reference's coverage, worst colour 9.
+    The same from the arrays (3D_LOAD_VBPNTR, one array per attribute of DOS-GL's interleaved vertex, then
+    3D_DRAW_VBUF_2) and from indices in video memory (3D_DRAW_INDX_2 + INDX_BUFFER), turned by the matrix or not.
+  - That settles three of the sheet's questions: a packed ARGB colour works as an engine input; MATRIX_SEL takes
+    the matrix's index (the MVP at vector 0x88); 32-byte-aligned arrays at a 5-dword stride fetch right.
+  - The R100's inline-index packets (DRAW_INDX, RNDR_GEN_INDX_PRIM) aren't tried: Mesa's form works.
+
 ## The R300 family: bench F's Radeon X550 (RV370, PCIe)
 
 The owner's plan of 2026-11-25 (RX0-RX7: the probe, the 2D engine, a first triangle by register writes, the scenes
