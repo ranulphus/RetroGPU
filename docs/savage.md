@@ -385,6 +385,18 @@ put back. It leaves the register window as the BIOS set it.
     `DGL_SAVAGE_KICK=N` sets the kick).
   - Glide keeps the window (`MGL-SAVAGE`); `savage_dma=1` and `savage_kick=N` in its settings
     (`glide/docs/config.md`).
+- **Glide's LFB, direct where it can be:** Screamer Rally's replay ran at 4.3 fps, with 31.4 of its 34.8 s in the
+  core's LFB shadow. Its one read lock a frame read the whole back buffer out of VRAM a pixel at a time, at 0.68 µs
+  each (210 ms a frame), because S4-6 sent every lock through the shadow: the screens had the BIOS's 1280-byte pitch.
+  - The device now takes a requested pitch (CR13/CR51 and the GBD at the mode set, `DGL-SAVAGE pitch`).
+  - Glide asks for the Voodoo's 1024 pixels and keeps `mg.lfb_shadow` off. A lock in 565 or ZA16, upper-left,
+    without the pixel pipeline then gets a pointer straight into the linear copy, which the back end brings up to
+    date by an engine blit (`lfb_access`, `lfb_done`). Other locks still use the shadow.
+  - Screamer Rally's replay: 4.3 → 55.4 fps (the replay reads none of the pixels; the game pays only for those it
+    reads). Conformance 26/27 and both replays' frames are unchanged.
+  - GTA's 597 locks are 555 writes through the pixel pipeline, so they keep the shadow on every card. Its time is the
+    CPU's pipeline (6.06 million pixels in 300 frames, 1.5 s), the shadow fills (1.4 s) and the waits for the
+    chip's drawing (2.7 s): 42 fps either way.
 - **Write-combining on BAR1** is still to be measured. Bench E's hosted GLOS (API 2.14) refuses it (SPERF's vram test:
   GLOS error 3, its old S3 rule taking BAR0 for the frame buffer). GLOS's branch radeon-savage has the Savage4's BAR1
   rule; it isn't on GLOS main yet, and the Tualatin's move to native GLOS main waits for GLOS's IDE fix.

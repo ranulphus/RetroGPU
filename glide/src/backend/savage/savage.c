@@ -4,11 +4,14 @@
  *
  * - The buffers: the 3D engine draws only into tiled buffers (S4-3), so each of Glide's two colour buffers is a
  *   tiled buffer (the device's back, and one more from the heap) with a linear screen beside it that the display
- *   shows (mg.buf_off: the BIOS's mode and pitch). A swap blits the tiled back into its screen and shows that. The
- *   depth buffer is tiled; a linear copy of it (mg.aux_off) serves the LFB. Every LFB lock goes through the core's
- *   shadow (the screens' pitch isn't the Voodoo's 2048 bytes), and the core asks this back end to bring a buffer's
- *   linear copy up to date before it reads one (lfb_access) and to take its writes back into the tiled one after
- *   (lfb_done). Drawing into the front buffer is blitted to the screen at each sync.
+ *   shows (mg.buf_off: the BIOS's mode at the Voodoo's 2048-byte pitch, which the device sets). A swap blits the
+ *   tiled back into its screen and shows that. The depth buffer is tiled; a linear copy of it (mg.aux_off) serves the
+ *   LFB. A lock gets a pointer straight into a linear copy where the core can give one (565 or ZA16, upper-left
+ *   origin, no pixel pipeline), else the core's shadow; either way the core asks this back end to bring a buffer's
+ *   linear copy up to date first (lfb_access, an engine blit) and to take writes back into the tiled one after
+ *   (lfb_done). (S4-6 sent every lock through the shadow: a read lock read the whole buffer out of VRAM, 6.7 MB/s on
+ *   this card, 210 ms; Screamer Rally does one a frame.) Drawing into the front buffer is blitted to the screen at
+ *   each sync.
  * - Triangles: Glide's snapped window coordinates as the chip's vertices, half a pixel up and left (the chip
  *   samples at whole pixels, the Voodoo at their centres; bias_x, bias_y); depth as the Matrox and TNT2 back ends keep it (Z: ooz;
  *   W: a linear 1/w, compares reversed) in Z16; the Voodoo's level per triangle (one level bound, triangles split
@@ -122,6 +125,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     uint32_t tb, at;
     memset(&o, 0, sizeof o);
     o.width = w, o.height = h, o.color_bits = 16, o.depth_bits = nAuxBuffers > 0 ? 16 : 0, o.double_buffer = 1;
+    o.pitch_px = w <= 1024 ? 1024 : 0;          /* (the Voodoo's LFB stride: locks without the shadow) */
     if (rg_savage_device.open(&o, &op) != 0) {
         mg_log(MG_LOG_ERROR, "savage: %dx%d: %s", w, h, rg_error());
         rg_savage_device.close();
@@ -156,7 +160,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     mg.present_scaled = 0;
     mg.width = w, mg.height = h, mg.rw = w, mg.rh = h;
     mg.pitch_px = op.pitch_px;
-    mg.lfb_shadow = 1;                          /* (every lock through the shadow, its buffer brought up to date) */
+    mg.lfb_shadow = op.pitch_px != 1024;        /* (the shadow for every lock only without the 2048-byte pitch) */
     if (nColBuffers > 2)
         warn_once(0, "triple buffering drawn as double");
     mg.nbuffers = 2;

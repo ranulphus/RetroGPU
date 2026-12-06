@@ -241,6 +241,17 @@ static int open_screen(const rg_open *o, rg_opened *out)
     st.height = o->height;
     st.bpp = bpp;
     st.pitch_bytes = smodes[i].pitch_bytes;
+    if (o->pitch_px > 0 && o->pitch_px * bytes_of(bpp) != st.pitch_bytes) {
+        /* (a pitch asked for, Glide's 1024 pixels: CR13/CR51 and the GBD take it at the mode set) */
+        if (o->pitch_px < st.width || (o->pitch_px & 7) || o->pitch_px * bytes_of(bpp) > 8184) {
+            rg_set_error("a pitch of %d pixels at %dx%dx%d: rows are multiples of 8 pixels, at least the width, at "
+                         "most 8184 bytes", o->pitch_px, o->width, o->height, bpp);
+            return -1;
+        }
+        st.pitch_bytes = o->pitch_px * bytes_of(bpp);
+        cur_mode.pitch_bytes = st.pitch_bytes;
+        RG_INFO("DGL-SAVAGE pitch %d px: the BIOS's %d", o->pitch_px, smodes[i].pitch_bytes / bytes_of(bpp));
+    }
     st.tile_pitch_bytes = tiled_pitch(st.width, bpp);
     st.double_buffer = o->double_buffer != 0;
     st.depth_bits = o->depth_bits ? (bpp == 32 ? 24 : 16) : 0;
