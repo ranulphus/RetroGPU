@@ -36,7 +36,7 @@ static uint32_t dma_wp, dma_kp;                 /* (the next entry to write; the
 static uint16_t dma_tag[2];
 static int dma_on, dma_half;
 static uint32_t dma_kick = DMA_KICK;
-static uint16_t pci_cmd_was;
+static uint16_t pci_cmd_was;                    /* (the PCI command register as savage_bci_init found it) */
 
 static int passed(uint16_t t) { return (int16_t)((uint16_t)savage_shadow_word(1) - t) >= 0; }
 
@@ -75,6 +75,11 @@ int savage_bci_init(int cob)
     if (cob)
         savage_wr(SAVAGE_COB_CNTL, (cob_off >> 11) | (2u << 29));      /* (index 2: 0x8000 << 2 = 128 KB) */
     savage_wr(SAVAGE_SHADOW_THRESH, ((thresh_lo & 0x1FFFE0u) << 11) | ((thresh_hi & 0x1FFFE0u) >> 5));
+    /* (bus mastering on: the shadow status goes to the frame buffer's bus address, a bus-master write, and command
+     * DMA reads PC memory. The BIOS leaves it on, but a guard at a session's end may not: GLOS's turns it off after a
+     * killed program, 2026-12-06, and the first event never came back. Put back at savage_bci_stop.) */
+    pci_cmd_was = savage_pci_command();
+    savage_pci_set_command((uint16_t)(pci_cmd_was | 4u));
     savage_wr(SAVAGE_SHADOW_ADDR, (savage.fb_phys + shadow_off) | 1u);
     savage_wr(SAVAGE_BCI_CNTL, savage_rd(SAVAGE_BCI_CNTL) | SAVAGE_BCI_ENABLE | SAVAGE_SHADOW_UPDATE |
                                (cob ? SAVAGE_COB_ENABLE : 0u));
@@ -101,12 +106,12 @@ void savage_bci_stop(void)
     running = 0;
     savage_wr(SAVAGE_BCI_CNTL, savage_rd(SAVAGE_BCI_CNTL) & 0x3FF0u);
     savage_wr(SAVAGE_SHADOW_ADDR, 0);           /* (the chip writes no more status into VRAM) */
-    if (dma_on) {                               /* (bus mastering as it was; the buffer given back) */
+    if (dma_on) {                               /* (the buffer given back) */
         dma_on = 0;
-        savage_pci_set_command(pci_cmd_was);
         sys_dos_free(dma_alloc);
         dma_buf = NULL;
     }
+    savage_pci_set_command(pci_cmd_was);        /* (bus mastering as savage_bci_init found it) */
 }
 
 /* Command DMA on (on: 1) or off: 0, or -1 without the BCI and its COB, or without DOS memory for the buffer */
@@ -116,7 +121,6 @@ int savage_bci_dma(int on)
         if (dma_on) {
             (void)savage_bci_idle_wait(500000u);
             dma_on = 0;
-            savage_pci_set_command(pci_cmd_was);
             sys_dos_free(dma_alloc);
             dma_buf = NULL;
         }
@@ -137,13 +141,11 @@ int savage_bci_dma(int on)
         dma_phys = (lin + 31u) & ~31u;
         dma_buf += (dma_phys - lin) / 4u;       /* (the buffer from a 32-byte boundary: DMA blocks start on 8 entries) */
     }
-    pci_cmd_was = savage_pci_command();
-    savage_pci_set_command((uint16_t)(pci_cmd_was | 4u));     /* (bus mastering) */
-    dma_wp = dma_kp = 0;
+    dma_wp = dma_kp = 0;                        /* (bus mastering is on since savage_bci_init) */
     dma_half = 0;
     dma_tag[0] = dma_tag[1] = (uint16_t)savage_shadow_word(1);
     dma_on = 1;
-    TRACE("command DMA on: buffer (physical), PCI command", dma_phys, pci_cmd_was);
+    TRACE("command DMA on: buffer (physical), PCI command", dma_phys, savage_pci_command());
     return 0;
 }
 
