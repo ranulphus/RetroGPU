@@ -46,13 +46,15 @@ EOF
 case ${VIDMODE:-classic} in gl) mode=gl bpp=${BPP:-16} ;; *) mode=classic bpp=8 ;; esac
 w=${WIDTH:-640} h=${HEIGHT:-480}
 tag=$mode; [ $mode = gl ] && tag=gl$bpp
+[ -n "${LABEL:-}" ] && tag=$tag-$LABEL   # (LABEL: a variant's name in job names and summaries, e.g. asm)
 work=$root/out/duke3d-bench/$pc
 mkdir -p "$work"
 cfg=$work/DUKE3D.CFG
 # GLVsync 0: a timedemo measures throughput, not the refresh rate (DOS-GL's swap waits for the retrace otherwise)
 printf '[Screen Setup]\r\nScreenWidth = %s\r\nScreenHeight = %s\r\nScreenMode = 1\r\nScreenBPP = %s\r\nGLVsync = %s\r\n' \
   "$w" "$h" "$bpp" "${VSYNC:-0}" > "$cfg"
-printf '[Sound Setup]\r\nFXDevice = 0\r\nMusicDevice = 0\r\nSoundToggle = 0\r\nMusicToggle = 0\r\n' >> "$cfg"
+# no sound device at all (-1), as the original's timings had none: an open stream mixes silence through GLOS
+printf '[Sound Setup]\r\nFXDevice = -1\r\nMusicDevice = -1\r\nSoundToggle = 0\r\nMusicToggle = 0\r\n' >> "$cfg"
 summary=$work/summary-$tag-${w}x$h.txt
 : > "$summary"
 rc=0

@@ -76,7 +76,7 @@ DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backen
             $(wildcard src/backend/savage/*.c)
 LIB := build/lib/libGL.a
 
-.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom duke3d loopa-duke3d setup-djgpp setup-ow dostools 86box clean help
+.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom duke3d loopa-duke3d setup-djgpp setup-ow setup-nasm dostools 86box clean help
 all: lib examples
 
 build/djgpp/%.o: %.c build/prof_mode
@@ -321,6 +321,9 @@ setup-djgpp:
 	$(MAKE) -C $(MGAHAL) setup-djgpp DJGPP_PREFIX=$(DJGPP_PREFIX)
 setup-ow:
 	$(MAKE) -C $(MGAHAL) setup-ow
+# NASM for the Build engine's assembly (tools/duke3d's DOS build)
+setup-nasm:
+	$(MAKE) -C $(MGAHAL) setup-nasm
 # The 16-bit DOS helpers Loop A and the bench put in C:\HX (built with Open Watcom).
 dostools:
 	$(MAKE) -C $(MGAHAL) dostools

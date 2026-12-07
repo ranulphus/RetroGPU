@@ -7,6 +7,11 @@ OW_SHA256     := bac354f3c75ffa49ff8d70a44e475de7e7c1823fff04b80c14787bd0792c9bd
 DJGPP_URL     := https://github.com/andrewwutw/build-djgpp/releases/download/v3.4/djgpp-linux64-gcc1220.tar.bz2
 DJGPP_SHA256  := 8464f17017d6ab1b2bb2df4ed82357b5bf692e6e2b7fee37e315638f3d505f00
 
+# NASM: Ken Silverman's Build engine assembly (JFBuild's a.nasm) for DJGPP builds of the Build games
+# (gl/tools/duke3d); built from the release source on the host.
+NASM_URL      := https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
+NASM_SHA256   := 1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148
+
 BOX86_REPO    := https://github.com/86Box/86Box.git
 BOX86_COMMIT  := bcce80a8134108f44a86fbee0191955deea73e8d
 ROMS_REPO     := https://github.com/86Box/roms.git

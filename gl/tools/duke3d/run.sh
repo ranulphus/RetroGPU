@@ -10,7 +10,9 @@
 #                 (DOS-GL; Linux: GL 1.1 on Mesa) in a BPP-bit mode (default 16) instead of the classic renderer, the
 #                 frames compared within a tolerance: at most DIFFMAX (default 5) per cent of the pixels more than
 #                 DIFFTOL (default 64) levels apart in a channel (a 16-bit card, its filtering and its alpha-tested
-#                 edges against Mesa's; a missing texture, a black frame or wrong fog is far beyond it).
+#                 edges against Mesa's; a missing texture, a black frame or wrong fog is far beyond it). The classic
+#                 frame: at most CLASSICMAX (default 3) per cent of the pixels differ (DOS draws with Ken's assembly
+#                 loops, Linux with JFBuild's C ones: slopes and the parallax sky round differently).
 #          sound  E1L1 for TICS tics (default 600) with sound and music (SOUND defaults to sb16 here): the music on
 #                 the card's FM chip through dgk/midi.h, SDL's Sound Blaster underruns counted (UNDERRUNS, the most
 #                 that may, default 10%), HX-DONE 0. Sound is off in the hash runs: a CON script may ask whether a
@@ -216,7 +218,11 @@ if shots and refs:
     if vidmode == "gl":
         check("frame within %s%% of Linux's (GL 1.1 on Mesa): %s" % (diffmax, r.stdout.strip()), share <= float(diffmax))
     else:
-        check("frame the same as Linux's: %s" % r.stdout.strip(), m is not None and share == 0.0)
+        # Linux draws with the C loops, DOS with Ken's assembly: slopes and the parallax sky round differently (E1L1's
+        # frame: 1.44% of the pixels); a missing texture, a black frame or a wrong palette is far beyond CLASSICMAX
+        classicmax = float(os.environ.get("CLASSICMAX", "3"))
+        check("frame within %g%% of Linux's (its C loops; Ken's assembly here): %s" % (classicmax, r.stdout.strip()),
+              m is not None and share <= classicmax)
 if vidmode == "gl":
     bad = sorted(set(re.findall(r"^(DGL-(?:STUB|GLERR)[^\n]*)", serial, re.M)))
     check("no GL call DOS-GL refuses or only stubs (DGL-STUB, DGL-GLERR)", not bad, "; ".join(bad[:5]))

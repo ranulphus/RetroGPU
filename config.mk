@@ -3,6 +3,7 @@
 
 WATCOM        ?= $(HOME)/.local/opt/watcom-20260901
 DJGPP_PREFIX  ?= $(HOME)/.local/opt/djgpp-gcc1220
+NASM_PREFIX   ?= $(HOME)/.local/opt/nasm-2.16.03
 HOST_CC       ?= gcc
 PYTHON        ?= python3
 

@@ -8,11 +8,12 @@ include mk/host.mk
 include mk/djgpp.mk
 include mk/dos.mk
 
-export WATCOM DJGPP_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGPP_SHA256 CWSDPMI_URL CWSDPMI_SHA256
+export WATCOM DJGPP_PREFIX NASM_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGPP_SHA256 CWSDPMI_URL CWSDPMI_SHA256 \
+       NASM_URL NASM_SHA256
 
 .DEFAULT_GOAL := runtime
 .PHONY: help runtime header check-header check-exports check-clib tests-host \
-        setup-ow setup-djgpp hal-ow hal-djgpp hal-host clean
+        setup-ow setup-djgpp setup-nasm hal-ow hal-djgpp hal-host clean
 
 
 # ---- HAL -----------------------------------------------------------------
@@ -61,6 +62,8 @@ setup-ow:
 	tools/setup/setup-ow.sh
 setup-djgpp:
 	tools/setup/setup-djgpp.sh
+setup-nasm:
+	tools/setup/setup-nasm.sh
 
 # The HAL's smoke test with DJGPP (as DOS-GL builds it) and with Open Watcom.
 build/djgpp/SMOKE.EXE: tests/hal/smoke.c build/djgpp/libmgahal.a
@@ -378,6 +381,7 @@ help:
 	@echo "hal-ow|hal-djgpp|hal-host   build the shared HAL for each toolchain"
 	@echo "header         regenerate glide/include/glide/glide2.h from glide/abi/"
 	@echo "setup-ow|setup-djgpp        install pinned toolchains"
+	@echo "setup-nasm                  build the pinned NASM (Build engine assembly for gl/tools/duke3d)"
 	@echo "loopa TEST=..  run a DOS test in 86Box (see tools/loopa)"
 	@echo "conform-ci     the Glide conformance suite on every card (glide/tools/conform)"
 	@echo "86box          the pinned, locally patched 86Box every part's Loop A runs"
