@@ -1,0 +1,55 @@
+diff --git a/src/video/dos/SDL_dosframebuffer.c b/src/video/dos/SDL_dosframebuffer.c
+--- a/src/video/dos/SDL_dosframebuffer.c
++++ b/src/video/dos/SDL_dosframebuffer.c
+@@ -650,7 +650,9 @@
+             __dpmi_regs regs;
+             SDL_zero(regs);
+             regs.x.ax = 0x4F07;
+-            regs.x.bx = 0x0080;
++            // VBE 3.0: BL 80h sets the display start during the vertical retrace (it waits for one); 00h sets it
++            // at once. Only with vsync asked for: a wait each present held a 60 Hz screen to 30 presents a second.
++            regs.x.bx = ((SDL_WindowData *)window->internal)->framebuffer_vsync > 0 ? 0x0080 : 0x0000;
+             regs.x.cx = 0;
+             regs.x.dx = first_scanline;
+             __dpmi_int(0x10, &regs);
+@@ -918,8 +920,10 @@
+             int back_page = 1 - vdata->current_page;
+             Uint16 first_scanline = (Uint16)(vdata->page_offset[back_page] / mdata->pitch);
+ 
+-            if (vsync_interval > 0 || dac_needs_update) {
+-                // Wait for vblank so the flip and DAC update appear together.
++            if (vsync_interval > 0) {
++                // Wait for vblank so the flip and DAC update appear together. Without vsync, no wait for a
++                // palette change either: a wait a present held a 60 Hz screen to 20 or 30 presents a second
++                // (Duke3D's classic renderer flashes its palette as it plays).
+                 WaitForVBlank();
+             }
+ 
+@@ -929,12 +933,12 @@
+             }
+ 
+             // Flip: make the back page (which we just drew to) the visible page.
+-            // Always use subfunction 0x0080 (set display start, don't wait) —
+-            // vsync is controlled by our manual vblank wait above.
++            // Subfunction 0x0000 (set display start at once): VBE 3.0's 0x0080 waits for the vertical retrace,
++            // a second wait after ours; vsync is controlled by our manual vblank wait above.
+             __dpmi_regs regs;
+             SDL_zero(regs);
+             regs.x.ax = 0x4F07;
+-            regs.x.bx = 0x0080;
++            regs.x.bx = 0x0000;
+             regs.x.cx = 0; // first pixel in scan line
+             regs.x.dx = first_scanline;
+             __dpmi_int(0x10, &regs);
+@@ -945,9 +949,9 @@
+             int new_back = 1 - vdata->current_page;
+             dst->pixels = (Uint8 *)DOS_PhysicalToLinear(vdata->mapping.address) + vdata->page_offset[new_back];
+         } else {
+-            // No page-flipping: wait for vsync, then update DAC atomically
++            // No page-flipping: wait for vsync (when asked for), then update DAC atomically
+             const int vsync_interval = windata->framebuffer_vsync;
+-            if (vsync_interval > 0 || dac_needs_update) {
++            if (vsync_interval > 0) {
+                 WaitForVBlank();
+             }
+ 

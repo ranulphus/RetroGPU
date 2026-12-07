@@ -135,7 +135,7 @@ examples: $(foreach e,$(EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
 # library for DOS, and for Linux from the same source (docs/sdl.md). SDL
 # examples link it before libGL.a.
 SDL_LIB := build/sdl/dos/lib/libSDL3.a
-SDL_EXAMPLES := sdlinfo sdlkeys sdlbeep sdlgl sdlcrash
+SDL_EXAMPLES := sdlinfo sdlkeys sdlbeep sdlgl sdlcrash sdlpal8
 $(SDL_LIB): third_party/sdl/CMakeLists.txt tools/sdl/build.sh $(wildcard tools/sdl/patches/*.patch) $(LIB)
 	$(Q)tools/sdl/build.sh
 sdl: $(SDL_LIB)
