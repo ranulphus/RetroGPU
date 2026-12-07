@@ -1,0 +1,17 @@
+diff --git a/src/video/dos/SDL_dosframebuffer.c b/src/video/dos/SDL_dosframebuffer.c
+--- a/src/video/dos/SDL_dosframebuffer.c
++++ b/src/video/dos/SDL_dosframebuffer.c
+@@ -786,9 +786,11 @@
+             }
+         }
+ 
+-        // Wait for vsync before the copy to reduce tearing.
++        // Wait for vsync before the copy to reduce tearing (when asked for). Without vsync, no wait for a palette
++        // change either: in VGA's mode 13h (320x200, this banked path) a wait a present held a game that sets its
++        // palette as it plays to 70 presents a second (patch 0015 took the same wait out of the other paths).
+         const int vsync_interval = windata->framebuffer_vsync;
+-        if (vsync_interval > 0 || dac_needs_update) {
++        if (vsync_interval > 0) {
+             WaitForVBlank();
+         }
+ 
