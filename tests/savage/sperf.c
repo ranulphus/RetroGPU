@@ -16,7 +16,7 @@
  * dma=1: the layer's own command DMA on (savage_bci_dma) for nop, tri-bci, tex-bci and fill, its early kick at kick=N
  * entries (the layer's default 256); the hand-built DMA tests are skipped then.
  *
- *   SPERF [bpp=16|32] [only=NAME] [dma=1] [kick=N]
+ *   SPERF [bpp=16|32] [only=NAME] [dma=1] [kick=N] [trace=1]
  *
  * Lines: SPERF <name> ... ; tests: find, and one a part that it ran and finished. */
 #include "hx.h"
@@ -117,6 +117,12 @@ static uint32_t back_drawn(void)              /* (pixels not black in the back's
 
 static int tag_passed(uint16_t t) { return (int16_t)((uint16_t)savage_shadow_word(1) - t) >= 0; }
 
+/* trace=1: the layer's steps as HX lines (its command DMA's buffer address among them: VDS's in a GLOS machine) */
+static void trace_line(const char *stage, uint32_t a, uint32_t b)
+{
+    hx_log("SPERF-TRACE %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t buf[2 + 255 * 7 * 2];
@@ -128,6 +134,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "only=", 5)) only = argv[i] + 5;
         else if (!strncmp(argv[i], "dma=", 4)) layer_dma = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "kick=", 5)) kick = (uint32_t)strtoul(argv[i] + 5, NULL, 0);
+        else if (!strcmp(argv[i], "trace=1")) savage_trace = trace_line;
     hx_init(1, argv, "sperf");
     tv = (savage_vertex *)malloc(sizeof *tv * 3 * NTRI);
     if (!tv || savage_find() != 0 || savage_map() != 0 || savage_find_mode(W, H, bpp, &m) != 0 ||
