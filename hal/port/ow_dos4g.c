@@ -448,6 +448,7 @@ void sys_mtrr_var_write(unsigned reg, uint64_t base, uint64_t mask)
 }
 
 int sys_wc_env(void) { return -1; }     /* (Glide's runtime: its wc setting, sys_wc_mode) */
+int sys_cache_query(uint32_t lin, uint32_t bytes) { (void)lin; (void)bytes; return -1; }    /* (DOS-GL's only) */
 void sys_wc_at_exit(void (*fn)(void)) { (void)fn; }     /* (exit_dispatch calls sys_wc_release) */
 int sys_cache_wc(uint32_t lin, uint32_t bytes) { return sys_cache_type(lin, bytes, 1); }
 int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)

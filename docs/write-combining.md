@@ -38,8 +38,11 @@ register that only ring-0 code can write.
      has the 7500 since 2026-11-24 and the 9200 since GLOS main 64700d3a.
    - Otherwise the CPU transforms, and `DGL-INFO the transform engine off` says why. `DGL_TNL=1` turns the engine on
      anyway (WCSET's range can't be seen from ring 3); `DGL_TNL=0` keeps it off.
-   - GLOS is adding a query (`GLOS_CACHE_QUERY`, API 2.19) so that a program can know for sure. Until then GLOS
-     running the program counts as known.
+   - Under GLOS 2.19 or later DOS-GL asks (DRAW CACHE's `GLOS_CACHE_QUERY`, GLOS main 6688f24b) about the engine's
+     own vertex area, put at the bottom of the heap when a context starts. It doesn't ask about the whole card:
+     GLOS's automatic range can be the first 32 MB of a larger one. Write-combining: the engine on. Uncached or partly:
+     off, with a `DGL-INFO` line. A GLOS before 2.19 refuses the question, and then its list is taken as covering
+     the card (true of both Radeons with the engine).
 
 ## The rules (`hal/src/mtrr.c`, after GLOS's `kernel/arch/mtrr.c`)
 
@@ -78,5 +81,54 @@ speed.
 | bf6, G400 | Glide conformance t01/t05 under DOS/4GW, then `WCSET /LIST` | `MGL-WC on d0000000 16 MB`; both passed; range gone after exit |
 | 486dx4 | WCSET; t07 under CWSDPR0 | "no MTRRs"; `DGL-WC none: no write-combining MTRRs` |
 
-**Owed:** real hardware under plain DOS, with the owner's OK for each bench (they boot GLOS by default): the write
-rate with and without, DOS-GL's and Glide's conformance with it on, and the 9200's engine gate on the P3.
+## Real hardware under plain DOS (the owner's OK for each bench, 2026-12-07)
+
+Each bench booted DOS once (`dos` in `C:\GLOS\BOOTNEXT`, one line in AUTOEXEC.BAT's `:glos` section calling a batch
+in `C:\TEST\WC` that deletes its flag first), ran everything from there with the results on disk, and rebooted into
+GLOS; AUTOEXEC.BAT was put back byte for byte afterwards. DOS-GL's programs ran under CWSDPR0 (as `CWSDPMI.EXE` beside
+them), Glide's under DOS/4GW. The conformance frames were judged afterwards by the runners' own comparison.
+
+**The P3 (Pentium III, Win98's DOS, HIMEM only), the Radeon 9200 (128 MB at d0000000), 2026-12-07:**
+
+- The BIOS's ranges: 0-128 MB and 128-192 MB write-back, six spare. DOS-GL took one for d0000000 128 MB and the
+  ranges were as the BIOS left them after the run.
+- DWC (the CPU's writes to the card's memory):
+
+| | `DGL_WC=0` (uncached) | Write-combining (DOS-GL's own range) |
+|---|---|---|
+| Dwords | 13 MB/s | 76 MB/s |
+| 16-bit stores | 6 MB/s | 76 MB/s |
+| A 640x480x16 frame copied in | 46.8 ms | 11.0 ms |
+| Read-back, the engine seeing the CPU's last writes | pass | pass |
+
+- DOS-GL's conformance with it on (and the engine on, by the gate): 50/50 at 16 bits and 50/50 at 32.
+- Fifth Wheel's FW1 (3,000 frames, 640x480):
+
+| Run | Write-combining | The engine | fps |
+|---|---|---|---|
+| Default, FW's CPU path (`FW_ENGINE=0`) | set by DOS-GL | on (the gate) | 86.1 |
+| Default, FW's engine path (400 m) | set by DOS-GL | on (the gate) | 100.1 |
+| `DGL_WC=0` | off | off (the gate: `DGL-INFO the transform engine off`) | 56.9 |
+| `DGL_WC=0 DGL_TNL=1` | off | forced on | 31.2 |
+| `DGL_TNL=0` | set by DOS-GL | off | 57.2 |
+
+- Glide didn't run there: the conformance program looks for the runtime in `C:\TEST` unless given
+  `--glide=PATH` (the batch has it now).
+
+**Bench E (Tualatin Pentium III, Win98's DOS, HIMEM only), the Savage4 (32 MB at e0000000), 2026-12-07:**
+
+- The BIOS's ranges: 0-512 MB write-back, seven spare. DOS-GL took one for e0000000 32 MB; none left after.
+- SPERF's memory test: 4 MB written at 66.5 MB/s with `DGL_WC=0`, 194.3 MB/s with DOS-GL's range (GLOS's own
+  range, 2026-12-06: 65.5 and 190.5); read back exact both times.
+- DOS-GL's conformance with it on: 50/50 at 16 bits and 50/50 at 32.
+- Glide's conformance under DOS/4GW: 26/27 (t22, a capture device, as everywhere).
+- Glide's runtime under DOS/4GW, CONFORM's probe (`CT_WCPROBE=1`, `glide/tests/conform/ct.c`) with its window
+  open: ring 0, paging off, the runtime's range over e0000000 32 MB there, gone after the run. The CPU's writes through
+  a write-only lock of the back buffer: 172.9 MB/s, against SPERF's 66.5 uncached and 194.3 with write-combining on
+  the same card. (The runs meant to be without it set `MGAGLIDE=wc=0` last of several variables and drew exactly as
+  the others: Win98's COMMAND.COM probably ran out of environment space; the comparison above is SPERF's.)
+- Glide's replays under plain DOS told nothing: GTA's paced itself at 35.6 fps both ways (half the refresh, swaps
+  waiting for the retrace on the Savage4 even with `--novsync`), and Screamer Rally's 66 MB trace didn't fit the
+  memory DOS/4GW got (truncated).
+
+**p4cuda (the 7600 GT)** was down (no answer to ping) and is owed when it's back.

@@ -84,4 +84,5 @@ uint32_t sys_wc_base, sys_wc_bytes;
 int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked) { (void)phys; (void)bytes; (void)checked; return SYS_WC_NOPORT; }
 const char *sys_wc_text(int r) { (void)r; return "not from this port"; }
 void sys_wc_release(void) { }
+int sys_cache_query(uint32_t lin, uint32_t bytes) { (void)lin; (void)bytes; return -1; }    /* (DOS-GL's only) */
 void sys_wc_again(void) { }

@@ -47,6 +47,9 @@ extern int sys_cache_wc_err;    /* why the last call failed: -1 no GLOS, else GL
 /* The same with the type GLOS's DRAW CACHE takes: 1 write-combining (sys_cache_wc's), 0 uncached again (GLOS API
  * 2.11, for a display card's BAR pages as well as DOS memory), 6 write-back. */
 int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type);
+/* GLOS 2.19's question (DRAW CACHE, GLOS_CACHE_QUERY): how the CPU writes whole pages of a card's memory the
+ * program mapped: 1 write-combining, 0 uncached, 0x101 some of each; -1 no answer (no GLOS, or one before 2.19). */
+int sys_cache_query(uint32_t lin, uint32_t bytes);
 /* A pointer's linear address in the DPMI host's space (what physical mappings return and the cache calls take). */
 uint32_t sys_linear(const volatile void *p);
 

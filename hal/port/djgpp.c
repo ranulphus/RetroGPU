@@ -331,5 +331,11 @@ int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
                          : [e] "m"(entry)
                          : "esi", "edi", "cc", "memory");
     sys_cache_wc_err = failed ? (int)a : 0;
-    return failed ? -1 : 0;
+    return failed ? -1 : (type == 0x100u ? (int)q.type : 0);
+}
+
+int sys_cache_query(uint32_t lin, uint32_t bytes)
+{
+    uint32_t b = lin & ~0xFFFu;
+    return sys_cache_type(b, ((lin + bytes + 0xFFFu) & ~0xFFFu) - b, 0x100u);  /* (whole pages; q.type the answer) */
 }

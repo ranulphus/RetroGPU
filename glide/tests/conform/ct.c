@@ -9,6 +9,63 @@ static int ct_frame;
 static uint16_t ct_px[CT_W * CT_H];
 static uint8_t ct_rgb[CT_W * CT_H * 3];
 
+/* CT_WCPROBE=1 (docs/write-combining.md): with the runtime's window open, the CPU as the game sees it (ring, paging,
+ * the write-combining MTRRs: readable here at ring 0, DOS/4GW without a memory manager) and the rate of the CPU's
+ * writes through a write-only lock of the back buffer (600 KB a pass for about a second of BIOS ticks): one run with
+ * MGAGLIDE=wc=0 and one without say whether the runtime's range took effect. */
+#if defined(__WATCOMC__) && defined(__386__)
+extern unsigned short ct_cs(void);
+#pragma aux ct_cs = "mov ax, cs" __value [__ax];
+extern uint32_t ct_cr0(void);
+#pragma aux ct_cr0 = ".386p" "mov eax, cr0" __value [__eax];
+extern void ct_rdmsr(uint32_t msr, uint32_t *v);
+#pragma aux ct_rdmsr = ".586p" "rdmsr" "mov [ebx], eax" "mov [ebx+4], edx" __parm [__ecx] [__ebx] __modify [__eax __edx];
+extern uint32_t ct_cpuid1_edx(void);
+#pragma aux ct_cpuid1_edx = ".586" "push ebx" "mov eax, 1" "cpuid" "pop ebx" __value [__edx] __modify [__eax __ecx];
+
+static void wc_probe(void)
+{
+    volatile uint32_t *tick = (volatile uint32_t *)0x46Cu;
+    GrLfbInfo_t info;
+    uint32_t v[2], m[2], t0, passes = 0;
+    unsigned cs = ct_cs(), i, n = 0;
+    char ranges[160];
+    ranges[0] = 0;
+    if (!(cs & 3) && (ct_cpuid1_edx() & (1ul << 12))) {
+        for (i = 0; i < 8; i++) {
+            ct_rdmsr(0x201 + 2 * i, m);
+            if (!(m[0] & 0x800u))
+                continue;
+            ct_rdmsr(0x200 + 2 * i, v);
+            if ((v[0] & 0xFF) == 1 && n < 4)
+                n += (unsigned)sprintf(ranges + strlen(ranges), " wc%u=%08lx/%08lx", i, (unsigned long)(v[0] & ~0xFFFul),
+                                       (unsigned long)(m[0] & ~0xFFFul)) ? 1 : 0;
+        }
+    }
+    hx_log("HX-STAT wcprobe ring=%u paging=%u%s", cs & 3, (cs & 3) ? 9u : (unsigned)(ct_cr0() >> 31),
+           ranges[0] ? ranges : " wc=none");
+    info.size = sizeof info;
+    if (!gl.grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, GR_LFBWRITEMODE_565, GR_ORIGIN_UPPER_LEFT, FXFALSE, &info))
+        return;
+    t0 = *tick;
+    while (*tick == t0)
+        ;
+    t0 = *tick;
+    while (*tick - t0 < 18u) {
+        uint32_t y, x;
+        for (y = 0; y < 480; y++) {
+            volatile uint32_t *row = (volatile uint32_t *)((uint8_t *)info.lfbPtr + y * info.strideInBytes);
+            for (x = 0; x < 320; x++)
+                row[x] = y * 0x00010001u ^ x;
+        }
+        passes++;
+    }
+    gl.grLfbUnlock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER);
+    hx_log("HX-STAT wcprobe lfb passes=%lu of 600 KB in %lu ticks: %lu KB/s", (unsigned long)passes,
+           (unsigned long)(*tick - t0), (unsigned long)(passes * 600u * 182u / 10u / (*tick - t0 ? *tick - t0 : 1u)));
+}
+#endif
+
 int ct_open(int nbuffers, int naux)
 {
     GrHwConfiguration hw;
@@ -23,6 +80,10 @@ int ct_open(int nbuffers, int naux)
         hx_test("open", 0, "grSstWinOpen failed");
         return -1;
     }
+#if defined(__WATCOMC__) && defined(__386__)
+    if (getenv("CT_WCPROBE"))
+        wc_probe();
+#endif
     return 0;
 }
 

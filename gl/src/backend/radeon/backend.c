@@ -1217,6 +1217,9 @@ MGA_HOT static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint f
  * draw on the CPU. */
 #define VB_BYTES (1u << 20)
 static int tnl_mode = -1;               /* DGL_TNL: 0 off, 1 on (where the chip has the engine) */
+static int tnl_forced;                  /* ... set by DGL_TNL, not by the write-combining rule */
+static int glos_wc = -1;                /* GLOS 2.19's answer for the engine's vertex area: 1 write-combining, 0 not
+                                           (uncached, or partly), -1 not asked or no answer */
 static uint32_t vb_block, vb_used;      /* the vertex area (0: none yet) and how much of it this frame used */
 /* The command processor's vertex area in system memory (radeon_cp_varea, through the GART: the CPU's writes cached,
  * not across the bus one by one as into video memory), when there is one: two halves, a fence after each half's last
@@ -1244,9 +1247,9 @@ int dgl_radeon_tnl_active(void)
          * GLOS main 64700d3a). DGL_TNL=1: the engine whatever (WCSET.COM's range, which a program at ring 3 can't
          * see); DGL_TNL=0: never.) */
         if (e && (*e == '0' || *e == '1'))
-            tnl_mode = *e == '1';
+            tnl_mode = *e == '1', tnl_forced = 1;
         else {
-            tnl_mode = sys_wc_state >= 0 || rg_glos_present();
+            tnl_mode = sys_wc_state >= 0 || (rg_glos_present() && glos_wc != 0);   /* (GLOS before 2.19: its list) */
             if (!tnl_mode && (radeon.flags & RADEON_HAS_TCL))
                 DGL_WARN("DGL-INFO the transform engine off: the card's memory isn't write-combining here (%s); "
                          "DGL_TNL=1 turns it on", sys_wc_text(sys_wc_state));
@@ -2687,6 +2690,19 @@ static void tex_reset(uint32_t start, uint32_t end)
         }
     dgl_vram_init(start, end);
     heap_bytes = end > start ? end - start : 0;
+    /* (the engine's vertex area first, at the heap's start, and GLOS asked whether the CPU writes it write-combining:
+     * its automatic range can be the first 32 MB of a larger card's. Not so: the engine off, as without GLOS.) */
+    if ((radeon.flags & RADEON_HAS_TCL) && radeon_cp_running() && sys_wc_state < 0 && rg_glos_present()
+        && room(VB_BYTES + 32u, &vb_block, NULL) == 0) {
+        int q = sys_cache_query(sys_linear(radeon.fb + vb_block), VB_BYTES + 32u);
+        glos_wc = q == 1 ? 1 : q == 0 || q == 0x101 ? 0 : -1;
+        if (glos_wc == 0 && tnl_mode == 1 && !tnl_forced) {
+            tnl_mode = 0;
+            DGL_WARN("DGL-INFO the transform engine off: GLOS says the card's memory at %08lx isn't write-combining "
+                     "(%s); DGL_TNL=1 turns it on", (unsigned long)(radeon.fb_phys + vb_block),
+                     q == 0x101 ? "partly" : "uncached");
+        }
+    }
 }
 
 static void stats(dgl_be_stats *s)
