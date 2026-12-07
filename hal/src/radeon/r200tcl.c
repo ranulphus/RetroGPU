@@ -58,6 +58,10 @@ int r200_tcl_index_mode;                /* (indexed draws: 0 3D_DRAW_INDX_2 + IN
 uint32_t r200_tcl_index_mem;            /* (mode 0: a video memory area (offset) for indices, r200_tcl_index_bytes of
                                          * it, used as a ring; the caller owns it) */
 uint32_t r200_tcl_index_bytes;
+volatile uint8_t *r200_tcl_index_sys;   /* (mode 0, D6: the ring in system memory instead (the command processor's
+                                         * vertex area's end), the CPU's pointer and the chip's address of it; then
+                                         * r200_tcl_index_bytes is its size and r200_tcl_index_mem unused) */
+uint32_t r200_tcl_index_sys_chip;
 static uint32_t index_at, index_fence[2];
 static int index_half;
 
@@ -423,7 +427,7 @@ void r200_tcl_draw(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int 
     radeon_tcl_pending = radeon_tcl_adjacent = radeon_tcl_sync >= 6;
 }
 
-/* Indices into the ring area (mode 0): n 16-bit indices, the area's offset, or 0 without one. The area in two
+/* Indices into the ring area (mode 0): n 16-bit indices, the chip's address of them, or 0 without one. The area in two
  * halves, as the vertex area: a fence when one is left, waited on (from a frame or two before, as a rule passed)
  * before it is written again, so the CPU never waits for the whole engine to go idle (it did at every wrap: Fifth
  * Wheel's FW1 2026-12-06) */
@@ -431,7 +435,7 @@ static uint32_t index_copy(const uint16_t *idx, int n)
 {
     const uint32_t bytes = ((uint32_t)n * 2u + 31u) & ~31u, half = (r200_tcl_index_bytes / 2u) & ~31u;
     uint32_t off;
-    if (!r200_tcl_index_mem || bytes > half)
+    if ((!r200_tcl_index_mem && !r200_tcl_index_sys) || bytes > half)
         return 0;
     if (index_at + bytes > half) {
         index_fence[index_half] = radeon_cp_fence();
@@ -440,11 +444,16 @@ static uint32_t index_copy(const uint16_t *idx, int n)
         if (index_fence[index_half] && radeon_cp_fence_wait(index_fence[index_half], 1000000u) != 0)
             return 0;
     }
-    off = r200_tcl_index_mem + (uint32_t)index_half * half + index_at;
+    off = (uint32_t)index_half * half + index_at;
+    index_at += bytes;
+    if (r200_tcl_index_sys) {                   /* (cached memory the chip fetches through its GART) */
+        memcpy((void *)(r200_tcl_index_sys + off), idx, (size_t)n * 2u);
+        return r200_tcl_index_sys_chip + off;
+    }
+    off += r200_tcl_index_mem;
     memcpy((void *)(radeon.fb + off), idx, (size_t)n * 2u);
     (void)((volatile uint8_t *)radeon.fb)[off];
-    index_at += bytes;
-    return off;
+    return radeon.fb_location + off;            /* (the chip's space) */
 }
 
 void r200_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int dwords, int stride, const uint16_t *idx,
@@ -466,8 +475,8 @@ void r200_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int dw
             radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLE);
         first = 0;
         if (r200_tcl_index_mode == 0) {
-            const uint32_t off = index_copy(idx, k);
-            if (!off)
+            const uint32_t at = index_copy(idx, k);
+            if (!at)
                 return;
             d = radeon_cp_reserve(6);
             if (!d)
@@ -476,7 +485,7 @@ void r200_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int dw
             d[1] = prim | VF_WALK_IND | VF_TCL_OUT | (uint32_t)k << 16;
             d[2] = RADEON_CP_PACKET3(INDX_BUFFER, 2);
             d[3] = 0x80000810u;                 /* ((0x80 << 24) | 0x810: the DRM insists on it) */
-            d[4] = radeon.fb_location + off;    /* (the chip's space) */
+            d[4] = at;
             d[5] = (uint32_t)words;
             radeon_cp_advance(6);
         } else {

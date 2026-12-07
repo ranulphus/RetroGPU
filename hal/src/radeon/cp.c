@@ -218,6 +218,10 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         vbytes = 0;
     /* (the vertex area after the spare page; without it when DOS hasn't the room) */
     blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
+    while (!blk && vbytes > 65536u) {           /* (less, while DOS hasn't the room: down to 64 KB) */
+        vbytes = (vbytes / 2u) & ~4095u;
+        blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
+    }
     if (!blk && vbytes) {
         vbytes = 0;
         blk = (uint8_t *)sys_dos_alloc(bytes + 4096u + 4096u + 4096u, &seg);

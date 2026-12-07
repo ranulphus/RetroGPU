@@ -180,6 +180,9 @@
 #define R300_PVS_MAX_CONST_ADDR(x) ((x) << 16)
 #define R300_VAP_PROG_STREAM_CNTL_0 0x2150
 #define R300_DATA_TYPE_FLOAT_4 3
+#define R300_DATA_TYPE_BYTE 4         /* (D6, Mesa's r300_reg.h: four unsigned bytes) */
+#define R300_DATA_TYPE_SHORT_2 6
+#define R300_DATA_TYPE_SHORT_4 7
 #define R300_DATA_TYPE_0_SHIFT 0
 #define R300_DST_VEC_LOC_0_SHIFT 8
 #define R300_DATA_TYPE_1_SHIFT 16
@@ -309,6 +312,9 @@
 #define RADEON_VF_PRIM_TYPE_TRIANGLE_LIST 4
 #define RADEON_VF_PRIM_WALK_DATA (3<<4)
 #define RADEON_VF_NUM_VERTICES_SHIFT 16
+#define RADEON_VF_PRIM_WALK_INDEX (1u << 4)       /* (D6: as regs3d_radeon.h's) */
+#define RADEON_VF_PRIM_WALK_LIST (2u << 4)
+#define RADEON_VF_INDEX_SIZE_SHIFT 11
 #define RADEON_SE_PORT_DATA0 0x2000
 
 /* From Mesa's r300_reg.h */
@@ -451,4 +457,22 @@
 #define R300_ALU_ALPHA_CONST(x) ((uint32_t)(x) | (1u << 5))
 #define R300_PFS_PARAM_0_X 0x4c00               /* (Mesa's: fragment constant k's x at + 16 k, then y, z, w; 24-bit floats) */
 
+/* (D6: the card's own transform; Mesa 20.3.5's r300_reg.h) */
+#define R300_VPORT_X_SCALE_ENA (1 << 0)
+#define R300_VPORT_X_OFFSET_ENA (1 << 1)
+#define R300_VPORT_Y_SCALE_ENA (1 << 2)
+#define R300_VPORT_Y_OFFSET_ENA (1 << 3)
+#define R300_VPORT_Z_SCALE_ENA (1 << 4)
+#define R300_VPORT_Z_OFFSET_ENA (1 << 5)
+#define R300_SE_VPORT_XSCALE 0x1D98
+#define R300_SE_VPORT_XOFFSET 0x1D9C
+#define R300_SE_VPORT_YSCALE 0x1DA0
+#define R300_SE_VPORT_YOFFSET 0x1DA4
+#define R300_SE_VPORT_ZSCALE 0x1DA8
+#define R300_SE_VPORT_ZOFFSET 0x1DAC
+#define R300_PS_UCP_MODE_CLIP_AS_TRIFAN (3 << 14)
+#define R300_CULL_FRONT (1 << 0)
+#define R300_CULL_BACK (1 << 1)
+#define R300_FRONT_FACE_CCW (0 << 2)
+#define R300_FRONT_FACE_CW (1 << 2)
 #endif

@@ -1226,6 +1226,13 @@ static uint32_t vb_block, vb_used;      /* the vertex area (0: none yet) and how
  * draw, so a half is written again only once the chip has fetched what was in it. */
 static uint32_t va_used, va_fence[2];
 static int va_half;
+/* (D6) The RV280's index ring at the area's end when the area holds it (an eighth, at most 32 KB): the vertices'
+ * halves in the rest */
+static uint32_t va_index_bytes(void)
+{
+    uint32_t b = (radeon_cp_varea_bytes / 8u) & ~4095u;
+    return (radeon.flags & RADEON_R200) && radeon_cp_varea ? (b > 32768u ? 32768u : b) : 0u;
+}
 static float tnl_mvp[16], tnl_vp[6];
 static uint32_t tnl_tris;               /* triangles the engine transformed (DGL-STAT's tnl/s) */
 static int tnl_mvp_ok;
@@ -1245,14 +1252,17 @@ int dgl_radeon_tnl_active(void)
          * write-combining). Known: DOS-GL made it so at ring 0 or found it so (sys_wc_state), or GLOS runs the
          * program (its automatic list has both Radeons with the engine: the 7500 since 2026-11-24, the 9200 since
          * GLOS main 64700d3a). DGL_TNL=1: the engine whatever (WCSET.COM's range, which a program at ring 3 can't
-         * see); DGL_TNL=0: never.) */
+         * see); DGL_TNL=0: never.
+         * D6 (the owner, 2026-12-07: "on by default on every T&L card, with and without write-combining"): without
+         * write-combining the vertices and the RV280's indices go to the command processor's area in system memory
+         * instead (rg/radeon.c asks for it then), so the engine is on wherever it has one of the two.) */
         if (e && (*e == '0' || *e == '1'))
             tnl_mode = *e == '1', tnl_forced = 1;
         else {
-            tnl_mode = sys_wc_state >= 0 || (rg_glos_present() && glos_wc != 0);   /* (GLOS before 2.19: its list) */
+            tnl_mode = radeon_cp_varea != NULL || sys_wc_state >= 0 || (rg_glos_present() && glos_wc != 0);
             if (!tnl_mode && (radeon.flags & RADEON_HAS_TCL))
-                DGL_WARN("DGL-INFO the transform engine off: the card's memory isn't write-combining here (%s); "
-                         "DGL_TNL=1 turns it on", sys_wc_text(sys_wc_state));
+                DGL_WARN("DGL-INFO the transform engine off: the card's memory isn't write-combining here (%s) and "
+                         "DOS had no room for a vertex area; DGL_TNL=1 turns it on", sys_wc_text(sys_wc_state));
         }
     }
     return tnl_mode && (radeon.flags & RADEON_HAS_TCL) && radeon_cp_running();
@@ -2161,13 +2171,21 @@ static int rb_tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first
     const float *m0, *m1;
     if (!dgl_radeon_tnl_active() || count < 3 || !tnl_state_ok(mode))
         return 0;
-    if ((radeon.flags & RADEON_R200) && !r200_tcl_index_mem) {
+    if ((radeon.flags & RADEON_R200) && !r200_tcl_index_mem && !r200_tcl_index_sys) {
         /* (the R200's indexed engine draws read their indices from memory (3D_DRAW_INDX_2 + INDX_BUFFER: r200tcl.c),
-         * so 64 KB of video memory for them, used as a ring; none: the CPU's path) */
+         * so 64 KB of video memory for them, used as a ring; none: the CPU's path. D6: in the system-memory area's end
+         * when there is one, as its vertices) */
         uint32_t off;
-        if (dgl_vram_alloc(65536u + 32u, &off) != 0)
-            return 0;
-        r200_tcl_index_mem = (off + 31u) & ~31u, r200_tcl_index_bytes = 65536u;
+        if (va_index_bytes() >= 8192u) {
+            off = radeon_cp_varea_bytes - va_index_bytes();
+            r200_tcl_index_sys = radeon_cp_varea + off;
+            r200_tcl_index_sys_chip = radeon_cp_varea_gart + off;
+            r200_tcl_index_bytes = va_index_bytes();
+        } else {
+            if (dgl_vram_alloc(65536u + 32u, &off) != 0)
+                return 0;
+            r200_tcl_index_mem = (off + 31u) & ~31u, r200_tcl_index_bytes = 65536u;
+        }
     }
     {
         const float *mm = dgl_mvp()->m;
@@ -2392,7 +2410,7 @@ static int rb_tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first
     if (!cached || !(addr = vc_get(&vk, vmax, stride, pairs, lit, m0, m1, lo, hi, &w1))) {
         if (radeon_cp_varea) {
             /* Room in the system-memory area: this half, else the other once its fence has passed. */
-            uint32_t half = radeon_cp_varea_bytes / 2u;
+            uint32_t half = ((radeon_cp_varea_bytes - va_index_bytes()) / 2u) & ~31u;
             if (bytes > half)
                 return 0;
             va_used = (va_used + 31u) & ~31u;
@@ -2679,6 +2697,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     memset(vc_head, 0, sizeof vc_head);   /* (a new context: the vertex area and the engine's state anew) */
     va_used = 0, va_half = 0, va_fence[0] = va_fence[1] = 0;
     r200_tcl_index_mem = 0, r200_tcl_index_bytes = 0;     /* (the heap anew: the R200's index ring with it) */
+    r200_tcl_index_sys = NULL;                  /* (D6: set again at the next engine draw, from the system area) */
     memset(tnl_vp, 0, sizeof tnl_vp);
     radeon_tcl_forget();
     radeon_tcl_defaults();
@@ -2693,7 +2712,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     /* (the engine's vertex area first, at the heap's start, and GLOS asked whether the CPU writes it write-combining:
      * its automatic range can be the first 32 MB of a larger card's. Not so: the engine off, as without GLOS.) */
     if ((radeon.flags & RADEON_HAS_TCL) && radeon_cp_running() && sys_wc_state < 0 && rg_glos_present()
-        && room(VB_BYTES + 32u, &vb_block, NULL) == 0) {
+        && !radeon_cp_varea && room(VB_BYTES + 32u, &vb_block, NULL) == 0) {     /* (D6: not with the system area) */
         int q = sys_cache_query(sys_linear(radeon.fb + vb_block), VB_BYTES + 32u);
         glos_wc = q == 1 ? 1 : q == 0 || q == 0x101 ? 0 : -1;
         if (glos_wc == 0 && tnl_mode == 1 && !tnl_forced) {

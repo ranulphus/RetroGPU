@@ -214,6 +214,8 @@ void r200_tcl_draw_indexed_s(uint32_t prim, uint32_t vfmt, uint32_t addr, int dw
 extern int r200_tcl_index_mode;         /* (indexed draws: 0 INDX_2 from r200_tcl_index_mem, 1 DRAW_INDX inline, 2
                                          * RNDR_GEN_INDX_PRIM inline; DTCL2 settles which) */
 extern uint32_t r200_tcl_index_mem, r200_tcl_index_bytes;     /* (r200tri.c: shared with r200tcl.c) */
+extern volatile uint8_t *r200_tcl_index_sys;   /* (D6: the index ring in system memory: r200tcl.c) */
+extern uint32_t r200_tcl_index_sys_chip;
 
 /* tcl.c: the transform engine (RADEON_HAS_TCL chips; gl/docs/dx7.md X3), through the command processor only.
  * radeon_tcl's words are SE_TCL_OUTPUT_VTX_FMT's and the consecutive registers after it, written at radeon_tcl_emit
@@ -390,6 +392,19 @@ void r300_color_mask(int on);
 void r300_target(uint32_t off, int pitch_bytes, int bpp, int x0, int y0, int x1, int y1);
 void r300_color_mask4(unsigned rgba);
 void r300_perspective(int on);
+/* D6: the card's own transform (a generated vertex program, r500vs.c's words) */
+void r300_tcl_load(int base, const uint32_t *w, int n);
+void r300_tcl_const(int index, const float (*v)[4], int n);
+void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scale[3], const float offset[3],
+                 uint32_t cull);
+void r300_tcl_off(void);
+/* (D6) The engine's inputs from memory in their own types: stream formats (after r300_tcl_on), the streams' pointers,
+ * a draw of the vertices in order, and a draw by indices in the packet (-1: too many for one) */
+void r300_tcl_streams(int n, const uint32_t type[6], const uint32_t swz[6]);
+extern int r300_tcl_settle;             /* (1: caches flushed and the engine idle after each draw from memory) */
+void r300_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const uint32_t addr[6], int indexed);
+void r300_draw_vbuf(uint32_t prim, uint32_t count);
+int r300_draw_indices(uint32_t prim, const int32_t *idx, int n, uint32_t vmax);
 /* A texture format (RX5): its TX_FORMAT1 word (the layout and the channels' swizzle: luminance read as L, L, L, 1,
  * intensity as I, I, I, I, alpha as 0, 0, 0, A, luminance-alpha as L, L, L, A) and its bytes a texel. */
 enum { R300_TEXF_ARGB8888, R300_TEXF_RGB565, R300_TEXF_ARGB1555, R300_TEXF_ARGB4444, R300_TEXF_L8, R300_TEXF_I8,

@@ -28,6 +28,10 @@
 #include "radeon/regs_r300.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "radeon/r500vs.h"
+#include "pir/pir.h"
+#include "../../gl/gl_prog.h"
+#include "../../gl/gl_state.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,6 +438,9 @@ static int wrap_of(GLenum w)
 static int valid_ok;                    /* the chip's state is GL's now (until a dirty bit or a texture change) */
 static const dgl_texture *valid_tex[2];
 static int fogging, vfloats;            /* fog, the vertex's floats */
+static unsigned valid_n;                /* (D6) the CPU layout sent again: the engine's state with it gone */
+static int tnl_now;                     /* (D6) the card's own transform drew last: the CPU path's state to send again */
+static void cpu_mode(void);
 static float vx_s, vx_o, vy_s, vy_o, vz_s, vz_o;    /* the viewport's scale and offset, from the last validate */
 static void cut(int *c, int x0, int y0, int x1, int y1)
 {
@@ -537,6 +544,7 @@ static void validate(void)
                  dgl_gl.fog_density);
     }
     r300_layout_fog(n, fogging);
+    valid_n++;
     r300_fprog(n, st);
     vfloats = 4 * (2 + n + fogging);
 
@@ -733,6 +741,8 @@ static void rb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c,
     float v[9 * MAX_FLOATS];
     int n, i, flat = dgl_gl.shade_model == GL_FLAT;
     unsigned ga, gb, gc;
+    if (tnl_now)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
     dgl_prims.tris_in++;
     if (outcodes(a, &ga) & outcodes(b, &gb) & outcodes(c, &gc)) {
         dgl_prims.clipped++;
@@ -769,6 +779,8 @@ static void rb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
     float w[16 * MAX_FLOATS];
     unsigned oc = 0, out = ~0u;
     int i, flat = dgl_gl.shade_model == GL_FLAT;
+    if (tnl_now)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
     if (n < 3)
         return;
     for (i = 0; i < n; i++) {
@@ -801,6 +813,8 @@ static void rb_line(const dgl_cvtx *a, const dgl_cvtx *b)
     float p[2 * MAX_FLOATS], q[4 * MAX_FLOATS];
     float hw = (dgl_gl.line_width > 1.0f ? dgl_gl.line_width : 1.0f) * 0.5f;
     int i;
+    if (tnl_now)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
     in[0] = *a; in[1] = *b; in[2] = *b;
     if (dgl_gl.shade_model == GL_FLAT) {
         in[0].r = b->r; in[0].g = b->g; in[0].b = b->b; in[0].a = b->a;
@@ -826,6 +840,8 @@ static void rb_point(const dgl_cvtx *a)
     float p[MAX_FLOATS], q[4 * MAX_FLOATS];
     float h = (dgl_gl.point_size > 1.0f ? dgl_gl.point_size : 1.0f) * 0.5f;
     int i;
+    if (tnl_now)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
     if (dgl_outcode(a, 1.0f, 1.0f))
         return;
     project(a, p, a);
@@ -851,9 +867,785 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     return dgl_poly_general(ids, (int)count, ids[0]);
 }
 
+/* ---- D6: the card's own transform (the R300, R400 and R500 families' PVS) ---------------------------------------
+ *
+ * The fixed-function generator's program (progff.c) compiled for the family (r500vs.c), its vertices in object space
+ * through 3D_DRAW_IMMD_2 as the CPU path's window vertices go (r300_draw), each input a stream of four floats; its
+ * outputs the CPU layout's (the position, the colour, the units' coordinates, the fog distance), so the textures,
+ * the fragment program and the rest of validate's state are the CPU path's own. The card clips (no user planes)
+ * and transforms to the viewport; culling by the setup unit. The CPU's path for what this doesn't take: lines and
+ * points, polygon modes and offset, flat shading, two-sided lighting, cube maps, user clip planes, texture
+ * coordinates of a projective q (texgen on q, a texture matrix's last row), a program over the family's length.
+ * On by default on the R500 (the X1650 Pro, athlon64 2026-12-07: FW1 451.7 fps with write-combining, 425.0 without,
+ * against the CPU's 371.1); the R300 and R400 families with DGL_TNL=1 until measured; DGL_TNL=0: never. */
+#define TNL_VPC 8
+#define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */
+typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, ok; int imap[PIR_VI_COUNT]; } tnl_vpc;
+static tnl_vpc vpc[TNL_VPC];
+static int vpc_next, vp_slot_next = 16, tcl_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace;
+static unsigned tcl_valid_n;
+static float tcl_last[7];
+static pir_prog tnl_prog;
+static r500_vs tnl_vs;
+static float tnl_buf[TNL_STAGE];
+static unsigned long tnl_draws_n, tnl_tris_n, tnl_no[5];
+
+static int tnl_enabled(void)
+{
+    if (tnl_on < 0) {
+        const char *e = getenv("DGL_TNL"), *t = getenv("DGL_TNL_TRACE");
+        tnl_on = (radeon.flags & RADEON_R300) && radeon_cp_running() &&
+                 (e && (*e == '0' || *e == '1') ? *e == '1' : (radeon.flags & RADEON_R500) != 0);
+        tnl_trace = t && *t == '1';
+    }
+    return tnl_on;
+}
+
+static void tnl_leave(void)
+{
+    if (!tnl_now)
+        return;
+    tnl_now = 0;
+    r300_tcl_off();
+    valid_ok = 0;                               /* (the layout and the pass-through program at the next validate) */
+    tcl_cur = -1;
+}
+
+static void cpu_mode(void)
+{
+    tnl_leave();
+    validate();
+}
+
+/* The generator's outputs moved where the CPU layout carries them: unit u's coordinates to its stage's set, the fog
+ * distance to the set after them; the others but the position and the colour dropped (the NV30 back end's vp_remap) */
+static void vp_remap(pir_prog *p, const pir_prog *src)
+{
+    int i, j = 0, s;
+    *p = *src;
+    p->outputs = 0;
+    for (i = 0; i < src->n; i++) {
+        pir_inst in = src->ins[i];
+        if (in.d.file == PIR_OUTPUT) {
+            const int o = in.d.index;
+            if (o >= PIR_VO_TEX0 && o < PIR_VO_TEX0 + 8) {
+                int to = -1;
+                for (s = 0; s < nunits; s++)
+                    if (o == PIR_VO_TEX0 + unit_src[s])
+                        to = PIR_VO_TEX0 + s;
+                if (to < 0)
+                    continue;
+                in.d.index = (int16_t)to;
+            } else if (o == PIR_VO_FOGC) {
+                if (!fogging)
+                    continue;
+                in.d.index = (int16_t)(PIR_VO_TEX0 + nunits);
+            } else if (o != PIR_VO_HPOS && o != PIR_VO_COL0)
+                continue;
+            p->outputs |= 1u << in.d.index;
+        }
+        p->ins[j++] = in;
+    }
+    p->n = j;
+    pir_dead_code(p);
+}
+
+/* A texture matrix with a projective last row (q from s, t or r): not for this path, whose sets carry q 1 */
+static int tex_projective(int unit)
+{
+    const float *m = unit ? dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m : dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
+    return m[3] != 0.0f || m[7] != 0.0f || m[11] != 0.0f || m[15] != 1.0f;
+}
+
+/* One vertex's inputs as streams of four floats (the program's inputs in the stream order of c->imap) */
+static int tnl_pack(float *o, GLint i, const tnl_vpc *c)
+{
+    dgl_vin v;
+    int k = 0;
+    dgl_vertex_of(i, &v);
+    if (c->imap[PIR_VI_POS] >= 0)
+        o[k] = v.pos[0], o[k + 1] = v.pos[1], o[k + 2] = v.pos[2], o[k + 3] = v.pos[3], k += 4;
+    if (c->imap[PIR_VI_NORMAL] >= 0)
+        o[k] = v.nrm[0], o[k + 1] = v.nrm[1], o[k + 2] = v.nrm[2], o[k + 3] = 0.0f, k += 4;
+    if (c->imap[PIR_VI_COL0] >= 0)
+        o[k] = v.col[0], o[k + 1] = v.col[1], o[k + 2] = v.col[2], o[k + 3] = v.col[3], k += 4;
+    if (c->imap[PIR_VI_TEX0] >= 0)
+        o[k] = v.tex[0], o[k + 1] = v.tex[1], o[k + 2] = v.texr[0], o[k + 3] = 1.0f, k += 4;
+    if (c->imap[PIR_VI_TEX0 + 1] >= 0)
+        o[k] = v.tex1[0], o[k + 1] = v.tex1[1], o[k + 2] = v.texr[1], o[k + 3] = 1.0f, k += 4;
+    return k;
+}
+
+/* The draw's triangles as a list, GL's winding kept (a strip's odd ones turned, a quad's two, a fan's and a
+ * polygon's from the first vertex) */
+static int tri_of(GLenum mode, GLsizei count, int t, int v[3])
+{
+    switch (mode) {
+    case GL_TRIANGLES:
+        if (3 * t + 2 >= count) return 0;
+        v[0] = 3 * t, v[1] = 3 * t + 1, v[2] = 3 * t + 2;
+        return 1;
+    case GL_TRIANGLE_STRIP:
+        if (t + 2 >= count) return 0;
+        if (t & 1)
+            v[0] = t + 1, v[1] = t, v[2] = t + 2;
+        else
+            v[0] = t, v[1] = t + 1, v[2] = t + 2;
+        return 1;
+    case GL_TRIANGLE_FAN: case GL_POLYGON:
+        if (t + 2 >= count) return 0;
+        v[0] = 0, v[1] = t + 1, v[2] = t + 2;
+        return 1;
+    case GL_QUADS: {
+        const int q = t >> 1;
+        if (4 * q + 3 >= count) return 0;
+        if (t & 1)
+            v[0] = 4 * q, v[1] = 4 * q + 2, v[2] = 4 * q + 3;
+        else
+            v[0] = 4 * q, v[1] = 4 * q + 1, v[2] = 4 * q + 2;
+        return 1;
+    }
+    case GL_QUAD_STRIP: {
+        const int q = t >> 1;
+        if (2 * q + 3 >= count) return 0;
+        if (t & 1)
+            v[0] = 2 * q, v[1] = 2 * q + 3, v[2] = 2 * q + 2;
+        else
+            v[0] = 2 * q, v[1] = 2 * q + 1, v[2] = 2 * q + 3;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* ---- D6: the engine's vertices from memory, the shared approach (the NV30 back end's): each array the program reads
+ * copied in its own type (floats, shorts, bytes; PROG_STREAM_CNTL's types, the swizzles filling what the data lacks),
+ * a buffer object's kept in video memory and copied once, the rest streamed: into video memory where the CPU writes it
+ * write-combining, else into the command processor's area in system memory (rg/radeon.c asks for it then), which the
+ * chip fetches through its GART; indices in the draw's packet (the ring is system memory: a copy into cached memory),
+ * the primitive the card's own. An attribute without an array: its value in a one-element stream (stride 0). What
+ * this doesn't take goes inline as before (four floats a stream, triangle lists): float colours (clamped there),
+ * types the card hasn't, sparse or huge index ranges. DGL_TNL_FEED=0: always inline. */
+#define FD_N 6
+#define R300_INDX_MAX_BE 16000                  /* (r300tri.c's R300_INDX_MAX: indices in one packet) */
+#define FD_SA_SIZE (2u << 20)
+#define FD_SA_PARTS 4u
+#define FD_SA_PART (FD_SA_SIZE / FD_SA_PARTS)
+#define SWZ(x, y, z, w) ((uint32_t)(x) | (uint32_t)(y) << 3 | (uint32_t)(z) << 6 | (uint32_t)(w) << 9 | 0xFu << 12)
+#define SX 0
+#define SY 1
+#define SZ 2
+#define SW 3
+#define S0 4
+#define S1 5
+typedef struct {
+    int n;
+    const dgl_array *arr[FD_N];                 /* (the array each stream copies; NULL: the value for every vertex) */
+    const unsigned char *src[FD_N];             /* (NULL: the value for every vertex, cval) */
+    uint32_t sstride[FD_N], esize[FD_N], dstride[FD_N], type[FD_N], swz[FD_N];
+    float cval[FD_N][4];
+} r3lay;
+static int fd_on = -1, fd_fmt_ok;
+static uint32_t fd_type_last[FD_N], fd_swz_last[FD_N];
+static int fd_n_last;
+static uint32_t fd_sa_block, fd_sa_off, fd_sa_n, fd_sa_mark[FD_SA_PARTS];
+static uint32_t fd_va_used, fd_va_fence[2];
+static int fd_va_half;
+static unsigned long fd_draws, fd_streamed, fd_bytes;
+
+/* stream k from array a: size the components the program may read, colour the unsigned bytes only */
+static int fd_arr(r3lay *L, int k, const dgl_array *a, int size, int kind)   /* kind: 0 position/coords, 1 normal, 2 colour */
+{
+    uint32_t ts;
+    if (size > a->size)
+        size = a->size;
+    L->arr[k] = a;
+    L->src[k] = (const unsigned char *)dgl_buffer_address(a->buf, a->ptr);
+    switch (a->type) {
+    case GL_FLOAT:
+        if (kind == 2) return 0;
+        ts = 4;
+        L->type[k] = (uint32_t)(size - 1);      /* (FLOAT_1 0 .. FLOAT_4 3) */
+        L->esize[k] = 4u * (uint32_t)size;
+        break;
+    case GL_SHORT:
+        if (kind == 2) return 0;
+        ts = 2;
+        L->type[k] = (size <= 2 ? R300_DATA_TYPE_SHORT_2 : R300_DATA_TYPE_SHORT_4) | (1u << 14) |
+                     (kind == 1 ? 1u << 15 : 0u);                       /* (SIGNED; NORMALIZE for normals) */
+        L->esize[k] = size <= 2 ? 4u : 8u;
+        break;
+    case GL_UNSIGNED_BYTE:
+        if (kind != 2) return 0;
+        ts = 1;
+        L->type[k] = R300_DATA_TYPE_BYTE | (1u << 15);                  /* (four bytes, NORMALIZE) */
+        L->esize[k] = 4u;
+        break;
+    default:
+        return 0;
+    }
+    L->sstride[k] = a->stride ? (uint32_t)a->stride : (uint32_t)a->size * ts;
+    L->dstride[k] = L->esize[k];
+    L->swz[k] = SWZ(SX, size >= 2 ? SY : S0, size >= 3 ? SZ : S0, size >= 4 ? SW : S1);
+    return (int)((uint32_t)size * ts);          /* (the bytes copied a vertex: the element padded after them) */
+}
+
+static void fd_con(r3lay *L, int k, float x, float y, float z, float w)
+{
+    L->arr[k] = NULL;
+    L->src[k] = NULL;
+    L->type[k] = R300_DATA_TYPE_FLOAT_4;
+    L->swz[k] = SWZ(SX, SY, SZ, SW);
+    L->esize[k] = 16u, L->dstride[k] = 0u, L->sstride[k] = 0u;
+    L->cval[k][0] = x, L->cval[k][1] = y, L->cval[k][2] = z, L->cval[k][3] = w;
+}
+
+static float fd_clamp(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+/* The program's inputs in c->imap's order (tnl_pack's) from the arrays; srcb: bytes a vertex each copies (0 constant) */
+static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
+{
+    int k = 0, b;
+    if (fd_on < 0) {
+        const char *e = getenv("DGL_TNL_FEED"), *w = getenv("DGL_R300_SETTLE");
+        fd_on = !(e && *e == '0');
+        r300_tcl_settle = !(w && *w == '0');    /* (the flush and idle wait after each draw: a measure) */
+    }
+    if (!fd_on || !dgl_draw_from_arrays())
+        return 0;
+    memset(srcb, 0, FD_N * sizeof *srcb);
+    if (c->imap[PIR_VI_POS] >= 0) {
+        if (!(b = fd_arr(L, k, &dgl_gl.va, 4, 0)))
+            return 0;
+        srcb[k++] = (uint32_t)b;
+    }
+    if (c->imap[PIR_VI_NORMAL] >= 0) {
+        if (!dgl_gl.nrm_used)
+            fd_con(L, k++, 0.0f, 0.0f, 1.0f, 0.0f);
+        else if (dgl_gl.na.enabled) {
+            if (!(b = fd_arr(L, k, &dgl_gl.na, 3, 1)))
+                return 0;
+            srcb[k++] = (uint32_t)b;
+        } else
+            fd_con(L, k++, dgl_gl.cur_normal[0], dgl_gl.cur_normal[1], dgl_gl.cur_normal[2], 0.0f);
+    }
+    if (c->imap[PIR_VI_COL0] >= 0) {
+        if (dgl_gl.ca.enabled) {
+            if (!(b = fd_arr(L, k, &dgl_gl.ca, 4, 2)))
+                return 0;
+            srcb[k++] = (uint32_t)b;
+        } else
+            fd_con(L, k++, fd_clamp(dgl_gl.cur_color[0]), fd_clamp(dgl_gl.cur_color[1]), fd_clamp(dgl_gl.cur_color[2]),
+                   fd_clamp(dgl_gl.cur_color[3]));
+    }
+    if (c->imap[PIR_VI_TEX0] >= 0) {
+        if (dgl_gl.ta.enabled) {
+            if (!(b = fd_arr(L, k, &dgl_gl.ta, dgl_gl.texr_used ? 3 : 2, 0)))
+                return 0;
+            srcb[k++] = (uint32_t)b;
+        } else
+            fd_con(L, k++, dgl_gl.cur_tex[0], dgl_gl.cur_tex[1], dgl_gl.texr_used ? dgl_gl.cur_texr[0] : 0.0f, 1.0f);
+    }
+    if (c->imap[PIR_VI_TEX0 + 1] >= 0) {
+        if (dgl_gl.ta1.enabled) {
+            if (!(b = fd_arr(L, k, &dgl_gl.ta1, dgl_gl.texr_used ? 3 : 2, 0)))
+                return 0;
+            srcb[k++] = (uint32_t)b;
+        } else
+            fd_con(L, k++, dgl_gl.cur_tex1[0], dgl_gl.cur_tex1[1], dgl_gl.texr_used ? dgl_gl.cur_texr[1] : 0.0f, 1.0f);
+    }
+    L->n = k;
+    return k == c->ni;
+}
+
+static uint32_t fd_bytes_of(const r3lay *L, uint32_t nv)
+{
+    uint32_t b = 0;
+    int k;
+    for (k = 0; k < L->n; k++)
+        b += L->src[k] ? (nv * L->dstride[k] + 63u) & ~63u : 64u;
+    return b;
+}
+
+/* Vertices v0 .. v0 + nv - 1 copied to dst (a CPU pointer) at chip address base; addr: each stream's address (its
+ * element 0 is vertex v0: the draw's indices less v0). arrays_only: the values for every vertex left out (a kept
+ * copy's; its draws put them in the streaming area) */
+static void fd_copy(const r3lay *L, const uint32_t srcb[FD_N], GLint v0, uint32_t nv, volatile uint8_t *dst,
+                    uint32_t base, uint32_t addr[FD_N], int arrays_only)
+{
+    uint32_t at = 0, i;
+    int k;
+    for (k = 0; k < L->n; k++) {
+        volatile uint32_t *d = (volatile uint32_t *)(dst + at);
+        if (!L->src[k]) {                       /* (the value for every vertex) */
+            uint32_t w[4];
+            if (arrays_only)
+                continue;
+            memcpy(w, L->cval[k], 16);
+            d[0] = w[0], d[1] = w[1], d[2] = w[2], d[3] = w[3];
+            addr[k] = base + at;
+            at += 64u;
+            continue;
+        }
+        {
+            const unsigned char *s = L->src[k] + (size_t)v0 * L->sstride[k];
+            const uint32_t ds = L->dstride[k], nw = ds / 4u, sb = srcb[k];
+            if (L->sstride[k] == ds && sb == ds)
+                memcpy((void *)d, s, (size_t)nv * ds);
+            else
+                for (i = 0; i < nv; i++, s += L->sstride[k]) {
+                    uint32_t w[4] = { 0, 0, 0, 0 }, j;
+                    memcpy(w, s, sb);
+                    for (j = 0; j < nw; j++)
+                        *d++ = w[j];
+                }
+            addr[k] = base + at;
+            at += (nv * ds + 63u) & ~63u;
+        }
+    }
+    fd_bytes += at;
+}
+
+/* Room for bytes in the streaming area: the CPU's pointer and the chip's address, or 0 */
+static int fd_room(uint32_t bytes, volatile uint8_t **cpu, uint32_t *chip)
+{
+    if (radeon_cp_varea) {                      /* (system memory: two halves, a fence after each half's last draw) */
+        const uint32_t half = ((radeon_cp_varea_bytes) / 2u) & ~63u;
+        if (bytes > half)
+            return 0;
+        fd_va_used = (fd_va_used + 63u) & ~63u;
+        if (fd_va_used + bytes > half) {
+            fd_va_fence[fd_va_half] = radeon_cp_fence();
+            fd_va_half ^= 1;
+            fd_va_used = 0;
+            if (fd_va_fence[fd_va_half] && radeon_cp_fence_wait(fd_va_fence[fd_va_half], 1000000u) != 0)
+                return 0;
+        }
+        *cpu = radeon_cp_varea + (uint32_t)fd_va_half * half + fd_va_used;
+        *chip = radeon_cp_varea_gart + (uint32_t)fd_va_half * half + fd_va_used;
+        fd_va_used += bytes;
+        return 1;
+    }
+    if (bytes > FD_SA_PART)
+        return 0;
+    if (!fd_sa_off) {
+        if (dgl_vram_alloc(FD_SA_SIZE + 256u, &fd_sa_block) != 0)
+            return 0;
+        fd_sa_off = (fd_sa_block + 255u) & ~255u;
+        fd_sa_n = 0;
+        memset(fd_sa_mark, 0, sizeof fd_sa_mark);
+    }
+    {
+        uint32_t end = fd_sa_n + bytes, part0 = fd_sa_n ? (fd_sa_n - 1u) / FD_SA_PART : (uint32_t)-1, q;
+        if (end > FD_SA_SIZE) {
+            fd_sa_n = 0;
+            part0 = (uint32_t)-1;
+            end = bytes;
+        }
+        for (q = part0 + 1u; q * FD_SA_PART < end; q++)
+            if (fd_sa_mark[q] && radeon_cp_fence_wait(fd_sa_mark[q], 1000000u) != 0)
+                return 0;
+        for (q = fd_sa_n / FD_SA_PART; q <= (fd_sa_n + bytes - 1u) / FD_SA_PART; q++)
+            fd_sa_mark[q] = 0;                  /* (marked after the draw) */
+    }
+    *cpu = radeon.fb + fd_sa_off + fd_sa_n;
+    *chip = radeon.fb_location + fd_sa_off + fd_sa_n;
+    fd_sa_n += bytes;
+    return 1;
+}
+
+/* (D6) Buffer objects' vertices kept in video memory (the NV30 back end's cache): a draw whose every array is in a
+ * GL_STATIC_DRAW buffer has its vertices 0..its highest index copied once in the streams' own types, and drawn from
+ * there while nothing they came from changed (the buffers' generations, the arrays' layout, the streams' types). The
+ * values for every vertex go to the streaming area at each draw. Full: everything kept goes once the chip has drawn. */
+#define FK_SLOTS 1024
+#define FK_HASH 1024
+typedef struct {
+    struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size; } a[FD_N];
+    uint32_t type[FD_N];
+    int n;
+} fkey;
+static struct { fkey k; uint32_t off, nv; int live, next; } fk[FK_SLOTS];
+static int fk_head[FK_HASH], fk_count;
+static uint32_t fk_block, fk_bytes, fk_used;
+static unsigned long fk_hits, fk_made;
+
+static int fk_eq(const fkey *x, const fkey *y)
+{
+    const uint32_t *a = (const uint32_t *)x, *b = (const uint32_t *)y;
+    size_t i;
+    for (i = 0; i < sizeof *x / 4u; i++)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static int fk_key(fkey *k, const r3lay *L)
+{
+    int i, any = 0;
+    memset(k, 0, sizeof *k);
+    for (i = 0; i < L->n; i++) {
+        const dgl_array *a = L->arr[i];
+        k->type[i] = L->type[i];
+        if (!a)
+            continue;
+        if (!a->buf || a->buf->usage != GL_STATIC_DRAW_ARB || a->buf->mapped)
+            return 0;
+        k->a[i].b = a->buf, k->a[i].ptr = a->ptr, k->a[i].serial = a->buf->serial, k->a[i].gen = a->buf->gen;
+        k->a[i].stride = a->stride, k->a[i].type = a->type, k->a[i].size = a->size;
+        any = 1;
+    }
+    k->n = L->n;
+    return any;
+}
+
+static unsigned fk_hash(const fkey *k)
+{
+    uint32_t h = (uint32_t)k->n;
+    int i;
+    for (i = 0; i < FD_N; i++)
+        h = (h ^ (uint32_t)(uintptr_t)k->a[i].ptr ^ (uint32_t)(uintptr_t)k->a[i].b ^ k->a[i].gen << 7 ^ k->type[i] << 13)
+            * 0x9E3779B1u;
+    return (h ^ h >> 16) & (FK_HASH - 1);
+}
+
+/* The arrays' vertices 0 .. vmax kept: the copy's video memory offset (0: not this way); *nv_kept its vertex count */
+static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N], GLint vmax, uint32_t *nv_kept)
+{
+    const uint32_t nv = (uint32_t)vmax + 1u;
+    const unsigned h = fk_hash(k);
+    uint32_t bytes = 0, off, a[FD_N];
+    int i, slot;
+    for (i = fk_head[h] - 1; i >= 0; i = fk[i].next - 1)
+        if (fk[i].live && fk_eq(&fk[i].k, k)) {
+            if (fk[i].nv >= nv) {
+                fk_hits++;
+                *nv_kept = fk[i].nv;
+                return fk[i].off;
+            }
+            fk[i].live = 0;                     /* (kept for fewer vertices: copied again, bigger) */
+            break;
+        }
+    for (i = 0; i < L->n; i++)
+        if (L->src[i])
+            bytes += (nv * L->dstride[i] + 63u) & ~63u;
+    if (!fk_block) {
+        for (fk_bytes = 16u << 20; fk_bytes >= (4u << 20); fk_bytes >>= 1)
+            if (dgl_vram_alloc(fk_bytes + 256u, &fk_block) == 0)
+                break;
+        if (!fk_block)
+            return 0;
+    }
+    if (bytes > fk_bytes / 4u)
+        return 0;
+    if (fk_used + bytes > fk_bytes || fk_count == FK_SLOTS) {
+        const uint32_t f = radeon_cp_fence();   /* (full: everything kept goes, once the chip has drawn from it) */
+        if (radeon_cp_fence_wait(f, 1000000u) != 0)
+            return 0;
+        memset(fk_head, 0, sizeof fk_head);
+        fk_used = 0, fk_count = 0;
+    }
+    slot = fk_count;
+    off = ((fk_block + 255u) & ~255u) + fk_used;
+    fd_copy(L, srcb, 0, nv, radeon.fb + off, radeon.fb_location + off, a, 1);
+    fk_count++;
+    fk_used += bytes;
+    fk[slot].k = *k, fk[slot].off = off, fk[slot].nv = nv, fk[slot].live = 1;
+    fk[slot].next = fk_head[h], fk_head[h] = slot + 1;
+    fk_made++;
+    *nv_kept = nv;
+    return off;
+}
+
+/* The streams' addresses in a kept copy of nv vertices at off (fd_copy's layout of the arrays alone) */
+static void fk_addr(const r3lay *L, uint32_t off, uint32_t nv, uint32_t addr[FD_N])
+{
+    uint32_t at = 0;
+    int i;
+    for (i = 0; i < L->n; i++)
+        if (L->src[i]) {
+            addr[i] = radeon.fb_location + off + at;
+            at += (nv * L->dstride[i] + 63u) & ~63u;
+        }
+}
+
+static uint32_t fd_prim(GLenum m)
+{
+    switch (m) {
+    case GL_TRIANGLES: return RADEON_VF_PRIM_TYPE_TRIANGLE_LIST;
+    case GL_TRIANGLE_STRIP: return 6u;
+    case GL_TRIANGLE_FAN: return 5u;
+    case GL_QUADS: return 13u;
+    case GL_QUAD_STRIP: return 14u;
+    case GL_POLYGON: return 15u;
+    }
+    return 0;
+}
+
+/* The draw from memory: 1 drawn, 0 not this way (inline then) */
+static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c)
+{
+    static int32_t ibuf[R300_INDX_MAX_BE];
+    r3lay L;
+    uint32_t srcb[FD_N], nv, bytes, chip, addr[FD_N], esz[FD_N], str[FD_N];
+    volatile uint8_t *cpu;
+    GLint vmin, vmax;
+    int k, i, kept = 0;
+    if (!fd_plan(&L, c, srcb) || !fd_prim(mode))
+        return 0;
+    if (idx) {
+        if (count > R300_INDX_MAX_BE)
+            return 0;
+        vmin = vmax = idx[0];
+        for (i = 1; i < count; i++) {
+            if (idx[i] < vmin) vmin = idx[i];
+            if (idx[i] > vmax) vmax = idx[i];
+        }
+    } else
+        vmin = first, vmax = first + count - 1;
+    {   /* (static buffers: from their kept copy, the indices as they are; the values for every vertex streamed) */
+        fkey key;
+        uint32_t off, nvk;
+        if (vmax < 65535 && fk_key(&key, &L) && (off = fk_get(&key, &L, srcb, vmax, &nvk)) != 0) {
+            int nc = 0;
+            for (k = 0; k < L.n; k++)
+                nc += !L.src[k];
+            fk_addr(&L, off, nvk, addr);
+            bytes = 64u * (uint32_t)nc;
+            if (nc) {
+                uint32_t a2[FD_N];
+                if (!fd_room(bytes, &cpu, &chip))
+                    return 0;
+                fd_copy(&L, srcb, 0, 0, cpu, chip, a2, 0);      /* (nv 0: the values alone) */
+                for (k = 0; k < L.n; k++)
+                    if (!L.src[k])
+                        addr[k] = a2[k];
+            }
+            vmin = 0;
+            nv = nvk;
+            kept = 1;
+            goto draw;
+        }
+    }
+    nv = (uint32_t)(vmax - vmin + 1);
+    if (nv > 65535u || (idx && nv > 4u * (uint32_t)count))
+        return 0;
+    bytes = fd_bytes_of(&L, nv);
+    if (!fd_room(bytes, &cpu, &chip))
+        return 0;
+    fd_copy(&L, srcb, vmin, nv, cpu, chip, addr, 0);
+draw:
+    if (!fd_fmt_ok || fd_n_last != L.n || memcmp(fd_type_last, L.type, (size_t)L.n * 4u) ||
+        memcmp(fd_swz_last, L.swz, (size_t)L.n * 4u)) {
+        r300_tcl_streams(L.n, L.type, L.swz);
+        memcpy(fd_type_last, L.type, (size_t)L.n * 4u), memcpy(fd_swz_last, L.swz, (size_t)L.n * 4u);
+        fd_n_last = L.n, fd_fmt_ok = 1;
+    }
+    for (k = 0; k < L.n; k++) {
+        esz[k] = L.src[k] ? L.dstride[k] : 16u, str[k] = L.dstride[k];
+        if (kept && !idx && L.src[k])           /* (in order from a kept copy: vertex first drawn as 0) */
+            addr[k] += (uint32_t)first * L.dstride[k];
+    }
+    r300_vbpntr(L.n, esz, str, addr, idx != NULL);
+    if (idx) {                                  /* (rebased: the copy starts at vmin) */
+        for (i = 0; i < count; i++)
+            ibuf[i] = idx[i] - vmin;
+        if (r300_draw_indices(fd_prim(mode), ibuf, count, nv - 1u) != 0)
+            return 0;
+    } else
+        r300_draw_vbuf(fd_prim(mode), (uint32_t)count);
+    if (!radeon_cp_varea && bytes) {            /* (the streaming area's quarters: fenced after their draws) */
+        const uint32_t m = radeon_cp_fence(), end = chip - radeon.fb_location - fd_sa_off + bytes;
+        uint32_t q;
+        for (q = (end - bytes) / FD_SA_PART; q <= (end - 1u) / FD_SA_PART && q < FD_SA_PARTS; q++)
+            fd_sa_mark[q] = m;
+    }
+    if (!fd_draws++)
+        DGL_WARN("DGL-R300 the engine's vertices from memory (%s)", radeon_cp_varea ? "system memory" : "video memory");
+    fd_streamed += !kept;
+    return 1;
+}
+
+static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+{
+    const dgl_ffv_entry *e;
+    tnl_vpc *c = NULL;
+    int lo, hi, i, ci, sig, t, k, nf, nb, out_map[PIR_VO_COUNT], v3[3];
+    uint32_t cull;
+    float cur[7];
+    unsigned long tris = 0;
+    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active)
+        return 0;
+    if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON) {
+        tnl_no[0]++;
+        return 0;
+    }
+    if (radeon_cp_stuck || radeon_stalled)
+        return 0;                               /* (rb_begin's stop says it) */
+    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || dgl_gl.shade_model == GL_FLAT ||
+        (dgl_gl.lighting && dgl_gl.light_two_side) || dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) {
+        tnl_no[1]++;
+        return 0;
+    }
+    validate();
+    if (!(e = dgl_ffv_current(&lo, &hi))) {
+        tnl_no[2]++;
+        return 0;
+    }
+    if (e->key.clip || (e->key.texgen_on[0] & 8u) || (e->key.texgen_on[1] & 8u) ||
+        (e->key.tex_matrix[0] && tex_projective(0)) || (e->key.tex_matrix[1] && tex_projective(1))) {
+        tnl_no[3]++;
+        return 0;
+    }
+    sig = nunits | (nunits > 0 ? unit_src[0] << 2 : 0) | (nunits > 1 ? unit_src[1] << 3 : 0) | (fogging ? 16 : 0);
+    for (i = 0; i < TNL_VPC; i++)
+        if (vpc[i].ok && vpc[i].serial == e->serial && vpc[i].sig == sig) {
+            c = &vpc[i];
+            break;
+        }
+    if (!c) {
+        const int fam = (radeon.flags & RADEON_R500) ? R500VS_FAMILY_R5XX : R500VS_FAMILY_R3XX;
+        const int room = (radeon.flags & RADEON_R500) ? R500VS_MAX_INST : R300VS_MAX_INST;
+        int imap[PIR_VI_COUNT], ni = 0;
+        vp_remap(&tnl_prog, &e->prog);
+        for (i = 0; i < PIR_VI_COUNT; i++)
+            imap[i] = -1;
+        /* (the streams in this order, as tnl_pack packs them) */
+        if (tnl_prog.inputs & (1u << PIR_VI_POS)) imap[PIR_VI_POS] = ni++;
+        if (tnl_prog.inputs & (1u << PIR_VI_NORMAL)) imap[PIR_VI_NORMAL] = ni++;
+        if (tnl_prog.inputs & (1u << PIR_VI_COL0)) imap[PIR_VI_COL0] = ni++;
+        if (tnl_prog.inputs & (1u << PIR_VI_TEX0)) imap[PIR_VI_TEX0] = ni++;
+        if (tnl_prog.inputs & (1u << (PIR_VI_TEX0 + 1))) imap[PIR_VI_TEX0 + 1] = ni++;
+        for (i = 0; i < PIR_VO_COUNT; i++)
+            out_map[i] = -1;
+        out_map[PIR_VO_HPOS] = 0, out_map[PIR_VO_COL0] = 1;
+        for (k = 0; k < nunits + fogging; k++)
+            out_map[PIR_VO_TEX0 + k] = 2 + k;
+        if (r500_vs_compile_family(&tnl_prog, imap, out_map, 0, fam, &tnl_vs) != 0 || ni == 0) {
+            tnl_no[4]++;
+            if (tnl_trace)
+                DGL_WARN("DGL-TNL a program the card doesn't take: %s", tnl_vs.error ? tnl_vs.error : "no inputs");
+            return 0;
+        }
+        if (vp_slot_next + tnl_vs.n > room) {
+            if (16 + tnl_vs.n > room) {
+                tnl_no[4]++;
+                return 0;
+            }
+            for (i = 0; i < TNL_VPC; i++)
+                vpc[i].ok = 0;                  /* (the slots used again: the loads follow the draws in the ring) */
+            vp_slot_next = 16;
+            tcl_cur = tconst_of = -1;
+        }
+        c = &vpc[vpc_next];
+        if (tcl_cur == vpc_next)
+            tcl_cur = -1;
+        if (tconst_of == vpc_next)
+            tconst_of = -1;
+        vpc_next = (vpc_next + 1) % TNL_VPC;
+        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
+        c->nconst = e->table.n, c->ni = ni, c->ok = 1;
+        memcpy(c->imap, imap, sizeof imap);
+        if (!tnl_now)
+            flush();                            /* (the CPU path's triangles first) */
+        r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
+        vp_slot_next += tnl_vs.n;
+        if (tnl_trace)
+            DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, %d streams",
+                     e->serial, sig, c->slot, c->n, tnl_vs.temps, c->nconst, ni);
+    }
+    ci = (int)(c - vpc);
+    if (!tnl_now) {
+        flush();
+        tnl_now = 1;
+    }
+    /* culling: GL's front face as the setup unit sees it after the viewport: turned when the viewport's y scale is
+     * positive (the X1650 Pro, t05 2026-12-07: with the turn for a negative scale, as Mesa's st has for a y-0-top
+     * framebuffer, every front face was culled instead of the back); DGL_R300_FACE=1 turns it the other way */
+    {
+        static int flip = -1;
+        int ccw = dgl_gl.front_face == GL_CCW;
+        if (flip < 0) {
+            const char *f = getenv("DGL_R300_FACE");
+            flip = f && *f == '1';
+        }
+        if (vy_s >= 0)
+            ccw = !ccw;
+        if (flip)
+            ccw = !ccw;
+        cull = ccw ? R300_FRONT_FACE_CCW : R300_FRONT_FACE_CW;
+        if (dgl_gl.cull_face)
+            cull |= dgl_gl.cull_mode == GL_FRONT ? R300_CULL_FRONT : dgl_gl.cull_mode == GL_BACK ? R300_CULL_BACK
+                    : R300_CULL_FRONT | R300_CULL_BACK;
+    }
+    cur[0] = vx_s, cur[1] = vy_s, cur[2] = vz_s, cur[3] = vx_o, cur[4] = vy_o, cur[5] = vz_o, cur[6] = (float)cull;
+    if (tcl_cur != ci || tcl_valid_n != valid_n || memcmp(cur, tcl_last, sizeof cur)) {
+        const float sc[3] = { vx_s, vy_s, vz_s }, of[3] = { vx_o, vy_o, vz_o };
+        r300_tcl_on(c->slot, c->n, c->nconst + (c->kconst >= 0), c->ni, 1 + nunits + fogging, sc, of, cull);
+        fd_fmt_ok = 0;                          /* (its streams are four floats each: the inline vertices') */
+        tcl_cur = ci, tcl_valid_n = valid_n;
+        memcpy(tcl_last, cur, sizeof cur);
+    }
+    if (tconst_of != ci) {
+        r300_tcl_const(0, (const float (*)[4])e->table.v, e->table.n);
+        if (c->kconst >= 0) {                   /* (r500vs's own: (1 / 2pi, 0.5, 2pi, -pi), SIN and COS) */
+            static const float kc[1][4] = { { 0.159154943f, 0.5f, 6.28318531f, -3.14159265f } };
+            r300_tcl_const(c->kconst, kc, 1);
+        }
+        tconst_of = ci;
+    } else if (lo <= hi)
+        r300_tcl_const(lo, (const float (*)[4])(e->table.v + lo), hi - lo + 1);
+    PROF_SWITCH(PROF_D_XFORM);
+    if (fd_draw(mode, count, idx, first, c)) {  /* (D6: from memory) */
+        PROF_SWITCH(PROF_D_SETUP);
+        tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
+               mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
+        goto drawn;
+    }
+    if (fd_fmt_ok) {                            /* (inline: four floats a stream again) */
+        uint32_t ty[FD_N], sw[FD_N];
+        for (k = 0; k < c->ni && k < FD_N; k++)
+            ty[k] = R300_DATA_TYPE_FLOAT_4, sw[k] = SWZ(SX, SY, SZ, SW);
+        r300_tcl_streams(c->ni, ty, sw);
+        fd_fmt_ok = 0;
+    }
+    nf = 4 * c->ni;
+    for (nb = 0, t = 0; tri_of(mode, count, t, v3); t++, tris++) {
+        for (k = 0; k < 3; k++) {
+            const int vi = idx ? idx[v3[k]] : first + v3[k];
+            tnl_pack(tnl_buf + (nb + k) * nf, vi, c);
+        }
+        nb += 3;
+        if ((nb + 3) * nf > TNL_STAGE) {
+            PROF_SWITCH(PROF_D_SETUP);
+            r300_draw(tnl_buf, nb);
+            PROF_SWITCH(PROF_D_XFORM);
+            nb = 0;
+        }
+    }
+    PROF_SWITCH(PROF_D_SETUP);
+    if (nb)
+        r300_draw(tnl_buf, nb);
+drawn:
+    dgl_prims.tris_in += tris;
+    if (!tnl_draws_n++)
+        DGL_WARN("DGL-R300 the card's own transform draws");
+    tnl_tris_n += tris;
+    return 1;
+}
+
+static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+{
+    int o = PROF_SWITCH(PROF_D_VALID), r = tnl_draw(mode, count, idx, first);
+    PROF_BACK(o);
+    return r;
+}
+
 static void install(void)
 {
     valid_ok = 0;
+    tnl_now = 0, tcl_cur = tconst_of = -1, vp_slot_next = 16, vpc_next = 0;
+    memset(vpc, 0, sizeof vpc);
     nbatch = 0;
     ms_n = 0;                                   /* (D3: a new context's heap; r300_3d_init turns GB_AA_CONFIG off) */
     r300_ms = r300_a2c = 0;
@@ -875,6 +1667,8 @@ static void install(void)
     dgl_sink.line = rb_line;
     dgl_sink.point = rb_point;
     dgl_sink.end = rb_end;
+    dgl_sink.tnl = tnl_enabled() ? rb_tnl : NULL;      /* (D6) */
+    dgl_sink.tnl_imm = tnl_enabled();
 }
 
 static uint32_t ub(float v)
@@ -934,6 +1728,8 @@ static void resolve(void)
     int i;
     if (!ms_n)
         return;
+    tnl_leave();                                /* (D6: the CPU path's state first: leaving it later, at the quad,
+                                                 * validated over r300_resolve_begin's destination: t47) */
     keep = dgl_gl;
     dgl_gl.texture_2d = dgl_gl.texture_2d1 = dgl_gl.texture_cube[0] = dgl_gl.texture_cube[1] = 0;
     dgl_gl.blend = dgl_gl.depth_test = dgl_gl.stencil_test = dgl_gl.alpha_test = dgl_gl.fog = 0;
@@ -977,6 +1773,7 @@ static void ms_clear_quad(GLbitfield mask)
     int i;
     if (!dc && !dz && !ds)
         return;
+    tnl_leave();                                /* (D6: as resolve's) */
     keep = dgl_gl;
     dgl_gl.texture_2d = dgl_gl.texture_2d1 = dgl_gl.texture_cube[0] = dgl_gl.texture_cube[1] = 0;
     dgl_gl.blend = dgl_gl.alpha_test = dgl_gl.fog = dgl_gl.cull_face = dgl_gl.offset_fill = 0;
@@ -1090,6 +1887,7 @@ static void caps(dgl_caps *c)
         c->max_lod_bias = 15;                   /* (TX_FILTER1's 10 bits: -16 to +15 31/32; Mesa's 16) */
         c->max_samples = 6;                     /* (D3: 2, 4 or 6, at 32 bits only: GL_SAMPLES says) */
     }
+    c->hw_tnl = tnl_enabled();                  /* (D6: GL_DGL_hw_tnl while the card's transform draws) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
@@ -1146,6 +1944,10 @@ static void tex_reset(uint32_t start, uint32_t end)
             t->be = NULL;
         }
     dgl_vram_init(start, end);
+    fd_sa_off = fd_sa_block = fd_sa_n = 0;      /* (D6: the streaming area and the kept copies with the heap) */
+    fk_block = fk_used = 0, fk_count = 0;
+    memset(fk_head, 0, sizeof fk_head);
+    fd_fmt_ok = 0;
 }
 
 static void stats(dgl_be_stats *s)

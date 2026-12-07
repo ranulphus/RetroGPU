@@ -343,6 +343,24 @@ static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
 
 /* ---- Opening and closing ------------------------------------------------- */
 
+#if !defined(__WATCOMC__)
+/* The frame buffer written write-combining: DOS-GL's own range (sys_wc_fb at the map), or GLOS's (2.19's answer for
+ * its first megabyte; an older GLOS refuses the question with its own error, sys_cache_wc_err: its automatic list then,
+ * which has both Radeons with the engine; no GLOS: -1) */
+static int fb_write_combining(void)
+{
+    int q;
+    if (sys_wc_state >= 0)
+        return 1;
+    if (!radeon.fb)
+        return 0;
+    q = sys_cache_query(sys_linear(radeon.fb), 1u << 20);
+    if (q >= 0)
+        return q == 1;
+    return sys_cache_wc_err != -1;
+}
+#endif
+
 static int open_screen(const rg_open *o, rg_opened *out)
 {
     int bpp = o->color_bits ? o->color_bits : 16, i, pitch_px;
@@ -422,14 +440,24 @@ static int open_screen(const rg_open *o, rg_opened *out)
     line_flips = 0;
     radeon_cp_varea_want = 0;
 #if !defined(__WATCOMC__)
-    /* With the transform engine (gl/docs/dx7.md X3; on unless DGL_TNL=0), its draws' vertices in video memory by
-     * default; DGL_RADEON_VAREA=n: an area of n kilobytes beside the ring instead, through the chip's PCI GART. The
-     * engine fetching vertices from system memory over the P3's bus made it the bottleneck: DTMIX's textured stress
-     * mode 25.5 fps with that area, 65.0 with video memory, 11.9 on the CPU (2026-11-26). */
-    if ((radeon.flags & RADEON_HAS_TCL) && !(getenv("DGL_TNL") && *getenv("DGL_TNL") == '0')) {
-        const char *e = getenv("DGL_RADEON_VAREA");
-        long kb = e && *e ? strtol(e, NULL, 10) : 0;
-        radeon_cp_varea_want = kb > 0 && kb <= 1024 ? (uint32_t)kb * 1024u : 0u;
+    /* With the transform engine (gl/docs/dx7.md X3; on unless DGL_TNL=0), its draws' vertices in video memory where
+     * the CPU writes it write-combining; else (D6, the owner's "on by default on every T&L card, with and without
+     * write-combining", 2026-12-07) an area beside the ring in system memory, which the CPU writes cached and the
+     * chip fetches through its PCI GART: 256 KB, less if DOS hasn't the room (cp.c halves it to 64 KB). Video memory
+     * written uncached cost about 50 us a draw on the RV280 (FW1 29.4 fps by the engine, 55.5 by the CPU); with
+     * write-combining it is the faster of the two (DTMIX's textured stress mode on the 7500: 65.0 fps from video
+     * memory, 25.5 from this area, 11.9 on the CPU, 2026-11-26). DGL_RADEON_VAREA=n: n kilobytes whatever (0 none). */
+    if ((radeon.flags & (RADEON_HAS_TCL | RADEON_R300)) && !(getenv("DGL_TNL") && *getenv("DGL_TNL") == '0')) {
+        const char *e = getenv("DGL_RADEON_VAREA");          /* (D6: the R300 family's engine too) */
+        long kb = e && *e ? strtol(e, NULL, 10) : -1;
+        if (kb >= 0)
+            radeon_cp_varea_want = kb > 0 && kb <= 1024 ? (uint32_t)kb * 1024u : 0u;
+        else if (!fb_write_combining() && !(radeon.flags & RADEON_R200))
+            radeon_cp_varea_want = 256u * 1024u;
+        /* (not the R200 by itself: forced on the P3's RV280 (DGL_RADEON_VAREA=256, 2026-12-07) its first Fifth Wheel
+         * frames hung the engine past a full reset, a power cycle to clear: vertices and indices from system memory
+         * are untried there (the 7500's area, proven 11-26, had its indices in the packet). Its engine stays behind the
+         * write-combining gate until a probe proves the area) */
     }
     if ((radeon.flags & RADEON_R200) && getenv("DGL_R200_TRACE") && *getenv("DGL_R200_TRACE") == '1')
         r200_trace = r200_trace_line;           /* (tests: the R200's 3D register writes to the log) */

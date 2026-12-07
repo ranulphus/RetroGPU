@@ -551,6 +551,220 @@ void r300_layout_fog(int n, int fog)
 
 void r300_layout(int n) { r300_layout_fog(n, 0); }
 
+/* ---- D6: the card's own transform, a generated vertex program (r500vs.c's words) ---------------------------------- */
+
+/* n instructions at the PVS's instruction base (the CPU path's pass-through stays at 0: the back end's from 16) */
+void r300_tcl_load(int base, const uint32_t *w, int n)
+{
+    int i;
+    TR('P', base, n, 0);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
+    out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(base));
+    for (i = 0; i < n; i++)
+        pvs(w[4 * i], w[4 * i + 1], w[4 * i + 2], w[4 * i + 3]);
+}
+
+/* n constants from index, in the family's constant memory (Mesa's R300_PVS_CONST_START 512, R500's 1024) */
+void r300_tcl_const(int index, const float (*v)[4], int n)
+{
+    int i, c;
+    out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
+    out(R300_VAP_PVS_VECTOR_INDX_REG, (R500 ? 1024u : 512u) + (uint32_t)index);
+    for (i = 0; i < n; i++)
+        for (c = 0; c < 4; c++)
+            outf(R300_VAP_PVS_UPLOAD_DATA, v[i][c]);
+}
+
+/* The program at base .. base + n - 1 in use (constants 0 .. nconst - 1); its inputs ni streams of four floats into
+ * inputs 0 .. ni - 1 (as the CPU path's streams); its outputs the CPU layout's: the position, then nout sets of four
+ * (the colour, the units' coordinates, the fog distance) on the rasteriser's routes, so the fragment program is the
+ * CPU path's; the VTE's viewport (scale and offset, W0_FMT: perspective as the CPU path's), the VAP's clipping
+ * (Mesa's CLIP_AS_TRIFAN, no user planes: the back end keeps those for the CPU), the culling word (SU_CULL_MODE). */
+void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scale[3], const float offset[3],
+                 uint32_t cull)
+{
+    int k;
+    uint32_t cntl[3] = { 0, 0, 0 }, ext[3] = { 0, 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
+    TR('T', base, n, (uint32_t)ni | (uint32_t)nout << 8);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
+    out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
+    out(R300_VAP_PSC_SGN_NORM_CNTL, 0xAAAAAAAAu);
+    for (k = 0; k < ni && k < 6; k++) {
+        uint32_t half = (R300_DATA_TYPE_FLOAT_4 << R300_DATA_TYPE_0_SHIFT) | ((uint32_t)k << R300_DST_VEC_LOC_0_SHIFT) |
+                        (k == ni - 1 ? (uint32_t)R300_LAST_VEC_0 : 0u);
+        cntl[k >> 1] |= half << ((k & 1) * 16);
+        ext[k >> 1] |= STREAM_XYZW(k & 1);
+        if (k)
+            in1 |= (uint32_t)R300_INPUT_CNTL_TC0 << (k - 1);
+    }
+    out(R300_VAP_PROG_STREAM_CNTL_0, cntl[0]);
+    out(R300_VAP_PROG_STREAM_CNTL_EXT_0, ext[0]);
+    if (ni > 2) {
+        out(R300_VAP_PROG_STREAM_CNTL_1, cntl[1]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_1, ext[1]);
+    }
+    if (ni > 4) {
+        out(R300_VAP_PROG_STREAM_CNTL_2, cntl[2]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_2, ext[2]);
+    }
+    out(R300_VAP_PVS_CODE_CNTL_0, ((uint32_t)base << R300_PVS_FIRST_INST_SHIFT) |
+                                  ((uint32_t)(base + n - 1) << R300_PVS_XYZW_VALID_INST_SHIFT) |
+                                  ((uint32_t)(base + n - 1) << R300_PVS_LAST_INST_SHIFT));
+    out(R300_VAP_PVS_CODE_CNTL_1, (uint32_t)(base + n - 1) << R300_PVS_LAST_VTX_SRC_INST_SHIFT);
+    out(R300_VAP_PVS_FLOW_CNTL_OPC, 0);
+    out(R300_VAP_PVS_CONST_CNTL, R300_PVS_CONST_BASE_OFFSET(0) | R300_PVS_MAX_CONST_ADDR(nconst > 0 ? nconst - 1 : 0));
+    out(R300_VAP_INPUT_CNTL_0, 0x5555u);
+    out(R300_VAP_INPUT_CNTL_1, in1);
+    for (k = 0; k < nout; k++)
+        fmt1 |= 4u << (3 * k);                          /* (TEX_k_COMP_CNT: four) */
+    out(R300_VAP_OUT_VTX_FMT_0, R300_VTX_POS_PRESENT);
+    out(R300_VAP_OUT_VTX_FMT_1, fmt1);
+    out(R300_RS_COUNT, ((uint32_t)(4 * nout) << R300_RS_COUNT_IT_COUNT_SHIFT) | R300_RS_COUNT_HIRES_EN);
+    out(R300_RS_INST_COUNT, R300_INST_COUNT_RS(nout - 1));
+    for (k = 0; k < nout; k++)
+        rs_route(k);
+    out(R300_VAP_VTE_CNTL, R300_VPORT_X_SCALE_ENA | R300_VPORT_X_OFFSET_ENA | R300_VPORT_Y_SCALE_ENA |
+                           R300_VPORT_Y_OFFSET_ENA | R300_VPORT_Z_SCALE_ENA | R300_VPORT_Z_OFFSET_ENA | R300_VTX_W0_FMT);
+    outf(R300_SE_VPORT_XSCALE, scale[0]);
+    outf(R300_SE_VPORT_XOFFSET, offset[0]);
+    outf(R300_SE_VPORT_YSCALE, scale[1]);
+    outf(R300_SE_VPORT_YOFFSET, offset[1]);
+    outf(R300_SE_VPORT_ZSCALE, scale[2]);
+    outf(R300_SE_VPORT_ZOFFSET, offset[2]);
+    out(R300_VAP_CLIP_CNTL, R300_PS_UCP_MODE_CLIP_AS_TRIFAN);
+    out(R300_SU_CULL_MODE, cull);
+    lay_floats = 4 * ni;
+    lay_fog = -1;                                       /* (not the CPU path's layout: r300_layout_fog sends it again) */
+}
+
+/* The CPU path's own again: its VTE (homogeneous vertices, W0_FMT: r300_perspective), no clipping, no culling (the
+ * CPU culls); its layout and pass-through program follow at the back end's next validation */
+void r300_tcl_off(void)
+{
+    TR('t', 0, 0, 0);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_VAP_VTE_CNTL, R300_VTX_W0_FMT);
+    out(R300_VAP_CLIP_CNTL, R300_CLIP_DISABLE);
+    out(R300_SU_CULL_MODE, R300_FACE_NEG);
+}
+
+/* (D6) The engine's inputs in their own types: n streams into inputs 0 .. n - 1, each its PROG_STREAM_CNTL half (the
+ * data type: R300_DATA_TYPE_*, with SIGNED (1 << 14) and NORMALIZE (1 << 15)) and its PROG_STREAM_CNTL_EXT half (the
+ * selects, ZERO 4 and ONE 5 for components the data lacks, every component written). After r300_tcl_on, which leaves
+ * n streams of four floats (the inline vertices'). */
+void r300_tcl_streams(int n, const uint32_t type[6], const uint32_t swz[6])
+{
+    uint32_t cntl[3] = { 0, 0, 0 }, ext[3] = { 0, 0, 0 };
+    int k;
+    TR('s', n, type[0], swz[0]);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
+    for (k = 0; k < n && k < 6; k++) {
+        const uint32_t half = type[k] | ((uint32_t)k << R300_DST_VEC_LOC_0_SHIFT) |
+                              (k == n - 1 ? (uint32_t)R300_LAST_VEC_0 : 0u);
+        cntl[k >> 1] |= half << ((k & 1) * 16);
+        ext[k >> 1] |= swz[k] << ((k & 1) * 16);
+    }
+    out(R300_VAP_PROG_STREAM_CNTL_0, cntl[0]);
+    out(R300_VAP_PROG_STREAM_CNTL_EXT_0, ext[0]);
+    if (n > 2) {
+        out(R300_VAP_PROG_STREAM_CNTL_1, cntl[1]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_1, ext[1]);
+    }
+    if (n > 4) {
+        out(R300_VAP_PROG_STREAM_CNTL_2, cntl[2]);
+        out(R300_VAP_PROG_STREAM_CNTL_EXT_2, ext[2]);
+    }
+}
+
+/* (D6) The streams' memory, 3D_LOAD_VBPNTR (Mesa's r300_emit_vertex_arrays): each stream's element size and stride in
+ * bytes (multiples of 4; a stride of 0: one element for every vertex) and its address in the chip's space (video
+ * memory at radeon.fb_location, the GART's area at radeon_cp_varea_gart). Through the ring only. */
+void r300_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const uint32_t addr[6], int indexed)
+{
+    const int words = 1 + (n / 2) * 3 + (n & 1) * 2;
+    uint32_t *p;
+    int i, w = 0;
+    TR('V', n, addr[0], stride[0]);
+    if (!(p = radeon_cp_reserve(1 + words)))
+        return;
+    p[w++] = RADEON_CP_PACKET3(0x2F00u, (uint32_t)(words - 1));
+    p[w++] = (uint32_t)n | (indexed ? 0u : (1u << 5));             /* (VC_FORCE_PREFETCH for arrays: Mesa's) */
+    for (i = 0; i + 1 < n; i += 2) {
+        p[w++] = (esize[i] >> 2) | (stride[i] >> 2) << 8 | (esize[i + 1] >> 2) << 16 | (stride[i + 1] >> 2) << 24;
+        p[w++] = addr[i];
+        p[w++] = addr[i + 1];
+    }
+    if (n & 1) {
+        p[w++] = (esize[i] >> 2) | (stride[i] >> 2) << 8;
+        p[w++] = addr[i];
+    }
+    radeon_cp_advance(w);
+}
+
+/* (after an engine draw from memory: the caches as r300_draw leaves them, the engine idle; r300_tcl_settle 0: neither,
+ * as Mesa's draws (the back end's DGL_R300_SETTLE=0, measured first)) */
+int r300_tcl_settle = 1;
+
+static void drawn_from_memory(void)
+{
+    if (!r300_tcl_settle)
+        return;
+    out(R300_RB3D_DSTCACHE_CTLSTAT, R300_DC_FLUSH_3D | R300_DC_FREE_3D);
+    out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+}
+
+/* (D6) The streams' vertices 0 .. count - 1 as a primitive (RADEON_VF_PRIM_TYPE_*): 3D_DRAW_VBUF_2 */
+void r300_draw_vbuf(uint32_t prim, uint32_t count)
+{
+    uint32_t *p;
+    TR('B', prim, count, 0);
+    out(R300_VAP_VF_MAX_VTX_INDX, count - 1u);
+    out(R300_VAP_VF_MIN_VTX_INDX, 0);
+    if (!(p = radeon_cp_reserve(2)))
+        return;
+    p[0] = RADEON_CP_PACKET3(0x3400u, 0u);
+    p[1] = prim | RADEON_VF_PRIM_WALK_LIST | count << RADEON_VF_NUM_VERTICES_SHIFT;
+    radeon_cp_advance(2);
+    drawn_from_memory();
+}
+
+/* (D6) Indices into the streams, in the packet (3D_DRAW_INDX_2 with its indices: Mesa's r300_draw_elements_immediate;
+ * the ring is system memory the chip fetches, so they cost the CPU a copy into cached memory): 16 bits each where vmax
+ * allows, else 32. 0, or -1 when n is too many for one packet (R300_INDX_MAX) */
+#define R300_INDX_MAX 16000
+int r300_draw_indices(uint32_t prim, const int32_t *idx, int n, uint32_t vmax)
+{
+    const int wide = vmax > 65535u, dw = wide ? n : (n + 1) / 2;
+    uint32_t *p;
+    int i;
+    if (n <= 0 || n > R300_INDX_MAX)
+        return -1;
+    TR('I', prim, (uint32_t)n, vmax);
+    out(R300_VAP_VF_MAX_VTX_INDX, vmax);
+    out(R300_VAP_VF_MIN_VTX_INDX, 0);
+    if (!(p = radeon_cp_reserve(2 + dw)))
+        return -1;
+    p[0] = RADEON_CP_PACKET3(0x3600u, (uint32_t)dw);
+    p[1] = prim | RADEON_VF_PRIM_WALK_INDEX | (uint32_t)n << RADEON_VF_NUM_VERTICES_SHIFT |
+           (wide ? 1u << RADEON_VF_INDEX_SIZE_SHIFT : 0u);
+    if (wide)
+        for (i = 0; i < n; i++)
+            p[2 + i] = (uint32_t)idx[i];
+    else {
+        for (i = 0; i + 1 < n; i += 2)
+            p[2 + i / 2] = (uint32_t)idx[i] | (uint32_t)idx[i + 1] << 16;
+        if (n & 1)
+            p[2 + n / 2] = (uint32_t)idx[n - 1];
+    }
+    radeon_cp_advance(2 + dw);
+    drawn_from_memory();
+    return 0;
+}
+
 /* ---- RX5: the back end's state -------------------------------------------------------------------------------- */
 
 /* (D3) The multisample buffers' tiling: theirs is always macro and micro tiles (Mesa's r300_setup_tiling); the
