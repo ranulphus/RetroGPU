@@ -10,6 +10,7 @@
 # VIDMODE=gl: Polymost on DOS-GL in a BPP-bit mode (default 16); otherwise the classic renderer in 8 bits.
 # WIDTH x HEIGHT (default 640x480). EXTRA: more DUKEDGL.EXE arguments; PRE: one more RUN.BAT line first.
 # VSYNC=1 waits for the retrace in GL modes (default 0: the timedemo measures the drawing, not the refresh).
+# DOSENV="VAR=VALUE ...": the job's environment (e.g. DGL_STATS=1 DGL_TNL=0).
 #
 # Checked: HX-DONE 0, the demo played to its end, its DUKE-HASH lines the same as the Linux build's playback
 # (build/duke3d/host, headless) and the player's place every 120 tics the original v1.5 game's own
@@ -71,6 +72,7 @@ for demo in "${demos[@]}"; do
   job=(--pc "$pc" --name "$name" --transport ssh --file "$b/DUKEDGL.EXE" --file "$cfg" --timeout 900 --idle 240
        --cmd "SET DGK_SERIAL=1" --cmd "SET LFN=n")
   [ -n "${PRE:-}" ] && job+=(--cmd "$PRE")
+  for v in ${DOSENV:-}; do job+=(--set "$v"); done
   job+=(--cmd "DUKEDGL.EXE ${args[*]} -j$games\\DUKE3D ${EXTRA:-}" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL")
   echo "bench.sh: $pc DEMO$demo $tag ${w}x$h"
   (cd "$hal" && python3 tools/bench/run.py "${job[@]}") || true
