@@ -131,4 +131,22 @@ them), Glide's under DOS/4GW. The conformance frames were judged afterwards by t
   waiting for the retrace on the Savage4 even with `--novsync`), and Screamer Rally's 66 MB trace didn't fit the
   memory DOS/4GW got (truncated).
 
-**p4cuda (the 7600 GT)** was down (no answer to ping) and is owed when it's back.
+**p4cuda (Pentium 4 HT, FreeDOS from GLOS's partition, no memory manager), the GeForce 7600 GT (256 MB at d0000000),
+2026-12-07:**
+
+- The way there: `glos reboot` to Ubuntu (its default), `sudo glos-boot` to GLOS's FreeDOS (FDCONFIG's entry 1),
+  a one-shot line before AUTOEXEC.BAT's `:glosrun`; files in `C:\BENCH`. (MS-DOS 7.1 on its first partition loads
+  EMM386, so not that one.) Its disk read clean by `fsck.fat -n` from Ubuntu first.
+- The BIOS's ranges: 0-2 GB write-back, seven spare. DOS-GL and Glide each took one for d0000000 256 MB; none left after.
+- Glide's runtime under DOS/4GW (ring 0, paging off), CONFORM's probe, twice each way: with `MGAGLIDE=wc=0` no range
+  and the CPU's writes through the LFB at 21.2 MB/s; by default the runtime's range and 184.4 MB/s.
+- DOS-GL's conformance with it on: 50/50 at 16 bits and 50/50 at 32. Glide's: 26/27 (t22), as under GLOS.
+- Fifth Wheel's FW1, two boots (the second's figures within 0.2% of the first's where they repeat):
+
+| FW1 (fps) | DOS-GL's CPU transform (`DGL_TNL=0`) | The 7600 GT's engine | FW's engine path (400 m) |
+|---|---|---|---|
+| Uncached (`DGL_WC=0`) | 83.1 | 97.5 | 135.4 |
+| Write-combining (DOS-GL's range) | 225.6 | 365.0 | 548.7 |
+
+  The engine is the faster either way here, so the 7600 GT's (D4/D5) stays outside the gate, which is the Radeons'
+  alone: on the 9200 the engine uncached was half the CPU's speed (31.2 against 56.9).
