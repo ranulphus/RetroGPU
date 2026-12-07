@@ -523,6 +523,8 @@ static const dgl_vin *cur_imm;
 
 int dgl_draw_from_arrays(void) { return cur_imm == NULL; }
 
+dgl_elems dgl_cur_elems;
+
 void dgl_vertex_of(GLint i, dgl_vin *v)
 {
     if (cur_imm) {
@@ -706,7 +708,10 @@ void APIENTRY glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvo
                  (GLint)((const unsigned int *)indices)[i];
     if (dgl_sink.record && dgl_sink.record(mode, count, buf, 0))
         return;
+    dgl_cur_elems.p = indices, dgl_cur_elems.type = type, dgl_cur_elems.count = count;
+    dgl_cur_elems.buf = dgl_element_buffer();
     dgl_assemble(mode, count, buf, 0, NULL);
+    dgl_cur_elems.p = NULL;
 }
 
 /* ---- Immediate mode (D6): the same stream from a vertex buffer -------- */

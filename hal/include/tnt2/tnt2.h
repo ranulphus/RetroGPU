@@ -143,6 +143,13 @@ void tnt2_rankine_prim_end(void);
 /* (D5) Vertices from video memory: the slots' offsets (VTXBUF, after tnt2_rankine_attrs), indices inside a primitive as
  * pairs (b << 16 | a) and an odd last, or runs from a start */
 void tnt2_rankine_vtxbuf(const uint32_t off[16]);
+/* (D6) Arrays in their own types: the sixteen formats as given (type | size << 4 | stride << 8), and an attribute's
+ * value for every vertex where its format's size is 0 (not slot 0) */
+void tnt2_rankine_vtxfmt(const uint32_t v[16]);
+void tnt2_rankine_attr4f(int slot, const float v[4]);
+/* (D6, the NV40 class only) Indices from video memory (16- or 32-bit), and the value added to every index */
+void tnt2_curie_idxbuf_draw(int gl_mode, uint32_t off, int u16, uint32_t start, uint32_t count);
+void tnt2_curie_elem_base(int32_t base);
 void tnt2_rankine_elements16(const uint32_t *pairs, int npairs);
 void tnt2_rankine_element32(uint32_t index);
 void tnt2_rankine_batch(uint32_t start, uint32_t count);

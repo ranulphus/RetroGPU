@@ -384,13 +384,16 @@ void tnt2_curie_vp_load(int slot, const uint32_t *w, int n)
 }
 
 /* (D4) The program at slot in use, its inputs and outputs, then ENGINE (Mesa's nv30_vertprog.c order; 0x11 its own
- * transform: clip-space positions, the card's clipping and viewport; 0x103 window coordinates) */
+ * transform: clip-space positions, the card's clipping and viewport; 0x103 window coordinates). The NV30 (D6) has
+ * no VP_ATTRIB_EN/RESULT_EN (0x1ff0/0x1ff4: the NV40's alone): its program starts and ENGINE follows (Mesa's 0x13) */
 void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine)
 {
     uint32_t v[2];
     m1(0x1ea0, (uint32_t)slot);
-    v[0] = attrib_en, v[1] = result_en;
-    tnt2_methods(RK, 0x1ff0, v, 2);
+    if (tnt2.arch != 30) {
+        v[0] = attrib_en, v[1] = result_en;
+        tnt2_methods(RK, 0x1ff0, v, 2);
+    }
     m1(0x1e94, engine);
 }
 
@@ -541,6 +544,52 @@ void tnt2_rankine_vtxbuf(const uint32_t off[16])
     tnt2_methods(RK, 0x1680, off, 16);
     m1(0x1710, 0);
 }
+
+/* (D6) The sixteen attribute formats as given (type | size << 4 | stride << 8 each, Mesa's nv30_vbo.c; float with
+ * size 0: no array, the attribute's value from tnt2_rankine_attr4f), the vertex cache invalidated */
+void tnt2_rankine_vtxfmt(const uint32_t v[16])
+{
+    tnt2_methods(RK, 0x1740, v, 16);
+    m1(0x1710, 0);
+}
+
+/* (D6) An attribute's value for every vertex while its format has size 0 (VTX_ATTR_4F, Mesa's nv30_emit_vtxattr; never
+ * the position's slot 0: writing it emits a vertex) */
+void tnt2_rankine_attr4f(int slot, const float v[4])
+{
+    uint32_t w[4];
+    int i;
+    for (i = 0; i < 4; i++)
+        w[i] = f2u(v[i]);
+    tnt2_methods(RK, 0x1c00 + 16 * slot, w, 4);
+}
+
+/* (D6; the NV40 class only, as Mesa's nv30_draw_elements) A primitive's indices from video memory: off, 16-bit (u16)
+ * or 32-bit, count of them from the start-th, in runs of 256 (VB_INDEX_BATCH) */
+void tnt2_curie_idxbuf_draw(int gl_mode, uint32_t off, int u16, uint32_t start, uint32_t count)
+{
+    uint32_t w[256], h[2];
+    int n = 0;
+    h[0] = off, h[1] = u16 ? 0x10u : 0u;        /* (IDXBUF_OFFSET, IDXBUF_FORMAT: DMA_VTXBUF0, video memory) */
+    tnt2_methods(RK, 0x181c, h, 2);
+    m1(0x1808, (uint32_t)gl_mode + 1u);
+    while (count) {
+        const uint32_t k = count < 256u ? count : 256u;
+        w[n++] = (k - 1u) << 24 | start;
+        start += k, count -= k;
+        if (n == 256) {
+            tnt2_methods_ni(RK, 0x1824, w, n);
+            n = 0;
+        }
+    }
+    if (n)
+        tnt2_methods_ni(RK, 0x1824, w, n);
+    m1(0x1808, 0);
+    tnt2_kick_soon();
+}
+
+/* (D6; NV40 class) The value added to every index (VB_ELEMENT_BASE, Mesa's index_bias) */
+void tnt2_curie_elem_base(int32_t base) { m1(0x173c, (uint32_t)base); }
 
 void tnt2_rankine_elements16(const uint32_t *pairs, int npairs)
 {

@@ -895,7 +895,7 @@ typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok; uint32_t
 static tnl_vpc vpc[TNL_VPC];
 static int vpc_next, vp_slot_next = 16, tvp_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace = -1;
 static float tnl_buf[TNL_STAGE], tvp_last[6];
-static int tvp_rect[4], tattr_last[16];
+static int tvp_rect[4];
 static uint32_t trast_last[6];
 static pir_prog tnl_prog;
 static nv40_vp tnl_vp;
@@ -932,7 +932,10 @@ static int tnl_enabled(void)
 {
     if (tnl_on < 0) {
         const char *e = getenv("DGL_TNL"), *t = getenv("DGL_TNL_TRACE");
-        tnl_on = tnt2.arch == 40 && !(e && *e == '0');     /* (on by default on the NV40: the owner, 2026-12-04) */
+        /* (on by default on the NV40: the owner, 2026-12-04; on the NV30 too since D6 (the owner's "on by default on
+         * every T&L card", 2026-12-07): with its vertices streamed the FX 5200 drew FW1 at 131.6 fps against the
+         * CPU's 122.8 on bench G, FW1H 86.7 against 77.3; inline it lost, 107.6 and 64.9) */
+        tnl_on = (tnt2.arch == 40 || tnt2.arch == 30) && !(e && *e == '0');
         tnl_trace = t && *t == '1';
     }
     return tnl_on;
@@ -1022,6 +1025,205 @@ static int tnl_pack(float *o, GLint i, const int *comps)
     return k;
 }
 
+/* (D6) The formats sent (packed: tnl_pack's interleaved floats, tnt2_rankine_attrs; native: nat_plan's), so a draw sends
+ * them only when they change; each invalidates the other's. con_ok: a bit a slot whose value for every vertex is
+ * con_last's as sent (a packed or inline draw's vertices overwrite them all) */
+static int fmt_packed_ok, fmt_nat_ok;
+static uint32_t con_ok;
+static int fmt_packed_last[16];
+static uint32_t fmt_nat_last[16];
+static float con_last[16][4];
+static unsigned long tnl_vbytes;                /* (vertex bytes written into video memory: DGL_NV_RING's line) */
+
+static void packed_fmt(const int *comps)
+{
+    static const int bytes[16] = { 0, 0, 0, 1 };
+    if (!tattr_ok)                              /* (all sent again after the CPU's path or at a new context) */
+        fmt_packed_ok = fmt_nat_ok = con_ok = 0, tattr_ok = 1;
+    if (!fmt_packed_ok || memcmp(comps, fmt_packed_last, sizeof fmt_packed_last)) {
+        tnt2_rankine_attrs(comps, bytes);
+        memcpy(fmt_packed_last, comps, sizeof fmt_packed_last);
+        fmt_packed_ok = 1, fmt_nat_ok = 0;
+    }
+    con_ok = 0;
+}
+
+/* (D6) A draw's arrays in their own types, the card converting as it fetches (Mesa's nv30_format.c vertex types:
+ * V32_FLOAT 2, V16_SNORM 1, U8_UNORM 4, V16_SSCALED 5), not turned into floats a vertex by the CPU (tnl_pack: about
+ * half the 7600 GT's frame in Fifth Wheel's FW1, 2026-12-07). The values are fetch()'s: positions FLOAT or SHORT;
+ * normals FLOAT or SHORT (V16_SNORM: c / 32767 against GL's (2c + 1) / 65535, within 2^-15); colours UNSIGNED_BYTE
+ * only (float colours go packed, which clamps them to bytes); texture coordinates FLOAT or SHORT, s and t (and r when
+ * the program reads it: never q from an array, as fetch()). An attribute without an array: its value for every
+ * vertex. Each copied to 4-byte-aligned elements in a block of its own. 0: the packed path. DGL_TNL_NATIVE=0: never. */
+#define NAT_N 5
+typedef struct {
+    int n, slot[NAT_N];
+    const unsigned char *src[NAT_N];
+    uint32_t sstride[NAT_N], esize[NAT_N], dstride[NAT_N], fmt[16];
+    int ncon, cslot[NAT_N];
+    float cval[NAT_N][4];
+} nlay;
+static int nat_on = -1;
+
+static int nat_one(nlay *L, int slot, const dgl_array *a, int size, int colour)
+{
+    const int i = L->n;
+    uint32_t type, ts;
+    switch (a->type) {
+    case GL_FLOAT:
+        if (colour) return 0;
+        type = 2, ts = 4;
+        break;
+    case GL_SHORT:
+        if (colour) return 0;
+        type = slot == 2 ? 1u : 5u, ts = 2;
+        break;
+    case GL_UNSIGNED_BYTE:
+        if (!colour) return 0;
+        type = 4, ts = 1;
+        break;
+    default:
+        return 0;
+    }
+    if (size > a->size)
+        size = a->size;
+    L->slot[i] = slot;
+    L->src[i] = (const unsigned char *)dgl_buffer_address(a->buf, a->ptr);
+    L->sstride[i] = a->stride ? (uint32_t)a->stride : (uint32_t)a->size * ts;
+    L->esize[i] = (uint32_t)size * ts;
+    L->dstride[i] = (L->esize[i] + 3u) & ~3u;
+    L->fmt[slot] = type | (uint32_t)size << 4 | L->dstride[i] << 8;
+    L->n++;
+    return 1;
+}
+
+static void nat_con(nlay *L, int slot, float x, float y, float z, float w)
+{
+    const int i = L->ncon++;
+    L->cslot[i] = slot;
+    L->cval[i][0] = x, L->cval[i][1] = y, L->cval[i][2] = z, L->cval[i][3] = w;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+static int nat_plan(nlay *L, const int *comps)
+{
+    int i;
+    if (nat_on < 0) {
+        const char *e = getenv("DGL_TNL_NATIVE");
+        nat_on = !(e && *e == '0');
+    }
+    if (!nat_on || !dgl_draw_from_arrays())
+        return 0;
+    L->n = L->ncon = 0;
+    for (i = 0; i < 16; i++)
+        L->fmt[i] = 2u;                         /* (float, size 0: off, or the value for every vertex) */
+    if (!nat_one(L, 0, &dgl_gl.va, 4, 0))
+        return 0;
+    if (comps[2]) {
+        if (!dgl_gl.nrm_used)
+            nat_con(L, 2, 0.0f, 0.0f, 1.0f, 1.0f);
+        else if (dgl_gl.na.enabled) {
+            if (!nat_one(L, 2, &dgl_gl.na, 3, 0))
+                return 0;
+        } else
+            nat_con(L, 2, dgl_gl.cur_normal[0], dgl_gl.cur_normal[1], dgl_gl.cur_normal[2], 1.0f);
+    }
+    if (comps[3]) {
+        if (dgl_gl.ca.enabled) {
+            if (!nat_one(L, 3, &dgl_gl.ca, 4, 1))
+                return 0;
+        } else
+            nat_con(L, 3, clamp01(dgl_gl.cur_color[0]), clamp01(dgl_gl.cur_color[1]), clamp01(dgl_gl.cur_color[2]),
+                    clamp01(dgl_gl.cur_color[3]));
+    }
+    if (comps[8]) {
+        if (dgl_gl.ta.enabled) {
+            if (!nat_one(L, 8, &dgl_gl.ta, comps[8], 0))
+                return 0;
+        } else
+            nat_con(L, 8, dgl_gl.cur_tex[0], dgl_gl.cur_tex[1], dgl_gl.texr_used ? dgl_gl.cur_texr[0] : 0.0f, 1.0f);
+    }
+    if (comps[9]) {
+        if (dgl_gl.ta1.enabled) {
+            if (!nat_one(L, 9, &dgl_gl.ta1, comps[9], 0))
+                return 0;
+        } else
+            nat_con(L, 9, dgl_gl.cur_tex1[0], dgl_gl.cur_tex1[1], dgl_gl.texr_used ? dgl_gl.cur_texr[1] : 0.0f, 1.0f);
+    }
+    return 1;
+}
+
+/* (each attribute's block rounded to 64 bytes) */
+static uint32_t nat_bytes(const nlay *L, uint32_t nv)
+{
+    uint32_t b = 0;
+    int i;
+    for (i = 0; i < L->n; i++)
+        b += (nv * L->dstride[i] + 63u) & ~63u;
+    return b;
+}
+
+/* Vertices v0..v0+nv-1 copied to video memory at base, each attribute's block in turn; off: each slot's offset */
+static void nat_copy(const nlay *L, GLint v0, uint32_t nv, uint32_t base, uint32_t off[16])
+{
+    int i;
+    uint32_t k, at = base;
+    memset(off, 0, 16 * sizeof *off);
+    for (i = 0; i < L->n; i++) {
+        const unsigned char *src = L->src[i] + (size_t)v0 * L->sstride[i];
+        const uint32_t es = L->esize[i], ds = L->dstride[i];
+        off[L->slot[i]] = at;
+        if (L->sstride[i] == ds && es == ds)    /* (tightly packed, whole words: as it is) */
+            memcpy((void *)(tnt2_fb + at), src, (size_t)nv * ds);
+        else {
+            volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + at);
+            uint32_t w[4];
+            const uint32_t nw = ds / 4u;
+            for (k = 0; k < nv; k++, src += L->sstride[i]) {
+                uint32_t j;
+                w[nw - 1] = 0;
+                memcpy(w, src, es);
+                for (j = 0; j < nw; j++)
+                    *d++ = w[j];
+            }
+        }
+        at += (nv * ds + 63u) & ~63u;
+    }
+    tnl_vbytes += at - base;
+}
+
+/* The slots' offsets of nv vertices laid out by nat_copy at base (a kept copy's) */
+static void nat_offsets(const nlay *L, uint32_t base, uint32_t nv, uint32_t off[16])
+{
+    int i;
+    memset(off, 0, 16 * sizeof *off);
+    for (i = 0; i < L->n; i++) {
+        off[L->slot[i]] = base;
+        base += (nv * L->dstride[i] + 63u) & ~63u;
+    }
+}
+
+static void nat_send(const nlay *L)
+{
+    int i;
+    if (!tattr_ok)
+        fmt_packed_ok = fmt_nat_ok = con_ok = 0, tattr_ok = 1;
+    if (!fmt_nat_ok || memcmp(L->fmt, fmt_nat_last, sizeof fmt_nat_last)) {
+        tnt2_rankine_vtxfmt(L->fmt);
+        memcpy(fmt_nat_last, L->fmt, sizeof fmt_nat_last);
+        fmt_nat_ok = 1, fmt_packed_ok = 0, con_ok = 0;
+    }
+    for (i = 0; i < L->ncon; i++) {
+        const int sl = L->cslot[i];
+        if (!(con_ok >> sl & 1u) || memcmp(L->cval[i], con_last[sl], sizeof L->cval[i])) {
+            tnt2_rankine_attr4f(sl, L->cval[i]);
+            memcpy(con_last[sl], L->cval[i], sizeof L->cval[i]);
+            con_ok |= 1u << sl;
+        }
+    }
+}
+
 /* (D5) The buffer objects' cache: a draw whose every array it reads is in a GL_STATIC_DRAW buffer has its vertices
  * 0..its highest index packed once into video memory and drawn from there, indices only, while nothing they came from
  * changed (the buffers' generations, the arrays' layout, the current values standing for arrays that are off, the
@@ -1050,7 +1252,7 @@ static int bc_arr(bkey *k, int n, const dgl_array *a, int needed)
     return 1;
 }
 
-static int bc_key(bkey *k, const int *comps)
+static int bc_key(bkey *k, const int *comps, int nat)
 {
     if (bc_on < 0) {
         const char *e = getenv("DGL_TNL_VBO");
@@ -1074,30 +1276,51 @@ static int bc_key(bkey *k, const int *comps)
     if (comps[2] && !dgl_gl.na.enabled)
         memcpy(k->cur + 10, dgl_gl.cur_normal, 3 * sizeof(float));
     memcpy(k->comps, comps, sizeof k->comps);
+    k->comps[15] = nat;                         /* (D6: kept in the arrays' own types, or packed) */
     return 1;
 }
 
+/* (D6) The bucket from the fields that tell draws apart (the arrays' addresses and buffers' generations, the layout
+ * flag), not all 276 bytes one by one: at a multiply's latency a byte that was about 4,000 of the P4's cycles a draw,
+ * 120,000 draws a second of Fifth Wheel's FW1 on the 7600 GT (2026-12-07). The whole key is still compared. */
 static unsigned bc_hash(const bkey *k)
 {
-    const unsigned char *q = (const unsigned char *)k;
-    uint32_t h = 2166136261u;
-    size_t i;
-    for (i = 0; i < sizeof *k; i++)
-        h = (h ^ q[i]) * 16777619u;
-    return h & (BC_HASH - 1);
+    uint32_t h = (uint32_t)k->comps[15];
+    int i;
+    for (i = 0; i < 5; i++)
+        h = (h ^ (uint32_t)(uintptr_t)k->a[i].ptr ^ (uint32_t)(uintptr_t)k->a[i].b ^ k->a[i].gen << 7 ^ k->a[i].serial << 13)
+            * 0x9E3779B1u;
+    return (h ^ h >> 16) & (BC_HASH - 1);
 }
 
-/* The video memory offset of the draw's vertices 0..vmax, packed now if they aren't kept yet; 0: they can't be */
-static uint32_t bc_get(const bkey *k, GLint vmax, int fl)
+/* (D6) Whole words compared (DJGPP's memcmp is a call and a byte loop); n bytes, any tail by bytes */
+static int words_eq(const void *a, const void *b, size_t n)
 {
-    const uint32_t nv = (uint32_t)vmax + 1u, bytes = (nv * (uint32_t)fl * 4u + 63u) & ~63u;
+    const uint32_t *x = (const uint32_t *)a, *y = (const uint32_t *)b;
+    size_t i, w = n / 4u;
+    for (i = 0; i < w; i++)
+        if (x[i] != y[i])
+            return 0;
+    for (i = w * 4u; i < n; i++)
+        if (((const unsigned char *)a)[i] != ((const unsigned char *)b)[i])
+            return 0;
+    return 1;
+}
+
+/* The video memory offset of the draw's vertices 0..vmax, packed now if they aren't kept yet (D6: copied in their own
+ * types with L, nat_copy's layout); 0: they can't be. *kept: how many vertices the copy holds (its layout's size) */
+static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_t *kept)
+{
+    const uint32_t nv = (uint32_t)vmax + 1u,
+                   bytes = L ? nat_bytes(L, nv) : (nv * (uint32_t)fl * 4u + 63u) & ~63u;
     const unsigned h = bc_hash(k);
     uint32_t off;
     int i, slot;
     for (i = bc_head[h] - 1; i >= 0; i = bc[i].next - 1)
-        if (bc[i].live && !memcmp(&bc[i].k, k, sizeof *k)) {
+        if (bc[i].live && words_eq(&bc[i].k, k, sizeof *k)) {
             if (bc[i].nv >= nv) {
                 bc_hits++;
+                *kept = bc[i].nv;
                 return bc[i].off;
             }
             bc[i].live = 0;                     /* (kept for fewer vertices: made again, bigger) */
@@ -1122,7 +1345,10 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl)
     }
     slot = bc_count;
     off = ((bc_block + 255u) & ~255u) + bc_used;
-    {
+    if (L) {
+        uint32_t o[16];
+        nat_copy(L, 0, nv, off, o);
+    } else {
         volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
         float o[16];
         uint32_t w[16];
@@ -1134,7 +1360,9 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl)
             for (c = 0; c < n; c++)
                 *d++ = w[c];
         }
+        tnl_vbytes += nv * (uint32_t)fl * 4u;
     }
+    *kept = nv;
     bc_count++;
     bc_used += bytes;
     bc[slot].k = *k, bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1;
@@ -1143,17 +1371,137 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl)
     return off;
 }
 
+/* (D6; the 7600 GT's NV40 class: Mesa uses index buffers there, never on the NV30's) Indices kept in video memory: a
+ * glDrawElements' indices copied once and drawn from there (IDXBUF + VB_INDEX_BATCH), not sent through the ring at
+ * every draw (about 12,000 of its words a frame of Fifth Wheel's FW1, the ring itself in video memory across the 7600
+ * GT's PCIe x1 link: 2026-12-07). A program's own memory may change between draws: a copy in system memory compared
+ * before each use (memcmp: microseconds a frame); a GL_STATIC_DRAW element buffer's by its generation. Full: everything
+ * kept goes once the chip has drawn. DGL_TNL_IDXBUF=0: never. */
+#define IC_SLOTS 1024
+#define IC_HASH 1024
+#define IC_BYTES (1u << 20)
+static struct {
+    const void *p;
+    const dgl_buffer *b;
+    unsigned serial, gen;
+    GLenum type;
+    GLsizei count;
+    uint32_t off;
+    void *shadow;
+    int next, live, u16;
+} ic[IC_SLOTS];
+static int ic_head[IC_HASH], ic_count, ic_on = -1;
+static uint32_t ic_block, ic_used;
+static unsigned long ic_hits, ic_made;
+static int32_t eb_now;
+static int eb_known;
+
+static void ic_clear(void)
+{
+    int i;
+    for (i = 0; i < ic_count; i++)
+        free(ic[i].shadow), ic[i].shadow = NULL, ic[i].live = 0;
+    memset(ic_head, 0, sizeof ic_head);
+    ic_count = 0, ic_used = 0;
+}
+
+/* The video memory offset of the current glDrawElements' indices (dgl_cur_elems, count of them), copied now if not
+ * kept; 0: not this way. *u16: 16-bit (bytes widened), else 32-bit */
+static uint32_t ic_get(GLsizei count, int *u16)
+{
+    const dgl_elems *E = &dgl_cur_elems;
+    const size_t sz = E->type == GL_UNSIGNED_INT ? 4u : E->type == GL_UNSIGNED_SHORT ? 2u : 1u;
+    const size_t nb = (size_t)count * sz;
+    const int w16 = E->type != GL_UNSIGNED_INT;
+    const uint32_t bytes = ((uint32_t)count * (w16 ? 2u : 4u) + 63u) & ~63u;
+    unsigned h;
+    int i, slot;
+    uint32_t off;
+    if (ic_on < 0) {
+        const char *e = getenv("DGL_TNL_IDXBUF");
+        ic_on = tnt2.arch == 40 && !(e && *e == '0');
+    }
+    if (!ic_on || !E->p || E->count != count || count < 3)
+        return 0;
+    if (E->buf && (E->buf->usage != GL_STATIC_DRAW_ARB || E->buf->mapped))
+        return 0;
+    h = (unsigned)(((uintptr_t)E->p >> 1) ^ ((uint32_t)count * 2654435761u)) & (IC_HASH - 1);
+    for (i = ic_head[h] - 1; i >= 0; i = ic[i].next - 1)
+        if (ic[i].live && ic[i].p == E->p && ic[i].count == count && ic[i].type == E->type && ic[i].b == E->buf) {
+            if (E->buf ? ic[i].serial == E->buf->serial && ic[i].gen == E->buf->gen
+                       : words_eq(ic[i].shadow, E->p, nb)) {
+                ic_hits++;
+                *u16 = ic[i].u16;
+                return ic[i].off;
+            }
+            ic[i].live = 0;                     /* (changed: copied again) */
+            break;
+        }
+    if (!ic_block) {
+        if (dgl_vram_alloc(IC_BYTES + 256u, &ic_block) != 0) {
+            ic_block = 0;
+            ic_on = 0;
+            return 0;
+        }
+    }
+    if (bytes > IC_BYTES / 4u)
+        return 0;
+    if (ic_used + bytes > IC_BYTES || ic_count == IC_SLOTS) {
+        if (tnt2_sync(1000000) != 0)            /* (full: everything kept goes, once the chip has drawn from it) */
+            return 0;
+        ic_clear();
+    }
+    slot = ic_count;
+    ic[slot].shadow = NULL;
+    if (!E->buf && !(ic[slot].shadow = malloc(nb)))
+        return 0;
+    off = ((ic_block + 255u) & ~255u) + ic_used;
+    if (E->type == GL_UNSIGNED_BYTE) {          /* (widened to 16 bits: the card has no 8-bit indices) */
+        volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
+        const unsigned char *q = (const unsigned char *)E->p;
+        GLsizei k;
+        for (k = 0; k + 1 < count; k += 2)
+            *d++ = (uint32_t)q[k] | (uint32_t)q[k + 1] << 16;
+        if (count & 1)
+            *d = q[count - 1];
+    } else
+        memcpy((void *)(tnt2_fb + off), E->p, nb);
+    if (ic[slot].shadow)
+        memcpy(ic[slot].shadow, E->p, nb);
+    tnl_vbytes += bytes;
+    ic_count++;
+    ic_used += bytes;
+    ic[slot].p = E->p, ic[slot].b = E->buf, ic[slot].type = E->type, ic[slot].count = count;
+    ic[slot].serial = E->buf ? E->buf->serial : 0, ic[slot].gen = E->buf ? E->buf->gen : 0;
+    ic[slot].off = off, ic[slot].u16 = w16, ic[slot].live = 1;
+    ic[slot].next = ic_head[h], ic_head[h] = slot + 1;
+    ic_made++;
+    *u16 = w16;
+    return off;
+}
+
+/* The value the NV40 adds to every index, set only when it changes (the NV30 hasn't the method: always 0 there) */
+static void elem_base(int32_t b)
+{
+    if (tnt2.arch != 40 || (eb_known && eb_now == b))
+        return;
+    tnt2_curie_elem_base(b);
+    eb_now = b, eb_known = 1;
+}
+
 /* (D5) The draw from the streaming area: its vertices vmin..vmax written once, the slots pointed at them, the indices
- * (rebased to vmin) or runs through the ring. 0 when it doesn't suit (small, sparse, too many vertices): inline. */
+ * (rebased to vmin) or runs through the ring. 0 when it doesn't suit (small, sparse, too many vertices): inline. D6:
+ * the arrays in their own types where nat_plan takes them (copied, not packed). */
 static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first, const int *comps, int fl)
 {
     static uint32_t pairs[1024];
     GLint vmin, vmax;
     uint32_t nv, bytes, base, off[16], m, p;
-    int i, k, at;
+    int i, k, at, nat;
+    nlay L;
     if (sa_on < 0) {
         const char *e = getenv("DGL_TNL_STREAM");
-        sa_on = !(e && *e == '0');
+        sa_on = !(e && *e == '0');              /* (VTXBUF on the NV34 too since D6: inline lost to the CPU) */
     }
     if (!sa_on || count <= 8)
         return 0;
@@ -1165,10 +1513,11 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
         }
     } else
         vmin = first, vmax = first + count - 1;
+    nat = nat_plan(&L, comps);
     {   /* (static buffers: from their kept copy, the indices as they are) */
         bkey key;
         uint32_t kept;
-        if (vmax < 65535 && bc_key(&key, comps) && (kept = bc_get(&key, vmax, fl)) != 0) {
+        if (vmax < 65535 && bc_key(&key, comps, nat) && (kept = bc_get(&key, vmax, fl, nat ? &L : NULL, &nv)) != 0) {
             vmin = 0;
             base = kept;
             bytes = 0;
@@ -1176,7 +1525,7 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
         }
     }
     nv = (uint32_t)(vmax - vmin + 1);
-    bytes = (nv * (uint32_t)fl * 4u + 15u) & ~15u;
+    bytes = nat ? nat_bytes(&L, nv) : (nv * (uint32_t)fl * 4u + 15u) & ~15u;
     if (nv > 65535u || bytes > SA_PART || (idx && nv > 4u * (uint32_t)count))
         return 0;
     if (!sa_off) {
@@ -1192,7 +1541,9 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
     if (sa_room(bytes) != 0)
         return 0;
     base = sa_off + sa_n;
-    {
+    if (nat)
+        nat_copy(&L, vmin, nv, base, off);
+    else {
         volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + base);
         float o[16];
         uint32_t w[16];
@@ -1203,16 +1554,35 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
             for (k = 0; k < n; k++)
                 *d++ = w[k];
         }
+        tnl_vbytes += nv * (uint32_t)fl * 4u;
     }
 draw:
-    memset(off, 0, sizeof off);
-    for (at = 0, i = 0; i < 16; i++)
-        if (comps[i]) {
-            off[i] = base + (uint32_t)at * 4u;
-            at += i == 3 ? 1 : comps[i];
-        }
-    PROF_SWITCH(PROF_D_SETUP);
+    if (nat) {
+        if (!bytes)                             /* (kept: the blocks after its start, as nat_copy laid them) */
+            nat_offsets(&L, base, nv, off);
+        PROF_SWITCH(PROF_D_SETUP);
+        nat_send(&L);
+    } else {
+        memset(off, 0, sizeof off);
+        for (at = 0, i = 0; i < 16; i++)
+            if (comps[i]) {
+                off[i] = base + (uint32_t)at * 4u;
+                at += i == 3 ? 1 : comps[i];
+            }
+        PROF_SWITCH(PROF_D_SETUP);
+        packed_fmt(comps);
+    }
     tnt2_rankine_vtxbuf(off);
+    if (idx) {                                  /* (D6: from video memory where kept; the index added: -vmin) */
+        int u16;
+        const uint32_t io = ic_get(count, &u16);
+        if (io) {
+            elem_base(-vmin);
+            tnt2_curie_idxbuf_draw((int)mode, io, u16, 0, (uint32_t)count);
+            goto drawn;
+        }
+    }
+    elem_base(0);
     tnt2_rankine_prim_begin((int)mode);
     if (idx) {
         int np = 0;
@@ -1230,6 +1600,7 @@ draw:
     } else
         tnt2_rankine_batch((uint32_t)(first - vmin), (uint32_t)count);
     tnt2_rankine_prim_end();
+drawn:
     if (bytes) {                                /* (streamed: its quarters fenced) */
         m = tnt2_mark();
         for (p = sa_n / SA_PART; p <= (sa_n + bytes - 1u) / SA_PART; p++)
@@ -1284,12 +1655,13 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         }
     if (!c) {
         vp_remap(&tnl_prog, &e->prog);
-        if (nv40_vp_compile(&tnl_prog, 0, &tnl_vp) != 0 || (tnl_vp.attrib_en & ~TNL_ATTRS)) {
+        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, 0, &tnl_vp) : nv40_vp_compile(&tnl_prog, 0, &tnl_vp)) != 0 ||
+            (tnl_vp.attrib_en & ~TNL_ATTRS)) {
             warn_once(11, tnl_vp.error ? tnl_vp.error : "a program reading an input not sent: the CPU's path");
             cpu_mode();
             return 0;
         }
-        if (vp_slot_next + tnl_vp.n > NV40VP_MAX_INST) {
+        if (vp_slot_next + tnl_vp.n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
                 vpc[i].ok = 0;                  /* (the slots used again: loads follow the draws in the stream) */
             vp_slot_next = 16;
@@ -1312,7 +1684,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     }
     ci = (int)(c - vpc);
     if (tvp_cur != ci) {
-        tnt2_curie_vp_start(c->slot, c->attrib_en, c->result_en, 0x11u);
+        tnt2_curie_vp_start(c->slot, c->attrib_en, c->result_en, tnt2.arch == 30 ? 0x13u : 0x11u);   /* (Mesa's) */
         tvp_cur = ci;
     }
     if (tconst_of != ci) {
@@ -1362,14 +1734,9 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         comps[9] = e->key.texr_used ? 3 : 2;
     for (fl = 0, i = 0; i < 16; i++)
         fl += i == 3 && comps[3] ? 1 : comps[i];
-    if (!tattr_ok || memcmp(comps, tattr_last, sizeof comps)) {
-        static const int bytes[16] = { 0, 0, 0, 1 };
-        tnt2_rankine_attrs(comps, bytes);
-        memcpy(tattr_last, comps, sizeof comps);
-        tattr_ok = 1;
-    }
     PROF_SWITCH(PROF_D_XFORM);                  /* (the vertices fetched: the front end's stage for it) */
     if (!tnl_stream(mode, count, idx, first, comps, fl)) {
+        packed_fmt(comps);                      /* (D6: the inline vertices' layout, after a native draw's) */
         tnt2_rankine_prim_begin((int)mode);
         for (nb = 0, i = 0; i < count; i++) {
             tnl_pack(tnl_buf + nb * fl, idx ? idx[i] : first + i, comps);
@@ -1389,7 +1756,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
            mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
     dgl_prims.tris_in += tris;
     if (!tnl_draws_n++)
-        DGL_WARN("DGL-NV40 the card's own transform draws (DGL_TNL=1)");
+        DGL_WARN("DGL-NV%d the card's own transform draws", tnt2.arch);
     tnl_tris_n += tris;
     return 1;
 }
@@ -1427,6 +1794,8 @@ static void install(void)
     vpc_next = 0, vp_slot_next = 16, tvp_cur = tconst_of = -1;
     sa_off = sa_block = sa_n = 0;               /* (D5: a new context's heap; taken at the first streamed draw) */
     bc_block = bc_used = 0, bc_count = 0;
+    ic_clear();                                 /* (D6: the index copies with it; the element base sent again) */
+    ic_block = 0, eb_known = 0;
     memset(bc_head, 0, sizeof bc_head);
 }
 
@@ -1520,10 +1889,10 @@ static void caps(dgl_caps *c)
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TEX_FILTER's 13 bits: -16 to +15.996; Mesa's 15) */
         c->max_samples = 4;                     /* (D3: 2 or 4: GL_SAMPLES says) */
-        c->hw_tnl = tnl_enabled();              /* (D4: GL_DGL_hw_tnl while DGL_TNL=1 sends draws through it) */
         if (e && *e)
             tnt2_rk_filtopt40 = (uint32_t)strtoul(e, NULL, 0);
     }
+    c->hw_tnl = tnl_enabled();                  /* (D4, D6: GL_DGL_hw_tnl while the card's transform draws) */
 }
 
 /* (D3) The buffers for `samples` on the NV40 (2 or 4: the closest at or below the count asked; DGL_MSAA_MAX caps it,
@@ -1699,6 +2068,7 @@ static void stats(dgl_be_stats *s)
 {
     static int ring_say = -1;
     static uint32_t w0, us0, n0, t0;
+    static unsigned long vb0;
     if (ring_say < 0) {
         const char *e = getenv("DGL_NV_RING");
         ring_say = e && *e == '1';
@@ -1713,7 +2083,10 @@ static void stats(dgl_be_stats *s)
                  tnl_draws_n, tnl_streamed_n);
         DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made; refused: primitive %lu, state %lu, flat %lu, program %lu",
                  bc_hits, bc_made, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
+        DGL_WARN("DGL-NVRING vertex and index bytes into video memory %lu over the second; index copies: %lu hits, %lu "
+                 "made (D6)", tnl_vbytes - vb0, ic_hits, ic_made);
         w0 = tnt2_ring_words, n0 = tnt2_ring_waits, us0 = tnt2_ring_wait_us, t0 = sys_time_us();
+        vb0 = tnl_vbytes;
     }
     memset(s, 0, sizeof *s);
     s->tris_offloaded = tris + (uint32_t)tnl_tris_n;   /* (every triangle: the chip sets them up) */

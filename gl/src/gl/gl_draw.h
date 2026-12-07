@@ -46,6 +46,11 @@ extern dgl_sinks dgl_sink;
 void dgl_transform(const dgl_vin *in, dgl_cvtx *out);
 void dgl_vertex_of(GLint i, dgl_vin *v);   /* the draw being assembled's vertex i (immediate or from the arrays) */
 int dgl_draw_from_arrays(void);             /* (X3b) the draw being assembled comes from the arrays, not glBegin's */
+/* (D6) The glDrawElements being drawn, its indices as the program gave them (p NULL otherwise: glDrawArrays, lists,
+ * immediate mode), for a back end that keeps them on the card: p their address in memory, buf the element buffer
+ * they're in (NULL: the program's memory, which may change between draws) */
+typedef struct { const void *p; GLenum type; GLsizei count; const dgl_buffer *buf; } dgl_elems;
+extern dgl_elems dgl_cur_elems;
 unsigned dgl_clip_user_planes(float eq[6][4]);  /* (X3b) the enabled clip planes in clip coordinates: their bits */
 /* The arrays resolved for the current draw (vertex.c, once a draw): each
  * one's first element, stride, type and size, and whether it is on. */
