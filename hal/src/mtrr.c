@@ -88,6 +88,21 @@ int mtrr_plan_wc(const mtrr_state *s, uint32_t phys, uint32_t bytes, mtrr_plan *
     return MTRR_PLAN_SET;
 }
 
+int mtrr_card_checked(unsigned vendor, unsigned device)
+{
+    if (vendor == 0x102B)               /* (Matrox: the G100, G200, G400/G450, G550) */
+        return device == 0x0520 || device == 0x0521 || device == 0x0525 || device == 0x1000 || device == 0x1001 ||
+               device == 0x2527;
+    if (vendor == 0x10DE)               /* (NVIDIA: TNT, TNT2s, NV11, FX 5200, 6200, 7600 GT) */
+        return device == 0x0020 || (device >= 0x0028 && device <= 0x002F) || (device >= 0x0110 && device <= 0x0113) ||
+               device == 0x0322 || device == 0x014F || device == 0x0391;
+    if (vendor == 0x1002)               /* (ATI: Rage 128 Pro, Radeon 7000, 7500, X550, 9200) */
+        return device == 0x5046 || device == 0x5159 || device == 0x5157 || device == 0x5B63 || device == 0x5961;
+    if (vendor == 0x5333)               /* (S3: Trio3D, Savage4) */
+        return device == 0x8904 || device == 0x8A22;
+    return 0;
+}
+
 const char *mtrr_plan_text(int r)
 {
     switch (r) {

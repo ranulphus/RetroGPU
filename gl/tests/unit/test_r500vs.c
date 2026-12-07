@@ -4,7 +4,10 @@
  * that refuses what the hardware can't do (two different input registers or two different or relative constants in
  * one instruction, a plain MAD of three different temps, a temp's component read before it is written, SIN and COS
  * past [-pi, pi], an alternate temp, a destination out of range), against pir's interpreter: the fixed-function
- * programs of random GL states (ffstate.h) and random programs (randprog.h). */
+ * programs of random GL states (ffstate.h) and random programs (randprog.h). Both families: the R500's, and the R300
+ * and R400 families' (D6), where the interpreter also refuses a saturate or abs bit, the R500's own opcodes, SIN and
+ * COS and more than 256 instructions; a program the compiler refuses there (too long, SIN or COS) is counted, not
+ * failed: the back end's CPU draws it. */
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "radeon/r500vs.h"
@@ -14,7 +17,7 @@
 
 static float R[32][4], O[16][4], C[256][4], IN[16][4];
 static unsigned Rdef[32];
-static int A0, A0def, bad;
+static int A0, A0def, bad, fam = R500VS_FAMILY_R5XX;
 
 static void complain(const char *why, int pc)
 {
@@ -73,6 +76,8 @@ static int run_pvs(const r500_vs *v)
 {
     int pc, i, j;
     memset(Rdef, 0, sizeof Rdef), A0def = 0;
+    if (fam == R500VS_FAMILY_R3XX && v->n > R300VS_MAX_INST)
+        complain("more than 256 instructions on the R300 family", 0);
     for (pc = 0; pc < v->n; pc++) {
         const uint32_t *w = v->w + 4 * pc;
         const int op = (int)(w[0] & 0x3Fu), math = (int)(w[0] >> 6 & 1u), macro = (int)(w[0] >> 7 & 1u);
@@ -81,6 +86,14 @@ static int run_pvs(const r500_vs *v)
         const int sat = (int)(math ? w[0] >> 25 & 1u : w[0] >> 24 & 1u);
         float a[4], b[4], c[4], r[4] = { 0, 0, 0, 0 };
         float *d;
+        if (fam == R500VS_FAMILY_R3XX) {        /* (the R300 and R400 families' PVS: Mesa's r3xx_vertprog.c) */
+            if (w[0] >> 24 & 3u)
+                complain("a saturate bit on the R300 family", pc);
+            if ((w[1] | w[2] | w[3]) >> 3 & 1u)
+                complain("an abs bit on the R300 family", pc);
+            if ((!math && op > 14) || (math && op > 17) || (math && (op == R500VS_ME_SIN || op == R500VS_ME_COS)))
+                complain("an opcode the R300 family hasn't", pc);
+        }
         /* the source rules: no two different inputs, no two different (or relative) constants */
         for (i = 1; i < 4; i++)
             for (j = i + 1; j < 4; j++) {
@@ -194,14 +207,16 @@ static int run_pvs(const r500_vs *v)
     return bad == 0;
 }
 
-static int compared, programs;
+static int compared, programs, refused, refused_trig;
 static int in_map[PIR_VI_COUNT], out_map[PIR_VO_COUNT];
 
 static int close(float got, float want)
 {
     /* (infinities and NaNs alike: a random program's RSQ of 0 met by FLR or a product by 0, whose results at
-     * infinity are no card's promise) */
-    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (!isfinite(got) && !isfinite(want));
+     * infinity are no card's promise; and anything against a NaN, which a clamp by MAX and MIN (the R300 family's
+     * saturate) makes 0 where the saturate bit keeps it) */
+    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (!isfinite(got) && !isfinite(want)) ||
+           isnan(want);
 }
 
 static int compare(const pir_prog *p, const float (*k)[4], const char *what)
@@ -210,7 +225,13 @@ static int compare(const pir_prog *p, const float (*k)[4], const char *what)
     float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
     pir_env e;
     int i, c, ok = 1, vtx, base = 5;
-    if (r500_vs_compile(p, in_map, out_map, base, &v) < 0) {
+    if (r500_vs_compile_family(p, in_map, out_map, base, fam, &v) < 0) {
+        if (fam == R500VS_FAMILY_R3XX && v.error &&
+            (!strcmp(v.error, "too many instructions") || !strcmp(v.error, "SIN or COS on the R300 family"))) {
+            refused++;                  /* (the CPU draws it) */
+            refused_trig += v.error[0] == 'S';
+            return 1;
+        }
         unit_failures++;
         fprintf(stderr, "%s: no compile: %s\n", what, v.error);
         return 0;
@@ -272,24 +293,34 @@ void unit_run(void)
         in_map[i] = i < 16 ? i : -1;
     for (i = 0; i < PIR_VO_COUNT; i++)          /* (the clip distances: the VAP's planes, not the program's) */
         out_map[i] = i < PIR_VO_CLIP0 ? i : -1;
-    rng = 999u;
-    for (s = 0; s < 300; s++) {
-        dgl_ffv_key key;
-        rand_state();
-        dgl_ffv_key_make(&key);
-        CHECK(dgl_ffv_build(&key, &p, &t) == 0);
-        dgl_ptable_update(&t, &lo, &hi);
-        snprintf(what, sizeof what, "fixed-function state %d", s);
-        if (!compare(&p, (const float (*)[4])t.v, what))
-            break;
+    for (fam = R500VS_FAMILY_R5XX; fam >= R500VS_FAMILY_R3XX; fam--) {
+        int ff_refused;
+        programs = compared = refused = refused_trig = 0;
+        rng = 999u;
+        for (s = 0; s < 300; s++) {
+            dgl_ffv_key key;
+            rand_state();
+            dgl_ffv_key_make(&key);
+            CHECK(dgl_ffv_build(&key, &p, &t) == 0);
+            dgl_ptable_update(&t, &lo, &hi);
+            snprintf(what, sizeof what, "%s fixed-function state %d", fam ? "R500" : "R300", s);
+            if (!compare(&p, (const float (*)[4])t.v, what))
+                break;
+        }
+        ff_refused = refused;
+        rng = 31337u;
+        for (prog = 0; prog < 400; prog++) {
+            rand_vprog(&p, k);
+            snprintf(what, sizeof what, "%s random program %d", fam ? "R500" : "R300", prog);
+            if (!compare(&p, (const float (*)[4])k, what))
+                break;
+        }
+        fprintf(stderr, "%s: %d programs, %d vertices compared; refused %d fixed-function states, %d random programs "
+                "(%d for SIN or COS)\n", fam ? "R500" : "R300/R400", programs, compared, ff_refused, refused - ff_refused,
+                refused_trig);
+        if (fam == R500VS_FAMILY_R5XX)
+            CHECK(programs >= 700 && refused == 0);
+        else
+            CHECK(programs + refused == 700 && ff_refused <= 30);     /* (the long states only: 8 lights and more) */
     }
-    rng = 31337u;
-    for (prog = 0; prog < 400; prog++) {
-        rand_vprog(&p, k);
-        snprintf(what, sizeof what, "random program %d", prog);
-        if (!compare(&p, (const float (*)[4])k, what))
-            break;
-    }
-    fprintf(stderr, "%d programs, %d vertices compared\n", programs, compared);
-    CHECK(programs >= 700);
 }

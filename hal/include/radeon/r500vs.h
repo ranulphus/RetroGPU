@@ -8,14 +8,21 @@
  * (Mesa's R500 transform), the DX math ops taking |x| themselves (RSQ, LG2, LOG).
  *
  * Inputs and outputs go where the caller's maps say (the VAP's stream and output slots: the back end's); an output
- * mapped to -1 isn't written (the R500 clips by its VAP's user planes, not by the program's distances). */
+ * mapped to -1 isn't written (the R500 clips by its VAP's user planes, not by the program's distances).
+ *
+ * The R300 and R400 families (D6: the X550, X700 and the nc6000's Mobility 9600) take the same words with fewer
+ * instructions and without the R500's extras (Mesa's compiler/r3xx_vertprog.c and radeon_code.h): 256 instructions,
+ * no saturate bit (the result clamped by MAX against 0 and MIN against 1, the selectors' own 0 and 1), no abs bit
+ * (MAX(a, -a)), no SIN or COS of the math unit's (Mesa expands them there: refused here, the CPU draws). */
 #ifndef RADEON_R500VS_H
 #define RADEON_R500VS_H
 
 #include "pir/pir.h"
 
 #define R500VS_MAX_INST 1024
+#define R300VS_MAX_INST 256                    /* the R300 and R400 families' */
 #define R500VS_TEMPS 32
+enum { R500VS_FAMILY_R3XX, R500VS_FAMILY_R5XX };       /* the R300 and R400 families; the R500 */
 
 typedef struct {
     uint32_t w[R500VS_MAX_INST * 4];
@@ -30,6 +37,9 @@ typedef struct {
 /* p compiled: its input i read from PVS input in_map[i], its output o written to out_map[o] (-1: not written), its
  * constant i at const_base + i (0 .. 255); 0, or -1 (v->error says) */
 int r500_vs_compile(const pir_prog *p, const int *in_map, const int *out_map, int const_base, r500_vs *v);
+/* The same for a family (R500VS_FAMILY_): r500_vs_compile is the R500's */
+int r500_vs_compile_family(const pir_prog *p, const int *in_map, const int *out_map, int const_base, int family,
+                           r500_vs *v);
 
 /* The opcodes (Mesa's r300_reg.h), for the tests' interpreter */
 enum { R500VS_VE_NOP, R500VS_VE_DOT_PRODUCT, R500VS_VE_MULTIPLY, R500VS_VE_ADD, R500VS_VE_MULTIPLY_ADD,

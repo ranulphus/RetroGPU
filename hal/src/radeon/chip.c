@@ -104,14 +104,30 @@ static const struct {
     { 0x4C6E, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
     { 0x5C61, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
     { 0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
-    /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63) */
-    { 0x5B60, RADEON_R300, "Radeon X300 / X550 (RV370)" },
-    { 0x5B62, RADEON_R300, "Radeon X600 (RV370)" },
-    { 0x5B63, RADEON_R300, "Radeon X300 / X550 / X1050 (RV370)" },
-    { 0x5B64, RADEON_R300, "FireGL V3100 (RV370)" },
-    { 0x5B65, RADEON_R300, "FireMV 2200 (RV370)" },
-    { 0x3E50, RADEON_R300, "Radeon X600 (RV380)" },
-    { 0x3E54, RADEON_R300, "FireGL V3200 (RV380)" },
+    /* (the R300 family's RV350, AGP, xf86-video-ati's radeon_chipinfo_gen.h: the 9600s, and the mobility parts (M10,
+       M11) of which the nc6000's is a 4E50: its own PCI GART (AIC), not PCIe's, cp.c; D6) */
+    { 0x4150, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
+    { 0x4151, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
+    { 0x4152, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
+    { 0x4153, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9550 (RV350)" },
+    { 0x4154, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)" },
+    { 0x4155, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
+    { 0x4156, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)" },
+    { 0x4E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
+    { 0x4E51, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
+    { 0x4E52, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9500/9600 (M11, RV350)" },
+    { 0x4E53, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
+    { 0x4E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL Mobility T2 (M10, RV350)" },
+    { 0x4E56, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M11, RV350)" },
+    /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63; Linux's RV380 family,
+       hence FORCE_VAP) */
+    { 0x5B60, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 (RV370)" },
+    { 0x5B62, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV370)" },
+    { 0x5B63, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 / X1050 (RV370)" },
+    { 0x5B64, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3100 (RV370)" },
+    { 0x5B65, RADEON_R300 | RADEON_FORCE_VAP, "FireMV 2200 (RV370)" },
+    { 0x3E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV380)" },
+    { 0x3E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3200 (RV380)" },
     /* (the R400 family's PCIe RV410, xf86-video-ati's list: bench H's X700 Pro, its own ID confirmed by DPROBE) */
     { 0x5E48, RADEON_R300 | RADEON_R420, "FireGL V5000 (RV410)" },
     { 0x5E4A, RADEON_R300 | RADEON_R420, "Radeon X700 XT (RV410)" },
@@ -199,8 +215,9 @@ int radeon_map(void)
         radeon_unmap();
         return -1;
     }
-    /* (at ring 0 only; the 7000, 7500, X550 and 9200 checked with it (GLOS's list), the X700 and X1650 not yet) */
-    sys_wc_fb(radeon.fb_phys, radeon.vram_bytes, !(radeon.flags & (RADEON_R420 | RADEON_R500)));
+    /* (at ring 0 only; the 7000, 7500, X550 and 9200 checked with it (mtrr_card_checked), the M7, X700, X1650 and the
+     * RV350 not yet) */
+    sys_wc_fb(radeon.fb_phys, radeon.vram_bytes, 0x1002, radeon.device_id);
     fb_mapped = radeon.vram_bytes;
     if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
                                                    memory: cursor.c) */

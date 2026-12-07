@@ -13,7 +13,7 @@ uint32_t sys_wc_base, sys_wc_bytes;
 static int wc_mine = -1;                /* the variable range this program set, or -1 */
 static uint64_t wc_old_base, wc_old_mask;       /* ... as it was before */
 static uint32_t set_phys, set_bytes;    /* the last range set (0 bytes: none), for sys_wc_again */
-static int set_checked;
+static unsigned set_vendor, set_device;
 
 void sys_wc_release(void)
 {
@@ -23,8 +23,9 @@ void sys_wc_release(void)
     wc_mine = -1;
 }
 
-int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked)
+int sys_wc_fb(uint32_t phys, uint32_t bytes, unsigned vendor, unsigned device)
 {
+    const int checked = mtrr_card_checked(vendor, device);
     static int exit_hooked;
     int env = sys_wc_env(), mode = env < 0 ? sys_wc_mode : env ? 2 : 0, res;
     mtrr_state s;
@@ -62,7 +63,7 @@ int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked)
             return sys_wc_state = MTRR_E_OVERLAP;       /* (the CPU didn't keep it: as if refused) */
         }
         wc_mine = (int)p.reg;
-        set_phys = phys, set_bytes = bytes, set_checked = checked;
+        set_phys = phys, set_bytes = bytes, set_vendor = vendor, set_device = device;
         if (!exit_hooked) {
             sys_wc_at_exit(sys_wc_release);
             exit_hooked = 1;
@@ -76,7 +77,7 @@ int sys_wc_fb(uint32_t phys, uint32_t bytes, int checked)
 void sys_wc_again(void)
 {
     if (wc_mine < 0 && set_bytes)
-        sys_wc_fb(set_phys, set_bytes, set_checked);
+        sys_wc_fb(set_phys, set_bytes, set_vendor, set_device);
 }
 
 const char *sys_wc_text(int r)

@@ -4,7 +4,14 @@
  * the scalar unit), at most one input attribute and one constant an instruction (the others moved to a temp first),
  * x/y/z/w swizzles and one negation a source (0, 1 and mixed negations made in a temp from a constant of the
  * compiler's own), the scalar unit's operand in the third source, 32 temps (the scalar unit's destination 0-30).
- * The clip distances go to FOGC.yzw and PSZ.yzw (Mesa's), each enabled in VP_RESULT_EN. */
+ * The clip distances go to FOGC.yzw and PSZ.yzw (Mesa's), each enabled in VP_RESULT_EN.
+ *
+ * The NV30 family (Rankine, the FX 5200's; D6) by nv30_vp_compile: the same instructions in its own word layout
+ * (Mesa's nv30_vertprog.h, nvfx_vertprog.c's !is_nv4x branches): the scalar opcode split between words 0 and 1, one
+ * temp field for both units (15 its "no destination": temps 0-14), writemasks by unit and by temp or output, 15-bit
+ * sources, constants 0-255, 256 instructions, no VP_ATTRIB_EN/RESULT_EN (attrib_en and result_en still kept), the
+ * clip distances in CLP(n).x, and no saturate bit (the result clamped by MAX and MIN against the compiler's constant)
+ * nor abs bits (Mesa's own are guesses: MAX(a, -a) instead). */
 #ifndef TNT2_NV40VP_H
 #define TNT2_NV40VP_H
 
@@ -12,6 +19,8 @@
 
 #define NV40VP_MAX_INST 512
 #define NV40VP_TEMPS 32
+#define NV30VP_MAX_INST 256
+#define NV30VP_TEMPS 15                         /* (15: the temp field's "no destination") */
 
 typedef struct {
     uint32_t w[NV40VP_MAX_INST * 4];
@@ -25,6 +34,8 @@ typedef struct {
 
 /* p compiled with its constant i at slot const_base + i (the compiler's own after them); 0, or -1 (v->error says) */
 int nv40_vp_compile(const pir_prog *p, int const_base, nv40_vp *v);
+/* The same in the NV30 family's words */
+int nv30_vp_compile(const pir_prog *p, int const_base, nv40_vp *v);
 
 /* The vector and scalar opcodes (Mesa's nvfx_shader.h) and the destinations, for the tests' interpreter */
 enum { NV40VP_VEC_NOP, NV40VP_VEC_MOV, NV40VP_VEC_MUL, NV40VP_VEC_ADD, NV40VP_VEC_MAD, NV40VP_VEC_DP3, NV40VP_VEC_DPH,
@@ -35,5 +46,7 @@ enum { NV40VP_SCA_NOP, NV40VP_SCA_MOV, NV40VP_SCA_RCP, NV40VP_SCA_RCC, NV40VP_SC
        NV40VP_SCA_COS = 0x10 };
 enum { NV40VP_OUT_POS, NV40VP_OUT_COL0, NV40VP_OUT_COL1, NV40VP_OUT_BFC0, NV40VP_OUT_BFC1, NV40VP_OUT_FOGC,
        NV40VP_OUT_PSZ, NV40VP_OUT_TC0, NV40VP_OUT_TEMP = 0x1F };
+enum { NV30VP_OUT_POS, NV30VP_OUT_BFC0, NV30VP_OUT_BFC1, NV30VP_OUT_COL0, NV30VP_OUT_COL1, NV30VP_OUT_FOGC,
+       NV30VP_OUT_PSZ, NV30VP_OUT_TC0 = 8, NV30VP_OUT_CLP0 = 17 };
 
 #endif

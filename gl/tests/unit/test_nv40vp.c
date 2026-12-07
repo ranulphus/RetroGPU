@@ -4,7 +4,10 @@
  * that refuses what the hardware can't do (a temp read before it is written, two opcodes in one instruction, a
  * destination out of range, LAST anywhere but the end), against pir's interpreter: the fixed-function programs of
  * random GL states (ffstate.h), and random programs of every vertex opcode with 0/1 swizzles, mixed negations and
- * several inputs and constants an instruction. */
+ * several inputs and constants an instruction. The NV30 family's words too (D6: nv30_vp_compile, the FX 5200's): an
+ * interpreter of Mesa's nv30_vertprog.h fields that also refuses abs bits, temp 15 as a source, more than 256
+ * instructions; a program the compiler refuses there (too long, too many temps) is counted, not failed: the back
+ * end's CPU draws it. */
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "tnt2/nv40vp.h"
@@ -14,8 +17,8 @@
 
 /* ---- The NV40's interpreter ----------------------------------------------------------------------------------- */
 
-static float R[32][4], O[16][4], C[512][4], IN[16][4];
-static int Rdef[32], A0, A0def, Odef[16];
+static float R[32][4], O[32][4], C[512][4], IN[16][4];
+static int Rdef[32], A0, A0def, Odef[32];
 static int bad;
 
 static void complain(const char *why, int pc)
@@ -163,15 +166,162 @@ static int run_nv40(const nv40_vp *v)
     return bad == 0;
 }
 
+/* ---- The NV30's interpreter ----------------------------------------------------------------------------------- */
+
+static void source30(const uint32_t *w, uint32_t sr, float v[4], int pc)
+{
+    const float *reg;
+    int c, i;
+    const int sw[4] = { (int)(sr >> 12 & 3u), (int)(sr >> 10 & 3u), (int)(sr >> 8 & 3u), (int)(sr >> 6 & 3u) };
+    switch (sr & 3u) {
+    case 1:
+        i = (int)(sr >> 2 & 15u);
+        if (i >= NV30VP_TEMPS)
+            complain("temp 15 read", pc);
+        if (!Rdef[i])
+            complain("a temp read before it is written", pc);
+        reg = R[i];
+        break;
+    case 2:
+        reg = IN[w[1] >> 9 & 15u];
+        break;
+    case 3:
+        i = (int)(w[1] >> 14 & 0xFFu);
+        if (w[3] & 2u) {
+            if (!A0def)
+                complain("a relative constant before ARL", pc);
+            i += A0;
+        }
+        if (i < 0 || i > 255)
+            complain("a constant out of range", pc), i = 0;
+        reg = C[i];
+        break;
+    default:
+        complain("a source of no type", pc);
+        reg = C[0];
+        break;
+    }
+    for (c = 0; c < 4; c++)
+        v[c] = (sr >> 14 & 1u) ? -reg[sw[c]] : reg[sw[c]];
+}
+
+static int run_nv30(const nv40_vp *v)
+{
+    int pc;
+    memset(Rdef, 0, sizeof Rdef), memset(Odef, 0, sizeof Odef), A0def = 0;
+    if (v->n > NV30VP_MAX_INST)
+        complain("more than 256 instructions", 0);
+    for (pc = 0; pc < v->n; pc++) {
+        const uint32_t *w = v->w + 4 * pc;
+        const uint32_t s0 = ((w[1] & 0x1FFu) << 6) | (w[2] >> 26), s1 = (w[2] >> 11) & 0x7FFFu;
+        const uint32_t s2 = ((w[2] & 0x7FFu) << 4) | (w[3] >> 28);
+        const int vop = (int)(w[1] >> 23 & 31u), sop = (int)(((w[0] & 1u) << 4) | (w[1] >> 28 & 15u));
+        const unsigned vdest = w[3] >> 12 & 15u, sdest = w[3] >> 16 & 15u, vtemp = w[3] >> 20 & 15u, stemp = w[3] >> 24 & 15u;
+        const int tid = (int)(w[0] >> 16 & 15u);
+        float a[4], b[4], c[4], r[4];
+        int k, slot, op;
+        unsigned m;
+        if ((w[0] & 0x3FF8u) != ((7u << 11) | (0x1Bu << 3)))
+            complain("a condition other than TR", pc);
+        if (w[0] & (7u << 21))
+            complain("an abs bit (Mesa's guess) used", pc);
+        if (vop && sop)
+            complain("both units in one instruction", pc);
+        if ((w[3] & 1u) != (pc == v->n - 1))
+            complain("LAST misplaced", pc);
+        if (!vop && !sop)
+            continue;
+        slot = sop ? 1 : 0, op = sop ? sop : vop;
+        if (slot == 0) {
+            source30(w, s0, a, pc);
+            if (op == NV40VP_VEC_ADD)
+                source30(w, s2, b, pc);
+            else if (op == NV40VP_VEC_MAD)
+                source30(w, s1, b, pc), source30(w, s2, c, pc);
+            else if (op != NV40VP_VEC_MOV && op != NV40VP_VEC_FRC && op != NV40VP_VEC_FLR && op != NV40VP_VEC_ARL)
+                source30(w, s1, b, pc);
+            switch (op) {
+            case NV40VP_VEC_MOV: pir_eval(PIR_MOV, a, a, a, r); break;
+            case NV40VP_VEC_MUL: pir_eval(PIR_MUL, a, b, b, r); break;
+            case NV40VP_VEC_ADD: pir_eval(PIR_ADD, a, b, b, r); break;
+            case NV40VP_VEC_MAD: pir_eval(PIR_MAD, a, b, c, r); break;
+            case NV40VP_VEC_DP3: pir_eval(PIR_DP3, a, b, b, r); break;
+            case NV40VP_VEC_DPH: pir_eval(PIR_DPH, a, b, b, r); break;
+            case NV40VP_VEC_DP4: pir_eval(PIR_DP4, a, b, b, r); break;
+            case NV40VP_VEC_DST: pir_eval(PIR_DST, a, b, b, r); break;
+            case NV40VP_VEC_MIN: pir_eval(PIR_MIN, a, b, b, r); break;
+            case NV40VP_VEC_MAX: pir_eval(PIR_MAX, a, b, b, r); break;
+            case NV40VP_VEC_SLT: pir_eval(PIR_SLT, a, b, b, r); break;
+            case NV40VP_VEC_SGE: pir_eval(PIR_SGE, a, b, b, r); break;
+            case NV40VP_VEC_FRC: pir_eval(PIR_FRC, a, a, a, r); break;
+            case NV40VP_VEC_FLR: pir_eval(PIR_FLR, a, a, a, r); break;
+            case NV40VP_VEC_ARL:
+                if (tid != 15 || vdest)
+                    complain("ARL with a destination", pc);
+                A0 = (int)floorf(a[0]), A0def = 1;
+                continue;
+            default: complain("an unknown vector opcode", pc); continue;
+            }
+        } else {
+            float x;
+            source30(w, s2, a, pc);
+            x = a[0];
+            switch (op) {
+            case NV40VP_SCA_RCP: r[0] = 1.0f / x; break;
+            case NV40VP_SCA_RSQ: r[0] = 1.0f / sqrtf(x); break;
+            case NV40VP_SCA_LG2: r[0] = logf(x) * 1.44269504088896341f; break;
+            case NV40VP_SCA_EX2: r[0] = powf(2.0f, x); break;
+            case NV40VP_SCA_SIN: r[0] = sinf(x); break;
+            case NV40VP_SCA_COS: r[0] = cosf(x); break;
+            case NV40VP_SCA_EXP: pir_eval(PIR_EXP, a, a, a, r); break;
+            case NV40VP_SCA_LOG: pir_eval(PIR_LOG, a, a, a, r); break;
+            case NV40VP_SCA_LIT: pir_eval(PIR_LIT, a, a, a, r); break;
+            default: complain("an unknown scalar opcode", pc); continue;
+            }
+            if (op != NV40VP_SCA_EXP && op != NV40VP_SCA_LOG && op != NV40VP_SCA_LIT)
+                r[1] = r[2] = r[3] = r[0];
+        }
+        {
+            const unsigned om = slot ? sdest : vdest, tm = slot ? stemp : vtemp;
+            const unsigned other = slot ? (vdest | vtemp) : (sdest | stemp);
+            float *d;
+            if (other)
+                complain("the other unit's writemask set", pc);
+            if (om && tm)
+                complain("an output and a temp written at once", pc);
+            if (om) {
+                const int dest = (int)(w[3] >> 2 & 31u);
+                if ((w[0] >> 16 & 31u) != 31u || !(w[3] & 0x800u))
+                    complain("an output without Mesa's VEC_RESULT/0x800", pc);
+                if (dest > 22 || dest == 7)
+                    complain("an output out of range", pc);
+                d = O[dest], Odef[dest] = 1, m = om;
+            } else if (tm) {
+                if (tid >= NV30VP_TEMPS)
+                    complain("temp 15 written", pc);
+                d = R[tid], Rdef[tid] = 1, m = tm;
+            } else {
+                complain("a result written nowhere", pc);
+                continue;
+            }
+            for (k = 0; k < 4; k++)     /* (x the high bit) */
+                if (m >> (3 - k) & 1u)
+                    d[k] = r[k];
+        }
+    }
+    return bad == 0;
+}
+
 /* ---- Against pir ---------------------------------------------------------------------------------------------- */
 
-static int compared, programs;
+static int compared, programs, refused, nv30;
 
 static int close(float got, float want)
 {
     /* (infinities and NaNs alike: a random program's RSQ of 0 met by FLR or a product by 0, whose results at
      * infinity are no card's promise) */
-    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (!isfinite(got) && !isfinite(want));
+    return got == want || fabsf(got - want) <= 2e-4f * (1.0f + fabsf(want)) || (!isfinite(got) && !isfinite(want)) ||
+           isnan(want);                 /* (a NaN made 0 by the NV30's clamp (MAX and MIN), kept by a saturate bit) */
 }
 
 /* p run both ways on random inputs; its constants k; 1 when they agree */
@@ -181,7 +331,11 @@ static int compare(const pir_prog *p, const float (*k)[4], const char *what)
     float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
     pir_env e;
     int i, c, ok = 1, vtx, base = 3;
-    if (nv40_vp_compile(p, base, &v) < 0) {
+    if ((nv30 ? nv30_vp_compile(p, base, &v) : nv40_vp_compile(p, base, &v)) < 0) {
+        if (nv30 && v.error && (!strcmp(v.error, "too many instructions") || !strcmp(v.error, "too many temps"))) {
+            refused++;                  /* (the CPU draws it) */
+            return 1;
+        }
         unit_failures++;
         fprintf(stderr, "%s: no compile: %s\n", what, v.error);
         return 0;
@@ -214,14 +368,23 @@ static int compare(const pir_prog *p, const float (*k)[4], const char *what)
         e.in = (const float (*)[4])in, e.out = out, e.k = k;
         pir_run(p, &e);
         bad = 0;
-        if (!run_nv40(&v))
+        if (!(nv30 ? run_nv30(&v) : run_nv40(&v)))
             ok = 0;
         for (i = 0; i < PIR_VO_COUNT; i++) {
             int hw = -1, hc = -1;
             unsigned bit = 0;
             if (!(p->outputs >> i & 1u))
                 continue;
-            if (i == PIR_VO_HPOS) hw = NV40VP_OUT_POS;
+            if (nv30) {                 /* (the NV30's numbers; the distances in CLP(n).x) */
+                if (i == PIR_VO_HPOS) hw = NV30VP_OUT_POS;
+                else if (i == PIR_VO_COL0) hw = NV30VP_OUT_COL0;
+                else if (i == PIR_VO_COL1) hw = NV30VP_OUT_COL1;
+                else if (i == PIR_VO_BCOL0) hw = NV30VP_OUT_BFC0;
+                else if (i == PIR_VO_BCOL1) hw = NV30VP_OUT_BFC1;
+                else if (i == PIR_VO_FOGC) hw = NV30VP_OUT_FOGC, hc = 0;
+                else if (i >= PIR_VO_TEX0 && i < PIR_VO_TEX0 + 8) hw = NV30VP_OUT_TC0 + i - PIR_VO_TEX0;
+                else if (i >= PIR_VO_CLIP0) hw = NV30VP_OUT_CLP0 + i - PIR_VO_CLIP0, hc = 0;
+            } else if (i == PIR_VO_HPOS) hw = NV40VP_OUT_POS;
             else if (i == PIR_VO_COL0) hw = NV40VP_OUT_COL0, bit = 1u;
             else if (i == PIR_VO_COL1) hw = NV40VP_OUT_COL1, bit = 2u;
             else if (i == PIR_VO_BCOL0) hw = NV40VP_OUT_BFC0, bit = 4u;
@@ -305,6 +468,15 @@ void unit_run(void)
 {
     test_ff();
     test_random();
-    fprintf(stderr, "%d programs, %d vertices compared\n", programs, compared);
+    fprintf(stderr, "NV40: %d programs, %d vertices compared\n", programs, compared);
     CHECK(programs >= 700);
+    nv30 = 1, programs = compared = refused = 0;
+    test_ff();
+    {
+        const int ff_refused = refused;
+        test_random();
+        fprintf(stderr, "NV30: %d programs, %d vertices compared; refused %d fixed-function states, %d random programs\n",
+                programs, compared, ff_refused, refused - ff_refused);
+        CHECK(programs + refused == 700 && ff_refused <= 30);
+    }
 }

@@ -220,7 +220,7 @@ int mga_map(mga_chip *c)
     mga_fb = (volatile uint8_t *)sys_map_phys(c->fb_phys, c->fb_size);
     if (!mga_fb)
         return -1;
-    sys_wc_fb(c->fb_phys, c->fb_size, 1);   /* (at ring 0 only; the G-series checked with it: GLOS's list) */
+    sys_wc_fb(c->fb_phys, c->fb_size, 0x102B, c->device_id);  /* (at ring 0 only: mtrr_card_checked's cards) */
     return 0;
 }
 

@@ -3,7 +3,7 @@
  * CWSDPR0: hal/port/djgpp.c). The owner's choice of 2026-12-07. Run from AUTOEXEC.BAT before a memory manager
  * (EMM386, QEMM) or Windows puts the CPU in virtual-8086 mode, where WCSET refuses. It lasts until a reset.
  *
- *     WCSET          make it write-combining (a card already checked with it: GLOS's list, kernel/core/config.c)
+ *     WCSET          make it write-combining (a card already checked with it: hal/src/mtrr.c's mtrr_card_checked)
  *     WCSET /FORCE   ... any card
  *     WCSET /OFF     the range WCSET made taken away again
  *     WCSET /LIST    the CPU's ranges, nothing changed
@@ -55,21 +55,6 @@ static uint64_t msr64(unsigned msr)
     uint32_t v[2];
     rd_msr(msr, v);
     return (uint64_t)v[1] << 32 | v[0];
-}
-
-/* The cards checked with their frame buffer write-combining (GLOS main's list, kernel/core/config.c's wc_config). */
-static int checked(unsigned ven, unsigned dev)
-{
-    if (ven == 0x102B)
-        return dev == 0x0520 || dev == 0x0521 || dev == 0x0525 || dev == 0x1000 || dev == 0x1001 || dev == 0x2527;
-    if (ven == 0x10DE)
-        return dev == 0x0020 || (dev >= 0x0028 && dev <= 0x002F) || (dev >= 0x0110 && dev <= 0x0113) || dev == 0x0322
-               || dev == 0x014F || dev == 0x0391;
-    if (ven == 0x1002)
-        return dev == 0x5046 || dev == 0x5159 || dev == 0x5157 || dev == 0x5B63 || dev == 0x5961;
-    if (ven == 0x5333)
-        return dev == 0x8904 || dev == 0x8A22;
-    return 0;
 }
 
 /* PCI configuration space by the PCI BIOS (INT 1Ah B109h, a word: 16-bit registers only). */
@@ -243,7 +228,7 @@ int main(int argc, char **argv)
         printf("WCSET: %08lx no longer write-combining (range %u spare again)\n", (unsigned long)lfb, p.reg);
         return 0;
     }
-    if (r == MTRR_PLAN_SET && !checked(ven, dev) && !force) {
+    if (r == MTRR_PLAN_SET && !mtrr_card_checked(ven, dev) && !force) {
         printf("WCSET: card %04x:%04x not yet checked with write-combining (WCSET /FORCE tries it)\n", ven, dev);
         return 1;
     }

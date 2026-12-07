@@ -32,7 +32,11 @@ static uint32_t ring_dw, ring_mask, wptr, wptr_given, rptr_seen;
 uint32_t radeon_cp_word(uint32_t at) { return ring ? ring[at & ring_mask] : 0u; }
 static void *block;
 static uint32_t saved_aic, saved_bus, saved_agp_loc, saved_pcie_cntl;
-static int r300;                        /* (the R300 family: the PCIe GART, its own caches) */
+static int r300;                        /* (the R300 family: its microcode and caches) */
+static int pcie_gart;                   /* (the PCIe GART: an R300-family chip on PCI Express; an AGP one (the
+                                           RV350) takes the AIC's, as the R100s: Linux's r300_startup, D6) */
+static uint32_t saved_agp_loc_aic;      /* (MC_AGP_LOCATION as found, an AGP R300 on the AIC's GART) */
+static int aic_r300;
 #define R300_GART_TABLE_BYTES 4096u     /* (1024 entries: GART_BYTES of pages) */
 
 static uint32_t pcie_rd(uint32_t i)
@@ -76,14 +80,17 @@ static int sclk_forced;
 
 static void clocks_on(void)
 {
-    if (!(radeon.flags & RADEON_R200) || sclk_forced)
+    if (!(radeon.flags & (RADEON_R200 | RADEON_FORCE_VAP)) || sclk_forced)
         return;
     sclk_was = radeon_pll_rd(RADEON_PLL_SCLK_CNTL);
-    radeon_pll_wr(RADEON_PLL_SCLK_CNTL, sclk_was | RADEON_SCLK_FORCE_CP | RADEON_SCLK_FORCE_VIP |
-                                        RADEON_SCLK_FORCE_DISP1 | RADEON_SCLK_FORCE_DISP2);
+    if (radeon.flags & RADEON_FORCE_VAP)        /* (the RV350 and RV380: Linux's r300_clock_startup, D6) */
+        radeon_pll_wr(RADEON_PLL_SCLK_CNTL, sclk_was | RADEON_SCLK_FORCE_CP | RADEON_SCLK_FORCE_VIP | (1u << 21));
+    else
+        radeon_pll_wr(RADEON_PLL_SCLK_CNTL, sclk_was | RADEON_SCLK_FORCE_CP | RADEON_SCLK_FORCE_VIP |
+                                            RADEON_SCLK_FORCE_DISP1 | RADEON_SCLK_FORCE_DISP2);
     sclk_forced = 1;
     sys_delay_us(15000u);               /* (Linux's mdelay(15) after its clock changes) */
-    TRACE("R200 clocks forced on: SCLK_CNTL was, now", sclk_was, radeon_pll_rd(RADEON_PLL_SCLK_CNTL));
+    TRACE("clocks forced on: SCLK_CNTL was, now", sclk_was, radeon_pll_rd(RADEON_PLL_SCLK_CNTL));
 }
 
 static void clocks_back(void)
@@ -145,13 +152,15 @@ static void release(void)
 {
     if (!block)
         return;
-    if (r300) {
+    if (pcie_gart) {
         pcie_wr(RADEON_PCIE_TX_GART_CNTL, saved_pcie_cntl & ~RADEON_PCIE_TX_GART_EN);
         if (!(radeon.flags & RADEON_R500))
             radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc);
     } else {
         radeon_wr(RADEON_AIC_CNTL, saved_aic);
         radeon_wr(RADEON_BUS_CNTL, saved_bus);
+        if (aic_r300)
+            radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc_aic);
     }
     sys_dos_free(block);
     block = NULL;
@@ -185,7 +194,9 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     if (running)
         radeon_cp_stop();
     r300 = (radeon.flags & RADEON_R300) != 0;
-    if (r300) {
+    pcie_gart = r300 && (radeon.flags & RADEON_PCIE);
+    aic_r300 = r300 && !pcie_gart;
+    if (pcie_gart) {
         /* (the GART's range at the frame buffer's range's end, on a 4 MB boundary: bench F's 0x20000000) */
         /* (the R500's through MC_IND, index 4: the legacy 0x148 reads 0 there; R5-2) */
         uint32_t fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
@@ -219,13 +230,13 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     rb = tbl + 4096u;
     spare = rb + bytes;
     va = spare + 4096u;
-    t = r300 ? (volatile uint32_t *)(radeon.fb + tbl_off) : (volatile uint32_t *)(blk + (tbl - lin));
+    t = pcie_gart ? (volatile uint32_t *)(radeon.fb + tbl_off) : (volatile uint32_t *)(blk + (tbl - lin));
     pages = (int)(bytes / 4096u);
     for (i = 0; i < 1024; i++) {                /* (the ring, the vertex area after it; entries past both: the ring's
                                                  * first page, never anything else's) */
         uint32_t pg = i < pages ? rb + (uint32_t)i * 4096u
                     : i < pages + (int)(vbytes / 4096u) ? va + (uint32_t)(i - pages) * 4096u : rb;
-        t[i] = r300 ? (pg >> 8) | 0xCu : pg;
+        t[i] = pcie_gart ? (pg >> 8) | 0xCu : pg;
     }
     if (!pairs)
         pairs = (radeon.flags & RADEON_R500) ? radeon_cp_microcode_r520
@@ -244,7 +255,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     ring_dw = bytes / 4u, ring_mask = ring_dw - 1u;
     for (i = 0; i < (int)ring_dw; i++)
         ring[i] = RADEON_CP_PACKET2;
-    if (r300) {
+    if (pcie_gart) {
         uint32_t cmd = radeon_pci_bus_master();
         /* (the R500: MC_AGP_LOCATION is MC_IND's index 5, left as the BIOS set it (athlon64: 0, the range at 0-64 KB,
            clear of the frame buffer's at C0000000 and the GART's after it): Linux and X.org change it only with the
@@ -274,6 +285,11 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         saved_aic = radeon_rd(RADEON_AIC_CNTL);
         saved_bus = radeon_rd(RADEON_BUS_CNTL);
         TRACE("gart: AIC_CNTL, range start", saved_aic, gart);
+        if (aic_r300) {                 /* (the DRM's for an AGP R300 in PCI mode: the AGP aperture off, radeon_cp.c) */
+            saved_agp_loc_aic = radeon_rd(RADEON_MC_AGP_LOCATION);
+            TRACE("gart: an AGP R300's MC_AGP_LOCATION was", saved_agp_loc_aic, 0);
+            radeon_wr(RADEON_MC_AGP_LOCATION, 0xFFFFFFC0u);
+        }
         radeon_wr(RADEON_AIC_PT_BASE, tbl);
         radeon_wr(RADEON_AIC_LO_ADDR, gart);
         radeon_wr(RADEON_AIC_HI_ADDR, gart + GART_BYTES - 1u);
@@ -286,13 +302,13 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     radeon_wr(RADEON_CP_RB_WPTR, rp);
     wptr = wptr_given = rptr_seen = rp;
     /* (never written, RB_NO_UPDATE and SCRATCH_UMSK 0; on the R300 given as GART addresses, inside its range) */
-    radeon_wr(RADEON_CP_RB_RPTR_ADDR, r300 ? gart + bytes : spare);
+    radeon_wr(RADEON_CP_RB_RPTR_ADDR, pcie_gart ? gart + bytes : spare);
     radeon_wr(RADEON_CP_RB_CNTL, RADEON_RB_NO_UPDATE | 1u << 18 | 9u << 8 | (uint32_t)l2qw);
-    radeon_wr(RADEON_SCRATCH_ADDR, r300 ? gart + bytes + 32u : spare + 32u);
+    radeon_wr(RADEON_SCRATCH_ADDR, pcie_gart ? gart + bytes + 32u : spare + 32u);
     radeon_wr(RADEON_SCRATCH_UMSK, 0);
     radeon_wr(RADEON_GUI_SCRATCH_REG1, 0);      /* (the fences count from 0) */
     fence_seq = 0;
-    if (!r300)
+    if (!pcie_gart)
         radeon_wr(RADEON_BUS_CNTL, saved_bus & ~RADEON_BUS_MASTER_DIS);
     if (engine_idle_wait(500000u) != 0) {
         ring = NULL;
@@ -317,7 +333,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     while ((radeon_rd(RADEON_CP_RB_RPTR) & ring_mask) != wptr)
         if (sys_time_us() - t0 > 50000u) {
             TRACE("first fetch FAILED: CP_RB_RPTR, RBBM_STATUS", radeon_rd(RADEON_CP_RB_RPTR), radeon_rd(RADEON_RBBM_STATUS));
-            TRACE("first fetch FAILED: AIC_STAT, CP_CSQ_STAT", r300 ? pcie_rd(RADEON_PCIE_TX_GART_ERROR)
+            TRACE("first fetch FAILED: AIC_STAT, CP_CSQ_STAT", pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_ERROR)
                                                                    : radeon_rd(RADEON_AIC_STAT), radeon_rd(RADEON_CP_CSQ_STAT));
             stop_now();
             return -1;

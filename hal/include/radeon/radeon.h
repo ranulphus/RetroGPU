@@ -64,6 +64,9 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
                                          * ~/bench-archive/radeon-src/notes/r200.md): the R100's 2D engine, display,
                                          * cursor, memory controller, CP ring, GART and reset; its own CP microcode
                                          * (R200_cp_microcode), surface tile codes and 3D engine (not tri.c's: R2-3) */
+#define RADEON_FORCE_VAP        2048u   /* the RV350 and RV380 families (the nc6000's Mobility 9600, the X550): the VAP's
+                                         * clock forced on with the CP's when the CP starts (Linux's r300_clock_startup,
+                                         * r300.c:1357-1366); D6 */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */

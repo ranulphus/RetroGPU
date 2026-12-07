@@ -13,6 +13,7 @@ typedef struct {
     const pir_prog *p;
     const int *in_map, *out_map;
     int base, scratch0, scratch, kconst;
+    int r3xx;                           /* the R300 and R400 families: 256 instructions, no saturate or abs bits */
     const char *err;
 } cc;
 
@@ -41,10 +42,12 @@ static void emit(cc *c, int math, int op, int macro, int dtype, int dindex, unsi
                  const vsrc *b, const vsrc *d)
 {
     uint32_t *w;
-    if (c->v->n >= R500VS_MAX_INST) {
+    if (c->v->n >= (c->r3xx ? R300VS_MAX_INST : R500VS_MAX_INST)) {
         fail(c, "too many instructions");
         return;
     }
+    if (c->r3xx && (sat || a->abs || b->abs || d->abs))
+        fail(c, "a saturate or abs bit on the R300 family");      /* (never: the compiler's own forms instead) */
     if (dtype == R500VS_DST_TEMP && dindex >= R500VS_TEMPS)
         fail(c, "a temp out of range");
     if (dtype == R500VS_DST_OUT)
@@ -176,6 +179,143 @@ static void mad(cc *c, int dt, int di, unsigned mask, int sat, vsrc a, vsrc b, v
     emit(c, 0, macro ? 0 : R500VS_VE_MULTIPLY_ADD, macro, dt, di, mask, sat, &s[0], &s[1], &s[2]);
 }
 
+/* The instruction's own words, into dt/di with sat as given (the R300 family's clamp is one()'s) */
+static void body(cc *c, const pir_inst *in, vsrc *s, int dt, int di, unsigned mask, int sat)
+{
+    switch (in->op) {
+    case PIR_NOP:
+        return;
+    case PIR_MOV: case PIR_ABS: {       /* (ADD of nothing: Mesa's MOV) */
+        vsrc z = zero_of(&s[0]);
+        if (in->op == PIR_ABS && c->r3xx) {     /* (no abs bit: MAX(a, -a), one register) */
+            vsrc n = s[0];
+            n.neg ^= 15u;
+            vec2(c, R500VS_VE_MAXIMUM, dt, di, mask, sat, s[0], n);
+            return;
+        }
+        if (in->op == PIR_ABS)
+            s[0].abs = 1, s[0].neg = 0;
+        emit(c, 0, R500VS_VE_ADD, 0, dt, di, mask, sat, &s[0], &z, &z);
+        return;
+    }
+    case PIR_ADD: case PIR_SUB:
+        if (in->op == PIR_SUB)
+            s[1].neg ^= 15u;
+        vec2(c, R500VS_VE_ADD, dt, di, mask, sat, s[0], s[1]);
+        return;
+    case PIR_MUL: vec2(c, R500VS_VE_MULTIPLY, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_DP4: vec2(c, R500VS_VE_DOT_PRODUCT, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_DP3: case PIR_DPH:
+        /* (DP4: DP3 with both sources' w forced to 0, an unwritten w that may hold anything never multiplied in;
+         * DPH with the first's forced to 1) */
+        s[0].sel[3] = in->op == PIR_DP3 ? PIR_ZERO : PIR_ONE, s[0].neg &= 7u;
+        if (in->op == PIR_DP3)
+            s[1].sel[3] = PIR_ZERO, s[1].neg &= 7u;
+        vec2(c, R500VS_VE_DOT_PRODUCT, dt, di, mask, sat, s[0], s[1]);
+        return;
+    case PIR_DST: vec2(c, R500VS_VE_DISTANCE_VECTOR, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_MIN: vec2(c, R500VS_VE_MINIMUM, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_MAX: vec2(c, R500VS_VE_MAXIMUM, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_SGE: vec2(c, R500VS_VE_SET_GREATER_THAN_EQUAL, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_SLT: vec2(c, R500VS_VE_SET_LESS_THAN, dt, di, mask, sat, s[0], s[1]); return;
+    case PIR_MAD:
+        mad(c, dt, di, mask, sat, s[0], s[1], s[2]);
+        return;
+    case PIR_FRC: case PIR_FLR: case PIR_ARL: {
+        vsrc z = zero_of(&s[0]);
+        if (in->op == PIR_ARL) {
+            emit(c, 0, R500VS_VE_FLT2FIX_DX, 0, R500VS_DST_A0, 0, 1, 0, &s[0], &z, &z);
+            return;
+        }
+        if (in->op == PIR_FRC) {
+            emit(c, 0, R500VS_VE_FRACTION, 0, dt, di, mask, sat, &s[0], &z, &z);
+            return;
+        } else {                        /* x - FRC(x) */
+            const int t = scratch(c);
+            vsrc f = temp_src(t);
+            emit(c, 0, R500VS_VE_FRACTION, 0, R500VS_DST_TEMP, t, 15, 0, &s[0], &z, &z);
+            f.neg = 15;
+            vec2(c, R500VS_VE_ADD, dt, di, mask, sat, s[0], f);
+            return;
+        }
+    }
+    case PIR_XPD: {                     /* a.yzx b.zxy - a.zxy b.yzx: the second product first, into a temp */
+        const int t = scratch(c);
+        vsrc a1 = s[0], b1 = s[1], a2 = s[0], b2 = s[1], q = temp_src(t);
+        static const int rot1[4] = { 2, 0, 1, 3 }, rot2[4] = { 1, 2, 0, 3 };
+        int k;
+        for (k = 0; k < 4; k++) {
+            a1.sel[k] = s[0].sel[rot1[k]], a1.neg = (uint8_t)((a1.neg & ~(1u << k)) | ((s[0].neg >> rot1[k] & 1u) << k));
+            b1.sel[k] = s[1].sel[rot2[k]], b1.neg = (uint8_t)((b1.neg & ~(1u << k)) | ((s[1].neg >> rot2[k] & 1u) << k));
+            a2.sel[k] = s[0].sel[rot2[k]], a2.neg = (uint8_t)((a2.neg & ~(1u << k)) | ((s[0].neg >> rot2[k] & 1u) << k));
+            b2.sel[k] = s[1].sel[rot1[k]], b2.neg = (uint8_t)((b2.neg & ~(1u << k)) | ((s[1].neg >> rot1[k] & 1u) << k));
+        }
+        vec2(c, R500VS_VE_MULTIPLY, R500VS_DST_TEMP, t, 15, 0, a1, b1);
+        q.neg = 15;
+        mad(c, dt, di, mask & 7u, sat, a2, b2, q);
+        return;
+    }
+    case PIR_EX2: math1(c, R500VS_ME_EXP_BASE2_FULL_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_LG2: math1(c, R500VS_ME_LOG_BASE2_FULL_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_RCP: math1(c, R500VS_ME_RECIP_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_RSQ: math1(c, R500VS_ME_RECIP_SQRT_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_EXP: math1(c, R500VS_ME_EXP_BASE2_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_LOG: math1(c, R500VS_ME_LOG_BASE2_DX, dt, di, mask, sat, s[0]); return;
+    case PIR_POW: {                     /* (Mesa's ei_pow: the base in source 0, the exponent in source 2) */
+        vsrc m[3];
+        m[0] = scalar(s[0]), m[2] = scalar(s[1]);
+        m[1] = zero_of(&m[0]);
+        resolve(c, m, 3);
+        emit(c, 1, R500VS_ME_POWER_FUNC_FF, 0, dt, di, mask, sat, &m[0], &m[1], &m[2]);
+        return;
+    }
+    case PIR_LIT: {                     /* (Mesa's ei_lit: (x, w, 0, y), (y, w, 0, x), (y, x, 0, w)) */
+        vsrc m[3];
+        uint8_t x, y, w;
+        if (s[0].neg != 0 && s[0].neg != 15) {     /* (Mesa's negates every operand or none: a mixed one first made) */
+            const int t = scratch(c);
+            vsrc z = zero_of(&s[0]);
+            emit(c, 0, R500VS_VE_ADD, 0, R500VS_DST_TEMP, t, 15, 0, &s[0], &z, &z);
+            s[0] = temp_src(t);
+        }
+        x = s[0].sel[0], y = s[0].sel[1], w = s[0].sel[3];
+        m[0] = m[1] = m[2] = s[0];
+        m[0].sel[0] = x, m[0].sel[1] = w, m[0].sel[2] = PIR_ZERO, m[0].sel[3] = y;
+        m[1].sel[0] = y, m[1].sel[1] = w, m[1].sel[2] = PIR_ZERO, m[1].sel[3] = x;
+        m[2].sel[0] = y, m[2].sel[1] = x, m[2].sel[2] = PIR_ZERO, m[2].sel[3] = w;
+        emit(c, 1, R500VS_ME_LIGHT_COEFF_DX, 0, dt, di, mask, sat, &m[0], &m[1], &m[2]);
+        return;
+    }
+    case PIR_SIN: case PIR_COS: {
+        /* (Mesa's R500 transform: x reduced to [-pi, pi] by fract(x / 2pi + 0.5) 2pi - pi first; the R300 family's
+         * math unit isn't trusted with them: Mesa expands them in MADs there, the CPU draws such a program here) */
+        if (c->r3xx) {
+            fail(c, "SIN or COS on the R300 family");
+            return;
+        }
+        const int t = scratch(c);
+        vsrc a = scalar(s[0]), k, r = temp_src(t), m[3];
+        memset(&k, 0, sizeof k), k.kind = R500VS_SRC_CONST, k.index = kslot(c), k.used = 1;
+        m[0] = a, m[1] = k, m[2] = k;
+        m[1].sel[0] = m[1].sel[1] = m[1].sel[2] = m[1].sel[3] = 0;      /* 1 / 2pi */
+        m[2].sel[0] = m[2].sel[1] = m[2].sel[2] = m[2].sel[3] = 1;      /* 0.5 */
+        mad(c, R500VS_DST_TEMP, t, 1, 0, m[0], m[1], m[2]);
+        r.sel[0] = r.sel[1] = r.sel[2] = r.sel[3] = 0;
+        m[1] = zero_of(&r);
+        emit(c, 0, R500VS_VE_FRACTION, 0, R500VS_DST_TEMP, t, 1, 0, &r, &m[1], &m[1]);
+        m[0] = r, m[1] = k, m[2] = k;
+        m[1].sel[0] = m[1].sel[1] = m[1].sel[2] = m[1].sel[3] = 2;      /* 2pi */
+        m[2].sel[0] = m[2].sel[1] = m[2].sel[2] = m[2].sel[3] = 3;      /* -pi */
+        mad(c, R500VS_DST_TEMP, t, 1, 0, m[0], m[1], m[2]);
+        math1(c, in->op == PIR_SIN ? R500VS_ME_SIN : R500VS_ME_COS, dt, di, mask, sat, r);
+        return;
+    }
+    default:
+        fail(c, "an opcode a vertex program can't run");
+        return;
+    }
+}
+
 static void one(cc *c, const pir_inst *in)
 {
     vsrc s[3];
@@ -195,136 +335,34 @@ static void one(cc *c, const pir_inst *in)
         dt = R500VS_DST_OUT;
     } else
         return;
-    switch (in->op) {
-    case PIR_NOP:
-        return;
-    case PIR_MOV: case PIR_ABS: {       /* (ADD of nothing: Mesa's MOV) */
-        vsrc z = zero_of(&s[0]);
-        if (in->op == PIR_ABS)
-            s[0].abs = 1, s[0].neg = 0;
-        emit(c, 0, R500VS_VE_ADD, 0, dt, di, mask, in->sat, &s[0], &z, &z);
-        return;
-    }
-    case PIR_ADD: case PIR_SUB:
-        if (in->op == PIR_SUB)
-            s[1].neg ^= 15u;
-        vec2(c, R500VS_VE_ADD, dt, di, mask, in->sat, s[0], s[1]);
-        return;
-    case PIR_MUL: vec2(c, R500VS_VE_MULTIPLY, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_DP4: vec2(c, R500VS_VE_DOT_PRODUCT, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_DP3: case PIR_DPH:
-        /* (DP4: DP3 with both sources' w forced to 0, an unwritten w that may hold anything never multiplied in;
-         * DPH with the first's forced to 1) */
-        s[0].sel[3] = in->op == PIR_DP3 ? PIR_ZERO : PIR_ONE, s[0].neg &= 7u;
-        if (in->op == PIR_DP3)
-            s[1].sel[3] = PIR_ZERO, s[1].neg &= 7u;
-        vec2(c, R500VS_VE_DOT_PRODUCT, dt, di, mask, in->sat, s[0], s[1]);
-        return;
-    case PIR_DST: vec2(c, R500VS_VE_DISTANCE_VECTOR, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_MIN: vec2(c, R500VS_VE_MINIMUM, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_MAX: vec2(c, R500VS_VE_MAXIMUM, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_SGE: vec2(c, R500VS_VE_SET_GREATER_THAN_EQUAL, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_SLT: vec2(c, R500VS_VE_SET_LESS_THAN, dt, di, mask, in->sat, s[0], s[1]); return;
-    case PIR_MAD:
-        mad(c, dt, di, mask, in->sat, s[0], s[1], s[2]);
-        return;
-    case PIR_FRC: case PIR_FLR: case PIR_ARL: {
-        vsrc z = zero_of(&s[0]);
-        if (in->op == PIR_ARL) {
-            emit(c, 0, R500VS_VE_FLT2FIX_DX, 0, R500VS_DST_A0, 0, 1, 0, &s[0], &z, &z);
-            return;
-        }
-        if (in->op == PIR_FRC) {
-            emit(c, 0, R500VS_VE_FRACTION, 0, dt, di, mask, in->sat, &s[0], &z, &z);
-            return;
-        } else {                        /* x - FRC(x) */
-            const int t = scratch(c);
-            vsrc f = temp_src(t);
-            emit(c, 0, R500VS_VE_FRACTION, 0, R500VS_DST_TEMP, t, 15, 0, &s[0], &z, &z);
-            f.neg = 15;
-            vec2(c, R500VS_VE_ADD, dt, di, mask, in->sat, s[0], f);
-            return;
-        }
-    }
-    case PIR_XPD: {                     /* a.yzx b.zxy - a.zxy b.yzx: the second product first, into a temp */
+    if (c->r3xx && in->sat && dt != R500VS_DST_A0) {
+        /* (no saturate bit: the result into a temp, then MAX against 0 and MIN against 1 into the destination, both
+         * the temp's own register with the selectors' 0 and 1) */
         const int t = scratch(c);
-        vsrc a1 = s[0], b1 = s[1], a2 = s[0], b2 = s[1], q = temp_src(t);
-        static const int rot1[4] = { 2, 0, 1, 3 }, rot2[4] = { 1, 2, 0, 3 };
-        int k;
-        for (k = 0; k < 4; k++) {
-            a1.sel[k] = s[0].sel[rot1[k]], a1.neg = (uint8_t)((a1.neg & ~(1u << k)) | ((s[0].neg >> rot1[k] & 1u) << k));
-            b1.sel[k] = s[1].sel[rot2[k]], b1.neg = (uint8_t)((b1.neg & ~(1u << k)) | ((s[1].neg >> rot2[k] & 1u) << k));
-            a2.sel[k] = s[0].sel[rot2[k]], a2.neg = (uint8_t)((a2.neg & ~(1u << k)) | ((s[0].neg >> rot2[k] & 1u) << k));
-            b2.sel[k] = s[1].sel[rot1[k]], b2.neg = (uint8_t)((b2.neg & ~(1u << k)) | ((s[1].neg >> rot1[k] & 1u) << k));
-        }
-        vec2(c, R500VS_VE_MULTIPLY, R500VS_DST_TEMP, t, 15, 0, a1, b1);
-        q.neg = 15;
-        mad(c, dt, di, mask & 7u, in->sat, a2, b2, q);
+        vsrc r = temp_src(t), lo = r, hi = r;
+        lo.sel[0] = lo.sel[1] = lo.sel[2] = lo.sel[3] = PIR_ZERO;
+        hi.sel[0] = hi.sel[1] = hi.sel[2] = hi.sel[3] = PIR_ONE;
+        body(c, in, s, R500VS_DST_TEMP, t, mask, 0);
+        vec2(c, R500VS_VE_MAXIMUM, R500VS_DST_TEMP, t, mask, 0, r, lo);
+        vec2(c, R500VS_VE_MINIMUM, dt, di, mask, 0, r, hi);
         return;
     }
-    case PIR_EX2: math1(c, R500VS_ME_EXP_BASE2_FULL_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_LG2: math1(c, R500VS_ME_LOG_BASE2_FULL_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_RCP: math1(c, R500VS_ME_RECIP_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_RSQ: math1(c, R500VS_ME_RECIP_SQRT_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_EXP: math1(c, R500VS_ME_EXP_BASE2_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_LOG: math1(c, R500VS_ME_LOG_BASE2_DX, dt, di, mask, in->sat, s[0]); return;
-    case PIR_POW: {                     /* (Mesa's ei_pow: the base in source 0, the exponent in source 2) */
-        vsrc m[3];
-        m[0] = scalar(s[0]), m[2] = scalar(s[1]);
-        m[1] = zero_of(&m[0]);
-        resolve(c, m, 3);
-        emit(c, 1, R500VS_ME_POWER_FUNC_FF, 0, dt, di, mask, in->sat, &m[0], &m[1], &m[2]);
-        return;
-    }
-    case PIR_LIT: {                     /* (Mesa's ei_lit: (x, w, 0, y), (y, w, 0, x), (y, x, 0, w)) */
-        vsrc m[3];
-        uint8_t x, y, w;
-        if (s[0].neg != 0 && s[0].neg != 15) {     /* (Mesa's negates every operand or none: a mixed one first made) */
-            const int t = scratch(c);
-            vsrc z = zero_of(&s[0]);
-            emit(c, 0, R500VS_VE_ADD, 0, R500VS_DST_TEMP, t, 15, 0, &s[0], &z, &z);
-            s[0] = temp_src(t);
-        }
-        x = s[0].sel[0], y = s[0].sel[1], w = s[0].sel[3];
-        m[0] = m[1] = m[2] = s[0];
-        m[0].sel[0] = x, m[0].sel[1] = w, m[0].sel[2] = PIR_ZERO, m[0].sel[3] = y;
-        m[1].sel[0] = y, m[1].sel[1] = w, m[1].sel[2] = PIR_ZERO, m[1].sel[3] = x;
-        m[2].sel[0] = y, m[2].sel[1] = x, m[2].sel[2] = PIR_ZERO, m[2].sel[3] = w;
-        emit(c, 1, R500VS_ME_LIGHT_COEFF_DX, 0, dt, di, mask, in->sat, &m[0], &m[1], &m[2]);
-        return;
-    }
-    case PIR_SIN: case PIR_COS: {
-        /* (Mesa's R500 transform: x reduced to [-pi, pi] by fract(x / 2pi + 0.5) 2pi - pi first) */
-        const int t = scratch(c);
-        vsrc a = scalar(s[0]), k, r = temp_src(t), m[3];
-        memset(&k, 0, sizeof k), k.kind = R500VS_SRC_CONST, k.index = kslot(c), k.used = 1;
-        m[0] = a, m[1] = k, m[2] = k;
-        m[1].sel[0] = m[1].sel[1] = m[1].sel[2] = m[1].sel[3] = 0;      /* 1 / 2pi */
-        m[2].sel[0] = m[2].sel[1] = m[2].sel[2] = m[2].sel[3] = 1;      /* 0.5 */
-        mad(c, R500VS_DST_TEMP, t, 1, 0, m[0], m[1], m[2]);
-        r.sel[0] = r.sel[1] = r.sel[2] = r.sel[3] = 0;
-        m[1] = zero_of(&r);
-        emit(c, 0, R500VS_VE_FRACTION, 0, R500VS_DST_TEMP, t, 1, 0, &r, &m[1], &m[1]);
-        m[0] = r, m[1] = k, m[2] = k;
-        m[1].sel[0] = m[1].sel[1] = m[1].sel[2] = m[1].sel[3] = 2;      /* 2pi */
-        m[2].sel[0] = m[2].sel[1] = m[2].sel[2] = m[2].sel[3] = 3;      /* -pi */
-        mad(c, R500VS_DST_TEMP, t, 1, 0, m[0], m[1], m[2]);
-        math1(c, in->op == PIR_SIN ? R500VS_ME_SIN : R500VS_ME_COS, dt, di, mask, in->sat, r);
-        return;
-    }
-    default:
-        fail(c, "an opcode a vertex program can't run");
-        return;
-    }
+    body(c, in, s, dt, di, mask, in->sat);
 }
 
 int r500_vs_compile(const pir_prog *p, const int *in_map, const int *out_map, int const_base, r500_vs *v)
+{
+    return r500_vs_compile_family(p, in_map, out_map, const_base, R500VS_FAMILY_R5XX, v);
+}
+
+int r500_vs_compile_family(const pir_prog *p, const int *in_map, const int *out_map, int const_base, int family,
+                           r500_vs *v)
 {
     cc c;
     int i;
     memset(v, 0, sizeof *v);
     c.v = v, c.p = p, c.in_map = in_map, c.out_map = out_map, c.base = const_base, c.scratch0 = p->ntemps;
-    c.scratch = 0, c.kconst = -1, c.err = NULL;
+    c.scratch = 0, c.kconst = -1, c.err = NULL, c.r3xx = family == R500VS_FAMILY_R3XX;
     if (p->kind != PIR_VERTEX)
         fail(&c, "not a vertex program");
     for (i = 0; i < p->n && !c.err; i++)
