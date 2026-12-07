@@ -7,6 +7,7 @@
  * tells the back end when a texture's levels change (dirty, tex_sub) or it
  * goes (tex_free). */
 #include "gl_tex.h"
+#include "gl_fbo.h"
 #include "../dgl/dgl.h"
 #include "../backend/backend.h"
 #include "mga/sys.h"                   /* sys_time_us */
@@ -156,6 +157,7 @@ MGA_HOT static dgl_texture *get(GLuint name, int create)
         t->mag_filter = GL_LINEAR;
         t->wrap_s = t->wrap_t = GL_REPEAT;
         t->max_level = 1000;
+        t->compare_mode = GL_NONE, t->compare_func = GL_LEQUAL, t->depth_mode = GL_LUMINANCE;
         if (name >= MAX_TEXTURES)
             far_tex[nfar++] = t;
         else
@@ -291,6 +293,29 @@ MGA_HOT dgl_texture *dgl_unit_texture(int unit)
     return t && DGL_LEVEL_DEFINED(&t->level[0]) ? t : NULL;
 }
 
+dgl_texture *dgl_texture_named(GLuint name) { return name ? get(name, 0) : NULL; }
+dgl_texture *dgl_unit_texture_bound(void) { return get(bound, 0); }
+
+int dgl_tex_level_alloc(dgl_texture *t, int level, int w, int h, int ifc, GLint ifmt)
+{
+    dgl_level *L = &t->level[level];
+    if (dgl_be->tex_change)
+        dgl_be->tex_change(t);
+    shadow_sub(L);
+    free(L->rgba), free(L->px), free(L->idx), free(L->comp);
+    L->rgba = L->px = L->idx = L->comp = NULL;
+    L->st = DGL_ST_RGBA8;
+    L->comp_size = 0;
+    if (!(L->rgba = (unsigned char *)calloc((size_t)w * h, 4))) {
+        L->w = L->h = 0;
+        return -1;
+    }
+    L->w = w, L->h = h, L->ifc = ifc, L->ifmt = ifmt;
+    shadow_add(L);
+    t->dirty = 1;
+    return 0;
+}
+
 /* ---- Cube maps (GL_ARB_texture_cube_map, docs/dx7.md X2) -------------------------------------------------- */
 
 static int cube_caps(void)
@@ -298,6 +323,20 @@ static int cube_caps(void)
     dgl_caps c;
     dgl_get_caps(&c);
     return c.cube;
+}
+
+static int depth_caps(void)                     /* (D10: GL_ARB_depth_texture and GL_ARB_shadow drawn) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.depth_tex;
+}
+
+static int border_caps(void)                    /* (GL_ARB_texture_border_clamp) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.border_clamp;
 }
 
 /* A cube map by name (0: the default one), made a cube map with its faces when created. */
@@ -314,6 +353,7 @@ static dgl_texture *get_cube(GLuint name, int create)
         t->wrap_s = t->wrap_t = GL_REPEAT;
         t->max_level = 1000;
         t->max_aniso = 1.0f;
+        t->compare_mode = GL_NONE, t->compare_func = GL_LEQUAL, t->depth_mode = GL_LUMINANCE;
         t->target = GL_TEXTURE_CUBE_MAP_ARB;
     }
     if (t && create && !t->faces && (!t->target || t->target == GL_TEXTURE_CUBE_MAP_ARB)) {
@@ -443,6 +483,7 @@ void APIENTRY glDeleteTextures(GLsizei n, const GLuint *names)
             dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
         }
         destroy(names[i]);
+        dgl_fbo_tex_changed(NULL);              /* (an attachment's texture may have gone: D10) */
     }
 }
 
@@ -477,7 +518,10 @@ static void param(GLenum target, GLenum pname, GLfloat f)
         t->mag_filter = (GLenum)v;
         break;
     case GL_TEXTURE_WRAP_S: case GL_TEXTURE_WRAP_T:
-        if (v != GL_REPEAT && v != GL_CLAMP && v != GL_CLAMP_TO_EDGE) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (v != GL_REPEAT && v != GL_CLAMP && v != GL_CLAMP_TO_EDGE && (v != GL_CLAMP_TO_BORDER_ARB || !border_caps())) {
+            dgl_gl_error(GL_INVALID_ENUM);
+            return;
+        }
         if (pname == GL_TEXTURE_WRAP_S) t->wrap_s = (GLenum)v; else t->wrap_t = (GLenum)v;
         t->dirty = 1;                   /* small levels are widened differently */
         break;
@@ -493,10 +537,42 @@ static void param(GLenum target, GLenum pname, GLfloat f)
         break;
     case GL_TEXTURE_PRIORITY:
         return;                         /* accepted, no effect */
+    case GL_TEXTURE_COMPARE_MODE_ARB:   /* (D10: GL_ARB_shadow) */
+        if (!depth_caps()) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (v != GL_NONE && v != GL_COMPARE_R_TO_TEXTURE_ARB) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        t->compare_mode = (GLenum)v;
+        break;
+    case GL_TEXTURE_COMPARE_FUNC_ARB:   /* (GL_EXT_shadow_funcs: all eight) */
+        if (!depth_caps()) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (v < GL_NEVER || v > GL_ALWAYS) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        t->compare_func = (GLenum)v;
+        break;
+    case GL_DEPTH_TEXTURE_MODE_ARB:
+        if (!depth_caps()) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (v != GL_LUMINANCE && v != GL_INTENSITY && v != GL_ALPHA) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        t->depth_mode = (GLenum)v;
+        break;
     default:
         dgl_gl_error(GL_INVALID_ENUM);
         return;
     }
+    dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
+}
+
+/* The border colour (clamped to 0..1, as GL keeps it). */
+static void set_border(GLenum target, const GLfloat *c)
+{
+    dgl_texture *t;
+    int i;
+    if (target == GL_TEXTURE_CUBE_MAP_ARB && cube_caps())
+        t = get_cube(bound_cube, 1);
+    else if (target != GL_TEXTURE_2D) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    else
+        t = get(bound, 1);
+    if (!t) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
+    for (i = 0; i < 4; i++)
+        t->border[i] = c[i] < 0 ? 0 : c[i] > 1 ? 1 : c[i];
+    t->dirty = 1;
     dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
 }
 
@@ -505,8 +581,8 @@ void APIENTRY glTexParameterf(GLenum target, GLenum pname, GLfloat v) { param(ta
 
 void APIENTRY glTexParameterfv(GLenum target, GLenum pname, const GLfloat *v)
 {
-    if (pname == GL_TEXTURE_BORDER_COLOR) {         /* borders are not drawn (PRD §8.3) */
-        if (target != GL_TEXTURE_2D && (target != GL_TEXTURE_CUBE_MAP_ARB || !cube_caps())) dgl_gl_error(GL_INVALID_ENUM);
+    if (pname == GL_TEXTURE_BORDER_COLOR) {         /* (kept; drawn where the back end draws borders: D10) */
+        set_border(target, v);
         return;
     }
     param(target, pname, v[0]);
@@ -515,7 +591,11 @@ void APIENTRY glTexParameterfv(GLenum target, GLenum pname, const GLfloat *v)
 void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLint *v)
 {
     if (pname == GL_TEXTURE_BORDER_COLOR) {
-        if (target != GL_TEXTURE_2D && (target != GL_TEXTURE_CUBE_MAP_ARB || !cube_caps())) dgl_gl_error(GL_INVALID_ENUM);
+        GLfloat c[4];
+        int i;
+        for (i = 0; i < 4; i++)                     /* (integers map -2^31..2^31-1 onto -1..1, as GL says) */
+            c[i] = (GLfloat)((2.0 * v[i] + 1.0) / 4294967295.0);
+        set_border(target, c);
         return;
     }
     param(target, pname, (GLfloat)v[0]);
@@ -535,7 +615,13 @@ static int get_param(GLenum target, GLenum pname, GLfloat *v)
     case GL_TEXTURE_MAX_LEVEL: v[0] = (GLfloat)t->max_level; return 1;
     case GL_TEXTURE_PRIORITY: v[0] = 1.0f; return 1;
     case GL_TEXTURE_RESIDENT: { int rgba[4]; v[0] = (GLfloat)dgl_be->tex_info(t, rgba); return 1; }
-    case GL_TEXTURE_BORDER_COLOR: v[0] = v[1] = v[2] = v[3] = 0; return 4;
+    case GL_TEXTURE_BORDER_COLOR: v[0] = t->border[0], v[1] = t->border[1], v[2] = t->border[2], v[3] = t->border[3];
+        return 4;
+    case GL_TEXTURE_COMPARE_MODE_ARB: case GL_TEXTURE_COMPARE_FUNC_ARB: case GL_DEPTH_TEXTURE_MODE_ARB:
+        if (!depth_caps()) { dgl_gl_error(GL_INVALID_ENUM); return 0; }
+        v[0] = (GLfloat)(pname == GL_TEXTURE_COMPARE_MODE_ARB ? t->compare_mode : pname == GL_TEXTURE_COMPARE_FUNC_ARB
+                         ? t->compare_func : t->depth_mode);
+        return 1;
     default: dgl_gl_error(GL_INVALID_ENUM); return 0;
     }
 }
@@ -585,6 +671,9 @@ void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname,
         break;
     }
     case GL_TEXTURE_LUMINANCE_SIZE: case GL_TEXTURE_INTENSITY_SIZE: out[0] = 0; break;
+    case GL_TEXTURE_DEPTH_SIZE_ARB:             /* (D10: a depth level's bits as its format asked) */
+        out[0] = L && L->rgba && L->ifc == DGL_IF_DEPTH ? dgl_depth_bits(L->ifmt) : 0;
+        break;
     case GL_TEXTURE_COMPRESSED_ARB: out[0] = L && L->comp ? 1 : 0; break;
     case GL_TEXTURE_COMPRESSED_IMAGE_SIZE_ARB:
         if (!L || !L->comp) { dgl_gl_error(GL_INVALID_OPERATION); return; }
@@ -770,9 +859,24 @@ void APIENTRY glGetTexEnviv(GLenum target, GLenum pname, GLint *v)
 /* ---- Uploads ------------------------------------------------------------- */
 static int is_pow2(int v) { return v > 0 && !(v & (v - 1)); }
 
+static int depth_type_bytes(GLenum type)
+{
+    switch (type) {
+    case GL_UNSIGNED_BYTE: case GL_BYTE: return 1;
+    case GL_UNSIGNED_SHORT: case GL_SHORT: return 2;
+    case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT: return 4;
+    default: return 0;
+    }
+}
+
 static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
 {
-    if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE || !dgl_format_bytes(format)) {
+    if (format == GL_DEPTH_COMPONENT && depth_caps()) {     /* (D10: depth textures, 2D only, as the extension) */
+        if (target != GL_TEXTURE_2D || !depth_type_bytes(type)) {
+            dgl_gl_error(GL_INVALID_ENUM);
+            return 0;
+        }
+    } else if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE || !dgl_format_bytes(format)) {
         dgl_gl_error(GL_INVALID_ENUM);
         return 0;
     }
@@ -827,6 +931,36 @@ static void narrow_rect(dgl_level *L, const uint32_t *tmp, GLint *x, GLint *y, G
     *x += x0, *y += y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
 }
 
+/* Client depths (GL_DEPTH_COMPONENT of any of GL's integer types or GL_FLOAT; integers normalised as GL converts
+ * them) into a depth level's 32-bit form, rounded to bits (dgl_depth_bits) and widened again so that 0 and the most
+ * stay 0 and 2^32-1: what OSMesa keeps of a DEPTH_COMPONENT24 texture, to within 2^-24. */
+static void unpack_depth(GLenum type, const void *pixels, int w, int h, uint32_t *dst, int dst_stride, int bits)
+{
+    int b = depth_type_bytes(type), y, x;
+    int stride = (w * b + dgl_gl.unpack_align - 1) / dgl_gl.unpack_align * dgl_gl.unpack_align;
+    double top = bits == 32 ? 4294967295.0 : (double)((1u << bits) - 1u);
+    for (y = 0; y < h; y++) {
+        const unsigned char *s = (const unsigned char *)pixels + (size_t)y * stride;
+        uint32_t *d = dst + (size_t)y * dst_stride;
+        for (x = 0; x < w; x++) {
+            double v;
+            uint32_t q;
+            switch (type) {
+            case GL_UNSIGNED_BYTE: v = s[x] / 255.0; break;
+            case GL_BYTE: v = ((const signed char *)s)[x] / 127.0; break;
+            case GL_UNSIGNED_SHORT: v = ((const uint16_t *)s)[x] / 65535.0; break;
+            case GL_SHORT: v = ((const int16_t *)s)[x] / 32767.0; break;
+            case GL_UNSIGNED_INT: v = ((const uint32_t *)s)[x] / 4294967295.0; break;
+            case GL_INT: v = ((const int32_t *)s)[x] / 2147483647.0; break;
+            default: v = ((const float *)s)[x]; break;
+            }
+            v = v < 0 ? 0 : v > 1 ? 1 : v;
+            q = (uint32_t)(v * top + 0.5);
+            d[x] = bits == 32 ? q : bits == 16 ? q * 0x10001u : q << 8 | q >> 16;
+        }
+    }
+}
+
 /* Copy client rows of 8-bit colour indices. */
 static void unpack_idx(const void *pixels, int w, int h, unsigned char *dst, int dst_stride)
 {
@@ -849,8 +983,13 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
     max = caps.max_texture_size;
     if (!check_upload(target, level, format, type))
         return;
-    if (ifc < 0 || border != 0 || !is_pow2(w) || !is_pow2(h) || w > max || h > max) {
+    if (ifc < 0 || border != 0 || !is_pow2(w) || !is_pow2(h) || w > max || h > max ||
+        (ifc == DGL_IF_DEPTH && !depth_caps())) {
         dgl_gl_error(GL_INVALID_VALUE);
+        return;
+    }
+    if ((ifc == DGL_IF_DEPTH) != (format == GL_DEPTH_COMPONENT)) {
+        dgl_gl_error(GL_INVALID_OPERATION);          /* (depths only into depth textures, and back) */
         return;
     }
     if ((ifc == DGL_IF_INDEX) != (format == GL_COLOR_INDEX)) {
@@ -888,6 +1027,9 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
     if (L->idx) {
         if (pixels)
             unpack_idx(pixels, w, h, L->idx, w);
+    } else if (ifc == DGL_IF_DEPTH) {               /* (D10: 32-bit depths, never held smaller) */
+        if (pixels)
+            unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba, w, dgl_depth_bits(internalformat));
     } else {
         if (pixels)
             unpack(format, pixels, w, h, L->rgba, w * 4, ifc);
@@ -898,6 +1040,7 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
     shadow_add(L);
     shadow_loads++;
     t->dirty = 1;
+    dgl_fbo_tex_changed(t);                     /* (D10: an attachment's image may be this level) */
     dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
     FT_END();
 }
@@ -912,6 +1055,28 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
     DGL_GPU_QUIET();                            /* (the texels into the shadow copy; the engine only if it loads them) */
     if (!check_upload(target, level, format, type))
         return;
+    if (format == GL_DEPTH_COMPONENT) {         /* (D10: a depth texture's rectangle) */
+        int face;
+        t = target_texture(target, 0, &face);
+        L = t ? &t->level[level] : NULL;
+        if (!L || !L->rgba || L->ifc != DGL_IF_DEPTH) {
+            dgl_gl_error(GL_INVALID_OPERATION);
+            return;
+        }
+        if (x < 0 || y < 0 || w < 0 || h < 0 || x + w > L->w || y + h > L->h) {
+            dgl_gl_error(GL_INVALID_VALUE);
+            return;
+        }
+        if (w && h) {
+            if (dgl_be->tex_change)
+                dgl_be->tex_change(t);
+            unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba + (size_t)y * L->w + x, L->w, dgl_depth_bits(L->ifmt));
+            t->dirty = 1;
+            dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
+        }
+        FT_END();
+        return;
+    }
     {
         int face;
         t = target_texture(target, 0, &face);

@@ -7,7 +7,26 @@
  * the frame into a texture this way. */
 #include "gl_state.h"
 #include "gl_tex.h"
+#include "gl_fbo.h"
 #include <stdlib.h>
+
+/* D10: the rectangle's depths (0..1, rows up), the depth buffer's or a framebuffer object's depth attachment; NULL
+ * (the error recorded) when there are none to read. */
+static float *read_depths(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    float *d = (float *)malloc((size_t)(w ? w : 1) * (h ? h : 1) * sizeof(float));
+    if (!d) {
+        dgl_gl_error(GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    dgl_sync();
+    if (!dgl_read_depth(x, y, w, h, d)) {
+        free(d);
+        dgl_gl_error(GL_INVALID_OPERATION);
+        return NULL;
+    }
+    return d;
+}
 
 /* The rectangle as tightly packed RGBA8 rows, bottom-up; NULL on no memory. */
 static unsigned char *read_rect(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -31,6 +50,16 @@ void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat
     GLint unpack = dgl_gl.unpack_align, rowlen = dgl_gl.unpack_row_length;
     if (!dgl_tex_target_ok(target)) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (border != 0 || w < 0 || h < 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    if (dgl_ifmt_class((GLint)internalformat) == DGL_IF_DEPTH) {    /* (D10: from the depth buffer) */
+        float *d = read_depths(x, y, w, h);
+        if (!d)
+            return;
+        dgl_gl.unpack_align = 1, dgl_gl.unpack_row_length = 0;
+        glTexImage2D(target, level, (GLint)internalformat, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, d);
+        dgl_gl.unpack_align = unpack, dgl_gl.unpack_row_length = rowlen;
+        free(d);
+        return;
+    }
     if (!(buf = read_rect(x, y, w, h)))
         return;
     dgl_gl.unpack_align = 1;
@@ -50,6 +79,19 @@ void APIENTRY glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLi
     if (w < 0 || h < 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
     if (!w || !h)
         return;
+    {
+        const dgl_level *L = dgl_target_level(target, level);
+        if (L && L->rgba && L->ifc == DGL_IF_DEPTH) {   /* (D10: into a depth texture, from the depth buffer) */
+            float *d = read_depths(x, y, w, h);
+            if (!d)
+                return;
+            dgl_gl.unpack_align = 1, dgl_gl.unpack_row_length = 0;
+            glTexSubImage2D(target, level, xoffset, yoffset, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, d);
+            dgl_gl.unpack_align = unpack, dgl_gl.unpack_row_length = rowlen;
+            free(d);
+            return;
+        }
+    }
     if (!(buf = read_rect(x, y, w, h)))
         return;
     dgl_gl.unpack_align = 1;

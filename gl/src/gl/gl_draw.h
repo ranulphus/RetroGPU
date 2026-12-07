@@ -42,6 +42,7 @@ typedef struct {
 } dgl_sinks;
 
 extern dgl_sinks dgl_sink;
+extern int (*dgl_draw_gate)(void);   /* (vertex.c; D10: fbo.c's check while a framebuffer object is bound) */
 
 void dgl_transform(const dgl_vin *in, dgl_cvtx *out);
 void dgl_vertex_of(GLint i, dgl_vin *v);   /* the draw being assembled's vertex i (immediate or from the arrays) */

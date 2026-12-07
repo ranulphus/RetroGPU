@@ -4,7 +4,9 @@
  * replication, alpha 255, rows bottom-up as GL numbers them. */
 #include "gl_state.h"
 #include "gl_tex.h"
+#include "gl_fbo.h"
 #include "../dgl/dgl.h"
+#include <stdlib.h>
 #include <string.h>
 
 void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid *pixels)
@@ -13,6 +15,33 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
     unsigned char *row = (unsigned char *)pixels;
     int bpp, stride, i, j, n;
     if (w < 0 || h < 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    if (format == GL_DEPTH_COMPONENT) {     /* (D10: where the back end reads depths, or a framebuffer object's) */
+        float *d;
+        int b = type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;
+        if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (!dgl_ctx.active || (dgl_fbo_bound && !dgl_fbo_ok()))
+            return;
+        if (!(d = (float *)malloc((size_t)(w ? w : 1) * (h ? h : 1) * sizeof(float)))) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
+        dgl_sync();
+        if (!dgl_read_depth(x, y, w, h, d)) {
+            free(d);
+            dgl_gl_error(GL_INVALID_OPERATION);
+            return;
+        }
+        stride = (w * b + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
+        for (j = 0; j < h; j++, row += stride)
+            for (i = 0; i < w; i++) {
+                double v = d[(size_t)j * w + i];
+                switch (type) {
+                case GL_FLOAT: ((float *)row)[i] = (float)v; break;
+                case GL_UNSIGNED_INT: ((uint32_t *)row)[i] = (uint32_t)(v * 4294967295.0 + 0.5); break;
+                case GL_UNSIGNED_SHORT: ((uint16_t *)row)[i] = (uint16_t)(v * 65535.0 + 0.5); break;
+                default: row[i] = (unsigned char)(v * 255.0 + 0.5); break;
+                }
+            }
+        free(d);
+        return;
+    }
     if (type != GL_UNSIGNED_BYTE) { dgl_gl_error(GL_INVALID_ENUM); return; }
     switch (format) {
     case GL_RGBA: case GL_BGRA_EXT: bpp = 4; break;
@@ -23,6 +52,31 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         return;
     stride = w * bpp;
     stride = (stride + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
+    if (dgl_fbo_bound) {                    /* (D10: the bound framebuffer's colour, GL's rows already) */
+        if (!dgl_fbo_ok())
+            return;
+        dgl_sync();
+        for (j = 0; j < h; j++, row += stride) {
+            unsigned char *p = row;
+            for (i = 0; i < w; i += n) {
+                const uint8_t *q = px;
+                int k;
+                n = w - i < 4096 ? w - i : 4096;
+                if (!dgl_fbo_read(x + i, y + j, n, 1, px, 4 * n)) {
+                    dgl_gl_error(GL_INVALID_OPERATION);     /* (no colour, or GL_NONE to read) */
+                    return;
+                }
+                for (k = 0; k < n; k++, q += 4, p += bpp) {
+                    if (format == GL_RGBA || format == GL_RGB) { p[0] = q[0]; p[2] = q[2]; }
+                    else { p[0] = q[2]; p[2] = q[0]; }
+                    p[1] = q[1];
+                    if (bpp == 4)
+                        p[3] = q[3];
+                }
+            }
+        }
+        return;
+    }
     dgl_resolve();                          /* (multisampled: the samples averaged first) */
     dgl_sync();                             /* the LFB is not ordered with queued draws */
     dgl_regcrc("read");
@@ -70,7 +124,10 @@ static int which_buffer(GLenum mode)
 
 void APIENTRY glDrawBuffer(GLenum mode)
 {
-    int front = which_buffer(mode);
+    int front;
+    if (dgl_fbo_buffer(1, mode))            /* (D10: a framebuffer object's own) */
+        return;
+    front = which_buffer(mode);
     if (front < 0) { dgl_gl_error(mode == GL_BACK || mode == GL_BACK_LEFT ? GL_INVALID_OPERATION : GL_INVALID_ENUM); return; }
     dgl_gl.draw_buffer = mode;
     if (front == dgl_ctx.draw_front)
@@ -82,7 +139,10 @@ void APIENTRY glDrawBuffer(GLenum mode)
 
 void APIENTRY glReadBuffer(GLenum mode)
 {
-    int front = mode == GL_FRONT_AND_BACK || mode == GL_LEFT ? -1 : which_buffer(mode);
+    int front;
+    if (dgl_fbo_buffer(0, mode))
+        return;
+    front = mode == GL_FRONT_AND_BACK || mode == GL_LEFT ? -1 : which_buffer(mode);
     if (front < 0) { dgl_gl_error(mode == GL_BACK || mode == GL_BACK_LEFT ? GL_INVALID_OPERATION : GL_INVALID_ENUM); return; }
     dgl_gl.read_buffer = mode;
     dgl_ctx.read_front = front;

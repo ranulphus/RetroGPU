@@ -21,6 +21,10 @@ void soft_pick_lod(const soft_texture *tx, double bias, double dsdx, double dsdy
  * border colour where bilinear filtering reaches past them. */
 void soft_fetch8(const soft_texture *tx, const soft_pick *p, int32_t U, int32_t V, int out[4]);
 
+/* D10: the r (over q) a compare texture's texels are compared with, for the soft_sample that follows (the reference
+ * span sets it before each sample of such a texture). */
+void soft_sample_ref(double r);
+
 /* a and b (0..255) mixed by f (0..256 for b), rounded: the filters' step. */
 static inline int soft_lerp8(int a, int b, int f) { return (a * (256 - f) + b * f + 128) >> 8; }
 

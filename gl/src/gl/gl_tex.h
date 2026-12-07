@@ -8,7 +8,10 @@
 enum { DGL_ALPHA_OPAQUE, DGL_ALPHA_BINARY, DGL_ALPHA_GRADIENT };
 /* Internal format classes (what the texture keeps of its texels). */
 enum { DGL_IF_RGBA, DGL_IF_RGB, DGL_IF_RGB5_A1, DGL_IF_LUMINANCE, DGL_IF_LUMINANCE_ALPHA, DGL_IF_ALPHA,
-       DGL_IF_INTENSITY, DGL_IF_INDEX };
+       DGL_IF_INTENSITY, DGL_IF_INDEX,
+       DGL_IF_DEPTH };          /* (D10, GL_ARB_depth_texture: rgba holds a 32-bit depth a texel, 0..2^32-1 for 0..1, as
+                                 * precise as the internal format: dgl_depth_bits) */
+int dgl_depth_bits(GLint internalformat);      /* a depth format's bits: 16, 24 (GL_DEPTH_COMPONENT too) or 32 */
 
 /* texconv.c */
 int      dgl_alpha_class(const unsigned char *rgba, long n);
@@ -74,6 +77,10 @@ typedef struct dgl_texture {
     void    *be;                    /* the drawing back end's part (its copy), NULL until it makes one */
     GLenum   target;                /* GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP_ARB once bound (0 before) */
     dgl_level (*faces)[DGL_MAX_LEVELS];   /* a cube map's faces 1-5 (-X, +Y, -Y, +Z, -Z; +X is level[]) */
+    /* D10: GL_ARB_shadow's compare (GL_NONE or GL_COMPARE_R_TO_TEXTURE_ARB) and its function, GL_ARB_depth_texture's
+     * mode (GL_LUMINANCE, GL_INTENSITY, GL_ALPHA), the border colour (GL_CLAMP and GL_CLAMP_TO_BORDER's) */
+    GLenum   compare_mode, compare_func, depth_mode;
+    GLfloat  border[4];
 } dgl_texture;
 /* A cube map's face (0 +X .. 5 -Z, GL's order) level, or a 2D texture's (face 0). */
 #define DGL_FACE_LEVEL(t, f, l) ((f) ? &(t)->faces[(f) - 1][l] : &(t)->level[l])
@@ -98,6 +105,10 @@ typedef struct {
 extern dgl_tex_counts dgl_texc;
 
 dgl_texture *dgl_unit_texture(int unit);        /* a unit's bound texture; NULL when none or incomplete */
+dgl_texture *dgl_texture_named(GLuint name);    /* D10: the 2D texture or cube map of that name (NULL: none) */
+dgl_texture *dgl_unit_texture_bound(void);      /* the active unit's bound GL_TEXTURE_2D object (NULL: none yet) */
+int dgl_tex_level_alloc(dgl_texture *t, int level, int w, int h, int ifc, GLint ifmt);   /* a 2D level's GL copy made
+                                                   anew, RGBA8 or 32-bit depths, contents unset: 0, -1 no memory */
 /* A texture unit's environment (glTexEnv): the mode, its colour, and
  * GL_ARB_texture_env_combine's parameters for mode GL_COMBINE_ARB. */
 typedef struct {

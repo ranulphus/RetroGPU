@@ -141,24 +141,26 @@ static __attribute__((noinline)) void tex_with_r(const dgl_vin *in, dgl_cvtx *o)
      * (No arrays, no float compares: X2's first form cost GLQuake a third more in the vertex stage on the P3.) */
     float r0 = in->texr[0], r1 = in->texr[1];
     if (dgl_gl.tex_identity) {
-        o->s = in->tex[0]; o->t = in->tex[1]; o->tr = r0;
+        o->s = in->tex[0]; o->t = in->tex[1]; o->tr = r0; o->q = 1;
     } else {
         const float *t = dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
-        float q = t[3] * in->tex[0] + t[7] * in->tex[1] + t[11] * r0 + t[15];
+        float q = t[3] * in->tex[0] + t[7] * in->tex[1] + t[11] * r0 + t[15], iq;
         q = q != 0 ? q : 1;
-        o->s = (t[0] * in->tex[0] + t[4] * in->tex[1] + t[8] * r0 + t[12]) / q;
-        o->t = (t[1] * in->tex[0] + t[5] * in->tex[1] + t[9] * r0 + t[13]) / q;
-        o->tr = (t[2] * in->tex[0] + t[6] * in->tex[1] + t[10] * r0 + t[14]) / q;
+        iq = dgl_gl.tex_proj & 1u ? (o->q = q, 1.0f) : 1.0f / q;   /* (projective: q kept, divided per pixel) */
+        o->s = (t[0] * in->tex[0] + t[4] * in->tex[1] + t[8] * r0 + t[12]) * iq;
+        o->t = (t[1] * in->tex[0] + t[5] * in->tex[1] + t[9] * r0 + t[13]) * iq;
+        o->tr = (t[2] * in->tex[0] + t[6] * in->tex[1] + t[10] * r0 + t[14]) * iq;
     }
     if (dgl_gl.tex1_identity) {
-        o->s1 = in->tex1[0]; o->t1 = in->tex1[1]; o->tr1 = r1;
+        o->s1 = in->tex1[0]; o->t1 = in->tex1[1]; o->tr1 = r1; o->q1 = 1;
     } else {
         const float *t = dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m;
-        float q = t[3] * in->tex1[0] + t[7] * in->tex1[1] + t[11] * r1 + t[15];
+        float q = t[3] * in->tex1[0] + t[7] * in->tex1[1] + t[11] * r1 + t[15], iq;
         q = q != 0 ? q : 1;
-        o->s1 = (t[0] * in->tex1[0] + t[4] * in->tex1[1] + t[8] * r1 + t[12]) / q;
-        o->t1 = (t[1] * in->tex1[0] + t[5] * in->tex1[1] + t[9] * r1 + t[13]) / q;
-        o->tr1 = (t[2] * in->tex1[0] + t[6] * in->tex1[1] + t[10] * r1 + t[14]) / q;
+        iq = dgl_gl.tex_proj & 2u ? (o->q1 = q, 1.0f) : 1.0f / q;
+        o->s1 = (t[0] * in->tex1[0] + t[4] * in->tex1[1] + t[8] * r1 + t[12]) * iq;
+        o->t1 = (t[1] * in->tex1[0] + t[5] * in->tex1[1] + t[9] * r1 + t[13]) * iq;
+        o->tr1 = (t[2] * in->tex1[0] + t[6] * in->tex1[1] + t[10] * r1 + t[14]) * iq;
     }
 }
 
@@ -181,15 +183,16 @@ static __attribute__((noinline)) void tex_generated(const dgl_vin *in, dgl_cvtx 
     for (u = 0; u < 2; u++) {
         const float *c = u ? c1 : c0, *t = u ? dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m
                                              : dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
-        float q = t[3] * c[0] + t[7] * c[1] + t[11] * c[2] + t[15] * c[3], s, tt, r;
+        float q = t[3] * c[0] + t[7] * c[1] + t[11] * c[2] + t[15] * c[3], s, tt, r, iq;
         q = q != 0 ? q : 1;
-        s = (t[0] * c[0] + t[4] * c[1] + t[8] * c[2] + t[12] * c[3]) / q;
-        tt = (t[1] * c[0] + t[5] * c[1] + t[9] * c[2] + t[13] * c[3]) / q;
-        r = (t[2] * c[0] + t[6] * c[1] + t[10] * c[2] + t[14] * c[3]) / q;
+        iq = dgl_gl.tex_proj >> u & 1u ? 1.0f : 1.0f / q;          /* (projective: q kept, divided per pixel) */
+        s = (t[0] * c[0] + t[4] * c[1] + t[8] * c[2] + t[12] * c[3]) * iq;
+        tt = (t[1] * c[0] + t[5] * c[1] + t[9] * c[2] + t[13] * c[3]) * iq;
+        r = (t[2] * c[0] + t[6] * c[1] + t[10] * c[2] + t[14] * c[3]) * iq;
         if (u)
-            o->s1 = s, o->t1 = tt, o->tr1 = r;
+            o->s1 = s, o->t1 = tt, o->tr1 = r, o->q1 = q;
         else
-            o->s = s, o->t = tt, o->tr = r;
+            o->s = s, o->t = tt, o->tr = r, o->q = q;
     }
 }
 
@@ -218,6 +221,10 @@ MGA_HOT void dgl_transform(const dgl_vin *in, dgl_cvtx *o)
             const float *t = dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
             float q = t[3] * in->tex[0] + t[7] * in->tex[1] + t[15];
             q = q != 0 ? q : 1;
+            if (__builtin_expect(dgl_gl.tex_proj & 1u, 0)) {      /* (D10: q kept, the back end divides per pixel) */
+                o->q = q, o->tr = t[2] * in->tex[0] + t[6] * in->tex[1] + t[14];
+                q = 1;
+            }
             o->s = (t[0] * in->tex[0] + t[4] * in->tex[1] + t[12]) / q;
             o->t = (t[1] * in->tex[0] + t[5] * in->tex[1] + t[13]) / q;
         }
@@ -227,6 +234,10 @@ MGA_HOT void dgl_transform(const dgl_vin *in, dgl_cvtx *o)
             const float *t = dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m;
             float q = t[3] * in->tex1[0] + t[7] * in->tex1[1] + t[15];
             q = q != 0 ? q : 1;
+            if (__builtin_expect(dgl_gl.tex_proj & 2u, 0)) {
+                o->q1 = q, o->tr1 = t[2] * in->tex1[0] + t[6] * in->tex1[1] + t[14];
+                q = 1;
+            }
             o->s1 = (t[0] * in->tex1[0] + t[4] * in->tex1[1] + t[12]) / q;
             o->t1 = (t[1] * in->tex1[0] + t[5] * in->tex1[1] + t[13]) / q;
         }
@@ -572,12 +583,20 @@ static void point(GLint a, const dgl_vin *imm)
         dgl_sink.point(&v);
 }
 
+/* D10: while a framebuffer object is bound, whether it may be drawn into (fbo.c's dgl_fbo_ok); NULL otherwise. */
+int (*dgl_draw_gate)(void);
+
 MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm)
 {
     GLsizei i;
 #define I(k) (idx ? idx[k] : first + (k))
+    if (__builtin_expect(dgl_draw_gate != NULL, 0) && !dgl_draw_gate())
+        return;                                 /* (D10: an incomplete framebuffer object draws nothing) */
     vc.cur++;
     dgl_prims.begins++;
+    if (__builtin_expect(dgl_gl.proj_ok, 0))   /* (D10: which units' q the back end divides per pixel) */
+        dgl_gl.tex_proj = (((dgl_gl.texgen_on[0] >> 3) | (unsigned)dgl_gl.tex_pm[0]) & 1u) |
+                          (((dgl_gl.texgen_on[1] >> 3) | (unsigned)dgl_gl.tex_pm[1]) & 1u) << 1;
     if (dgl_sink.begin) {
         int ok, o = PROF_SWITCH(PROF_D_VALID);
         ok = dgl_sink.begin();

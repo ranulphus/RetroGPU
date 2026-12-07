@@ -22,11 +22,11 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's merged d7abef9 |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 48d37aa, D5 1be03d4/980bf00; on by default (the owner, 12-04; `DGL_TNL=0` off) |
-| D6 | Revised 2026-12-07: the card's own transform on by default on every T&L card, with and without write-combining, by one way of feeding vertices | FX 5200, 7600 GT and X1650 Pro merged 2026-12-07; the RV280 without write-combining, the X700, the RV350 and the write-combining policy to come |
+| D6 | Revised 2026-12-07: the card's own transform on by default on every T&L card, with and without write-combining, by one way of feeding vertices | FX 5200, 7600 GT, X1650 Pro and X700 merged 2026-12-07, and write-combining by default (a known-bad list); the RV280 without write-combining, the RV350 and the T42's M7 to come |
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
 | D9 | Point sprites, two-sided stencil, occlusion queries | |
-| D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | |
+| D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | Brought ahead of D7-D9 (the owner, 2026-12-07: both games' Ultra presets wait on it alone); the shadow-map part first: the soft renderer done (D10-1), the 7600 GT next, then the X700/X1650 |
 
 ## D0: the baselines (athlon64 and p4cuda, 2026-12-03)
 
@@ -87,6 +87,60 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D10: framebuffer objects, depth textures and shadow comparison: the shadow-map part (2026-12-07)
+
+The owner, 2026-12-07: D10 before D7-D9, its shadow-map part first: Fifth Wheel's ULTRA (shadow maps for the rigs, the
+mirror through a framebuffer object) and Echoes' Ultra (real shadow maps) wait on nothing else.
+
+**What a program gets** (only where the back end draws it, each by its extension name in GL_EXTENSIONS):
+
+| Extension | What | Where (so far) |
+|---|---|---|
+| GL_EXT_framebuffer_object | One colour attachment (a 2D texture's level 0, or an RGB/RGBA renderbuffer) and a depth attachment (a depth texture's level 0, or a DEPTH_COMPONENT renderbuffer); glDrawBuffer/glReadBuffer GL_NONE or GL_COLOR_ATTACHMENT0_EXT; glGenerateMipmapEXT. A stencil attachment, another level or a cube face: GL_FRAMEBUFFER_UNSUPPORTED_EXT (truthful; later). GL_MAX_COLOR_ATTACHMENTS_EXT 1 | soft |
+| GL_ARB_depth_texture (and GL_SGIX_depth_texture's names) | DEPTH_COMPONENT, 16, 24, 32 textures (2D), uploaded as any of GL's integer types or floats; GL_DEPTH_TEXTURE_MODE_ARB; glCopyTexImage2D/glCopyTexSubImage2D from the depth buffer; glGetTexImage and glReadPixels of GL_DEPTH_COMPONENT | soft |
+| GL_ARB_shadow, GL_EXT_shadow_funcs | GL_TEXTURE_COMPARE_MODE_ARB, all eight functions | soft |
+| GL_ARB_texture_border_clamp | GL_CLAMP_TO_BORDER_ARB with the border colour (a depth texture's: its red as the depth) | soft |
+| (GL 1.1) | Projective coordinates divided at each pixel: texgen on Q, or a texture matrix whose last row isn't (0, 0, 0, 1). Before, every renderer divided at the vertices (wrong inside a triangle); those without `dgl_caps.proj_tex` still do | soft |
+
+**The front end** (`gl/src/gl/fbo.c`, `gl_fbo.h`):
+- An attachment's image is GL's copy of its texels: a texture level's `rgba`, or a renderbuffer's own memory; RGBA8, or
+  32-bit depths (`DGL_IF_DEPTH`, 0..2^32-1 for 0..1, as precise as the internal format: a DEPTH_COMPONENT24 upload is
+  rounded to 24 bits, as OSMesa keeps it). Rows in GL's order.
+- Objects are looked up by name at each use, so a texture made again or deleted under an attachment is seen at once.
+- While a framebuffer is bound `dgl_ctx.width/height` are its size (`win_w/win_h` keep the window's), so the back ends'
+  window arithmetic works on it unchanged. A swap with one bound shows the window (`dgl_fbo_leave/return`).
+- Draws, clears and reads into an incomplete one: GL_INVALID_FRAMEBUFFER_OPERATION_EXT, nothing drawn (`dgl_draw_gate`).
+- q: `dgl_gl.tex_proj` (set at each draw where the back end has `proj_tex`) marks the units whose q can differ from 1;
+  their s, t and r go undivided with q in `dgl_cvtx.q`/`q1`. Other draws and other back ends are as before (the
+  Matrox register streams unchanged). glTexCoord4's q and size-4 arrays are still divided as given.
+- Back-end hooks (`backend.h`): `fbo` (the target changed), `fbo_check` (draws this one?), `fbo_readback` and
+  `tex_readback` (a card's surface into GL's copy before a read), `fbo_free`, `read_depth` (the window's depths).
+
+**The soft renderer**: draws into the attachments themselves: an RGBA8888 colour format (bytes R, G, B, A, alpha kept)
+and its 32-bit depth, with negative pitches so its rows (down) land in GL's order (up). No colour attachment (or
+GL_NONE): one scratch row and the colour mask off. Depth texels are compared per texel before LINEAR weights them (a
+2x2 percentage-closer filter, as llvmpipe), r over q clamped to 0..1; DEPTH_TEXTURE_MODE luminance (d, d, d, 1),
+intensity (d, d, d, d), alpha (1, 1, 1, d) (an alpha texture's white). These stages, projective ones and border clamp
+take the reference spans. Polygon offset's unit in a framebuffer is its depth format's (2^-24 for DEPTH_COMPONENT24).
+
+**Tests** (OSMesa the reference):
+- t51: a texture and a DEPTH_COMPONENT24 renderbuffer drawn into (depth test, culling, the scissor and a viewport in an
+  asymmetric scene), shown nearest, magnified and mipmapped (glGenerateMipmapEXT); read back both ways; completeness
+  and errors.
+- t52: depth uploads, the three modes, the eight compare functions, GL_BLEND with the compare, border clamp (depth and
+  colour), LINEAR on the compare (t52_1), a depth ramp copied from the window (t52_2); depths read back.
+- t53: projective coordinates per pixel (object-linear texgen on S, T, R, Q through a projector's matrices; a keystone
+  through a projective texture matrix). `only` the renderers with `proj_tex`.
+- t54: a shadow map as Fifth Wheel draws one: a depth-only framebuffer, polygon offset, eye-linear S/T/R/Q, LEQUAL as
+  luminance through GL_BLEND, a GL_EQUAL second pass multiplied onto the frame; then the map itself (t54_1).
+
+The soft renderer matched OSMesa on all four at once but for one mistake (a depth texture's alpha mode read black
+where an alpha texture's colour is white), fixed.
+
+**Next**: the 7600 GT (D10-2: attachments in their swizzled layout, Z16/Z24 sampled with TEX_WRAP's RCOMP, depth-only
+by RT_ENABLE 0, TXP for projective units on the CPU path), merged with this part on the owner's word; then the X700
+and X1650 (D10-4: linear targets, X16 / Y8X24 / Y16X16, the compare in the fragment program after the lookup).
 
 ## D6: the card's own transform on by default on every T&L card (2026-12-07, first part merged)
 

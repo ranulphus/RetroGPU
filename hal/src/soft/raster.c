@@ -80,13 +80,13 @@ static int depth_pass(uint32_t z, uint32_t zb)
 
 static uint32_t depth_get(int x, int y)
 {
-    const uint8_t *p = T.depth + (size_t)y * T.depth_pitch;
+    const uint8_t *p = T.depth + (ptrdiff_t)y * T.depth_pitch;
     return T.depth_bits == 32 ? ((const uint32_t *)p)[x] : ((const uint16_t *)p)[x];
 }
 
 static void depth_put(int x, int y, uint32_t z)
 {
-    uint8_t *p = T.depth + (size_t)y * T.depth_pitch;
+    uint8_t *p = T.depth + (ptrdiff_t)y * T.depth_pitch;
     if (T.depth_bits == 32)
         ((uint32_t *)p)[x] = z;
     else
@@ -110,7 +110,7 @@ static unsigned levels(int v, unsigned top, int x, int y)
 /* A pixel of 8-bit channels into the colour buffer, through the colour mask. */
 static void color_put(int x, int y, int r, int g, int b, int a)
 {
-    uint8_t *row = T.color + (size_t)y * T.color_pitch;
+    uint8_t *row = T.color + (ptrdiff_t)y * T.color_pitch;
     unsigned m = S.color_mask;
     (void)a;
     if (T.format == SOFT_RGB565) {
@@ -120,6 +120,12 @@ static void color_put(int x, int y, int r, int g, int b, int a)
             v = (uint16_t)((*p & keep) | (v & ~keep));
         }
         *p = v;
+    } else if (T.format == SOFT_RGBA8888) {
+        uint8_t *p = row + 4 * x;
+        if (m & 1u) p[0] = (uint8_t)r;
+        if (m & 2u) p[1] = (uint8_t)g;
+        if (m & 4u) p[2] = (uint8_t)b;
+        if (m & 8u) p[3] = (uint8_t)a;
     } else if (T.format == SOFT_XRGB8888) {
         uint32_t *p = (uint32_t *)row + x, v = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b | (uint32_t)a << 24;
         if ((m & 15u) != 15u) {
@@ -151,17 +157,18 @@ static void draw_clear(unsigned what, const float rgba[4], double depth, unsigne
     if (x0 >= x1 || y0 >= y1)
         return;
     if ((what & SOFT_CLEAR_COLOR) && (S.color_mask & 15u)) {
-        int full = T.format == SOFT_XRGB8888 ? (S.color_mask & 15u) == 15u : (S.color_mask & 7u) == 7u;
+        int full = T.format == SOFT_XRGB8888 || T.format == SOFT_RGBA8888 ? (S.color_mask & 15u) == 15u
+                                                                          : (S.color_mask & 7u) == 7u;
         if (full && !(T.format == SOFT_RGB332 && S.dither)) {
-            const uint8_t *first = T.color + (size_t)y0 * T.color_pitch;
+            const uint8_t *first = T.color + (ptrdiff_t)y0 * T.color_pitch;
             color_put(x0, y0, r, g, b, a);
             for (y = y0; y < y1; y++) {
-                uint8_t *row = T.color + (size_t)y * T.color_pitch;
+                uint8_t *row = T.color + (ptrdiff_t)y * T.color_pitch;
                 if (T.format == SOFT_RGB565) {
                     uint16_t v = ((const uint16_t *)first)[x0], *p = (uint16_t *)row;
                     for (x = x0; x < x1; x++)
                         p[x] = v;
-                } else if (T.format == SOFT_XRGB8888) {
+                } else if (T.format == SOFT_XRGB8888 || T.format == SOFT_RGBA8888) {
                     uint32_t v = ((const uint32_t *)first)[x0], *p = (uint32_t *)row;
                     for (x = x0; x < x1; x++)
                         p[x] = v;
@@ -175,7 +182,7 @@ static void draw_clear(unsigned what, const float rgba[4], double depth, unsigne
     }
     if ((what & SOFT_CLEAR_DEPTH) && T.depth)
         for (y = y0; y < y1; y++) {
-            uint8_t *row = T.depth + (size_t)y * T.depth_pitch;
+            uint8_t *row = T.depth + (ptrdiff_t)y * T.depth_pitch;
             if (T.depth_bits == 32) {
                 uint32_t *p = (uint32_t *)row;
                 for (x = x0; x < x1; x++)
@@ -188,7 +195,7 @@ static void draw_clear(unsigned what, const float rgba[4], double depth, unsigne
         }
     if ((what & SOFT_CLEAR_STENCIL) && T.stencil)
         for (y = y0; y < y1; y++)
-            memset(T.stencil + (size_t)y * T.stencil_pitch + x0, (int)(stencil & 255u), (size_t)(x1 - x0));
+            memset(T.stencil + (ptrdiff_t)y * T.stencil_pitch + x0, (int)(stencil & 255u), (size_t)(x1 - x0));
 }
 
 /* ---- The per-pixel tests, fog and blending -------------------------------- */
@@ -241,10 +248,15 @@ static double fog_factor(double d)
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
-/* The colour buffer's pixel as 0..1 (alpha 1: no alpha bits). */
+/* The colour buffer's pixel as 0..1 (alpha 1: no alpha bits, but RGBA8888's). */
 static void color_get(int x, int y, float d[4])
 {
-    const uint8_t *row = T.color + (size_t)y * T.color_pitch;
+    const uint8_t *row = T.color + (ptrdiff_t)y * T.color_pitch;
+    if (T.format == SOFT_RGBA8888) {
+        const uint8_t *p = row + 4 * x;
+        d[0] = p[0] / 255.0f, d[1] = p[1] / 255.0f, d[2] = p[2] / 255.0f, d[3] = p[3] / 255.0f;
+        return;
+    }
     if (T.format == SOFT_RGB565) {
         unsigned v = ((const uint16_t *)row)[x];
         d[0] = ((v >> 11) & 31) / 31.0f, d[1] = ((v >> 5) & 63) / 63.0f, d[2] = (v & 31) / 31.0f;
@@ -313,7 +325,8 @@ typedef struct {
      * coordinates over w as planes. */
     int affine[2];
     fixplane fu[2], fv[2];
-    plane q, f, s[2], t[2], rq[2];         /* rq: r over w (cube maps) */
+    plane q, f, s[2], t[2], rq[2];         /* rq: r over w (cube maps, compares) */
+    plane qt[2];                        /* D10: a projective stage's q over w (soft_stage.proj) */
     /* The reference spans': colour and depth as planes. */
     plane r, g, b, a, z;
 } attrs;
@@ -338,8 +351,13 @@ static void span(int j, int xl, int xr, const attrs *A)
 #define ROW(P) ((P).a0 + (P).dx * fx0 + (P).dy * fy)
     double r0 = ROW(A->r), g0 = ROW(A->g), b0 = ROW(A->b), a0 = ROW(A->a), z0 = ROW(A->z), q0 = ROW(A->q),
            f0 = ROW(A->f), s0r[2], t0r[2], r0r[2];
-    for (k = 0; k < 2; k++)
-        s0r[k] = ROW(A->s[k]), t0r[k] = ROW(A->t[k]), r0r[k] = S.stage[k].cube[0] ? ROW(A->rq[k]) : 0;
+    double q0r[2];
+    for (k = 0; k < 2; k++) {
+        const soft_texture *tx = S.stage[k].tex;
+        s0r[k] = ROW(A->s[k]), t0r[k] = ROW(A->t[k]);
+        r0r[k] = S.stage[k].cube[0] || (tx && tx->compare) ? ROW(A->rq[k]) : 0;
+        q0r[k] = S.stage[k].proj ? ROW(A->qt[k]) : q0;
+    }
 #undef ROW
     for (i = xl; i < xr; i++) {
         double r = r0 + A->r.dx * i, g = g0 + A->g.dx * i, bl = b0 + A->b.dx * i, al = a0 + A->a.dx * i;
@@ -347,7 +365,7 @@ static void span(int j, int xl, int xr, const attrs *A)
         double sv[2], tv[2];
         float c[4];
         uint32_t zi = 0;
-        uint8_t *sp = stencil_on ? T.stencil + (size_t)j * T.stencil_pitch + i : NULL;
+        uint8_t *sp = stencil_on ? T.stencil + (ptrdiff_t)j * T.stencil_pitch + i : NULL;
         if (depth_on) {
             zi = (uint32_t)(z <= 0 ? 0 : z >= (double)zmax ? zmax : z);
             if (!S.alpha_test && !stencil_on && !depth_pass(zi, depth_get(i, j)))
@@ -372,11 +390,18 @@ static void span(int j, int xl, int xr, const attrs *A)
                     soft_sample_cube(&S.stage[k], d, ddx, ddy, tex);
                     soft_combine_apply(&S.stage[k], tex, prim, c, c);
                 } else if (S.stage[k].tex) {
-                    double s0, t0;
+                    /* (s and t over the coordinates' own q where they're projective, else over w: either way a
+                     * plane over a plane, and its derivatives so) */
+                    const plane *Q = S.stage[k].proj ? &A->qt[k] : &A->q;
+                    double s0, t0, qk = S.stage[k].proj ? q0r[k] + Q->dx * i : q;
                     sv[k] = s0r[k] + A->s[k].dx * i, tv[k] = t0r[k] + A->t[k].dx * i;
-                    s0 = sv[k] / q, t0 = tv[k] / q;
-                    soft_sample(S.stage[k].tex, S.stage[k].lod_bias, S.stage[k].aniso, s0, t0, (A->s[k].dx - s0 * A->q.dx) / q, (A->s[k].dy - s0 * A->q.dy) / q,
-                                (A->t[k].dx - t0 * A->q.dx) / q, (A->t[k].dy - t0 * A->q.dy) / q, tex);
+                    if (qk == 0)
+                        qk = 1e-30;
+                    s0 = sv[k] / qk, t0 = tv[k] / qk;
+                    if (S.stage[k].tex->compare)
+                        soft_sample_ref((r0r[k] + A->rq[k].dx * i) / qk);
+                    soft_sample(S.stage[k].tex, S.stage[k].lod_bias, S.stage[k].aniso, s0, t0, (A->s[k].dx - s0 * Q->dx) / qk, (A->s[k].dy - s0 * Q->dy) / qk,
+                                (A->t[k].dx - t0 * Q->dx) / qk, (A->t[k].dy - t0 * Q->dy) / qk, tex);
                     soft_combine_apply(&S.stage[k], tex, prim, c, c);
                 }
         }
@@ -445,7 +470,7 @@ static int mul255(int a, int b)         /* a * b / 255, rounded (0..255 each) */
 
 static void color_get8(int x, int y, int d[4])
 {
-    const uint8_t *row = T.color + (size_t)y * T.color_pitch;
+    const uint8_t *row = T.color + (ptrdiff_t)y * T.color_pitch;
     if (T.format == SOFT_RGB565) {
         unsigned v = ((const uint16_t *)row)[x];
         d[0] = wide5[v >> 11], d[1] = wide6[(v >> 5) & 63], d[2] = wide5[v & 31];
@@ -1146,7 +1171,7 @@ static void select_span(void)
         for (v = 0; v < 8; v++) wide3[v] = (uint8_t)(v << 5 | v << 2 | v >> 1);
         ready = 1;
     }
-    if (exact_mode == 1 || (S.stencil_test && T.stencil) || (depth && T.depth_bits != 16))
+    if (exact_mode == 1 || (S.stencil_test && T.stencil) || (depth && T.depth_bits != 16) || T.format == SOFT_RGBA8888)
         return;
     if (S.fog)
         for (k = 0; k < 3; k++)
@@ -1156,8 +1181,10 @@ static void select_span(void)
             const soft_texture *tx = S.stage[k].tex;
             int c, w = tx->level[0].w, h = tx->level[0].h;
             if (w > 1024 || h > 1024 || (w & (w - 1)) || (h & (h - 1)) || tx->levels < 1 || S.stage[k].aniso > 1 ||
-                S.stage[k].cube[0])
-                return;                         /* (anisotropic filtering: the reference span's soft_sample) */
+                S.stage[k].cube[0] || S.stage[k].proj || tx->depth || tx->wrap_s == SOFT_CLAMP_TO_BORDER ||
+                tx->wrap_t == SOFT_CLAMP_TO_BORDER)
+                return;                         /* (anisotropic filtering, D10's projective coordinates, depth
+                                                 * textures and border clamp: the reference span's soft_sample) */
             for (c = 0; c < 4; c++)
                 const8[k][c] = to8(S.stage[k].constant[c] * 255.0);
             tex = 1;
@@ -1488,9 +1515,12 @@ static void triangle_now(const soft_vertex *a, const soft_vertex *b, const soft_
                               px, py, det);
             A.t[k] = plane_of(v[0]->tex[cc][1] * v[0]->oow, v[1]->tex[cc][1] * v[1]->oow, v[2]->tex[cc][1] * v[2]->oow,
                               px, py, det);
-            if (S.stage[k].cube[0])
+            if (S.stage[k].cube[0] || S.stage[k].tex->compare)
                 A.rq[k] = plane_of(v[0]->texr[cc] * v[0]->oow, v[1]->texr[cc] * v[1]->oow, v[2]->texr[cc] * v[2]->oow,
                                    px, py, det);
+            if (S.stage[k].proj)
+                A.qt[k] = plane_of(v[0]->tex[cc][2] * v[0]->oow, v[1]->tex[cc][2] * v[1]->oow,
+                                   v[2]->tex[cc][2] * v[2]->oow, px, py, det);
         }
     /* Fog: the coordinate (or, per vertex, the factor) over w. */
     if (S.fog) {
@@ -1551,8 +1581,10 @@ static void line_attrs(attrs *A, const soft_vertex *a, const soft_vertex *b, int
             int c = S.stage[k].coord;
             LINE_PLANE(A->s[k], a->tex[c][0] * a->oow, b->tex[c][0] * b->oow);
             LINE_PLANE(A->t[k], a->tex[c][1] * a->oow, b->tex[c][1] * b->oow);
-            if (S.stage[k].cube[0])
+            if (S.stage[k].cube[0] || S.stage[k].tex->compare)
                 LINE_PLANE(A->rq[k], a->texr[c] * a->oow, b->texr[c] * b->oow);
+            if (S.stage[k].proj)
+                LINE_PLANE(A->qt[k], a->tex[c][2] * a->oow, b->tex[c][2] * b->oow);
         }
     if (S.fog) {
         double fa = a->fog, fb = b->fog;

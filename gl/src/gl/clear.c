@@ -11,7 +11,7 @@ void APIENTRY glClear(GLbitfield mask)
         dgl_gl_error(GL_INVALID_VALUE);
         return;
     }
-    if (!dgl_ctx.active)
+    if (!dgl_ctx.active || !dgl_fbo_ok())
         return;
     dgl_be->clear(mask);
 }

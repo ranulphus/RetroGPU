@@ -24,9 +24,13 @@
 
 /* Colour buffer formats. RGB332 is a fixed palette (red and green 3 bits,
  * blue 2), ordered-dithered (4x4) when the state's dither is set; the others
- * are written undithered. XRGB8888 keeps no destination alpha (it reads as 1). */
-enum { SOFT_RGB565, SOFT_XRGB8888, SOFT_RGB332 };
+ * are written undithered. XRGB8888 keeps no destination alpha (it reads as 1).
+ * RGBA8888 (D10: GL's own RGBA8 texture levels drawn into, bytes R, G, B, A)
+ * keeps alpha; drawn by the reference spans only. */
+enum { SOFT_RGB565, SOFT_XRGB8888, SOFT_RGB332, SOFT_RGBA8888 };
 
+/* Pitches may be negative (D10: a texture level drawn into with its rows in GL's order, bottom up, while y here
+ * goes down: color is then the last row's start). */
 typedef struct {
     uint8_t *color;
     int      color_pitch;           /* bytes */
@@ -55,9 +59,18 @@ typedef struct {
 enum { SOFT_NEVER, SOFT_LESS, SOFT_EQUAL, SOFT_LEQUAL, SOFT_GREATER, SOFT_NOTEQUAL, SOFT_GEQUAL, SOFT_ALWAYS };
 
 /* Textures: levels of RGBA8 texels (rows of w; level 0 the largest, each
- * next half the size), sampled as OpenGL samples. */
+ * next half the size), sampled as OpenGL samples. A depth texture's levels
+ * (depth: GL_ARB_depth_texture) hold 32-bit depths instead (0..2^32-1 for
+ * 0..1), read as the mode says (depth_mode: luminance (d, d, d, 1), intensity
+ * (d, d, d, d), alpha (1, 1, 1, d): white, as an alpha texture), or with compare (GL_ARB_shadow) as 1 where
+ * the coordinates' r (over q, clamped to 0..1) passes the function against the
+ * texel's depth, else 0: each texel compared before LINEAR weights them (as
+ * llvmpipe; a 2x2 percentage-closer filter). SOFT_CLAMP_TO_BORDER
+ * (GL_ARB_texture_border_clamp): outside the level, the border colour (a depth
+ * texture's: border[0] as its depth). */
 #define SOFT_MAX_LEVELS 12
-enum { SOFT_REPEAT, SOFT_CLAMP, SOFT_CLAMP_TO_EDGE };
+enum { SOFT_REPEAT, SOFT_CLAMP, SOFT_CLAMP_TO_EDGE, SOFT_CLAMP_TO_BORDER };
+enum { SOFT_DM_LUMINANCE, SOFT_DM_INTENSITY, SOFT_DM_ALPHA };
 enum { SOFT_NEAREST, SOFT_LINEAR, SOFT_NEAREST_MIPMAP_NEAREST, SOFT_LINEAR_MIPMAP_NEAREST,
        SOFT_NEAREST_MIPMAP_LINEAR, SOFT_LINEAR_MIPMAP_LINEAR };
 typedef struct {
@@ -70,6 +83,9 @@ typedef struct {
     int wrap_s, wrap_t;
     int min_filter, mag_filter;
     float border[4];
+    int depth;                      /* the levels' texels are 32-bit depths (uint32_t), not RGBA8 */
+    int depth_mode;                 /* SOFT_DM_* */
+    int compare;                    /* 0: none; else 1 + SOFT_NEVER .. SOFT_ALWAYS (r against the texel's depth) */
 } soft_texture;
 
 /* A texture stage's colour and alpha: GL_ARB_texture_env_combine's
@@ -93,6 +109,8 @@ typedef struct {
                                      * 0 or 1: none. Above 1 the stage is drawn by the reference span */
     const soft_texture *cube[6];    /* a cube map's faces (+X, -X, +Y, -Y, +Z, -Z) when cube[0]: the stage samples
                                      * by s, t and r (the reference span); tex is cube[0] then */
+    int proj;                       /* D10: the coordinates are projective: s, t and r divided by the vertex's q
+                                     * (tex[coord][2]) at each pixel (the reference span) */
     soft_combine rgb, alpha;
     float constant[4];
 } soft_stage;

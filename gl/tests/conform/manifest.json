@@ -158,5 +158,18 @@
    ],
    "_why": "The alpha test before the stencil's operations: the Savage4 can't. With DrawLocalCtrl's wrZafterAlphaTst a rejected fragment writes nothing, but then the stencil isn't written at all; without it the stencil works but rejected fragments run its operations (and write depth) too (docs/savage.md, SDEPTH's sfail cases). DOS-GL takes the latter where the stencil is written, so each ramp's left half (which the alpha test rejects) shows the stencil's colour as well. Said once (DGL-WARN)."
   }
+ },
+ "t51": {
+  "_why": "D10: GL_EXT_framebuffer_object (a texture and a depth renderbuffer drawn into, read back, glGenerateMipmapEXT; completeness). Skips itself where the extension isn't advertised."
+ },
+ "t52": {
+  "_why": "D10: GL_ARB_depth_texture, GL_ARB_shadow, GL_EXT_shadow_funcs, GL_ARB_texture_border_clamp; skips itself without them. t52_1 compares with LINEAR: the soft renderer filters the comparisons (2x2, as llvmpipe); a card that filters the depths instead gets its own tolerance there."
+ },
+ "t53": {
+  "only": ["soft"],
+  "_why": "D10: projective coordinates divided at each pixel (texgen on Q, a projective texture matrix). Only on renderers whose back end does (dgl_caps.proj_tex); the others divide at the vertices, an approximation this test would show."
+ },
+ "t54": {
+  "_why": "D10: a shadow map (a depth-only framebuffer object, eye-linear S/T/R/Q, the compare, GL_BLEND, a GL_EQUAL second pass, the multiply): Fifth Wheel's ULTRA pass. Skips itself without the extensions."
  }
 }

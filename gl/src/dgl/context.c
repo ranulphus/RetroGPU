@@ -5,6 +5,7 @@
  * program's configuration, and keeps the test hooks, the statistics and GL's
  * own state. */
 #include "dgl.h"
+#include "../gl/gl_fbo.h"
 #include "../gl/gl_state.h"
 #include "../gl/gl_tex.h"
 #include "../gl/gl_draw.h"
@@ -211,8 +212,8 @@ static void open_args(rg_open *o, const DGLConfig *c)
 static int opened(const DGLConfig *c, const rg_opened *op)
 {
     rg_stats rs;
-    dgl_ctx.width = op->width;
-    dgl_ctx.height = op->height;
+    dgl_ctx.width = dgl_ctx.win_w = op->width;
+    dgl_ctx.height = dgl_ctx.win_h = op->height;
     dgl_ctx.double_buffer = op->double_buffer;
     dgl_ctx.depth_bits = op->depth_bits;
     dgl_ctx.stencil_bits = op->stencil_bits;
@@ -428,6 +429,12 @@ static void after_init(const DGLConfig *cp)
 #endif
     }
     dgl_gl_reset();
+    {
+        dgl_caps cc;                    /* (D10: projective coordinates to a back end that divides per pixel) */
+        dgl_get_caps(&cc);
+        dgl_gl.proj_ok = cc.proj_tex;
+    }
+    dgl_fbo_reset();                    /* (D10: the window bound, no objects) */
     dgl_buffers_reset();                /* buffer objects (buffer.c) go with the old context */
     dgl_gl_error_hook = log_gl_error;
     dgl_gl_set_window(c.width, c.height);
@@ -733,11 +740,14 @@ void dglSwapBuffers(void)
     uint32_t t0 = 0;
     if (!dgl_ctx.active)
         return;
+    int fb;
     if (dgl_ftrace_on) {
         t0 = sys_time_us();
         dgl_ftrace_counts();
     }
+    fb = dgl_fbo_leave();               /* (D10: a framebuffer bound across the swap: the window's for its length) */
     swap_buffers();
+    dgl_fbo_return(fb);
     dgl_regcrc("swap");
     if (dgl_ftrace_on)
         dgl_ftrace_frame(t0);

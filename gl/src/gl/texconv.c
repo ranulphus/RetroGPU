@@ -77,9 +77,16 @@ int dgl_ifmt_class(GLint f)
     case GL_COLOR_INDEX1_EXT: case GL_COLOR_INDEX2_EXT: case GL_COLOR_INDEX4_EXT: case GL_COLOR_INDEX8_EXT:
     case GL_COLOR_INDEX12_EXT: case GL_COLOR_INDEX16_EXT:
         return DGL_IF_INDEX;                      /* 8-bit indices, masked by the palette's width */
+    case GL_DEPTH_COMPONENT: case GL_DEPTH_COMPONENT16_ARB: case GL_DEPTH_COMPONENT24_ARB: case GL_DEPTH_COMPONENT32_ARB:
+        return DGL_IF_DEPTH;                      /* (D10: where the card draws them; glTexImage2D checks) */
     default:
         return -1;
     }
+}
+
+int dgl_depth_bits(GLint f)
+{
+    return f == GL_DEPTH_COMPONENT16_ARB ? 16 : f == GL_DEPTH_COMPONENT32_ARB ? 32 : 24;
 }
 
 /* The texel as the texture environment will see it: luminance and

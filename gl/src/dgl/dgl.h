@@ -58,7 +58,8 @@ void dgl_emit_install(void);
 /* Context state (context.c): GL's side; the buffers are the device's. */
 typedef struct {
     int      active;
-    int      width, height;
+    int      width, height;                /* the target's: the window's, or the bound framebuffer object's (D10) */
+    int      win_w, win_h;                 /* the window's */
     int      double_buffer, color_bits, depth_bits, stencil_bits, vsync;
     int      draw_front, read_front;      /* glDrawBuffer/glReadBuffer chose GL_FRONT */
     unsigned window;                      /* a GLOS window's handle, 0 full screen */

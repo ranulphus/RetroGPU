@@ -32,7 +32,7 @@ int dglSnapshot(const char *path)
         DGL_WARN("DGL-SNAP cannot write %s", path);
         return -1;
     }
-    row = (unsigned char *)malloc((size_t)dgl_ctx.width * 4);   /* (the device's RGBA8, packed to RGB in place) */
+    row = (unsigned char *)malloc((size_t)dgl_ctx.win_w * 4);   /* (the device's RGBA8, packed to RGB in place) */
     if (!row) {
         fclose(f);
         return -1;
@@ -40,15 +40,15 @@ int dglSnapshot(const char *path)
     dgl_resolve();                                /* (multisampled: the samples averaged first) */
     dgl_sync();                                   /* the LFB is not ordered with queued draws */
     DGL_GPU_QUIET();
-    fprintf(f, "P6\n%d %d\n255\n", dgl_ctx.width, dgl_ctx.height);
-    for (y = 0; y < dgl_ctx.height; y++) {
-        dgl_dev->read(dgl_ctx.draw_front, 0, y, dgl_ctx.width, 1, row, dgl_ctx.width * 4);
-        for (x = 0; x < dgl_ctx.width; x++) {
+    fprintf(f, "P6\n%d %d\n255\n", dgl_ctx.win_w, dgl_ctx.win_h);
+    for (y = 0; y < dgl_ctx.win_h; y++) {
+        dgl_dev->read(dgl_ctx.draw_front, 0, y, dgl_ctx.win_w, 1, row, dgl_ctx.win_w * 4);
+        for (x = 0; x < dgl_ctx.win_w; x++) {
             row[x * 3 + 0] = row[x * 4 + 0];
             row[x * 3 + 1] = row[x * 4 + 1];
             row[x * 3 + 2] = row[x * 4 + 2];
         }
-        fwrite(row, 3, (size_t)dgl_ctx.width, f);
+        fwrite(row, 3, (size_t)dgl_ctx.win_w, f);
     }
     free(row);
     ok = !ferror(f);

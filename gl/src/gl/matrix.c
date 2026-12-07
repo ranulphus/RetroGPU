@@ -42,7 +42,9 @@ static void changed(void)
                                                                                                     : DGL_CG_MV);
     if (dgl_gl.matrix_mode == GL_TEXTURE) {
         static const dgl_mat4 id = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+        const float *m = top()->m;
         *(dgl_gl.active_unit ? &dgl_gl.tex1_identity : &dgl_gl.tex_identity) = !memcmp(top(), &id, sizeof id);
+        dgl_gl.tex_pm[dgl_gl.active_unit ? 1 : 0] = m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1;
     } else
         dgl_gl.dirty |= DGL_DIRTY_MVP;
 }
@@ -59,6 +61,7 @@ void dgl_matrix_reset(void)
     dgl_mat_identity(&dgl_gl.tex1_stack[0]);
     dgl_gl.matrix_mode = GL_MODELVIEW;
     dgl_gl.tex_identity = dgl_gl.tex1_identity = 1;
+    dgl_gl.tex_pm[0] = dgl_gl.tex_pm[1] = 0;
     dgl_gl.dirty |= DGL_DIRTY_MVP;
     DGL_CGEN_BUMP(DGL_CG_MV), DGL_CGEN_BUMP(DGL_CG_PROJ), DGL_CGEN_BUMP(DGL_CG_TEX);
 }

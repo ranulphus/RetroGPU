@@ -12,6 +12,8 @@ static int query(GLenum p, double *v)
 {
     const dgl_mat4 *m = NULL;
     int i;
+    if ((i = dgl_fbo_query(p, v)) != 0)       /* (D10: the framebuffer objects', and the bound one's buffers) */
+        return i;
     switch (p) {
     case GL_MATRIX_MODE: v[0] = dgl_gl.matrix_mode; return 1;
     case GL_VIEWPORT: for (i = 0; i < 4; i++) v[i] = dgl_gl.viewport[i]; return 4;
@@ -243,6 +245,12 @@ static const char *extensions(void)
         if (c.max_samples > 1)                  /* (D3: where the back end draws multisampled; GL_SAMPLES says how
                                                    many this context got, 0 at 16 bits on the X1650 Pro) */
             strcat(buf, "GL_ARB_multisample ");
+        if (c.depth_tex)                        /* (D10) */
+            strcat(buf, "GL_ARB_depth_texture GL_SGIX_depth_texture GL_ARB_shadow GL_EXT_shadow_funcs ");
+        if (c.border_clamp)
+            strcat(buf, "GL_ARB_texture_border_clamp ");
+        if (c.fbo)
+            strcat(buf, "GL_EXT_framebuffer_object ");
         be = dgl_be, dev = dgl_dev;
     }
     return buf;

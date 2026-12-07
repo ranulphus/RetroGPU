@@ -11,6 +11,7 @@
  * PrBoom-plus reads its sky texture this way for the sky's average colour. */
 #include "gl_state.h"
 #include "gl_tex.h"
+#include "../backend/backend.h"
 #include <string.h>
 
 /* A shadow texel (RGBA8: luminance and intensity replicated into R, G, B)
@@ -33,6 +34,29 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
     const dgl_palette *pal;
     unsigned char *row = (unsigned char *)pixels;
     int bpp, stride, x, y;
+    if (format == GL_DEPTH_COMPONENT && target == GL_TEXTURE_2D) {     /* (D10: a depth texture's level) */
+        int b = type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;
+        dgl_texture *dt;
+        if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (level < 0 || level >= DGL_MAX_LEVELS) { dgl_gl_error(GL_INVALID_VALUE); return; }
+        dt = dgl_unit_texture(dgl_gl.active_unit);
+        if (!dt || !dt->level[level].rgba || dt->level[level].ifc != DGL_IF_DEPTH) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+        if (dgl_be->tex_readback)
+            dgl_be->tex_readback(dt, level);   /* (drawn into by the card: its texels first) */
+        L = &dt->level[level];
+        stride = (L->w * b + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
+        for (y = 0; y < L->h; y++, row += stride)
+            for (x = 0; x < L->w; x++) {
+                uint32_t v = ((const uint32_t *)L->rgba)[(size_t)y * L->w + x];
+                switch (type) {
+                case GL_FLOAT: ((float *)row)[x] = (float)(v / 4294967295.0); break;
+                case GL_UNSIGNED_INT: ((uint32_t *)row)[x] = v; break;
+                case GL_UNSIGNED_SHORT: ((uint16_t *)row)[x] = (uint16_t)(v >> 16); break;
+                default: row[x] = (unsigned char)(v >> 24); break;
+                }
+            }
+        return;
+    }
     if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (level < 0 || level >= DGL_MAX_LEVELS) { dgl_gl_error(GL_INVALID_VALUE); return; }
     switch (format) {
@@ -51,6 +75,8 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
         t = dgl_unit_texture(dgl_gl.active_unit);
         if (!t)
             return;
+        if (dgl_be->tex_readback)
+            dgl_be->tex_readback((dgl_texture *)t, level);   /* (D10: drawn into by a framebuffer object) */
         L = &t->level[level];
         if (!DGL_LEVEL_DEFINED(L))
             return;

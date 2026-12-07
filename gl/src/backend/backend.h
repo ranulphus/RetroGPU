@@ -14,6 +14,7 @@
 #include "rg/device.h"
 #include "../gl/gl_state.h"
 #include "../gl/gl_tex.h"
+#include "../gl/gl_fbo.h"
 
 /* What glGet and the extensions report. The caller zeroes the struct before caps (dgl_get_caps does), so a back
  * end leaves alone what its card can't do. */
@@ -29,6 +30,12 @@ typedef struct {
     int cube;                       /* GL_ARB_texture_cube_map (the back end draws dgl_unit_cube's) */
     int hw_tnl;                     /* draws go through the card's transform engine (GL_DGL_hw_tnl; DGL_TNL=0: no) */
     int max_samples;                /* GL_ARB_multisample: the most samples a context can get here; 0 or 1: none */
+    /* D10 (gl/docs/dx9.md): */
+    int proj_tex;                   /* projective coordinates divided at each pixel (dgl_gl.tex_proj's units carry q) */
+    int depth_tex;                  /* GL_ARB_depth_texture: DGL_IF_DEPTH levels drawn (and GL_ARB_shadow's compare,
+                                     * GL_EXT_shadow_funcs: all eight functions) */
+    int border_clamp;               /* GL_ARB_texture_border_clamp (and the border colour drawn) */
+    int fbo;                        /* GL_EXT_framebuffer_object: the back end's fbo hook draws into attachments */
 } dgl_caps;
 void dgl_get_caps(dgl_caps *c);     /* ext.c: the back end's caps, zeroed first and made consistent */
 
@@ -70,6 +77,20 @@ typedef struct dgl_backend {
     int  (*tex_store)(int ifc, GLint ifmt); /* how GL's copy of a plain RGB level may be held (texstore.c):
                                        DGL_ST_RGB565T or R (as this back end quantises it), DGL_ST_RGB8 (drawn at
                                        eight bits), or DGL_ST_RGBA8 (every level as RGBA8: also NULL) */
+
+    /* D10: GL_EXT_framebuffer_object (gl/gl_fbo.h). fbo: the target changed (the bound framebuffer's images, NULL the
+     * window again); fbo_check: whether the back end draws this complete one (0: GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+     * NULL: every one); fbo_readback: an image it drew into, copied into GL's copy (glReadPixels, NULL: GL's copy is
+     * drawn into); fbo_free: a renderbuffer's memory goes; tex_readback: a texture's level it drew into, into GL's copy
+     * (glGetTexImage, glGenerateMipmapEXT, glTexSubImage2D). */
+    void (*fbo)(const dgl_fbo_target *t);
+    int  (*fbo_check)(const dgl_fbo_target *t);
+    void (*fbo_readback)(const dgl_image *im);
+    void (*fbo_free)(const void *mem);
+    void (*tex_readback)(dgl_texture *t, int level);
+    /* The window's depths 0..1 at GL's (x, y) (rows up), for glReadPixels and depth textures' copies (D10); outside
+     * the buffer 0. NULL: not read (GL_DEPTH_COMPONENT reads are then GL_INVALID_OPERATION). */
+    void (*read_depth)(int x, int y, int w, int h, float *out);
 
     /* Diagnostics */
     void (*stats)(dgl_be_stats *s);

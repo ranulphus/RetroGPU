@@ -19,14 +19,49 @@ static int wrap(int i, int n, int mode)
         return ((i % n) + n) % n;
     if (mode == SOFT_CLAMP_TO_EDGE)
         return i < 0 ? 0 : i >= n ? n - 1 : i;
-    return i < 0 ? -1 : i >= n ? n : i;         /* (GL_CLAMP: outside is -1 or n, the border colour's) */
+    return i < 0 ? -1 : i >= n ? n : i;         /* (GL_CLAMP, CLAMP_TO_BORDER: outside is -1 or n, the border's) */
+}
+
+static double cmp_ref;                          /* (soft_sample_ref) */
+
+void soft_sample_ref(double r) { cmp_ref = r < 0 ? 0 : r > 1 ? 1 : r; }
+
+/* A depth texel (or the border's depth) as the texture reads it: through the compare, then the mode. */
+static void depth_texel(const soft_texture *tx, double d, float out[4])
+{
+    float v = (float)d;
+    if (tx->compare) {
+        int pass;
+        switch (tx->compare - 1) {
+        case SOFT_NEVER: pass = 0; break;
+        case SOFT_LESS: pass = cmp_ref < d; break;
+        case SOFT_EQUAL: pass = cmp_ref == d; break;
+        case SOFT_LEQUAL: pass = cmp_ref <= d; break;
+        case SOFT_GREATER: pass = cmp_ref > d; break;
+        case SOFT_NOTEQUAL: pass = cmp_ref != d; break;
+        case SOFT_GEQUAL: pass = cmp_ref >= d; break;
+        default: pass = 1; break;
+        }
+        v = pass ? 1.0f : 0.0f;
+    }
+    if (tx->depth_mode == SOFT_DM_ALPHA)        /* (missing colour white, as an alpha texture's: dgl_apply_ifmt) */
+        out[0] = out[1] = out[2] = 1, out[3] = v;
+    else
+        out[0] = out[1] = out[2] = v, out[3] = tx->depth_mode == SOFT_DM_INTENSITY ? v : 1.0f;
 }
 
 static void texel(const soft_texture *tx, const soft_level *L, int i, int j, float out[4])
 {
     const uint8_t *p;
     if (i < 0 || i >= L->w || j < 0 || j >= L->h) {
-        out[0] = tx->border[0], out[1] = tx->border[1], out[2] = tx->border[2], out[3] = tx->border[3];
+        if (tx->depth)
+            depth_texel(tx, tx->border[0] < 0 ? 0 : tx->border[0] > 1 ? 1 : tx->border[0], out);
+        else
+            out[0] = tx->border[0], out[1] = tx->border[1], out[2] = tx->border[2], out[3] = tx->border[3];
+        return;
+    }
+    if (tx->depth) {
+        depth_texel(tx, ((const uint32_t *)L->rgba)[(size_t)j * (size_t)L->w + (size_t)i] / 4294967295.0, out);
         return;
     }
     p = L->rgba + ((size_t)j * (size_t)L->w + (size_t)i) * 4;
@@ -40,6 +75,8 @@ static double coord(double s, int n, int mode, int linear)
     if (mode == SOFT_CLAMP)
         s = s < 0 ? 0 : s > 1 ? 1 : s;
     u = s * n;
+    if (mode == SOFT_CLAMP_TO_BORDER)           /* (GL: s held to [-1/2n, 1 + 1/2n]: at most the border's half texel) */
+        u = u < -0.5 ? -0.5 : u > n + 0.5 ? n + 0.5 : u;
     if (mode == SOFT_CLAMP_TO_EDGE) {
         double lo = linear ? 0.5 : 0.0, hi = linear ? n - 0.5 : (double)n;
         u = u < lo ? lo : u > hi ? hi : u;
@@ -53,10 +90,11 @@ static void sample_level(const soft_texture *tx, int lv, int linear, double s, d
     double u = coord(s, L->w, tx->wrap_s, linear), v = coord(t, L->h, tx->wrap_t, linear);
     if (!linear) {
         int i = (int)floor(u), j = (int)floor(v);
-        if (tx->wrap_s != SOFT_REPEAT && i >= L->w) i = L->w - 1;      /* (s = 1 exactly: the last texel) */
-        if (tx->wrap_t != SOFT_REPEAT && j >= L->h) j = L->h - 1;
-        if (tx->wrap_s != SOFT_REPEAT && i < 0) i = 0;
-        if (tx->wrap_t != SOFT_REPEAT && j < 0) j = 0;
+        if (tx->wrap_s != SOFT_REPEAT && tx->wrap_s != SOFT_CLAMP_TO_BORDER && i >= L->w) i = L->w - 1;
+        if (tx->wrap_t != SOFT_REPEAT && tx->wrap_t != SOFT_CLAMP_TO_BORDER && j >= L->h) j = L->h - 1;
+        if (tx->wrap_s != SOFT_REPEAT && tx->wrap_s != SOFT_CLAMP_TO_BORDER && i < 0) i = 0;    /* (s = 1 exactly:
+                                                                                       the last texel) */
+        if (tx->wrap_t != SOFT_REPEAT && tx->wrap_t != SOFT_CLAMP_TO_BORDER && j < 0) j = 0;
         texel(tx, L, wrap(i, L->w, tx->wrap_s), wrap(j, L->h, tx->wrap_t), out);
     } else {
         double uu = u - 0.5, vv = v - 0.5, a, b;

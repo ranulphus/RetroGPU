@@ -116,6 +116,8 @@ typedef struct {
     float eye_d;
     float tr, tr1;                     /* r of units 0 and 1 (cube maps), after the texture matrix */
     float br, bg, bb, ba;              /* two-sided lighting: the back's colour (light.c; the assembly picks) */
+    float q, q1;                       /* D10: units 0 and 1's q where dgl_gl.tex_proj has their bit: s, t and r are
+                                        * then not divided by it (the back end divides at each pixel); else unset */
 } dgl_cvtx;
 
 /* Lighting's state (light.c, docs/dx7.md X2). Positions and directions in eye coordinates. */
@@ -141,6 +143,12 @@ typedef struct {
                 tex1_stack[DGL_TEX_DEPTH];
     dgl_mat4    mvp;                   /* proj * mv, valid unless DGL_DIRTY_MVP */
     int         tex_identity, tex1_identity;   /* texture matrices are the identity */
+    int         tex_pm[2];             /* D10: a unit's texture matrix is projective (its last row not 0 0 0 1) */
+    /* D10: units whose coordinates go to the back end projective (bit per unit; q in dgl_cvtx.q, q1): where the back
+     * end divides at each pixel (proj_ok, its caps' proj_tex) and the unit's q can differ from 1 by texgen on Q or a
+     * projective texture matrix. Set at each draw's start (vertex.c); glTexCoord4's q is divided out as given. */
+    unsigned    tex_proj;
+    int         proj_ok;
     /* Enables */
     int depth_test, cull_face, blend, alpha_test, fog, scissor_test, texture_2d, dither;
     int texture_2d1;                   /* GL_TEXTURE_2D on texture unit 1 */

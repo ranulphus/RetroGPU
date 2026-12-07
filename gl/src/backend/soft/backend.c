@@ -57,7 +57,11 @@ static int filter_of(GLenum f)
     }
 }
 
-static int wrap_of(GLenum w) { return w == GL_CLAMP ? SOFT_CLAMP : w == GL_CLAMP_TO_EDGE ? SOFT_CLAMP_TO_EDGE : SOFT_REPEAT; }
+static int wrap_of(GLenum w)
+{
+    return w == GL_CLAMP ? SOFT_CLAMP : w == GL_CLAMP_TO_EDGE ? SOFT_CLAMP_TO_EDGE
+         : w == GL_CLAMP_TO_BORDER_ARB ? SOFT_CLAMP_TO_BORDER : SOFT_REPEAT;
+}
 
 static int log2_of(int v) { int l = 0; while ((1 << l) < v) l++; return l; }
 
@@ -112,6 +116,12 @@ static const soft_texture *prepare_levels(stex *x, dgl_texture *t, const dgl_lev
     x->st.wrap_t = wrap_of(t->wrap_t);
     x->st.min_filter = filter_of(t->min_filter);
     x->st.mag_filter = filter_of(t->mag_filter);
+    memcpy(x->st.border, t->border, sizeof x->st.border);
+    x->st.depth = lv[0].ifc == DGL_IF_DEPTH;    /* (D10: GL's 32-bit depths, read in place as the rest) */
+    x->st.depth_mode = t->depth_mode == GL_INTENSITY ? SOFT_DM_INTENSITY : t->depth_mode == GL_ALPHA ? SOFT_DM_ALPHA
+                     : SOFT_DM_LUMINANCE;
+    x->st.compare = x->st.depth && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB ? 1 + (int)(t->compare_func - GL_NEVER)
+                  : 0;
     if (!is_mip(t->min_filter) && x->st.levels > 1)
         x->st.levels = 1;                       /* (re-made from the levels when the filter goes back to a mipmap one) */
     x->used = 1;
@@ -298,13 +308,55 @@ static void stage_for(soft_stage *st, int unit, int on)
     st->coord = unit;
     st->lod_bias = dgl_tex_lod_bias_on(unit) ? dgl_tex_lod_bias(unit) : 0.0f;
     st->aniso = dgl_tex_aniso_on(t) ? dgl_tex_aniso(t) : 1.0f;
-    env_stage(st, dgl_tex_env(unit), t->level[0].ifc);
+    st->proj = (int)(dgl_gl.tex_proj >> unit & 1u);
+    {
+        /* (a depth texture reads as its mode's format: luminance, intensity or alpha, for the environment) */
+        int ifc = t->level[0].ifc;
+        if (ifc == DGL_IF_DEPTH)
+            ifc = t->depth_mode == GL_INTENSITY ? DGL_IF_INTENSITY : t->depth_mode == GL_ALPHA ? DGL_IF_ALPHA
+                : DGL_IF_LUMINANCE;
+        env_stage(st, dgl_tex_env(unit), ifc);
+    }
 }
 
-/* The buffers drawing goes into now. */
+/* The buffers drawing goes into now: the window's, or (D10) a framebuffer object's images, GL's own copies drawn into
+ * in place, their rows in GL's order (the core's rows go down: the last row first, the pitch negative). With no
+ * colour drawn, one scratch row stands for every row (pitch 0) and the colour mask is off (validate). */
+static uint8_t *scratch;
+static int scratch_w;
+static double depth_res;                /* polygon offset's unit: the depth buffer's (an attachment's as its format) */
+
 static void target_now(void)
 {
+    const dgl_fbo_target *f = dgl_fbo_now();
     memset(&tg, 0, sizeof tg);
+    if (f) {
+        tg.format = SOFT_RGBA8888;
+        tg.width = f->width, tg.height = f->height;
+        if (f->draw_color) {
+            tg.color = f->color.mem + (size_t)(f->height - 1) * f->width * 4;
+            tg.color_pitch = -4 * f->width;
+        } else {
+            if (scratch_w < f->width) {
+                uint8_t *p = (uint8_t *)realloc(scratch, (size_t)f->width * 4);
+                if (p)
+                    scratch = p, scratch_w = f->width;
+            }
+            tg.color = scratch, tg.color_pitch = 0;
+        }
+        if (f->depth.kind) {
+            tg.depth = f->depth.mem + (size_t)(f->height - 1) * f->width * 4;
+            tg.depth_pitch = -4 * f->width;
+            tg.depth_bits = 32;
+        }
+        {
+            int bits = f->depth.kind ? dgl_depth_bits(f->depth.ifmt) : 16;
+            depth_res = bits >= 32 ? 4294967295.0 : (double)((1u << bits) - 1u);
+        }
+        soft_target_set(&tg);
+        return;
+    }
+    depth_res = rg_sb.depth_bits == 32 ? 4294967295.0 : 65535.0;
     tg.color = rg_sb_color(dgl_ctx.draw_front);
     tg.color_pitch = rg_sb.pitch;
     tg.format = format_of(rg_sb.bpp);
@@ -346,6 +398,8 @@ static void validate(int draw)
     if (st.scissor[3] < st.scissor[1]) st.scissor[3] = st.scissor[1];
     st.color_mask = (dgl_gl.color_mask[0] ? 1u : 0) | (dgl_gl.color_mask[1] ? 2u : 0) | (dgl_gl.color_mask[2] ? 4u : 0) |
                     (dgl_gl.color_mask[3] ? 8u : 0);
+    if (tg.color_pitch == 0 && dgl_fbo_bound)
+        st.color_mask = 0;                      /* (D10: a framebuffer drawing no colour) */
     st.smooth = dgl_gl.shade_model != GL_FLAT;
     st.fill_rule = SOFT_FILL_BOTTOM_LEFT;       /* (OpenGL's with y down, as the references draw) */
     st.dither = dgl_gl.dither;
@@ -393,8 +447,8 @@ static void project(const dgl_cvtx *c, soft_vertex *v)
     v->z = (float)(dgl_gl.depth_near + (c->z * iw + 1.0) * 0.5 * (dgl_gl.depth_far - dgl_gl.depth_near));
     v->oow = (float)iw;
     v->r = c->r, v->g = c->g, v->b = c->b, v->a = c->a;
-    v->tex[0][0] = c->s, v->tex[0][1] = c->t, v->tex[0][2] = 1.0f;
-    v->tex[1][0] = c->s1, v->tex[1][1] = c->t1, v->tex[1][2] = 1.0f;
+    v->tex[0][0] = c->s, v->tex[0][1] = c->t, v->tex[0][2] = dgl_gl.tex_proj & 1u ? c->q : 1.0f;
+    v->tex[1][0] = c->s1, v->tex[1][1] = c->t1, v->tex[1][2] = dgl_gl.tex_proj & 2u ? c->q1 : 1.0f;
     v->texr[0] = c->tr, v->texr[1] = c->tr1;
     v->fog = c->eye_d;
 }
@@ -413,7 +467,7 @@ static double offset_for(const soft_vertex *p0, const soft_vertex *p1, const sof
         double dzdx = fabs((z1 * y2 - z2 * y1) / det), dzdy = fabs((x1 * z2 - x2 * z1) / det);
         m = dzdx > dzdy ? dzdx : dzdy;
     }
-    return dgl_gl.offset_factor * m + dgl_gl.offset_units / (rg_sb.depth_bits == 32 ? 4294967295.0 : 65535.0);
+    return dgl_gl.offset_factor * m + dgl_gl.offset_units / depth_res;
 }
 
 static void sb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *prov)
@@ -545,9 +599,33 @@ static void caps(dgl_caps *c)
     c->max_lod_bias = 15;
     c->dot3 = 1;
     c->cube = 1;
+    c->proj_tex = 1;                            /* (D10: the reference spans divide by q at each pixel) */
+    c->depth_tex = 1;
+    c->border_clamp = 1;
+    c->fbo = 1;                                 /* (GL's copies of the attachments drawn into: target_now) */
 }
 
 static void synced(void) { }
+
+/* The window's depths (D10: glReadPixels, depth textures' copies): GL's rows up, the buffer's down. */
+static void read_depth(int x, int y, int w, int h, float *out)
+{
+    int r, c;
+    if (soft_pending())
+        soft_flush();                           /* (kept drawing done first) */
+    for (r = 0; r < h; r++)
+        for (c = 0; c < w; c++) {
+            int sx = x + c, sy = rg_sb.height - 1 - (y + r);
+            const uint8_t *row;
+            float v = 0;
+            if (rg_sb.depth && sx >= 0 && sy >= 0 && sx < rg_sb.width && sy < rg_sb.height) {
+                row = rg_sb.depth + (size_t)sy * rg_sb.depth_pitch;
+                v = rg_sb.depth_bits == 32 ? (float)(((const uint32_t *)row)[sx] / 4294967295.0)
+                                           : (float)(((const uint16_t *)row)[sx] / 65535.0);
+            }
+            out[(size_t)r * w + c] = v;
+        }
+}
 
 /* A rectangle of a level changed: GL's own levels are what the core reads,
  * so written already; a colour-index level's expansion is made again. */
@@ -580,6 +658,21 @@ static void tex_reset(uint32_t start, uint32_t end) { (void)start, (void)end; }
 
 static void tex_change(dgl_texture *t) { unkeep((const stex *)t->be); }
 
+/* (D10) A level a framebuffer object drew into is GL's own copy: only the drawing kept for it is done first. */
+static void tex_readback(dgl_texture *t, int level)
+{
+    (void)t, (void)level;
+    if (soft_pending())
+        soft_flush();
+}
+
+static void fbo_readback(const dgl_image *im)
+{
+    (void)im;
+    if (soft_pending())
+        soft_flush();
+}
+
 static void stats(dgl_be_stats *s)
 {
     memset(s, 0, sizeof *s);
@@ -593,10 +686,13 @@ const dgl_backend dgl_soft_backend = {
     .install = install,
     .clear = clear,
     .synced = synced,
+    .read_depth = read_depth,
     .tex_sub = tex_sub,
     .tex_free = tex_free,
     .tex_info = tex_info,
     .tex_reset = tex_reset,
     .tex_change = tex_change,
+    .tex_readback = tex_readback,
+    .fbo_readback = fbo_readback,
     .stats = stats,
 };

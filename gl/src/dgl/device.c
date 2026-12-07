@@ -62,8 +62,8 @@ const DGLDeviceInfo *dglGetDeviceInfo(void)
     info.iload_phys = i.iload_phys;
     info.fifo_depth = i.fifo_depth;
     info.emulated = i.emulated;
-    info.width = dgl_ctx.active ? dgl_ctx.width : 0;
-    info.height = dgl_ctx.active ? dgl_ctx.height : 0;
+    info.width = dgl_ctx.active ? dgl_ctx.win_w : 0;
+    info.height = dgl_ctx.active ? dgl_ctx.win_h : 0;
     info.display_width = i.display_width;
     info.display_height = i.display_height;
     info.picture_x = i.picture_x;
