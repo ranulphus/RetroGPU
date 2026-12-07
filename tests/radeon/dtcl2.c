@@ -6,7 +6,11 @@
  * (0 DRAW_INDX_2 + INDX_BUFFER from video memory, 1 the R100's DRAW_INDX with inline indices, 2 RNDR_GEN_INDX_PRIM).
  * The frame is compared with the vertices taken through the same matrix in doubles, as DTCL0 does.
  *
- *   DTCL2 [rot=DEG] [idx=0|1|2] [alt=N] [perf=N] [nocheck]
+ *   DTCL2 [rot=DEG] [idx=0|1|2] [alt=N] [perf=N] [va=KB] [ixs] [nocheck]
+ *
+ * va=KB (D6, 2026-12-07): the vertices in the command processor's area in system memory (radeon_cp_varea, KB of it,
+ * fetched through the GART) instead of video memory; ixs with it: idx=0's index ring there too (r200_tcl_index_sys).
+ * DOS-GL forced to both on the P3's RV280 hung its engine past a reset: these take one at a time.
  *
  * perf=N, after the checks (the plan's RT5): a 64 x 64 grid of small triangles (7,938, as a list from an array)
  * drawn N times by the engine (DTCL2-PERF: vertices a second), then N x 100 indexed draws of 300 indices each with
@@ -103,7 +107,8 @@ static void mat_mul(double r[4][4], double a[4][4], double b[4][4])
 int main(int argc, char **argv)
 {
     radeon_mode m;
-    uint32_t zoff, coff, aoff;
+    uint32_t zoff, coff, aoff, vbase;
+    int va_kb = 0, ixs = 0;
     double rot = 0, P[4][4], R[4][4], obj[3][3][4];
     int idx = -1, nocheck = 0, alt = 0, perf = 0, k, i, j, x, y, cov_half = 0, cov_whole = 0, worst = 0, wrong_winner = 0, drawn = 0, hist[256];
     volatile uint32_t *arr;
@@ -114,6 +119,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "nocheck")) nocheck = 1;
         else if (!strncmp(argv[i], "alt=", 4)) alt = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "perf=", 5)) perf = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "va=", 3)) va_kb = atoi(argv[i] + 3);
+        else if (!strcmp(argv[i], "ixs")) ixs = 1;
     hx_init(1, argv, "dtcl2");
     if (radeon_find() < 0 || radeon_map() < 0) {
         hx_test("map", 0, "no Radeon mapped");
@@ -138,6 +145,7 @@ int main(int argc, char **argv)
     radeon_set_target(zoff, m.pitch_bytes, 16);
     radeon_fill(0, 0, W, H, 0xFFFF);
     radeon_sync(1000000);
+    radeon_cp_varea_want = va_kb > 0 && va_kb <= 1024 ? (uint32_t)va_kb * 1024u : 0u;
     if (radeon_cp_init(NULL, 65536u) != 0) {
         hx_test("cp", 0, "the command processor did not start");
         hx_done(1);
@@ -179,8 +187,21 @@ int main(int argc, char **argv)
             tris[k][i].z = (c4[2] / c4[3]) * 0.5 + 0.5;
         }
 
-    /* The vertices in video memory as DOS-GL's engine path packs them (tnl_pack): x, y, z, w and the ARGB dword. */
-    arr = (volatile uint32_t *)(radeon.fb + aoff);
+    /* The vertices in video memory as DOS-GL's engine path packs them (tnl_pack): x, y, z, w and the ARGB dword; with
+     * va= in the system-memory area (vbase: their address in the chip's space either way) */
+    if (va_kb > 0) {
+        if (!radeon_cp_varea) {
+            hx_test("varea", 0, "no system-memory area (asked %d KB)", va_kb);
+            hx_done(1);
+        }
+        hx_log("DTCL2-VA area of %lu bytes at chip address %08lx", (unsigned long)radeon_cp_varea_bytes,
+               (unsigned long)radeon_cp_varea_gart);
+        arr = (volatile uint32_t *)radeon_cp_varea;
+        vbase = radeon_cp_varea_gart;
+    } else {
+        arr = (volatile uint32_t *)(radeon.fb + aoff);
+        vbase = radeon.fb_location + aoff;
+    }
     for (k = 0; k < 3; k++)
         for (i = 0; i < 3; i++) {
             volatile uint32_t *v = arr + (k * 3 + i) * 5;
@@ -219,21 +240,25 @@ int main(int argc, char **argv)
         for (r = 0; r < alt; r++) {
             radeon_tcl_on(1);
             radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
-                            RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + aoff, 5, 3);
+                            RADEON_CP_VC_FRMT_PKCOLOR, vbase, 5, 3);
             radeon_tri(&wv[0], &wv[1], &wv[2]);
             radeon_tcl_on(1);
             radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
-                            RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + aoff + 6u * 5u * 4u, 5, 3);
+                            RADEON_CP_VC_FRMT_PKCOLOR, vbase + 6u * 5u * 4u, 5, 3);
         }
     } else if (idx < 0)
         radeon_tcl_draw(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 | RADEON_CP_VC_FRMT_PKCOLOR,
-                        radeon.fb_location + aoff, 5, 9);
+                        vbase, 5, 9);
     else {
         static const uint16_t ix[9] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
         r200_tcl_index_mode = idx;
         r200_tcl_index_mem = aoff + 8192u, r200_tcl_index_bytes = 4096u;
+        if (ixs && va_kb >= 64) {               /* (the index ring in the system-memory area, 32 KB in) */
+            r200_tcl_index_sys = radeon_cp_varea + 32768u, r200_tcl_index_sys_chip = radeon_cp_varea_gart + 32768u;
+            hx_log("DTCL2-IXS index ring at chip address %08lx", (unsigned long)r200_tcl_index_sys_chip);
+        }
         radeon_tcl_draw_indexed(RADEON_PRIM_TRI_LIST, RADEON_CP_VC_FRMT_Z | RADEON_CP_VC_FRMT_W0 |
-                                RADEON_CP_VC_FRMT_PKCOLOR, radeon.fb_location + aoff, 5, ix, 9);
+                                RADEON_CP_VC_FRMT_PKCOLOR, vbase, 5, ix, 9);
     }
     radeon_cp_flush();
     if (radeon_sync(2000000) != 0)

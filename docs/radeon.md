@@ -1130,6 +1130,34 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   fps without, 404.9 with (+0.12 ms median), FW1H 422.3 and 377.1 (+0.25 ms); repeats within 0.1%. The 7600 GT's
   4:1 costs nothing.
 
+## D6: the R300 family's own transform; the R100/R200's gate (2026-12-07, gl/docs/dx9.md)
+
+- **The engine on the R300, R400 and R500** (`gl/src/backend/r300`, `hal/src/radeon/r300tri.c`): the
+  fixed-function program in the family's PVS words (`r500vs.c`: the R300/R400's 256 instructions, saturate by
+  MAX/MIN, ABS as MAX(a, -a), no SIN/COS; constants from 512, the R500's from 1024), loaded from slot 16, the
+  CPU path's pass-through at 0; the VTE's viewport and the VAP's clipping (CLIP_AS_TRIFAN).
+- **Vertices from memory:** PROG_STREAM_CNTL's types (FLOAT_n, SHORT_2/4 signed, BYTE normalized; the swizzles
+  filling missing components with 0 or 1), 3D_LOAD_VBPNTR, the card's own primitives, indices in the
+  3D_DRAW_INDX_2 packet (the ring is system memory), buffer objects kept in video memory, the rest streamed into
+  video memory or the command processor's system-memory area (through the PCIe GART on the X1650). A value for
+  every vertex is a one-element stream (stride 0).
+- **Kept as they are:** the flush of the destination and depth caches and the idle wait after each engine draw
+  (without them the X1650's engine hung at t22, cleared by a warm restart).
+- **Fixed on the way:** culling was turned the wrong way (t05); leaving engine mode at the multisample resolve's
+  quad validated over its destination (t47/t48); and, on main first (341640a), US_OUT_FMT_0 was never written: a
+  cold boot leaves 0 (every channel selecting alpha) and every frame drew white until a probe that sets it had run.
+- **The X1650 Pro (athlon64):** on by default (`DGL_TNL=0` off): FW1 424.5 fps against the CPU's 375.8 with no
+  write-combining there (451.7 with a range), FW1H 384.7 against 351.1; conformance 50/50 at 16 and 32 bits.
+  The R300 and R400 families: `DGL_TNL=1` until measured (the X700 and the nc6000's RV350).
+- **The R100/R200's gate:** without write-combining the engine's vertices go to the command processor's
+  system-memory area (256 KB asked for by default when the frame buffer isn't known to be write-combining), and
+  the engine is on wherever it has one or the other. Not the RV280 by default: DOS-GL forced to it on the P3 hung
+  the engine in Fifth Wheel's first frames (a power cycle), though DTCL2 drew exactly with its vertices and its
+  index ring in that area (`va=64`, `ixs`): the cause is open, so it keeps the write-combining gate.
+- **The nc6000's Mobility 9600 (RV350, 1002:4E50, AGP):** 32 MB (CONFIG_MEMSIZE; VBE 2.0 32,704 KB), AGP 2.0 on,
+  MC_FB_LOCATION 1fff0000, MC_AGP_LOCATION 27ff2000 (DPROBE, 2026-12-07); in chip.c since D6-0 with FORCE_VAP and
+  the AIC GART (cp.c's AGP R300 branch), not yet run.
+
 ## The Radeon Mobility 7500 (M7) in the owner's ThinkPad T42 (2026-12-03)
 
 - **The chip:** 1002:4C57 rev 00 on the AGP bus (1:0), IBM's subsystem 05301014, 32 MB, AGP 2.0, VBE 2.0 with 60
