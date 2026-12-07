@@ -152,6 +152,8 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | 7600 GT, p4cuda | FW1, Fifth Wheel's engine content (8,203 triangles) | | 540.1 | 681.3 |
 | X1650 Pro, athlon64 (no write-combining range) | FW1 | 375.8 | 354.4 (opt-in, inline) | 424.5 (433.1 from the system-memory area; 451.7 with a write-combining range) |
 | X1650 Pro, athlon64 | FW1H | 351.1 | 344.9 | 384.7 (402.5 with write-combining) |
+| X700 Pro, athlon64 (the owner's swap) | FW1 | 392.0 | | 529.8 (543.9 system-memory area; 576.8 write-combining) |
+| X700 Pro, athlon64 | FW1H | 381.0 | | 517.1 (560.0 write-combining) |
 
 ## D5: the 7600 GT's vertices in video memory (2026-12-04)
 

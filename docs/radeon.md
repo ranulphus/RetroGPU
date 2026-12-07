@@ -1148,7 +1148,11 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   cold boot leaves 0 (every channel selecting alpha) and every frame drew white until a probe that sets it had run.
 - **The X1650 Pro (athlon64):** on by default (`DGL_TNL=0` off): FW1 424.5 fps against the CPU's 375.8 with no
   write-combining there (451.7 with a range), FW1H 384.7 against 351.1; conformance 50/50 at 16 and 32 bits.
-  The R300 and R400 families: `DGL_TNL=1` until measured (the X700 and the nc6000's RV350).
+- **The X700 Pro (RV410, athlon64, the owner's swap, the same evening):** on by default too: FW1 529.8 fps uncached,
+  543.9 from the system-memory area, 576.8 with write-combining, against the CPU's 392.0; FW1H 517.1 (560.0) against
+  381.0; DWC 243 -> 1,296 MB/s written with a range, its read-back and engine checks clean; conformance 50/50 at 16
+  bits with write-combining and the engine, at 32 uncached with the engine, and at 16 on the CPU's path. The R300
+  family (the nc6000's RV350) stays at `DGL_TNL=1` until measured.
 - **The R100/R200's gate:** without write-combining the engine's vertices go to the command processor's
   system-memory area (256 KB asked for by default when the frame buffer isn't known to be write-combining), and
   the engine is on wherever it has one or the other. Not the RV280 by default: DOS-GL forced to it on the P3 hung

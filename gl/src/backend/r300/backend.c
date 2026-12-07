@@ -877,7 +877,9 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * points, polygon modes and offset, flat shading, two-sided lighting, cube maps, user clip planes, texture
  * coordinates of a projective q (texgen on q, a texture matrix's last row), a program over the family's length.
  * On by default on the R500 (the X1650 Pro, athlon64 2026-12-07: FW1 451.7 fps with write-combining, 425.0 without,
- * against the CPU's 371.1); the R300 and R400 families with DGL_TNL=1 until measured; DGL_TNL=0: never. */
+ * against the CPU's 371.1) and the R400 (the X700 Pro there the same evening: FW1 529.8 uncached, 576.8 with
+ * write-combining, against 392.0); the R300 family with DGL_TNL=1 until measured (the nc6000's RV350); DGL_TNL=0:
+ * never. */
 #define TNL_VPC 8
 #define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */
 typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, ok; int imap[PIR_VI_COUNT]; } tnl_vpc;
@@ -895,7 +897,7 @@ static int tnl_enabled(void)
     if (tnl_on < 0) {
         const char *e = getenv("DGL_TNL"), *t = getenv("DGL_TNL_TRACE");
         tnl_on = (radeon.flags & RADEON_R300) && radeon_cp_running() &&
-                 (e && (*e == '0' || *e == '1') ? *e == '1' : (radeon.flags & RADEON_R500) != 0);
+                 (e && (*e == '0' || *e == '1') ? *e == '1' : (radeon.flags & (RADEON_R500 | RADEON_R420)) != 0);
         tnl_trace = t && *t == '1';
     }
     return tnl_on;
