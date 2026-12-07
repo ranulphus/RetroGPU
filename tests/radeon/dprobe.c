@@ -90,6 +90,14 @@ static const char *radeon_name(uint16_t id)
     case 0x5964: return "Radeon RV280 (9200 SE)";
     case 0x5965: case 0x4C6E: return "FireMV 2200 (RV280)";
     case 0x5C61: case 0x5C63: return "Radeon Mobility 9200 (M9+, RV280)";
+    /* (the R300 family's AGP RV350, as hal/src/radeon/chip.c since D6-0: the 9600s and the mobility parts; the
+     * nc6000's is a 4E50, 32 MB, 2026-12-07) */
+    case 0x4150: case 0x4151: case 0x4152: case 0x4155: return "Radeon RV350 (9600)";
+    case 0x4153: return "Radeon RV350 (9550)";
+    case 0x4154: case 0x4156: return "FireGL T2 (RV350)";
+    case 0x4E50: case 0x4E51: case 0x4E53: return "Radeon Mobility 9600 (M10, RV350)";
+    case 0x4E52: case 0x4E56: return "Radeon Mobility 9500/9600 (M11, RV350)";
+    case 0x4E54: return "FireGL Mobility T2 (M10, RV350)";
     /* (the R300 family's PCIe RV370 and RV380, by xf86-video-ati's list: X300, X550, X600, X1050) */
     case 0x5B60: case 0x5B62: case 0x5B63: case 0x5B64: case 0x5B65: return "Radeon RV370 (X300/X550/X1050)";
     case 0x3E50: case 0x3E54: return "Radeon RV380 (X600)";
