@@ -234,7 +234,8 @@ loopa-doom: doom dostools
 # JFDuke3D (tools/duke3d): the fork's dos branch (a local repository, ~/jfduke3d-dos) on SDL3 (build/sdl/dos and,
 # for the Linux reference, build/sdl/host), libGL.a, dgk (~/dgk) and GLOS's FM driver (~/GLOS), run in 86Box on the
 # shareware data (tools/duke3d/fixtures.py fetches it; never committed).
-#   make loopa-duke3d MODE=hash|sound|play|cmd [CARD=g450] [VIDMODE=gl]
+#   make loopa-duke3d MODE=hash|sound|play|demo|cmd [CARD=g450] [VIDMODE=gl] [DEMO=1|2|3]
+#   (demo: the Atomic Edition's own demos, a private fixture: tools/duke3d/fixtures.py --atomic)
 duke3d: lib sdl sdl-host
 	tools/duke3d/build.sh --host
 loopa-duke3d: duke3d dostools

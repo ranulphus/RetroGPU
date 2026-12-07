@@ -18,6 +18,13 @@
 #          play   the menus by keys (tools/duke3d/keys/PLAY.keys, default play: New Game, E1L1, save, load,
 #                 quit), with sound and music (SOUND defaults to sb16 here), then VECCHK, SBCHK and KEYWAIT; checked
 #                 from the log. KEYS replaces the script.
+#          demo   the Atomic Edition's own demo DEMO (1, 2 or 3; default 1: DEMO1-3.DMO in its GRP, v1.5, the private
+#                 fixture: fixtures.py --atomic) as a timedemo, one tic a frame: a DUKE-HASH line every 120 tics (the
+#                 state hash and the player's place) and at the demo's end, first on Linux (the reference), then in
+#                 Loop A; the lines must be the same, and the player's place every 120 tics as the original v1.5
+#                 game's own playback of the demo (tools/duke3d/atomic-ref.json); the run must end HX-DONE 0;
+#                 DUKE-TIMED gives the frame rate (86Box's: never a performance figure). VIDMODE=gl: Polymost on
+#                 DOS-GL, as for hash.
 #          cmd    DUKEDGL.EXE with ARGS (default -nosetup)
 #   CARD   g450 (default), g400 or g200
 # The program's output is in out/NAME/files (C:\OUT: its log and frames) and on the serial log (DUKE- lines
@@ -38,11 +45,14 @@ hal=$(cd "$root/.." && pwd)   # the HAL and harness: RetroGPU, this tree's paren
 b=${DUKE_BUILD:-$root/build/duke3d}
 [ -f "$b/DUKEDGL.EXE" ] || { echo "run.sh: no $b/DUKEDGL.EXE (tools/duke3d/build.sh)" >&2; exit 2; }
 cache=${MGA_CACHE:-$HOME/.cache/mga-glide}
-data=$cache/fixtures/games/duke3d/DUKE3D
-[ -f "$data/DUKE3D.GRP" ] || { echo "run.sh: no $data (tools/duke3d/fixtures.py)" >&2; exit 2; }
-name=${NAME:-duke3d-$mode-$card}
+game=duke3d; fix=tools/duke3d/fixtures.py
+[ "$mode" = demo ] && game=duke3d-atomic fix="tools/duke3d/fixtures.py --atomic"
+data=$cache/fixtures/games/$game/DUKE3D
+[ -f "$data/DUKE3D.GRP" ] || { echo "run.sh: no $data ($fix)" >&2; exit 2; }
+tag=$mode; [ "$mode" = demo ] && tag=demo${DEMO:-1}
+name=${NAME:-duke3d-$tag-$card}
 out=$root/out/$name
-common=(--games-file "$here/games.json" --game duke3d --card "$card" --out "$out"
+common=(--games-file "$here/games.json" --game "$game" --card "$card" --out "$out"
         --pre "SET DGK_SERIAL=1" --pre "SET LFN=n"
         --file "$b/DUKEDGL.EXE=D:/DUKE3D/DUKEDGL.EXE"
         --mem "${MEM:-64}" --timeout "${TIMEOUT:-2400}" --idle 300)
@@ -80,6 +90,12 @@ case $mode in
     fi
     set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE ${args[*]} $* > C:\\OUT\\DUKE.LOG" \
       --cmd "COPY HASH*.* C:\\OUT > NUL" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL" ;;
+  demo)
+    demo=${DEMO:-1}
+    case $demo in 1|2|3) ;; *) echo "run.sh: DEMO=$demo: the Atomic Edition has demos 1, 2 and 3" >&2; exit 2 ;; esac
+    args=(-nosetup -ns -nm -ddemo$demo -dktest DUKEDEMO -dknoexit -dktimedemo -dkhash 120)
+    set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE ${args[*]} $* > C:\\OUT\\DUKE.LOG" \
+      --cmd "COPY DUKE3D.LOG C:\\OUT > NUL" ;;
   sound)
     args=(-nosetup -v1 -l1 -s2 -dktest DUKESND -dknoexit -dktics "${TICS:-600}")
     set -- "${common[@]}" "${start[@]}" --cmd "DUKEDGL.EXE ${args[*]} $* > C:\\OUT\\DUKE.LOG" \
@@ -98,7 +114,7 @@ case $mode in
 esac
 cd "$root"
 rc=0
-if [ "$mode" = hash ] && [ -z "${NORUN:-}" ]; then
+if { [ "$mode" = hash ] || [ "$mode" = demo ]; } && [ -z "${NORUN:-}" ]; then
   # the reference: the same run on Linux, headless, the classic renderer, no sound
   h=$b/host/duke3d
   [ -x "$h" ] || { echo "run.sh: no $h (tools/duke3d/build.sh --host)" >&2; exit 2; }
@@ -158,10 +174,10 @@ check("HX-DONE %s" % (m.group(1) if m else "missing"), bool(m) and m.group(1) ==
 sys.exit(0 if ok else 1)
 PYEOF
 fi
-if [ "$mode" = hash ]; then
-  python3 - "$out" "$out.ref" "${VIDMODE:-}" "${DIFFMAX:-5}" "$here/pngdiff.py" "${DIFFTOL:-64}" <<'PYEOF' || rc=1
-import os, re, subprocess, sys
-out, ref, vidmode, diffmax, pngdiff, difftol = sys.argv[1:7]
+if [ "$mode" = hash ] || [ "$mode" = demo ]; then
+  python3 - "$out" "$out.ref" "${VIDMODE:-}" "${DIFFMAX:-5}" "$here/pngdiff.py" "${DIFFTOL:-64}" "$mode" "$here/atomic-ref.json" "${DEMO:-1}" <<'PYEOF' || rc=1
+import json, os, re, subprocess, sys
+out, ref, vidmode, diffmax, pngdiff, difftol, mode, atomicref, demo = sys.argv[1:10]
 serial = open(os.path.join(out, "serial.log"), "rb").read().decode("latin-1").replace("\r", "")
 host = open(os.path.join(ref, "host.log"), "rb").read().decode("latin-1")
 hashes = lambda t: re.findall(r"^DUKE-HASH tic=(\d+) h=([0-9a-f]+)", t, re.M)
@@ -176,6 +192,18 @@ check("%d hash lines, the same as Linux's %d" % (len(got), len(want)), want == g
       "" if first is None else "first difference at tic %s: %s, Linux %s" % (got[first][0], got[first][1], want[first][1]))
 m = re.search(r"^HX-DONE (-?\d+)", serial, re.M)
 check("HX-DONE %s" % (m.group(1) if m else "missing"), bool(m) and m.group(1) == "0")
+if mode == "demo":
+    check("the demo played to its end", bool(re.search(r"^DUKE-HASH tic=\d+ h=[0-9a-f]+ demo-end", serial, re.M)))
+    # the original game's own playback (tools/duke3d/atomic-ref.json): the player's place every 120 tics
+    orig = json.load(open(atomicref))["DEMO" + demo]["places"]
+    places = {t: [int(v) for v in r] for t, *r in re.findall(
+        r"^DUKE-HASH tic=(\d+) h=[0-9a-f]+ x=(-?\d+) y=(-?\d+) z=(-?\d+) a=(-?\d+) s=(-?\d+) hp=(-?\d+)", serial, re.M)}
+    bad = [t for t in sorted(orig, key=int) if places.get(t) != orig[t]]
+    check("the player's place at %d points as Duke Nukem 3D v1.5's own playback" % len(orig), not bad,
+          "" if not bad else "first difference at tic %s: %s, v1.5 %s" % (bad[0], places.get(bad[0]), orig[bad[0]]))
+    m = re.search(r"^DUKE-TIMED (.*)", serial, re.M)
+    print("demo: %s (86Box: not a performance figure)" % (m.group(1).strip() if m else "no DUKE-TIMED line"))
+    sys.exit(0 if ok else 1)
 paths = {f.upper(): os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(out, "files")) for f in fs}
 shots = sorted(f for f in paths if f.startswith("HASH"))
 check("frame saved (%s)" % ", ".join(shots), bool(shots))

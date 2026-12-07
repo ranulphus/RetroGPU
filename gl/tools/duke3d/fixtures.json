@@ -9,5 +9,12 @@
   "DUKE3D.GRP": {"size": 11035779, "sha256": "f943d0c2e2a0803a644a2107c81ea897dec87596d9dd1a6a432131ad6f5818d6", "what": "the data (JFDuke3D: Shareware Version, CRC-32 983AD923)"},
   "DUKE.RTS": {"size": 188954, "sha256": "3fbc1d9b221f2a6952825a511ed63756f8eac4f98001eb094a81f17cb0fd05e5", "what": "remote ridicule sounds"},
   "LICENSE.TXT": {"size": 9108, "sha256": "38cd7edf73ba672db785a2c30ae0f2cceded7f94a6297397548ee8ce5312547d", "what": "3D Realms' shareware licence"}
+ },
+ "atomic": {
+  "_about": "The Atomic Edition (1.4/1.5), for its own demos (DEMO1-3.DMO, v1.5, inside the GRP): commercial, so never fetched and never committed. fixtures.py --atomic copies it from the owner's copy (--from DIR, default ~/duke3d) after checking it here.",
+  "dest": "duke3d-atomic",
+  "files": {
+   "DUKE3D.GRP": {"size": 44356548, "sha256": "5eaee377b4d4bc3d541555f216032fbe22444a20d80108923fba97e5144c2fba", "what": "the data (JFDuke3D: Registered Version 1.5, CRC-32 FD3DCFF1; the Atomic Edition 1.4 and 1.5 share it)"}
+  }
  }
 }
