@@ -91,6 +91,11 @@ int  tnt2_curie_ctx(const char **why);
 void tnt2_curie_vp_io(uint32_t attrib_en, uint32_t result_en);     /* (the NV40's VP_ATTRIB_EN, VP_RESULT_EN) */
 void tnt2_curie_ctx_regs(uint32_t r[6]);
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp);
+/* (D10, the NV40) A framebuffer object's target (Mesa's nv30_state_validate.c): colour at colour in cfmt (RT_FORMAT's
+ * 3 R5G6B5, 5 X8R8G8B8, 8 A8R8G8B8; 0: none, RT_ENABLE 0 and COLOR0 at the zeta), the zeta at zeta in zfmt (0x20 Z16,
+ * 0x40 Z24S8; 0: none, the colour's class and offset in its place); swizzled (sw: both, power-of-two w and h) or
+ * linear at pitch_bytes. */
+void tnt2_rankine_target_fbo(uint32_t colour, int cfmt, uint32_t zeta, int zfmt, int w, int h, int sw, int pitch_bytes);
 /* A vertex program: n instructions of 4 words from slot 0, started; engine: ENGINE's word (0x103: window coordinates,
  * Mesa's software-transform path; 0x13 clip space through the viewport transform) */
 void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine);
@@ -105,7 +110,17 @@ void tnt2_rankine_clear(uint32_t colour, uint32_t depth, unsigned mask);     /* 
  * tnt2_tex_load_rgba8 lays them out; DXT linear, the levels one after another), fmt TNT2_RK_*, log2 of its size,
  * levels; min and mag 0 nearest, 1 linear; mip 0 none, 1 nearest, 2 linear; wraps 1 repeat, 3 clamp to the edge. */
 enum { TNT2_RK_565, TNT2_RK_1555, TNT2_RK_4444, TNT2_RK_8888, TNT2_RK_X888, TNT2_RK_L8, TNT2_RK_I8, TNT2_RK_A8,
-       TNT2_RK_L8A8, TNT2_RK_DXT1, TNT2_RK_DXT1A, TNT2_RK_DXT3, TNT2_RK_DXT5 };
+       TNT2_RK_L8A8, TNT2_RK_DXT1, TNT2_RK_DXT1A, TNT2_RK_DXT3, TNT2_RK_DXT5,
+       TNT2_RK_Z16, TNT2_RK_Z24 };    /* (D10, the NV40: depth textures, Z16 and Z24S8 (depth in bits 8-31)) */
+/* (D10, the NV40) A depth texture's unit, one level, swizzled: Z16 or Z24 sampled with the compare (rcomp TEX_WRAP's
+ * RCOMP: 0 never, 1 greater, 2 equal, 3 gequal, 4 less, 5 notequal, 6 lequal, 7 always; Mesa's nv30_texture.c), or
+ * with rcomp < 0 without it, read as A8L8 / A16L16 (the depth's high byte or 16 bits: Mesa's nv30_fragtex.c); swz the
+ * depth mode's TEX_SWIZZLE (the depth in source 0: luminance 0xa900, intensity 0xaa00, alpha 0x0200); wraps as
+ * tnt2_rankine_unit's, 4 clamp to the border (border: TEX_BORDER_COLOR, A8R8G8B8). */
+void tnt2_rankine_unit_z(int u, uint32_t off, int fmt, int lw, int lh, int min, int mag, int wrap_s, int wrap_t,
+                         int rcomp, uint32_t swz, uint32_t border);
+/* (D10) a unit's border colour (A8R8G8B8), for GL_CLAMP_TO_BORDER (wrap 4), after tnt2_rankine_unit_q */
+void tnt2_rankine_unit_border(int u, uint32_t border);
 void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag, int wrap_s,
                        int wrap_t);
 /* (D1, gl/docs/dx9.md) the same with an anisotropy (1: none) and a level-of-detail bias (in 256ths of a level): on the

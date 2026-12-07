@@ -166,7 +166,7 @@
   "_why": "D10: GL_ARB_depth_texture, GL_ARB_shadow, GL_EXT_shadow_funcs, GL_ARB_texture_border_clamp; skips itself without them. t52_1 compares with LINEAR: the soft renderer filters the comparisons (2x2, as llvmpipe); a card that filters the depths instead gets its own tolerance there."
  },
  "t53": {
-  "only": ["soft"],
+  "only": ["soft", "nv30"],
   "_why": "D10: projective coordinates divided at each pixel (texgen on Q, a projective texture matrix). Only on renderers whose back end does (dgl_caps.proj_tex); the others divide at the vertices, an approximation this test would show."
  },
  "t54": {

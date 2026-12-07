@@ -26,7 +26,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
 | D9 | Point sprites, two-sided stencil, occlusion queries | |
-| D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | Brought ahead of D7-D9 (the owner, 2026-12-07: both games' Ultra presets wait on it alone); the shadow-map part first: the soft renderer done (D10-1), the 7600 GT next, then the X700/X1650 |
+| D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | Brought ahead of D7-D9 (the owner, 2026-12-07: both games' Ultra presets wait on it alone); the shadow-map part first: the soft renderer (D10-1) and the 7600 GT (D10-2) done, the X700/X1650 next |
 
 ## D0: the baselines (athlon64 and p4cuda, 2026-12-03)
 
@@ -97,11 +97,11 @@ mirror through a framebuffer object) and Echoes' Ultra (real shadow maps) wait o
 
 | Extension | What | Where (so far) |
 |---|---|---|
-| GL_EXT_framebuffer_object | One colour attachment (a 2D texture's level 0, or an RGB/RGBA renderbuffer) and a depth attachment (a depth texture's level 0, or a DEPTH_COMPONENT renderbuffer); glDrawBuffer/glReadBuffer GL_NONE or GL_COLOR_ATTACHMENT0_EXT; glGenerateMipmapEXT. A stencil attachment, another level or a cube face: GL_FRAMEBUFFER_UNSUPPORTED_EXT (truthful; later). GL_MAX_COLOR_ATTACHMENTS_EXT 1 | soft |
-| GL_ARB_depth_texture (and GL_SGIX_depth_texture's names) | DEPTH_COMPONENT, 16, 24, 32 textures (2D), uploaded as any of GL's integer types or floats; GL_DEPTH_TEXTURE_MODE_ARB; glCopyTexImage2D/glCopyTexSubImage2D from the depth buffer; glGetTexImage and glReadPixels of GL_DEPTH_COMPONENT | soft |
-| GL_ARB_shadow, GL_EXT_shadow_funcs | GL_TEXTURE_COMPARE_MODE_ARB, all eight functions | soft |
-| GL_ARB_texture_border_clamp | GL_CLAMP_TO_BORDER_ARB with the border colour (a depth texture's: its red as the depth) | soft |
-| (GL 1.1) | Projective coordinates divided at each pixel: texgen on Q, or a texture matrix whose last row isn't (0, 0, 0, 1). Before, every renderer divided at the vertices (wrong inside a triangle); those without `dgl_caps.proj_tex` still do | soft |
+| GL_EXT_framebuffer_object | One colour attachment (a 2D texture's level 0, or an RGB/RGBA renderbuffer) and a depth attachment (a depth texture's level 0, or a DEPTH_COMPONENT renderbuffer); glDrawBuffer/glReadBuffer GL_NONE or GL_COLOR_ATTACHMENT0_EXT; glGenerateMipmapEXT. A stencil attachment, another level or a cube face: GL_FRAMEBUFFER_UNSUPPORTED_EXT (truthful; later). GL_MAX_COLOR_ATTACHMENTS_EXT 1 | soft, 7600 GT (power-of-two sizes, colour and depth of one class) |
+| GL_ARB_depth_texture (and GL_SGIX_depth_texture's names) | DEPTH_COMPONENT, 16, 24, 32 textures (2D), uploaded as any of GL's integer types or floats; GL_DEPTH_TEXTURE_MODE_ARB; glCopyTexImage2D/glCopyTexSubImage2D from the depth buffer; glGetTexImage and glReadPixels of GL_DEPTH_COMPONENT | soft, 7600 GT |
+| GL_ARB_shadow, GL_EXT_shadow_funcs | GL_TEXTURE_COMPARE_MODE_ARB, all eight functions | soft, 7600 GT (TEX_WRAP's RCOMP) |
+| GL_ARB_texture_border_clamp | GL_CLAMP_TO_BORDER_ARB with the border colour (a depth texture's: its red as the depth) | soft, 7600 GT |
+| (GL 1.1) | Projective coordinates divided at each pixel: texgen on Q, or a texture matrix whose last row isn't (0, 0, 0, 1). Before, every renderer divided at the vertices (wrong inside a triangle); those without `dgl_caps.proj_tex` still do | soft, 7600 GT (TXP) |
 
 **The front end** (`gl/src/gl/fbo.c`, `gl_fbo.h`):
 - An attachment's image is GL's copy of its texels: a texture level's `rgba`, or a renderbuffer's own memory; RGBA8, or
@@ -138,9 +138,16 @@ take the reference spans. Polygon offset's unit in a framebuffer is its depth fo
 The soft renderer matched OSMesa on all four at once but for one mistake (a depth texture's alpha mode read black
 where an alpha texture's colour is white), fixed.
 
-**Next**: the 7600 GT (D10-2: attachments in their swizzled layout, Z16/Z24 sampled with TEX_WRAP's RCOMP, depth-only
-by RT_ENABLE 0, TXP for projective units on the CPU path), merged with this part on the owner's word; then the X700
-and X1650 (D10-4: linear targets, X16 / Y8X24 / Y16X16, the compare in the fragment program after the lookup).
+**The 7600 GT (D10-2, docs/nv40.md's D10)**:
+- Attachments are drawn in their textures' swizzled layout (renderbuffers get surfaces of their own), rows in GL's
+  order: no flip in the viewport or the scissor, and the culling sign and the engine's front face turned.
+- Depth textures are Z16 and Z24S8, sampled with TEX_WRAP's RCOMP (LINEAR filters the comparisons, as llvmpipe), or
+  as A8L8 / A16L16 without the compare.
+- The CPU path sends (s, t, r, q) with TXP. Levels the card drew into are read back (un-swizzled) before GL reads them.
+- t51-t54 within 9 levels of Mesa, with the engine and with DGL_TNL=0.
+
+**Next**: the X700 and X1650 (D10-4: linear targets, X16 / Y8X24 / Y16X16, the compare in the fragment program after
+the lookup).
 
 ## D6: the card's own transform on by default on every T&L card (2026-12-07, first part merged)
 

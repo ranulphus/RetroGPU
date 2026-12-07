@@ -113,7 +113,7 @@ $(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call h
 lib: $(LIB)
 
 # Examples: one directory each, linked with the guest test shim (HX- lines).
-EXAMPLES := hello probe clear tri cube texcube g4exp texexp resgl
+EXAMPLES := hello probe clear tri cube texcube g4exp texexp resgl shadow
 build/exe/%.EXE: $(LIB) $(MGAHAL)/tests/shim/hx.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
@@ -129,6 +129,7 @@ build/exe/TEXCUBE.EXE: $(wildcard examples/texcube/*.c) examples/common/texscene
 build/exe/G4EXP.EXE: $(wildcard examples/g4exp/*.c) src/dgl/dgl.h src/gl/gl_tex.h
 build/exe/TEXEXP.EXE: $(wildcard examples/texexp/*.c)
 build/exe/RESGL.EXE: $(wildcard examples/resgl/*.c)
+build/exe/SHADOW.EXE: $(wildcard examples/shadow/*.c)
 examples: $(foreach e,$(EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
 
 # SDL3 (third_party/sdl, pinned upstream, with tools/sdl/patches) as a static

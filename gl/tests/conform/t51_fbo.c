@@ -1,7 +1,7 @@
 /* t51: GL_EXT_framebuffer_object (D10). A 128x128 RGBA texture and a DEPTH_COMPONENT24 renderbuffer as a framebuffer
  * object's attachments; drawn into with an asymmetric scene (so a picture upside down, mirrored or culled the wrong
- * way shows): a clear, a gradient quad, two overlapping quads drawn far one last (the depth test), a counter-clockwise
- * triangle and a clockwise one with back faces culled, a small viewport and the scissor. The window bound again, the
+ * way shows): a clear, a gradient quad, two overlapping quads drawn far one first (the depth test), two
+ * counter-clockwise triangles and a clockwise one over them with back faces culled, a small viewport and the scissor. The window bound again, the
  * texture drawn on the screen three ways: as it is (nearest), magnified (linear), and minified after
  * glGenerateMipmapEXT (mipmapped). Frame t51_0. Then the framebuffer's pixels read back (glReadPixels with it bound)
  * against the texture's level read back (glGetTexImage), and completeness: complete, no attachment, sizes that
@@ -33,7 +33,7 @@ static void scene(void)
     glColor3f(1, 1, 0); glVertex3f(S, 24, 0.5f);
     glColor3f(0, 1, 0); glVertex3f(0, 24, 0.5f);
     glEnd();
-    glBegin(GL_QUADS);                          /* near (z -0.5) white, then far (z 0.2) blue over it: white wins */
+    glBegin(GL_QUADS);                          /* far (z -0.5: depth 0.75) white, then near (z 0.2) blue: blue wins */
     glColor3f(1, 1, 1);
     glVertex3f(70, 40, -0.5f); glVertex3f(110, 40, -0.5f); glVertex3f(110, 80, -0.5f); glVertex3f(70, 80, -0.5f);
     glColor3f(0.2f, 0.4f, 1);
@@ -44,8 +44,10 @@ static void scene(void)
     glBegin(GL_TRIANGLES);                      /* counter-clockwise (drawn): orange, pointing up-left */
     glColor3f(1, 0.6f, 0.1f);
     glVertex2f(8, 40); glVertex2f(60, 40); glVertex2f(8, 110);
-    glColor3f(1, 0, 1);                         /* clockwise (culled): magenta */
+    glColor3f(1, 0, 1);                         /* counter-clockwise (drawn): magenta */
     glVertex2f(30, 120); glVertex2f(60, 70); glVertex2f(60, 120);
+    glColor3f(0, 1, 1);                         /* clockwise (culled): cyan, over the orange */
+    glVertex2f(10, 45); glVertex2f(10, 100); glVertex2f(50, 45);
     glEnd();
     glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);

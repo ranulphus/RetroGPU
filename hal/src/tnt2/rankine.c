@@ -364,6 +364,41 @@ void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w,
     m1(0x1d88, (uint32_t)h);                            /* COORD_CONVENTIONS: the height */
 }
 
+void tnt2_rankine_target_fbo(uint32_t colour, int cfmt, uint32_t zeta, int zfmt, int w, int h, int sw, int pitch_bytes)
+{
+    uint32_t v[8];
+    int lw = 0, lh = 0;
+    const int colour_on = cfmt != 0;
+    if (!zfmt)
+        zfmt = cfmt == 3 ? 0x20 : 0x40, zeta = colour;
+    if (!cfmt)
+        cfmt = zfmt == 0x20 ? 3 : 8, colour = zeta;
+    while ((1 << lw) < w) lw++;
+    while ((1 << lh) < h) lh++;
+    if (sw)
+        pitch_bytes = 64;                               /* (a swizzled surface's pitch unused: Mesa's blit gives 64) */
+    m1(0x1da4, 0);
+    v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
+    v[2] = (sw ? 0x200u | (uint32_t)lw << 16 | (uint32_t)lh << 24 : 0x100u) | (uint32_t)zfmt | (uint32_t)cfmt;
+    tnt2_methods(RK, 0x0200, v, 3);
+    v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
+    tnt2_methods(RK, 0x02b8, v, 4);
+    m1(0x022c, (uint32_t)pitch_bytes);                  /* (ZETA_PITCH) */
+    v[0] = (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    tnt2_methods(RK, 0x020c, v, 3);
+    v[0] = 0x10000000, v[1] = 0x10000000;
+    tnt2_methods(RK, 0x08c0, v, 2);
+    v[0] = v[1] = v[2] = v[3] = 0;
+    v[4] = v[5] = v[6] = v[7] = f2u(1.0f);
+    tnt2_methods(RK, 0x0a20, v, 8);
+    v[0] = f2u(0.0f), v[1] = f2u(1.0f);
+    tnt2_methods(RK, 0x0394, v, 2);
+    v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
+    tnt2_methods(RK, 0x0a00, v, 2);
+    m1(0x0220, colour_on ? 1u : 0u);                    /* RT_ENABLE: colour 0, or none (depth only) */
+    m1(0x1d88, (uint32_t)h);
+}
+
 void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine)
 {
     int i;
@@ -571,6 +606,7 @@ void tnt2_curie_idxbuf_draw(int gl_mode, uint32_t off, int u16, uint32_t start, 
     uint32_t w[256], h[2];
     int n = 0;
     h[0] = off, h[1] = u16 ? 0x10u : 0u;        /* (IDXBUF_OFFSET, IDXBUF_FORMAT: DMA_VTXBUF0, video memory) */
+    tex_cache_ctl();                            /* (D10: as every draw: a texture just drawn into, read now) */
     tnt2_methods(RK, 0x181c, h, 2);
     m1(0x1808, (uint32_t)gl_mode + 1u);
     while (count) {
@@ -703,6 +739,27 @@ void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int level
 }
 
 void tnt2_rankine_unit_off(int u) { m1(0x1a0c + 0x20u * (uint32_t)u, 0); }
+
+void tnt2_rankine_unit_border(int u, uint32_t border) { m1(0x1a1c + 0x20u * (uint32_t)u, border); }
+
+void tnt2_rankine_unit_z(int u, uint32_t off, int fmt, int lw, int lh, int min, int mag, int wrap_s, int wrap_t,
+                         int rcomp, uint32_t swz, uint32_t border)
+{
+    uint32_t v[8];
+    /* (Mesa's NV40 codes: Z24 0x10, Z16 0x12; without the compare A16L16 0x15 / A8L8 (L8A8's) 0x0b) */
+    const uint32_t code = rcomp >= 0 ? (fmt == TNT2_RK_Z16 ? 0x12u : 0x10u) : (fmt == TNT2_RK_Z16 ? 0x0bu : 0x15u);
+    v[0] = off;
+    v[1] = 0x1u | 0x8u | 0x20u | code << 8 | 0x8000u | 1u << 16;
+    v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16 | (rcomp >= 0 ? (uint32_t)rcomp << 28 : 0u);
+    v[3] = 0x80000000u;
+    v[4] = swz;
+    v[5] = (min ? 2u : 1u) << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
+    v[6] = (1u << lw) << 16 | (1u << lh);
+    v[7] = border;
+    tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+    m1(0x1840 + 4u * (uint32_t)u, 0x00100000u);
+    m1(0x0b00 + 4u * (uint32_t)u, tnt2_rk_filtopt40);
+}
 
 /* (D3, the NV40) A linear texture of one level at off, w x h texels at pitch_bytes, bilinear, clamped to its edge:
  * TEX_FORMAT's LINEAR (0x2000), TEX_SIZE1's pitch, NPOT_SIZE the size (Mesa's nv30_texture.c); coordinates
