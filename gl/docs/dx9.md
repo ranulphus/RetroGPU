@@ -12,8 +12,8 @@ The owner's direction (2026-12-01): "All of it, one plan", ordered to serve Echo
 6. occlusion queries, NPOT and two-sided stencil.
 
 Every feature keeps its standard extension name, honest `glGet` limits and `GL_RENDERER` naming the chip;
-`GL_VERSION` stays 1.1. The FX 5200, X550 and X700 keep their present paths: everything here is gated on
-`RADEON_R500` and on arch 40.
+`GL_VERSION` stays 1.1. Everything up to D5 is gated on `RADEON_R500` and on arch 40; D6 (revised by the owner,
+2026-12-07) takes the card's own transform to every card with T&L.
 
 | Step | What | State |
 |---|---|---|
@@ -22,7 +22,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D2 | The program IR, the fixed-function vertex program, the NV40 and R500 vertex program compilers (host only) | done, merged aaf492d |
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's merged d7abef9 |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 48d37aa, D5 1be03d4/980bf00; on by default (the owner, 12-04; `DGL_TNL=0` off) |
-| D6 | The X1650 Pro's, the same two parts | |
+| D6 | Revised 2026-12-07: the card's own transform on by default on every T&L card, with and without write-combining, by one way of feeding vertices | FX 5200, 7600 GT and X1650 Pro merged 2026-12-07; the RV280 without write-combining, the X700, the RV350 and the write-combining policy to come |
 | D7 | GL_ARB_vertex_program | |
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
 | D9 | Point sprites, two-sided stencil, occlusion queries | |
@@ -87,6 +87,71 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D6: the card's own transform on by default on every T&L card (2026-12-07, first part merged)
+
+- **The owner's revision (2026-12-07):** asked why the FX 5200's engine lost to bench G's P4 1.8 ("Why would they
+  bother making a graphics card with capabilities that can be outclassed by a mediocre CPU from 2 years prior?"),
+  then: "There's no reason for opt-in other than that we aren't getting enough out of the GPUs and the issue is
+  ours", and approved D6's new aim: the engine on by default on every card with T&L (the R100s, the RV280, the
+  R300/R400/R500 family, the FX 5200, the 6200 and 7600 GT), beating or matching the CPU's path on each bench with
+  and without write-combining.
+- **Why the engines lost:** not their transform units (FW1's few hundred thousand triangles a second are nothing to
+  any of them) but how DOS-GL fed them: vertices inline in the command stream (the FX 5200, the R300 family), the CPU
+  converting every attribute to floats first, indices resent with every draw, or vertices written into video memory
+  that is only fast with write-combining (the R100/R200's gate). The cards were built for static data kept on the
+  card, indexed draws, and changing data fetched by their own DMA.
+- **One way of feeding them** (each back end its own code, the same shape):
+  - arrays copied in their own types (floats, shorts, bytes), the card converting as it fetches, not packed into
+    floats a vertex by the CPU; an attribute without an array: its value for every vertex;
+  - buffer objects' vertices kept in video memory, copied once while their generation holds;
+  - the rest streamed: into video memory where the CPU writes it write-combining, else into system memory the card
+    fetches itself (the Radeons' command-processor area, through their GART);
+  - indices kept on the card where it helps (the 7600 GT: its ring is in video memory across a PCIe x1 link) or in
+    the draw's packet (the Radeons: their ring is system memory).
+- **The FX 5200 (bench G, P4 1.8):** the engine and the streaming area on by default (`DGL_TNL=0` and
+  `DGL_TNL_STREAM=0` off): NV30 vertex programs (`nv30_vp_compile`, D6-0), ENGINE 0x13, no 0x1ff0 (Mesa's). Inline it
+  lost (FW1 107.6 fps against the CPU's 122.8); streamed it wins with and without write-combining. Index buffers are
+  the NV40 class's only (Mesa uses none on the NV30's), so its indices stay in the ring.
+- **Both NVIDIA cards:** `nat_plan`/`nat_copy` (VTXFMT types V32_FLOAT, V16_SNORM, U8_UNORM, V16_SSCALED; values for
+  every vertex by VTX_ATTR_4F; `DGL_TNL_NATIVE=0` packs floats as before); the buffer cache keeps native copies and
+  finds them by a hash of the arrays' addresses and generations (a byte FNV over its 276-byte key cost about 4,000 of
+  the P4's cycles a draw).
+- **The 7600 GT (p4cuda, PCIe x1 since 12-02: about 184 MB/s written):** glDrawElements' indices kept in video
+  memory (IDXBUF + VB_INDEX_BATCH; VB_ELEMENT_BASE = -vmin for streamed vertices), a program's own index memory
+  checked against a copy before each use, an element buffer's by its generation (`DGL_TNL_IDXBUF=0` off; the front
+  end records the call's own index pointer, `dgl_cur_elems`). Its ring went from 9.9M words a second to 3.2M in FW1
+  with Fifth Wheel's buffers.
+- **The R300/R400/R500 family** (`gl/src/backend/r300`, `hal/src/radeon/r300tri.c`): the generated program in the
+  family's PVS words (`r500vs.c`'s R300 and R500 families, D6-0), from slot 16 (the CPU path's pass-through at 0);
+  its vertices from memory the same way (PROG_STREAM_CNTL's FLOAT_n, SHORT_2/4 and BYTE types, the swizzles filling
+  what an array lacks; 3D_LOAD_VBPNTR; the card's own primitives; indices in the 3D_DRAW_INDX_2 packet, the ring being
+  system memory; buffer objects kept in video memory; the rest streamed into video memory, or into the command
+  processor's system-memory area through the PCIe GART). Inline four-float streams remain for what that doesn't take
+  (`DGL_TNL_FEED=0`: always inline). Found on the way: culling was turned the wrong way (t05), and the multisample
+  resolve's destination was validated over when engine mode was left at its quad (t47/t48). The flush and idle wait
+  after each draw stay: without them the X1650's engine hung at t22 (cleared by a warm restart). On by default on
+  the R500 (`DGL_TNL=0` off); the R300 and R400 families with `DGL_TNL=1` until the X700 and the nc6000's RV350
+  are measured.
+- **The X1650 Pro's white frames** (fixed on main 341640a first): DOS-GL never wrote US_OUT_FMT_0, and a cold boot
+  leaves 0 there (every channel selecting alpha): everything drew white until a probe that sets it had run.
+- **The R100/R200 gate:** without write-combining their vertices go to the command processor's area in system
+  memory (`rg/radeon.c` asks for 256 KB when the frame buffer isn't known to be write-combining; the 7500 drew from
+  it on 2026-11-26), and the engine is on wherever it has write-combining or that area. Not the RV280 by default:
+  forced on the P3 (vertices and its index ring in system memory, both new to the R200) its first Fifth Wheel
+  frames hung the engine past a full reset, a power cycle to clear. It keeps the gate until a probe proves the area.
+  Uncached video memory there is what the gate avoids: FW1 9.4 fps by the engine against 55.2 by the CPU.
+- **Results** (Fifth Wheel's FW1/FW1H, the same content unless said; conformance 50/50 at 16 and 32 bits on each):
+
+| Card, bench | Scene | CPU transform | Engine before D6 | Engine, D6 |
+|---|---|---|---|---|
+| FX 5200, bench G | FW1 | 122.8 fps | 107.6 (opt-in, inline) | 131.6 (no WC: 131.5 against 119.3) |
+| FX 5200, bench G | FW1H | 77.2 | 64.9 | 87.6 (no WC: 85.1 against 73.5) |
+| 7600 GT, p4cuda | FW1 | 220.8 | 358.7 | 390.1 |
+| 7600 GT, p4cuda | FW1H | 213.0 | 348.0 | 374.0 |
+| 7600 GT, p4cuda | FW1, Fifth Wheel's engine content (8,203 triangles) | | 540.1 | 681.3 |
+| X1650 Pro, athlon64 (no write-combining range) | FW1 | 375.8 | 354.4 (opt-in, inline) | 424.5 (433.1 from the system-memory area; 451.7 with a write-combining range) |
+| X1650 Pro, athlon64 | FW1H | 351.1 | 344.9 | 384.7 (402.5 with write-combining) |
 
 ## D5: the 7600 GT's vertices in video memory (2026-12-04)
 
