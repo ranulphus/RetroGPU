@@ -4,6 +4,7 @@
  * DOS/4GW runs a flat, zero-based model: a linear address returned by
  * DPMI 0800h is directly usable as a near pointer. */
 #include "mga/sys.h"
+#include "mga/vds.h"
 #include <conio.h>
 #include <i86.h>
 #include <string.h>
@@ -200,6 +201,7 @@ static void exit_dispatch(void)
     if (exit_fn)
         exit_fn();
     sys_wc_release();                   /* (the MTRR range the runtime set, as it was before the game) */
+    vds_exit();                         /* (the WARP's VDS locks, its DMA halted first: mga/vds.h) */
     hk_busy = 0;
 }
 

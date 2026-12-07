@@ -7,6 +7,12 @@
 #include "r128/r128.h"
 #include "r128/regs_r128.h"
 #include "mga/sys.h"
+#include "mga/vds.h"
+
+#define R128_LOCKS (1 + (1 << 18) / 4096 + 1)    /* (VDS: the table, the ring at its largest, its mirror page) */
+static vds_lock_t ring_lock[R128_LOCKS];
+static uint32_t ring_phys[R128_LOCKS];
+static int ring_locks;
 
 #define FIFO_SIZE 192                   /* (192PIO's) */
 
@@ -116,6 +122,8 @@ static void ring_release(void)
     r128_wr(R128_PCI_GART_PAGE, saved_gart);
     r128_wr(R128_BM_CHUNK_0_VAL, saved_chunk);
     r128_wr(R128_BUS_CNTL, saved_bus);
+    vds_unlock_pages(ring_lock, ring_locks);   /* (the GART off above: the chip fetches no more) */
+    ring_locks = 0;
     sys_dos_free(ring_block);
     ring_block = NULL;
 }
@@ -143,8 +151,22 @@ int r128_cce_init_ring(const uint32_t *pairs, uint32_t bytes)
     rb = tbl + 4096u;                           /* (the ring, then its mirror page) */
     t = (volatile uint32_t *)(blk + (tbl - lin));
     pages = (int)(bytes / 4096u) + 1;
+    /* (VDS: the table's and the ring's pages locked one by one, each one's physical address; the table must be on a
+     * 32 KB boundary physically too, else no ring: mga/vds.h) */
+    ring_locks = 1 + pages;
+    if (vds_lock_pages(tbl, (uint32_t)ring_locks * 4096u, ring_lock, ring_phys, R128_LOCKS) != 0)
+        ring_locks = 0;                         /* (none held) */
+    else if (ring_phys[0] & 0x7FFFu) {
+        vds_unlock_pages(ring_lock, ring_locks);
+        ring_locks = 0;
+    }
+    if (!ring_locks) {
+        sys_dos_free(blk);
+        ring_block = NULL;
+        return -1;
+    }
     for (i = 0; i < 1024; i++)
-        t[i] = i < pages ? rb + (uint32_t)i * 4096u : rb;
+        t[i] = i < pages ? ring_phys[1 + i] : ring_phys[1];
     if (!pairs)
         pairs = r128_cce_microcode;
     r128_wr(R128_PM4_MICROCODE_ADDR, 0);
@@ -161,7 +183,7 @@ int r128_cce_init_ring(const uint32_t *pairs, uint32_t bytes)
     saved_gart = r128_rd(R128_PCI_GART_PAGE);
     saved_chunk = r128_rd(R128_BM_CHUNK_0_VAL);
     saved_bus = r128_rd(R128_BUS_CNTL);
-    r128_wr(R128_PCI_GART_PAGE, tbl);           /* (bit 0, PCI_GART_DIS, clear) */
+    r128_wr(R128_PCI_GART_PAGE, ring_phys[0]);  /* (bit 0, PCI_GART_DIS, clear) */
     r128_wr(R128_BM_CHUNK_0_VAL, saved_chunk | R128_BM_FORCE_TO_PCI);
     wptr = rptr_seen = wptr_given = 0;
     r128_wr(R128_PM4_BUFFER_OFFSET, 0);         /* (offset 0 in the GART's space) */

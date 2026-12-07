@@ -135,3 +135,6 @@ const char *sys_wc_text(int r) { (void)r; return "not from this port"; }
 void sys_wc_release(void) { }
 int sys_cache_query(uint32_t lin, uint32_t bytes) { (void)lin; (void)bytes; return -1; }    /* (DOS-GL's only) */
 void sys_wc_again(void) { }
+
+/* (vds.c's exit hook: no VDS in this port, so nothing is ever held) */
+void sys_wc_at_exit(void (*fn)(void)) { (void)fn; }

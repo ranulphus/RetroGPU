@@ -11,6 +11,7 @@
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
 #include "mga/sys.h"
+#include "mga/vds.h"
 #include <string.h>
 
 void (*savage_trace)(const char *stage, uint32_t a, uint32_t b);
@@ -32,6 +33,7 @@ static uint16_t tag;
                                                  * fills on, not only at a sync) */
 static uint32_t *dma_buf, dma_phys;
 static void *dma_alloc;                         /* (as sys_dos_alloc gave it: freed so) */
+static vds_lock_t dma_lock;                     /* (VDS: the buffer's physical address; given back after the idle) */
 static uint32_t dma_wp, dma_kp;                 /* (the next entry to write; the first not yet kicked) */
 static uint16_t dma_tag[2];
 static int dma_on, dma_half;
@@ -108,6 +110,8 @@ void savage_bci_stop(void)
     savage_wr(SAVAGE_SHADOW_ADDR, 0);           /* (the chip writes no more status into VRAM) */
     if (dma_on) {                               /* (the buffer given back) */
         dma_on = 0;
+        if (!savage_dead)
+            vds_unlock(&dma_lock);              /* (a dead engine may still be fetching: the lock kept) */
         sys_dos_free(dma_alloc);
         dma_buf = NULL;
     }
@@ -119,8 +123,10 @@ int savage_bci_dma(int on)
 {
     if (!on) {
         if (dma_on) {
-            (void)savage_bci_idle_wait(500000u);
+            const int idle = savage_bci_idle_wait(500000u) == 0;
             dma_on = 0;
+            if (idle)
+                vds_unlock(&dma_lock);          /* (not idle: the lock kept, the chip may still fetch) */
             sys_dos_free(dma_alloc);
             dma_buf = NULL;
         }
@@ -140,6 +146,12 @@ int savage_bci_dma(int on)
         lin = (uint32_t)seg << 4;
         dma_phys = (lin + 31u) & ~31u;
         dma_buf += (dma_phys - lin) / 4u;       /* (the buffer from a 32-byte boundary: DMA blocks start on 8 entries) */
+        if (vds_lock(dma_phys, 2u * DMA_HALF * 4u, &dma_lock) != 0) {
+            sys_dos_free(dma_alloc);            /* (VDS: not contiguous: the BCI's writes, as without DMA) */
+            dma_buf = NULL;
+            return -1;
+        }
+        dma_phys = dma_lock.phys;               /* (lin itself without VDS) */
     }
     dma_wp = dma_kp = 0;                        /* (bus mastering is on since savage_bci_init) */
     dma_half = 0;

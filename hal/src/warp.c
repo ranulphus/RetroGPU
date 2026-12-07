@@ -20,6 +20,7 @@
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
 #include "mga/setup.h"
+#include "mga/vds.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #include "warp_g400.h"
@@ -647,9 +648,10 @@ static void dma_setup(void)
     if (p) {
         uint32_t lin = (uint32_t)seg << 4, al = (lin + 0xFFFFu) & ~0xFFFFu;
         warp_wc_status = -2;
-        if (sys_cache_wc(al, warp_ring_bytes) == 0) {
+        uint32_t ph;
+        if (sys_cache_wc(al, warp_ring_bytes) == 0 && vds_lock_life(al, warp_ring_bytes, &ph, warp_abort) == 0) {
             warp_wc_status = 1;
-            rings_at((char *)p + (al - lin), al, warp_ring_bytes);
+            rings_at((char *)p + (al - lin), ph, warp_ring_bytes);
             ring_wc = 1;
             if (agp_enable() == 0)
                 warp_agp_xfer = 1;
@@ -659,11 +661,16 @@ static void dma_setup(void)
         }
     }
     if (!p) {
+        uint32_t ph;
         for (bytes = warp_ring_bytes; bytes >= RING_LEAST && !p; bytes /= 2)
             p = sys_dos_alloc(bytes, &seg);
         if (!p)
             return;
-        rings_at(p, (uint32_t)seg << 4, bytes * 2u);    /* (the loop's last halving) */
+        if (vds_lock_life((uint32_t)seg << 4, bytes * 2u, &ph, warp_abort) != 0) {
+            sys_dos_free(p);                    /* (VDS: not contiguous: no DMA rings, the FIFO as before) */
+            return;
+        }
+        rings_at(p, ph, bytes * 2u);            /* (the loop's last halving) */
     }
     ring_reset();
     warp_ring_kb = (lcap * 4u + vcap) >> 10;
@@ -745,10 +752,17 @@ static int uc_setup(void)
         return -1;
     lin = (uint32_t)seg << 4;
     at = (lin + 255u) & ~255u;
-    for (p = 0; p < 16 && pipe_code(p, &code, &len) == 0; p++) {
-        memcpy(mem + (at - lin), code, (size_t)len);
-        uc_phys[p] = at;
-        at += ((uint32_t)len + 255u) & ~255u;
+    {
+        uint32_t ph;                            /* (VDS: the copy's physical address, the chip loads it by DMA) */
+        if (vds_lock_life(at, total, &ph, warp_abort) != 0) {
+            sys_dos_free(mem);
+            return -1;
+        }
+        for (p = 0; p < 16 && pipe_code(p, &code, &len) == 0; p++) {
+            memcpy(mem + (at - lin), code, (size_t)len);
+            uc_phys[p] = ph + (at - ((lin + 255u) & ~255u));
+            at += ((uint32_t)len + 255u) & ~255u;
+        }
     }
     uc_state = 1;
     return 1;
