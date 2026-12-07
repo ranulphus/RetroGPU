@@ -88,18 +88,16 @@ int mtrr_plan_wc(const mtrr_state *s, uint32_t phys, uint32_t bytes, mtrr_plan *
     return MTRR_PLAN_SET;
 }
 
-int mtrr_card_checked(unsigned vendor, unsigned device)
+/* (D6-G, the owner's revised D6, 2026-12-07: "is there ever any reason for us not to have write-combining on?")
+ * Write-combining by default on every display card's frame buffer, except a card known not to take it. The range is
+ * the frame buffer alone: the callers pass its size, never a register BAR (S3's registers at BAR 0 + 16 MB stay
+ * out). None known yet: every card driven so far took it where checked (DWC's read-back and conformance, GLOS's
+ * automatic list): the G100 to G550; the TNT, TNT2s, NV11, FX 5200, 6200 and 7600 GT; the Rage 128 Pro, Radeon 7000,
+ * 7500, X550 and 9200; the Trio3D and Savage4; under D6 the X1650 Pro (FW1 451.7 fps with it, 424.5 without) and
+ * the X700. A card that misbehaves joins here, by vendor and device. */
+int mtrr_card_known_bad(unsigned vendor, unsigned device)
 {
-    if (vendor == 0x102B)               /* (Matrox: the G100, G200, G400/G450, G550) */
-        return device == 0x0520 || device == 0x0521 || device == 0x0525 || device == 0x1000 || device == 0x1001 ||
-               device == 0x2527;
-    if (vendor == 0x10DE)               /* (NVIDIA: TNT, TNT2s, NV11, FX 5200, 6200, 7600 GT) */
-        return device == 0x0020 || (device >= 0x0028 && device <= 0x002F) || (device >= 0x0110 && device <= 0x0113) ||
-               device == 0x0322 || device == 0x014F || device == 0x0391;
-    if (vendor == 0x1002)               /* (ATI: Rage 128 Pro, Radeon 7000, 7500, X550, 9200) */
-        return device == 0x5046 || device == 0x5159 || device == 0x5157 || device == 0x5B63 || device == 0x5961;
-    if (vendor == 0x5333)               /* (S3: Trio3D, Savage4) */
-        return device == 0x8904 || device == 0x8A22;
+    (void)vendor, (void)device;
     return 0;
 }
 

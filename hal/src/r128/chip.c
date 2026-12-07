@@ -77,7 +77,7 @@ int r128_map(void)
         r128_unmap();
         return -1;
     }
-    sys_wc_fb(r128.fb_phys, r128.vram_bytes, 0x1002, r128.device_id);  /* (at ring 0 only: mtrr_card_checked's) */
+    sys_wc_fb(r128.fb_phys, r128.vram_bytes, 0x1002, r128.device_id);  /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
     return 0;
 }
 

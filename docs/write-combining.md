@@ -28,7 +28,7 @@ register that only ring-0 code can write.
      opened again sets it again.
 2. **WCSET.COM** (`tools/dos/wcset.c`), for setups that stay on CWSDPMI: run from AUTOEXEC.BAT before any memory
    manager. It refuses in virtual-8086 mode.
-   - `WCSET` makes the frame buffer write-combining until a reset; `/FORCE` for a card not yet checked; `/OFF`
+   - `WCSET` makes the frame buffer write-combining until a reset; `/FORCE` for a card known not to take it; `/OFF`
      takes its range away; `/LIST` prints the CPU's ranges.
    - It finds the frame buffer by VBE 2.0 (the first mode with a linear frame buffer, and the card's memory size),
      then the PCI display controller that has it in a BAR.
@@ -55,11 +55,19 @@ register that only ring-0 code can write.
 - Masks are written to the address width a BIOS range shows, else CPUID 0x80000008's, else 36 bits.
 - The change follows the SDM's procedure (11.11.7.2): interrupts off, caching off, caches written back, TLB
   flushed, MTRRs off around the write; then read back, and undone if the CPU didn't keep it.
-- Only cards already checked with write-combining get it by default: GLOS's list (the Matrox G-series, TNT, TNT2,
-  NV11, NV34, NV43, G73, Rage 128 Pro, Radeon 7000/7500/X550/9200, Trio3D, Savage4).
-  - The X700, X1650 Pro, ViRGE/DX and any card under the VBE software renderer need `DGL_WC=1` (Glide: `wc=2`,
-    WCSET: `/FORCE`). `DGL_WC=0` (Glide: `wc=0`) never sets one.
+- **Every card's frame buffer gets it by default** (D6-G, the owner's revised D6, 2026-12-07: "is there ever any
+  reason for us not to have write-combining on?"), but a card known not to take it (`mtrr_card_known_bad`: none
+  yet). The range is the frame buffer alone: each caller passes its size, never a register BAR (the S3 cards'
+  registers at BAR 0 + 16 MB stay outside). Until then only a checked list had it (GLOS's: the Matrox G-series, TNT,
+  TNT2, NV11, NV34, NV43, G73, Rage 128 Pro, Radeon 7000/7500/X550/9200, Trio3D, Savage4).
+  - The reasons left for none: a CPU without MTRRs (the 486, the Pentium MMX); a range the BIOS's overlaps or no
+    spare one; `DGL_WC=0` (Glide: `wc=0`). A known-bad card takes it only with `DGL_WC=1` (Glide `wc=2`, WCSET
+    `/FORCE`).
+  - Old DOS games are not touched by it: they draw through the VGA window at A0000h, which stays uncached; a game
+    that builds commands in a card's memory and starts its engine without flushing (a few native-3D titles) would
+    want a per-program switch, not a default off.
   - A range found there already is used whatever the card.
+  - GLOS's own `write_combining = auto` is GLOS's; it was told of the change.
 
 ## What says what
 

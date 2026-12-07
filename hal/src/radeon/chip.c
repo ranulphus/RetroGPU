@@ -215,8 +215,8 @@ int radeon_map(void)
         radeon_unmap();
         return -1;
     }
-    /* (at ring 0 only; the 7000, 7500, X550 and 9200 checked with it (mtrr_card_checked), the M7, X700, X1650 and the
-     * RV350 not yet) */
+    /* (at ring 0 only; any card not known bad (mtrr_card_known_bad, D6-G): the 7000, 7500, X550, 9200, X1650 and X700
+     * checked with it, the M7 and the RV350 not yet) */
     sys_wc_fb(radeon.fb_phys, radeon.vram_bytes, 0x1002, radeon.device_id);
     fb_mapped = radeon.vram_bytes;
     if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's

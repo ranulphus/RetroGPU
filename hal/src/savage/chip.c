@@ -95,7 +95,7 @@ int savage_map(void)
         savage_unmap();
         return -1;
     }
-    sys_wc_fb(savage.fb_phys, savage.vram_bytes, 0x5333, savage.device_id);    /* (at ring 0 only: mtrr_card_checked's) */
+    sys_wc_fb(savage.fb_phys, savage.vram_bytes, 0x5333, savage.device_id);    /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
     savage_dead = 0;
     return 0;
 }

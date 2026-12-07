@@ -128,7 +128,7 @@ int tnt2_map(void)
         tnt2.fb_usable = tnt2.fb_size - (640u << 10);
         tnt2_fb = (volatile uint8_t *)sys_map_phys(tnt2.bar1, tnt2.fb_size);
         if (tnt2_fb)
-            sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);   /* (at ring 0 only: mtrr_card_checked's) */
+            sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);   /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
         return tnt2_fb ? 0 : -1;
     }
     /* The memory's size as nv_setup.c reads an NV4's PFB_BOOT_0 (confirmed on the P3's M64: 32 MB, docs/tnt2.md). */
@@ -142,7 +142,7 @@ int tnt2_map(void)
     tnt2.fb_usable = tnt2.fb_size - (128u << 10);   /* (nv_driver.c's FbUsableSize before NV40) */
     tnt2_fb = (volatile uint8_t *)sys_map_phys(tnt2.bar1, tnt2.fb_size);
     if (tnt2_fb)
-        sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);       /* (at ring 0 only: mtrr_card_checked's) */
+        sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);       /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
     return tnt2_fb ? 0 : -1;
 }
 

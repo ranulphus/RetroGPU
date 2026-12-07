@@ -3,7 +3,7 @@
  * CWSDPR0: hal/port/djgpp.c). The owner's choice of 2026-12-07. Run from AUTOEXEC.BAT before a memory manager
  * (EMM386, QEMM) or Windows puts the CPU in virtual-8086 mode, where WCSET refuses. It lasts until a reset.
  *
- *     WCSET          make it write-combining (a card already checked with it: hal/src/mtrr.c's mtrr_card_checked)
+ *     WCSET          make it write-combining (any card but one known not to take it: hal/src/mtrr.c's mtrr_card_known_bad)
  *     WCSET /FORCE   ... any card
  *     WCSET /OFF     the range WCSET made taken away again
  *     WCSET /LIST    the CPU's ranges, nothing changed
@@ -228,8 +228,8 @@ int main(int argc, char **argv)
         printf("WCSET: %08lx no longer write-combining (range %u spare again)\n", (unsigned long)lfb, p.reg);
         return 0;
     }
-    if (r == MTRR_PLAN_SET && !mtrr_card_checked(ven, dev) && !force) {
-        printf("WCSET: card %04x:%04x not yet checked with write-combining (WCSET /FORCE tries it)\n", ven, dev);
+    if (r == MTRR_PLAN_SET && mtrr_card_known_bad(ven, dev) && !force) {
+        printf("WCSET: card %04x:%04x is known not to take write-combining (WCSET /FORCE tries it)\n", ven, dev);
         return 1;
     }
     if (r == MTRR_PLAN_SET) {

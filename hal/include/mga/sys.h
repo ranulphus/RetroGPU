@@ -57,8 +57,8 @@ uint32_t sys_linear(const volatile void *p);
  * program itself (hal/src/mtrr_fb.c). Only where it runs at ring 0: DJGPP under CWSDPR0, the owner's choice of
  * 2026-12-07, and Glide's runtime under DOS/4GW without a memory manager (under CWSDPMI, EMM386, GLOS or Windows
  * only the host can: GLOS does for the cards on its list). The card by its PCI IDs (vendor 0: not known, the VBE
- * path's): one already checked with its frame buffer write-combining (mtrr_card_checked, mga/mtrr.h: GLOS's list and
- * DOS-GL's own checks) by default; sys_wc_mode says what else: 0 never, 1 checked cards (the default), 2 any card; DOS-GL's DGL_WC (0 never, 1 any) overrides it, Glide sets it from its wc setting. The range
+ * path's): every card's by default (D6-G, 2026-12-07) but one known not to take it (mtrr_card_known_bad, mga/mtrr.h);
+ * sys_wc_mode says what else: 0 never, 1 every card not known bad (the default), 2 any card; DOS-GL's DGL_WC (0 never, 1 any) overrides it, Glide sets it from its wc setting. The range
  * goes back as it was at exit. A range found write-combining already (WCSET.COM's, a BIOS's) is said, whatever the
  * card. The result, kept in sys_wc_state too: MTRR_PLAN_SET or MTRR_PLAN_ALREADY (it is write-combining), an
  * MTRR_E_ code, or one of these: */
@@ -66,7 +66,7 @@ uint32_t sys_linear(const volatile void *p);
 #define SYS_WC_ALREADY   1              /* write-combining already (MTRR_PLAN_ALREADY) */
 #define SYS_WC_RING3     (-10)          /* not at ring 0 */
 #define SYS_WC_OFF       (-11)          /* DGL_WC=0 */
-#define SYS_WC_UNCHECKED (-12)          /* a card not checked with it, without DGL_WC=1 */
+#define SYS_WC_KNOWN_BAD (-12)          /* a card known not to take it, without DGL_WC=1 */
 #define SYS_WC_NOPORT    (-13)          /* this port doesn't (GLOS's kernel, the host, Linux, Open Watcom) */
 int sys_wc_fb(uint32_t phys, uint32_t bytes, unsigned vendor, unsigned device);
 extern int sys_wc_state;                /* the last call's result: SYS_WC_NOPORT before any */

@@ -117,8 +117,8 @@ int virge_map(void)
         virge_unmap();
         return -1;
     }
-    /* (at ring 0 only: the card's memory alone, its registers at +16 MB outside the range; the Trio3D checked
-     * with it on bench A, 2026-12-03, the ViRGE/DX not yet: mtrr_card_checked) */
+    /* (at ring 0 only: the card's memory alone, its registers at +16 MB outside the range; any card not known bad,
+     * mtrr_card_known_bad (D6-G): the Trio3D checked with it on bench A, 2026-12-03, the ViRGE/DX not yet) */
     sys_wc_fb(virge.bar0, virge.vram_bytes, 0x5333, virge.device_id);
     return 0;
 }

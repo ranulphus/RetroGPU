@@ -59,8 +59,8 @@ int mtrr_plan_wc(const mtrr_state *s, uint32_t phys, uint32_t bytes, mtrr_plan *
 /* Text for a status, for the log. */
 const char *mtrr_plan_text(int r);
 
-/* A card already checked with its frame buffer write-combining (GLOS's automatic list, kernel/core/config.c's
- * wc_config, and DOS-GL's own checks since: docs/write-combining.md): the HAL's sys_wc_fb and WCSET.COM ask it. */
-int mtrr_card_checked(unsigned vendor, unsigned device);
+/* (D6-G) A card known not to take its frame buffer write-combining (by default every other card's frame buffer is
+ * made so: docs/write-combining.md): the HAL's sys_wc_fb and WCSET.COM ask it. */
+int mtrr_card_known_bad(unsigned vendor, unsigned device);
 
 #endif

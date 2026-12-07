@@ -25,7 +25,7 @@ void sys_wc_release(void)
 
 int sys_wc_fb(uint32_t phys, uint32_t bytes, unsigned vendor, unsigned device)
 {
-    const int checked = mtrr_card_checked(vendor, device);
+    const int bad = mtrr_card_known_bad(vendor, device);
     static int exit_hooked;
     int env = sys_wc_env(), mode = env < 0 ? sys_wc_mode : env ? 2 : 0, res;
     mtrr_state s;
@@ -51,8 +51,8 @@ int sys_wc_fb(uint32_t phys, uint32_t bytes, unsigned vendor, unsigned device)
     if (res == MTRR_PLAN_SET) {
         if (mode == 0)
             res = SYS_WC_OFF;
-        else if (!checked && mode < 2)
-            res = SYS_WC_UNCHECKED;
+        else if (bad && mode < 2)
+            res = SYS_WC_KNOWN_BAD;
     }
     if (res == MTRR_PLAN_SET) {
         wc_old_base = s.base[p.reg], wc_old_mask = s.mask[p.reg];
@@ -85,7 +85,7 @@ const char *sys_wc_text(int r)
     switch (r) {
     case SYS_WC_RING3:     return "not at ring 0 (under CWSDPMI, EMM386, GLOS or Windows only the host can)";
     case SYS_WC_OFF:       return "turned off (DGL_WC=0, Glide's wc=0)";
-    case SYS_WC_UNCHECKED: return "a card not yet checked with it (DGL_WC=1, Glide's wc=2, tries it)";
+    case SYS_WC_KNOWN_BAD: return "a card known not to take it (DGL_WC=1, Glide's wc=2, tries it)";
     case SYS_WC_NOPORT:    return "not from this port";
     }
     return mtrr_plan_text(r);
