@@ -226,6 +226,11 @@ void r300_3d_init(void)
         out(R500_US_FC_CTRL, 0);
     }
     out(R300_US_W_FMT, 0);
+    /* (output 0: four 8-bit channels from blue, green, red and alpha, as every probe sets it. Never written by the back
+     * ends' path before 2026-12-07: a cold boot leaves 0 there on the X1650 Pro, each channel selecting alpha, and
+     * every frame drew white (16 and 32 bits) until DTRI3 had run since the power-on. Its 12-03/04 passes had.) */
+    out(R300_US_OUT_FMT_0, R300_OUT_FMT_C4_8 | R300_OUT_FMT_C0_SEL_BLUE | R300_OUT_FMT_C1_SEL_GREEN |
+                           R300_OUT_FMT_C2_SEL_RED | R300_OUT_FMT_C3_SEL_ALPHA);
     out(R300_US_OUT_FMT_1, R300_OUT_FMT_UNUSED | R300_OUT_FMT_C0_SEL_BLUE | R300_OUT_FMT_C1_SEL_GREEN |
                            R300_OUT_FMT_C2_SEL_RED | R300_OUT_FMT_C3_SEL_ALPHA);
     out(R300_US_OUT_FMT_2, R300_OUT_FMT_UNUSED | R300_OUT_FMT_C0_SEL_BLUE | R300_OUT_FMT_C1_SEL_GREEN |
