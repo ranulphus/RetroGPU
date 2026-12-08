@@ -214,6 +214,7 @@ static struct {
     uint32_t wt_ctl2;
     uint32_t alphactrl, plnwt, fogcol;
     uint32_t stencil, stencilctl;       /* (Z24 with a stencil only) */
+    uint32_t asel;                      /* the alpha source ALPHACTRL was written with */
 } regs;
 
 static void regs_forget(void) { regs.ok = 0; }
@@ -308,6 +309,7 @@ static void validate_state(void)
     int depth, unit0 = 0, stencil, never_z;
     uint32_t alphactrl, zmode, asel;
     dgl_texture *tex, *tex1;
+    const unsigned dirty_in = dgl_gl.dirty;     /* (before a texture's change marks the raster group too) */
     if (idle.ok && dgl_ctx.active && !(dgl_gl.dirty & (DGL_DIRTY_REGS | DGL_DIRTY_CLIP))) {
         if (idle.tex)
             dgl_texture_drawn(idle.tex);    /* (busy until the next completed sync) */
@@ -527,55 +529,60 @@ static void validate_state(void)
                 DGL_WARN("DGL-WARN the WARP did not start: triangles are set up by the CPU");
             }
         }
-        if (mga.has_alpha_blend) {
-            alphactrl = ALPHACTRL_ALPHASEL(asel);
-            if (dgl_gl.blend)
-                alphactrl |= ALPHACTRL_SRC(src_factor(dgl_gl.blend_src)) | ALPHACTRL_DST(dst_factor(dgl_gl.blend_dst));
-            else
-                alphactrl |= ALPHACTRL_SRC(BLEND_ONE) | ALPHACTRL_DST(BLEND_ZERO);
-            if (dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS && mga.has_alpha_test)
-                alphactrl |= ALPHACTRL_ATEN | ALPHACTRL_ATMODE(atmode_for(dgl_gl.alpha_func)) |
-                             ALPHACTRL_ATREF((uint32_t)lrintf(dgl_gl.alpha_ref * 255.0f));
-        } else {
-            /* G100 (development only): stipple is its only blend (PRD D13). */
-            alphactrl = ALPHACTRL_G100_FIXED | ALPHACTRL_ALPHASEL(asel) |
-                        (dgl_gl.blend ? ALPHACTRL_ASTIPPLE : 0);
-        }
         if (dgl_gl.blend || dgl_gl.alpha_test)
             tctx.flags |= MGA_S_ALPHA;
         if (dgl_gl.fog && textured && !no_fog)
             tctx.flags |= MGA_S_FOG;
         engine_set_maccess_flags(((tctx.flags & MGA_S_FOG) ? MACCESS_FOGEN : 0) |
                                  (dgl_gl.dither ? 0 : MACCESS_NODITHER));
-        plnwt = never_z ? 0 : plnwt_for();
-        fogcol = (!known || (dgl_gl.dirty & DGL_DIRTY_FOG)) ? fogcol_for() : regs.fogcol;
-        if (rg_mga.zbits == 24) {
-            uint32_t st = 0, sc = 0;
-            if (stencil) {
-                GLint ref = dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref;
-                uint32_t zf = sop_for(dgl_gl.stencil_zfail);
-                st = (uint32_t)ref | (dgl_gl.stencil_mask & 255u) << 8 | (dgl_gl.stencil_writemask & 255u) << 16;
-                sc = smode_for(dgl_gl.stencil_func) | sop_for(dgl_gl.stencil_fail) << 3 | zf << 6 |
-                     (never_z ? zf : sop_for(dgl_gl.stencil_zpass)) << 9;
+        /* ALPHACTRL, PLNWT, FOGCOL and the stencil follow the raster and fog groups and the alpha source alone: a
+         * texture's change alone (Polymost's draws, one texture after another) leaves them as written. */
+        if (!known || (dirty_in & (DGL_DIRTY_RASTER | DGL_DIRTY_FOG | DGL_DIRTY_TARGET)) || asel != regs.asel) {
+            if (mga.has_alpha_blend) {
+                alphactrl = ALPHACTRL_ALPHASEL(asel);
+                if (dgl_gl.blend)
+                    alphactrl |= ALPHACTRL_SRC(src_factor(dgl_gl.blend_src)) | ALPHACTRL_DST(dst_factor(dgl_gl.blend_dst));
+                else
+                    alphactrl |= ALPHACTRL_SRC(BLEND_ONE) | ALPHACTRL_DST(BLEND_ZERO);
+                if (dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS && mga.has_alpha_test)
+                    alphactrl |= ALPHACTRL_ATEN | ALPHACTRL_ATMODE(atmode_for(dgl_gl.alpha_func)) |
+                                 ALPHACTRL_ATREF((uint32_t)lrintf(dgl_gl.alpha_ref * 255.0f));
+            } else {
+                /* G100 (development only): stipple is its only blend (PRD D13). */
+                alphactrl = ALPHACTRL_G100_FIXED | ALPHACTRL_ALPHASEL(asel) |
+                            (dgl_gl.blend ? ALPHACTRL_ASTIPPLE : 0);
             }
-            fifo_reserve(2);
-            if (!known || st != regs.stencil)
-                MGA_WR32(MGAREG_STENCIL, st);
-            if (!known || sc != regs.stencilctl)
-                MGA_WR32(MGAREG_STENCILCTL, sc);
-            regs.stencil = st;
-            regs.stencilctl = sc;
+            plnwt = never_z ? 0 : plnwt_for();
+            fogcol = (!known || (dgl_gl.dirty & DGL_DIRTY_FOG)) ? fogcol_for() : regs.fogcol;
+            if (rg_mga.zbits == 24) {
+                uint32_t st = 0, sc = 0;
+                if (stencil) {
+                    GLint ref = dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref;
+                    uint32_t zf = sop_for(dgl_gl.stencil_zfail);
+                    st = (uint32_t)ref | (dgl_gl.stencil_mask & 255u) << 8 | (dgl_gl.stencil_writemask & 255u) << 16;
+                    sc = smode_for(dgl_gl.stencil_func) | sop_for(dgl_gl.stencil_fail) << 3 | zf << 6 |
+                         (never_z ? zf : sop_for(dgl_gl.stencil_zpass)) << 9;
+                }
+                fifo_reserve(2);
+                if (!known || st != regs.stencil)
+                    MGA_WR32(MGAREG_STENCIL, st);
+                if (!known || sc != regs.stencilctl)
+                    MGA_WR32(MGAREG_STENCILCTL, sc);
+                regs.stencil = st;
+                regs.stencilctl = sc;
+            }
+            fifo_reserve(3);
+            if (!known || alphactrl != regs.alphactrl)
+                MGA_WR32(MGAREG_ALPHACTRL, alphactrl);
+            if (!known || plnwt != regs.plnwt)
+                plnwt_write(plnwt);
+            if (!known || fogcol != regs.fogcol)
+                MGA_WR32(MGAREG_FOGCOL, fogcol);
+            regs.alphactrl = alphactrl;
+            regs.plnwt = plnwt;
+            regs.fogcol = fogcol;
+            regs.asel = asel;
         }
-        fifo_reserve(3);
-        if (!known || alphactrl != regs.alphactrl)
-            MGA_WR32(MGAREG_ALPHACTRL, alphactrl);
-        if (!known || plnwt != regs.plnwt)
-            plnwt_write(plnwt);
-        if (!known || fogcol != regs.fogcol)
-            MGA_WR32(MGAREG_FOGCOL, fogcol);
-        regs.alphactrl = alphactrl;
-        regs.plnwt = plnwt;
-        regs.fogcol = fogcol;
         regs.epoch = engine_regs_epoch;
         regs.wgen = dgl_tex_wgen;
         regs.ok = 1;
@@ -855,6 +862,116 @@ static void fog_split(const dgl_cvtx *c0, const dgl_cvtx *c1, const dgl_cvtx *c2
     fog_split(&m01, &m12, &m20, &q01, &q12, &q20, depth + 1, flat);
 }
 
+/* Fog by slices (2026-12-08): a triangle over which the factor varies by more than FOG_SPLIT levels is cut along lines
+ * of equal eye distance, where the factor crosses evenly spaced levels between its vertices' least and greatest, into
+ * slabs (each a triangle to a pentagon, drawn as a fan) over which it varies by FOG_SPLIT at most: about two triangles
+ * a step of FOG_SPLIT levels, where fog_split's halving made up to 256 for the same range (Polymost's GL_EXP2 floors
+ * and walls on the G400). The eye distance is affine over the triangle, so each cut is a straight line, and the
+ * factor is exact along it. EXP2's factor depends on the distance's square: a triangle wholly at negative distances
+ * (an eye space with z forward, as Polymost's) is cut by the distance's magnitude; one across zero, or LINEAR with
+ * start = end, goes fog_split's way as before. */
+#define FOG_SLICES_MAX 24
+
+static float fog_dist(float f)          /* the eye distance at which the factor is f, 0 < f < 1 */
+{
+    switch (dgl_gl.fog_mode) {
+    case GL_LINEAR: return dgl_gl.fog_end - f * (dgl_gl.fog_end - dgl_gl.fog_start);
+    case GL_EXP:    return -logf(f) / dgl_gl.fog_density;
+    default:        return sqrtf(-logf(f)) / dgl_gl.fog_density;
+    }
+}
+
+static void lerp_cvtx(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b, float t)
+{
+#define L(f) o->f = a->f + (b->f - a->f) * t
+    L(x); L(y); L(z); L(w); L(r); L(g); L(b); L(a); L(s); L(t); L(s1); L(t1); L(eye_d); L(tr); L(tr1); L(q); L(q1);
+#undef L
+}
+
+static void fog_fan(const proj *const *P, int n, const dgl_cvtx *flat)
+{
+    int i;
+    for (i = 1; i + 1 < n; i++)
+        if ((int64_t)(P[i]->v.X16 - P[0]->v.X16) * (P[i + 1]->v.Y16 - P[0]->v.Y16) !=
+            (int64_t)(P[i + 1]->v.X16 - P[0]->v.X16) * (P[i]->v.Y16 - P[0]->v.Y16))    /* (no slivers of no area) */
+            draw_projected(P[0], P[i], P[i + 1], flat);
+}
+
+static void fog_slice(const dgl_cvtx *c0, const dgl_cvtx *c1, const dgl_cvtx *c2,
+                      const proj *p0, const proj *p1, const proj *p2, const dgl_cvtx *flat)
+{
+    dgl_cvtx nc[2 * FOG_SLICES_MAX];
+    proj np[2 * FOG_SLICES_MAX];
+    const dgl_cvtx *C[8];
+    const proj *P[8];
+    float cut[FOG_SLICES_MAX], lo = p0->v.fog, hi = p0->v.fog, dmin, dmax, sg = 1.0f;
+    double area;
+    int n, m = 0, k, i, used = 0, cn = 3;
+    if (p1->v.fog < lo) lo = p1->v.fog;
+    if (p1->v.fog > hi) hi = p1->v.fog;
+    if (p2->v.fog < lo) lo = p2->v.fog;
+    if (p2->v.fog > hi) hi = p2->v.fog;
+    area = fabs((p1->x - p0->x) * (p2->y - p0->y) - (p2->x - p0->x) * (p1->y - p0->y)) * 0.5;
+    if (hi - lo <= FOG_SPLIT || area < 32.0) {
+        draw_projected(p0, p1, p2, flat);
+        return;
+    }
+    if (dgl_gl.fog_mode == GL_EXP2 && c0->eye_d <= 0 && c1->eye_d <= 0 && c2->eye_d <= 0)
+        sg = -1.0f;                     /* (the magnitude: EXP2 is the same either side) */
+    if (dgl_gl.fog_mode == GL_LINEAR ? dgl_gl.fog_end == dgl_gl.fog_start
+                                     : !(dgl_gl.fog_density > 0) || (dgl_gl.fog_mode == GL_EXP2 && sg > 0 &&
+                                                                    (c0->eye_d < 0 || c1->eye_d < 0 || c2->eye_d < 0))) {
+        fog_split(c0, c1, c2, p0, p1, p2, 0, flat);
+        return;
+    }
+    dmin = dmax = sg * c0->eye_d;
+    if (sg * c1->eye_d < dmin) dmin = sg * c1->eye_d;
+    if (sg * c1->eye_d > dmax) dmax = sg * c1->eye_d;
+    if (sg * c2->eye_d < dmin) dmin = sg * c2->eye_d;
+    if (sg * c2->eye_d > dmax) dmax = sg * c2->eye_d;
+    n = (int)ceilf((hi - lo) / FOG_SPLIT);
+    if (n > FOG_SLICES_MAX)
+        n = FOG_SLICES_MAX;
+    for (k = 1; k < n; k++) {           /* the cuts' distances, in order */
+        const float d = fog_dist((lo + (hi - lo) * (float)k / (float)n) * (1.0f / 255.0f));
+        if (d > dmin && d < dmax) {
+            for (i = m++; i > 0 && cut[i - 1] > d; i--)
+                cut[i] = cut[i - 1];
+            cut[i] = d;
+        }
+    }
+    C[0] = c0, C[1] = c1, C[2] = c2;
+    P[0] = p0, P[1] = p1, P[2] = p2;
+    for (k = 0; k < m; k++) {
+        /* What lies nearer than the cut is drawn; the rest goes on (both keep the triangle's winding). */
+        const dgl_cvtx *HC[8];
+        const proj *LP[8], *HP[8];
+        int nl = 0, nh = 0;
+        for (i = 0; i < cn; i++) {
+            const dgl_cvtx *a = C[i], *b = C[i + 1 < cn ? i + 1 : 0];
+            const float da = sg * a->eye_d - cut[k], db = sg * b->eye_d - cut[k];
+            if (da <= 0)
+                LP[nl++] = P[i];
+            if (da >= 0)
+                HC[nh] = a, HP[nh++] = P[i];
+            if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+                dgl_cvtx *o = &nc[used];
+                proj *po = &np[used++];
+                lerp_cvtx(o, a, b, da / (da - db));
+                o->eye_d = sg * cut[k];
+                project(o, po);
+                LP[nl++] = po;
+                HC[nh] = o, HP[nh++] = po;
+            }
+        }
+        fog_fan(LP, nl, flat);
+        for (i = 0; i < nh; i++)
+            C[i] = HC[i], P[i] = HP[i];
+        cn = nh;
+    }
+    fog_fan(P, cn, flat);
+}
+
 /* ---- Triangles ---------------------------------------------------------- */
 /* Per-slot outcodes and projections of vertex.c's cache (gl_draw.h): a
  * vertex shared by several triangles of one dgl_assemble is projected
@@ -1051,7 +1168,7 @@ static void emit_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *
     for (i = 1; i + 1 < n; i++) {
         tri_offset = offset_for(P[0], P[i], P[i + 1]);
         if (dgl_gl.fog)
-            fog_split(C[0], C[i], C[i + 1], P[0], P[i], P[i + 1], 0, flat);
+            fog_slice(C[0], C[i], C[i + 1], P[0], P[i], P[i + 1], flat);
         else
             draw_projected(P[0], P[i], P[i + 1], flat);
     }
@@ -1115,7 +1232,7 @@ static void emit_polygon(const dgl_cvtx *v, int nv, const dgl_cvtx *prov)
     for (i = 1; i + 1 < n; i++) {
         tri_offset = offset_for(P[0], P[i], P[i + 1]);
         if (dgl_gl.fog)
-            fog_split(C[0], C[i], C[i + 1], P[0], P[i], P[i + 1], 0, NULL);
+            fog_slice(C[0], C[i], C[i + 1], P[0], P[i], P[i + 1], NULL);
         else
             draw_projected(P[0], P[i], P[i + 1], NULL);
     }

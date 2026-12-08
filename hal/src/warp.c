@@ -823,6 +823,13 @@ int warp_select(int pipe)
 {
     const unsigned char *code;
     int len, words, i;
+    /* The pipe running already (each validation asks): no walk through the microcode's records, whose cache lines a
+     * Pentium II had to fetch every time (Polymost on bench-g400, 2026-12-08). The same answer as below: the pipe's
+     * code was found when it started, check_lost changes nothing while the mode is known. */
+    if (running && pipe == cur_pipe && dma_state && mga_opmode != MGA_OPMODE_UNKNOWN && warp_available()) {
+        sel_pipe = pipe;
+        return 0;
+    }
     if (!warp_available() || pipe_code(pipe, &code, &len) != 0)
         return -1;
     if (!dma_state)
