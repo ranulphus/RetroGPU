@@ -177,6 +177,17 @@ static int swap(int vsync)
     t0 = sys_time_us();
     savage_set_target(st.screen_off[to], st.pitch_bytes, st.bpp);
     savage_copy_from_tiled(st.back_off, st.tile_pitch_bytes, 0, 0, 0, 0, st.width, st.height);
+    if (st.double_buffer && !vsync) {
+        /* Without the retrace the blit isn't waited for (2026-12-08): the screen is shown at once, the copy
+         * overtaking the beam in about 2 ms (at worst a band of the frame before last for a moment, as a swap
+         * without the retrace tears anyway); the 3D waits for it before the next frame reuses the tiled back.
+         * Duke3D Polymost demo 1 on bench E: 96.5 -> 113.4 fps. */
+        savage_3d_wait_engines();
+        present_us += sys_time_us() - t0;
+        savage_set_start(st.screen_off[to]);
+        st.shown = to;
+        return RG_SWAP_TARGET;
+    }
     (void)savage_sync(500000);
     present_us += sys_time_us() - t0;
     if (!st.double_buffer)
