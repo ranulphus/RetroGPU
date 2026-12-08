@@ -942,7 +942,7 @@ static void validate(void)
         tnt2_rankine_stencil(1, dgl_gl.stencil_func, dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref,
                              (int)(dgl_gl.stencil_mask & 255u), (int)(dgl_gl.stencil_writemask & 255u),
                              dgl_gl.stencil_fail, dgl_gl.stencil_zfail, dgl_gl.stencil_zpass);
-        if (tnt2.arch == 40)
+        if (tnt2.arch >= 30)
             stencil_back();
     } else {
         tnt2_rankine_stencil(0, GL_ALWAYS, 0, 0xFF, 0xFF, GL_KEEP, GL_KEEP, GL_KEEP);
@@ -985,7 +985,7 @@ static int rb_begin(void)
 {
     if (!dgl_ctx.active || !rg_tnt2.active)
         return 0;
-    prog_mode = (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) && tnt2.arch == 40;  /* (D7-D9) */
+    prog_mode = (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) && tnt2.arch >= 30;  /* (D7-D9) */
     pready = 0;
     validate();
     return 1;
@@ -2192,7 +2192,8 @@ D79 static void nv_prog_native(const pir_prog *p, dgl_prog_native *n)
         n->alu = n->instructions - n->tex;
         return;
     }
-    n->under_limits = tnt2.arch == 40 && vp_generics(q, p) == 0 && nv40_vp_compile(q, 0, v) == 0;
+    n->under_limits = vp_generics(q, p) == 0 &&
+                      (tnt2.arch == 30 ? nv30_vp_compile(q, 0, v) : nv40_vp_compile(q, 0, v)) == 0;
     n->instructions = v->n, n->temps = v->temps;
     n->alu = n->instructions;
 }
@@ -2245,7 +2246,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
                           "CPU's path");
             return 0;
         }
-        if (nv40_vp_compile(&tnl_prog, 0, &tnl_vp) != 0) {
+        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, 0, &tnl_vp) : nv40_vp_compile(&tnl_prog, 0, &tnl_vp)) != 0) {
             warn_once(13, tnl_vp.error ? tnl_vp.error : "a vertex program the card can't run: the CPU's path");
             return 0;
         }
@@ -2402,7 +2403,8 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * fixed function's (progfff.c) under a vertex program alone, compiled by nvfp.c and written with its constants into
  * a ring in video memory (a new place each time either changes; the ring reused after a sync). */
 #define PFP_N 6
-typedef struct { const void *src; unsigned serial; int ok; tnt2_nvfp f; } pfp_t;
+typedef struct { const void *src; unsigned serial; int ok; unsigned sets; tnt2_nvfp f; } pfp_t;   /* (sets: the
+                                                 * coordinate sets it reads: the NV30's TEX_UNITS_ENABLE) */
 static pfp_t *pfp;                              /* (PFP_N, allocated at the first program draw) */
 static int pfp_next;
 #define PR_SIZE (256u << 10)
@@ -2460,6 +2462,7 @@ D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
         pr_prog = NULL, pr_off = ~0u;
     pfp[i].src = src, pfp[i].serial = serial;
     pfp[i].ok = tnt2_nvfp_compile(*prog, tnt2.arch == 40, &pfp[i].f) == 0;
+    pfp[i].sets = (*prog)->inputs >> PIR_FI_TEX0 & 0xFFu;
     if (!pfp[i].ok)
         warn_once(14, "a fragment program over the chip's registers or instructions: its draws skipped");
     return pfp[i].ok ? &pfp[i] : NULL;
@@ -2475,7 +2478,7 @@ D79 static void pfp_send(pfp_t *e, const float (*k)[4])
     tnt2_nvfp_fill(f, k, (float)tg_h);
     if (pr_prog == e && pr_off != ~0u && pr_nw == f->n && !memcmp(pr_words, f->w, (size_t)f->n * 4u)) {
         if (!pr_active) {                       /* (in the ring still: made the program in use again) */
-            tnt2_curie_fprog_use(pr_off, f->regs, f->control, f->tex_units);
+            tnt2_curie_fprog_use(pr_off, f->regs, f->control, tnt2.arch == 30 ? e->sets : f->tex_units);
             pr_active = 1;
             slot_cur = -1;
         }
@@ -2500,7 +2503,7 @@ D79 static void pfp_send(pfp_t *e, const float (*k)[4])
     memcpy(pr_words, f->w, (size_t)f->n * 4u);
     pr_nw = f->n;
     pr_prog = e;
-    tnt2_curie_fprog_use(pr_off, f->regs, f->control, f->tex_units);
+    tnt2_curie_fprog_use(pr_off, f->regs, f->control, tnt2.arch == 30 ? e->sets : f->tex_units);
     pr_active = 1;
     slot_cur = -1;                              /* (the fixed function's made the one in use again when it's next used) */
 }
@@ -2778,7 +2781,7 @@ static void install(void)
     slot_cur = -1;
     if (tnt2_rankine_init(&why) != 0)
         DGL_ERR("DGL-ERR nv30: Rankine didn't start: %s", why);
-    if (tnt2.arch == 40)                        /* (D9: no back faces' stencil left on from a context before) */
+    if (tnt2.arch >= 30)                        /* (D9: no back faces' stencil left on from a context before) */
         tnt2_rankine_stencil_back(0, GL_ALWAYS, 0, 0xFF, 0xFF, GL_KEEP, GL_KEEP, GL_KEEP);
     dgl_sink.begin = rb_begin;
     dgl_sink.triangle = rb_triangle;
@@ -2788,7 +2791,7 @@ static void install(void)
     dgl_sink.point = rb_point;
     dgl_sink.end = rb_end;
     dgl_sink.tnl = rb_tnl;                      /* (D4: DGL_TNL=1 on the NV40; else it says no at once) */
-    if (tnt2.arch == 40) {                      /* (D7-D9: programs' wide vertices; the NV30's in P4) */
+    if (tnt2.arch >= 30) {                      /* (D7-D9: programs' wide vertices; the NV30's from P4) */
         const char *f = getenv("DGL_NV_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
         dgl_prog_route = f && f[0] == '1';
         dgl_sink.ptriangle = nv_ptriangle;
@@ -2919,6 +2922,16 @@ static void caps(dgl_caps *c)
         c->occlusion_query = 32;                /* (D9: QUERY_GET's report, its 32-bit count) */
         if (e && *e)
             tnt2_rk_filtopt40 = (uint32_t)strtoul(e, NULL, 0);
+    }
+    if (tnt2.arch == 30) {                      /* (D7-D9, P4: the FX 5200: as the NV40's, nvfp.c's NV30 words and
+                                                 * nv30_vp_compile; units 8-15 unproven: 8) */
+        c->arb_vp = c->arb_fp = 1;
+        c->tex_coords = 8;
+        c->tex_image_units = 8;
+        c->point_sprite = 1;
+        c->stencil_sides = 2;
+        c->stencil_wrap = 1;
+        c->occlusion_query = 32;
     }
     c->hw_tnl = tnl_enabled();                  /* (D4, D6: GL_DGL_hw_tnl while the card's transform draws) */
 }

@@ -933,6 +933,21 @@ void tnt2_curie_layout_prog(int na, const int *out, uint32_t result_en)
 {
     uint32_t vp[4 * 16];
     int comps[16], i, k = 0;
+    if (tnt2.arch == 30) {
+        /* (P4, the NV30: layout_gl's MOV words, its outputs' numbers (HPOS 0, COL0 3, COL1 4, FOGC 5, the sets 8 up);
+         * no VP_ATTRIB_EN/RESULT_EN: the fragment program's sets by TEX_UNITS_ENABLE, curie_fprog_use's) */
+        for (i = 0; i < na && i < 16; i++) {
+            const int o = out[i];
+            const uint32_t o30 = o == 0 ? 0u : o == 1 ? 3u : o == 2 ? 4u : o == 5 ? 5u : (uint32_t)o + 1u;
+            vp[k++] = 0x001f38d8, vp[k++] = 0x0080001bu | (uint32_t)i << 9, vp[k++] = 0x0836106c;
+            vp[k++] = 0x2000f800u | o30 << 2 | (i == na - 1 ? 1u : 0u);
+            comps[i] = 4;
+        }
+        (void)result_en;
+        tnt2_rankine_vprog(vp, na, 0x103);
+        tnt2_rankine_layout(na, comps);
+        return;
+    }
     for (i = 0; i < na && i < 16; i++) {
         vp[k++] = 0x401f9c6c, vp[k++] = 0x0040000du | (uint32_t)i << 8, vp[k++] = 0x8106c083;
         vp[k++] = 0x6041ff80u | (uint32_t)out[i] << 2 | (i == na - 1 ? 1u : 0u);
