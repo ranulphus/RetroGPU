@@ -5,6 +5,7 @@
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "../../src/gl/gl_tex.h"
+#include "tnt2/nvfp.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,7 +39,8 @@ void unit_run(void)
     static const GLenum ops_a[] = { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA };
     static pir_prog p;
     static dgl_ptable t;
-    int n, bad_build = 0, bad_size = 0, bad_range = 0, most = 0;
+    static tnt2_nvfp nf;
+    int n, bad_build = 0, bad_size = 0, bad_range = 0, most = 0, bad_nv = 0;
     for (n = 0; n < 4000; n++) {
         dgl_fff_key k;
         float in[4][PIR_FI_COUNT][4], out[4][PIR_FO_COUNT][4];
@@ -73,6 +75,8 @@ void unit_run(void)
             bad_size++;
         if (alu > most)
             most = alu;
+        if (tnt2_nvfp_compile(&p, 0, &nf) != 0 || tnt2_nvfp_compile(&p, 1, &nf) != 0)
+            bad_nv++;                           /* (the FX 5200's and the GeForce 6/7's compiler takes every one) */
         /* run it: random colours, the table's constants as random values, fog coordinate in range */
         for (i = 0; i < t.n; i++)
             for (c = 0; c < 4; c++)
@@ -102,6 +106,7 @@ void unit_run(void)
     CHECK(bad_build == 0);
     CHECK(bad_size == 0);
     CHECK(bad_range == 0);
+    CHECK(bad_nv == 0);
     if (bad_build || bad_size || bad_range)
         printf("progfff: %d failed to build or run, %d too large, %d out of range (most ALU %d)\n", bad_build,
                bad_size, bad_range, most);
