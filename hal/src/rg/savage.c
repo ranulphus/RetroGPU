@@ -181,8 +181,9 @@ static int swap(int vsync)
         /* Without the retrace the blit isn't waited for (2026-12-08): the screen is shown at once, the copy
          * overtaking the beam in about 2 ms (at worst a band of the frame before last for a moment, as a swap
          * without the retrace tears anyway); the 3D waits for it before the next frame reuses the tiled back.
-         * Duke3D Polymost demo 1 on bench E: 96.5 -> 113.4 fps. */
-        savage_3d_wait_engines();
+         * Duke3D Polymost demo 1 on bench E: 96.5 -> 113.4 fps. An event, not just a wait: it sends what the command
+         * DMA holds (the copy starts now, before the screen is shown), and the next frame's work waits behind it. */
+        (void)savage_bci_event();
         present_us += sys_time_us() - t0;
         savage_set_start(st.screen_off[to]);
         st.shown = to;
