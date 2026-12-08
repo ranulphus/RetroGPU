@@ -118,6 +118,21 @@ typedef struct pir_env {
 
 /* Runs p over e; 0, or -1 for an instruction it cannot run */
 int pir_run(const pir_prog *p, pir_env *e);
+
+/* A fragment program over a 2x2 quad's four fragments at once (D8: 0 top left, 1 top right, 2 bottom left, 3 bottom
+ * right), each instruction for all four, so TEX, TXB and TXP's sample has the four coordinates: their differences
+ * are its derivatives (a dependent read's included). Pixels outside the primitive run too (helpers), unwritten by
+ * their caller. KIL marks a pixel and it runs on for its neighbours' derivatives. */
+typedef struct pir_quad {
+    const float (*in[4])[4];
+    float (*out[4])[4];
+    const float (*k)[4];
+    /* the four pixels' coordinates (TXP's already divided by q; TXB's bias in each's [3]) into their samples */
+    void (*sample)(struct pir_quad *q, int unit, int target, int op, const float coords[4][4], float out[4][4]);
+    void *user;
+    unsigned killed;                    /* bit p: pixel p's KIL met a negative component */
+} pir_quad;
+int pir_run_quad(const pir_prog *p, pir_quad *q);
 /* One instruction's arithmetic on already-read sources (the interpreter's core, for the cards' interpreters in the
  * tests): r = op(a, b, c) on four components */
 void pir_eval(int op, const float a[4], const float b[4], const float c[4], float r[4]);

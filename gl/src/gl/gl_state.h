@@ -212,9 +212,14 @@ typedef struct {
     int     point_sprite;
     unsigned coord_replace;
     int     stencil_two_side, active_face;     /* (active_face: 0 front, 1 back: EXT_stencil_two_side's) */
+    /* (two back faces, as Mesa keeps them: b* GL_ATI_separate_stencil's (set with the front by the plain calls), e*
+     * GL_EXT_stencil_two_side's own (set while the active face is the back, used while its test is on)) */
     GLenum  stencil_bfunc, stencil_bfail, stencil_bzfail, stencil_bzpass;
     GLint   stencil_bref;
     GLuint  stencil_bmask, stencil_bwritemask;
+    GLenum  stencil_efunc, stencil_efail, stencil_ezfail, stencil_ezpass;
+    GLint   stencil_eref;
+    GLuint  stencil_emask, stencil_ewritemask;
     GLfloat texenv_color[16][4];        /* (texture.c's environment colours, mirrored for the programs' bindings) */
     unsigned ext_d79;                   /* the D7-D9 extensions this context offers (DGL_X_*: context.c from the caps):
                                          * their enables and calls are GL_INVALID_ENUM without */

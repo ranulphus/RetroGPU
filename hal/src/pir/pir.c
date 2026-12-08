@@ -251,6 +251,82 @@ int pir_run(const pir_prog *p, pir_env *e)
     return 0;
 }
 
+static void fetch_q(const pir_quad *q, const float (*t)[4], int px, const pir_src *s, float v[4])
+{
+    static const float zero[4];
+    const float *reg;
+    int c, i = s->index;
+    switch (s->file) {
+    case PIR_TEMP: reg = (i >= 0 && i < PIR_MAX_VTEMPS) ? t[i] : zero; break;
+    case PIR_INPUT: reg = (i >= 0 && i < 32) ? q->in[px][i] : zero; break;
+    case PIR_CONST: reg = (i >= 0 && i < PIR_MAX_CONSTS) ? q->k[i] : zero; break;
+    default: reg = zero; break;
+    }
+    for (c = 0; c < 4; c++) {
+        int k = sel(s->swz, c);
+        float x = k <= PIR_W ? reg[k] : k == PIR_ONE ? 1.0f : 0.0f;
+        v[c] = (s->neg >> c & 1u) ? -x : x;
+    }
+}
+
+int pir_run_quad(const pir_prog *p, pir_quad *q)
+{
+    static float t[4][PIR_MAX_VTEMPS][4];
+    const size_t nt = (size_t)(p->ntemps < PIR_MAX_VTEMPS ? p->ntemps : PIR_MAX_VTEMPS);
+    int pc, px, c;
+    for (px = 0; px < 4; px++)
+        memset(t[px], 0, sizeof(float) * 4 * nt);
+    q->killed = 0;
+    for (pc = 0; pc < p->n; pc++) {
+        const pir_inst *in = &p->ins[pc];
+        float a[4][4], b[4][4], cc[4][4], r[4][4];
+        const int ns = pir_op_srcs(in->op);
+        if (in->op == PIR_NOP)
+            continue;
+        if (in->op >= PIR_OP_COUNT || in->op == PIR_ARL)
+            return -1;
+        for (px = 0; px < 4; px++) {
+            memset(a[px], 0, sizeof a[px]), memset(b[px], 0, sizeof b[px]), memset(cc[px], 0, sizeof cc[px]);
+            if (ns > 0) fetch_q(q, (const float (*)[4])t[px], px, &in->s[0], a[px]);
+            if (ns > 1) fetch_q(q, (const float (*)[4])t[px], px, &in->s[1], b[px]);
+            if (ns > 2) fetch_q(q, (const float (*)[4])t[px], px, &in->s[2], cc[px]);
+        }
+        if (in->op == PIR_KIL) {
+            for (px = 0; px < 4; px++)
+                if (a[px][0] < 0 || a[px][1] < 0 || a[px][2] < 0 || a[px][3] < 0)
+                    q->killed |= 1u << px;
+            continue;
+        }
+        if (in->op == PIR_TEX || in->op == PIR_TXB || in->op == PIR_TXP) {
+            if (!q->sample)
+                return -1;
+            if (in->op == PIR_TXP)
+                for (px = 0; px < 4; px++)
+                    if (a[px][3] != 0)
+                        a[px][0] /= a[px][3], a[px][1] /= a[px][3], a[px][2] /= a[px][3];
+            q->sample(q, in->unit, in->target, in->op, (const float (*)[4])a, r);
+        } else
+            for (px = 0; px < 4; px++)
+                pir_eval(in->op, a[px], b[px], cc[px], r[px]);
+        for (px = 0; px < 4; px++) {
+            float *dst;
+            if (in->sat)
+                for (c = 0; c < 4; c++)
+                    r[px][c] = r[px][c] < 0 ? 0.0f : r[px][c] > 1 ? 1.0f : r[px][c];
+            if (in->d.file == PIR_TEMP && in->d.index >= 0 && in->d.index < PIR_MAX_VTEMPS)
+                dst = t[px][in->d.index];
+            else if (in->d.file == PIR_OUTPUT && in->d.index >= 0 && in->d.index < 32)
+                dst = q->out[px][in->d.index];
+            else
+                continue;
+            for (c = 0; c < 4; c++)
+                if (in->d.mask >> c & 1u)
+                    dst[c] = r[px][c];
+        }
+    }
+    return 0;
+}
+
 /* ---- Temps ---------------------------------------------------------------------------------------------------- */
 
 /* The components of source i an instruction reads (a mask over the register's x, y, z, w, after the swizzle) */

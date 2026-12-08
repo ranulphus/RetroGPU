@@ -120,7 +120,8 @@ enum { SOFT_B_ZERO, SOFT_B_ONE, SOFT_B_SRC_COLOR, SOFT_B_ONE_MINUS_SRC_COLOR, SO
        SOFT_B_ONE_MINUS_DST_COLOR, SOFT_B_SRC_ALPHA, SOFT_B_ONE_MINUS_SRC_ALPHA, SOFT_B_DST_ALPHA,
        SOFT_B_ONE_MINUS_DST_ALPHA, SOFT_B_SRC_ALPHA_SATURATE };
 enum { SOFT_FOG_LINEAR, SOFT_FOG_EXP, SOFT_FOG_EXP2 };
-enum { SOFT_SO_KEEP, SOFT_SO_ZERO, SOFT_SO_REPLACE, SOFT_SO_INCR, SOFT_SO_DECR, SOFT_SO_INVERT };
+enum { SOFT_SO_KEEP, SOFT_SO_ZERO, SOFT_SO_REPLACE, SOFT_SO_INCR, SOFT_SO_DECR, SOFT_SO_INVERT, SOFT_SO_INCR_WRAP,
+       SOFT_SO_DECR_WRAP };
 enum { SOFT_FILL_TOP_LEFT, SOFT_FILL_BOTTOM_LEFT };
 
 typedef struct {
@@ -138,8 +139,25 @@ typedef struct {
     float    alpha_ref;
     int      stencil_test, stencil_func, stencil_fail, stencil_zfail, stencil_zpass;
     unsigned stencil_ref, stencil_mask, stencil_writemask;
+    /* D9: the back face's own stencil state, used for back-facing primitives (soft_face) while two_side is set */
+    int      stencil_two_side, bstencil_func, bstencil_fail, bstencil_zfail, bstencil_zpass;
+    unsigned bstencil_ref, bstencil_mask, bstencil_writemask;
     int      blend, blend_src, blend_dst;
 } soft_state;
+
+/* D9: the primitives that follow face back (1) or front (0), for two-sided stencil */
+void soft_face(int back);
+
+/* D8: a fragment program's triangle: window vertices (x, y down, z 0..1, 1/w) with n varyings (perspective-correct),
+ * rasterised in 2x2 quads; shade gives the four fragments' colours and depths (cover: bit p, pixel p inside: 0 top
+ * left, 1 top right, 2 bottom left, 3 bottom right; it returns the pixels kept: not killed), then the state's tests,
+ * blending and writes as any fragment's. */
+#define SOFT_FP_VARY 48
+typedef struct { float x, y, z, oow; float v[SOFT_FP_VARY]; } soft_fvertex;
+typedef unsigned soft_shade_fn(void *user, int x, int y, const float vary[4][SOFT_FP_VARY], unsigned cover,
+                               float rgba[4][4], double z[4]);
+void soft_triangle_fp(const soft_fvertex *a, const soft_fvertex *b, const soft_fvertex *c, int nvary,
+                      soft_shade_fn *shade, void *user);
 
 void soft_target_set(const soft_target *t);
 void soft_state_set(const soft_state *s);
@@ -167,6 +185,8 @@ void soft_sample(const soft_texture *tx, double bias, double aniso, double s, do
                  double dtdx, double dtdy, float out[4]);
 /* A cube map at the direction d (s, t, r), its derivatives on the screen ddx and ddy (the level of detail). */
 void soft_sample_cube(const soft_stage *st, const double d[3], const double ddx[3], const double ddy[3], float out[4]);
+/* (D10/D8: the depth a compare texture's next soft_sample tests against: r, 0..1) */
+void soft_sample_ref(double r);
 void soft_combine_apply(const soft_stage *st, const float tex[4], const float prim[4], const float prev[4],
                         float out[4]);
 

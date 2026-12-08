@@ -367,13 +367,14 @@ void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask)
 {
     if (!is_func(func)) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (back_active()) {
-        dgl_gl.stencil_bfunc = func, dgl_gl.stencil_bref = ref, dgl_gl.stencil_bmask = mask;
+        dgl_gl.stencil_efunc = func, dgl_gl.stencil_eref = ref, dgl_gl.stencil_emask = mask;
         dgl_gl.dirty |= DGL_DIRTY_RASTER;
         return;
     }
     dgl_gl.stencil_func = func;
     dgl_gl.stencil_ref = ref;
     dgl_gl.stencil_mask = mask;
+    dgl_gl.stencil_bfunc = func, dgl_gl.stencil_bref = ref, dgl_gl.stencil_bmask = mask;     /* (ATI's back: both) */
     dgl_gl.dirty |= DGL_DIRTY_RASTER;   /* (before X5a.3 none of the three said so: a change alone was missed) */
 }
 
@@ -381,10 +382,11 @@ void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
 {
     if (!is_stencil_op(fail) || !is_stencil_op(zfail) || !is_stencil_op(zpass)) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (back_active()) {
-        dgl_gl.stencil_bfail = fail, dgl_gl.stencil_bzfail = zfail, dgl_gl.stencil_bzpass = zpass;
+        dgl_gl.stencil_efail = fail, dgl_gl.stencil_ezfail = zfail, dgl_gl.stencil_ezpass = zpass;
         dgl_gl.dirty |= DGL_DIRTY_RASTER;
         return;
     }
+    dgl_gl.stencil_bfail = fail, dgl_gl.stencil_bzfail = zfail, dgl_gl.stencil_bzpass = zpass;
     dgl_gl.stencil_fail = fail;
     dgl_gl.stencil_zfail = zfail;
     dgl_gl.stencil_zpass = zpass;
@@ -393,7 +395,10 @@ void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
 
 void APIENTRY glStencilMask(GLuint mask)
 {
-    *(back_active() ? &dgl_gl.stencil_bwritemask : &dgl_gl.stencil_writemask) = mask;
+    if (back_active())
+        dgl_gl.stencil_ewritemask = mask;
+    else
+        dgl_gl.stencil_writemask = dgl_gl.stencil_bwritemask = mask;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 

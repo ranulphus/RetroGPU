@@ -219,20 +219,36 @@ static int compare(int func, unsigned a, unsigned b)    /* a FUNC b */
 /* GL compares alpha and its reference as the colour buffer's fixed point would: here in 8 bits. */
 static int alpha_pass(int a8) { return compare(S.alpha_func, (unsigned)a8, (unsigned)to8(S.alpha_ref * 255.0)); }
 
-static int stencil_pass(unsigned sv) { return compare(S.stencil_func, S.stencil_ref & S.stencil_mask, sv & S.stencil_mask); }
+/* (D9: two-sided stencil: the back face's state for back-facing primitives) */
+static int back_face;
+#define SBACK (S.stencil_two_side && back_face)
+#define SFAIL (SBACK ? S.bstencil_fail : S.stencil_fail)
+#define SZFAIL (SBACK ? S.bstencil_zfail : S.stencil_zfail)
+#define SZPASS (SBACK ? S.bstencil_zpass : S.stencil_zpass)
+
+static int stencil_pass(unsigned sv)
+{
+    if (SBACK)
+        return compare(S.bstencil_func, S.bstencil_ref & S.bstencil_mask, sv & S.bstencil_mask);
+    return compare(S.stencil_func, S.stencil_ref & S.stencil_mask, sv & S.stencil_mask);
+}
 
 static uint8_t stencil_op(int op, uint8_t sv)
 {
+    const unsigned ref = SBACK ? S.bstencil_ref : S.stencil_ref, wm = SBACK ? S.bstencil_writemask
+                                                                             : S.stencil_writemask;
     unsigned v = sv;
     switch (op) {
     case SOFT_SO_ZERO: v = 0; break;
-    case SOFT_SO_REPLACE: v = S.stencil_ref; break;
+    case SOFT_SO_REPLACE: v = ref; break;
     case SOFT_SO_INCR: v = sv < 255 ? sv + 1u : 255u; break;
     case SOFT_SO_DECR: v = sv > 0 ? sv - 1u : 0u; break;
     case SOFT_SO_INVERT: v = ~(unsigned)sv; break;
+    case SOFT_SO_INCR_WRAP: v = (sv + 1u) & 255u; break;
+    case SOFT_SO_DECR_WRAP: v = (sv + 255u) & 255u; break;
     default: return sv;                         /* KEEP */
     }
-    return (uint8_t)((sv & ~S.stencil_writemask) | (v & S.stencil_writemask));
+    return (uint8_t)((sv & ~wm) | (v & wm));
 }
 
 static double fog_factor(double d)
@@ -415,20 +431,20 @@ static void span(int j, int xl, int xr, const attrs *A)
         if (S.alpha_test && !alpha_pass(to8(c[3] * 255.0)))
             continue;
         if (stencil_on && !stencil_pass(*sp)) {
-            *sp = stencil_op(S.stencil_fail, *sp);
+            *sp = stencil_op(SFAIL, *sp);
             continue;
         }
         if (depth_on) {
             if (!depth_pass(zi, depth_get(i, j))) {
                 if (stencil_on)
-                    *sp = stencil_op(S.stencil_zfail, *sp);
+                    *sp = stencil_op(SZFAIL, *sp);
                 continue;
             }
             if (S.depth_write)
                 depth_put(i, j, zi);
         }
         if (stencil_on)
-            *sp = stencil_op(S.stencil_zpass, *sp);
+            *sp = stencil_op(SZPASS, *sp);
         if (S.blend)
             blend(i, j, c);
         soft_count.pixels++;
@@ -2091,5 +2107,143 @@ void soft_flush(void)
 {
     CORE_FPU_ENTER();
     flush_now();
+    CORE_FPU_LEAVE();
+}
+
+/* ---- D9: the face; D8: fragment programs' triangles -------------------------------------------------------------- */
+
+void soft_face(int back)
+{
+    back = !!back;
+    if (back != back_face) {
+        soft_flush();                           /* (kept tiles drawn with the face they were given under) */
+        back_face = back;
+    }
+}
+
+/* One fragment after its program: the alpha test, stencil, depth, blending and the write, as the reference span's */
+static void frag_put(int i, int j, double zf, float c[4])
+{
+    const int depth_on = T.depth && S.depth_test, stencil_on = T.stencil && S.stencil_test;
+    const uint32_t zmax = depth_max();
+    uint8_t *sp = stencil_on ? T.stencil + (ptrdiff_t)j * T.stencil_pitch + i : NULL;
+    uint32_t zi = 0;
+    int k;
+    for (k = 0; k < 4; k++)
+        c[k] = clampf(c[k]);
+    if (depth_on) {
+        const double z = zf * (double)zmax;
+        zi = (uint32_t)(z <= 0 ? 0 : z >= (double)zmax ? zmax : z);
+    }
+    if (S.alpha_test && !alpha_pass(to8(c[3] * 255.0)))
+        return;
+    if (stencil_on && !stencil_pass(*sp)) {
+        *sp = stencil_op(SFAIL, *sp);
+        return;
+    }
+    if (depth_on) {
+        if (!depth_pass(zi, depth_get(i, j))) {
+            if (stencil_on)
+                *sp = stencil_op(SZFAIL, *sp);
+            return;
+        }
+        if (S.depth_write)
+            depth_put(i, j, zi);
+    }
+    if (stencil_on)
+        *sp = stencil_op(SZPASS, *sp);
+    if (S.blend)
+        blend(i, j, c);
+    soft_count.pixels++;
+    color_put(i, j, to8(c[0] * 255.0), to8(c[1] * 255.0), to8(c[2] * 255.0), to8(c[3] * 255.0));
+}
+
+/* An edge's value at p, and whether a pixel centre exactly on it belongs to the triangle (top-left rule, y down) */
+static double fp_edge(double ax, double ay, double bx, double by, double px, double py)
+{
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+static int owns(double ax, double ay, double bx, double by)
+{
+    /* (GL's top-left rule with y down is bottom-left, as the core's SOFT_FILL_BOTTOM_LEFT: with the inside where the
+     * edge functions are positive, a left edge runs up (by < ay), a bottom edge right to left) */
+    return by < ay || (by == ay && bx < ax);
+}
+
+void soft_triangle_fp(const soft_fvertex *a, const soft_fvertex *b, const soft_fvertex *c, int nvary,
+                      soft_shade_fn *shade, void *user)
+{
+    const soft_fvertex *v[3];
+    double area, minx, maxx, miny, maxy;
+    int x0, x1, y0, y1, x, y, k, own[3];
+    CORE_FPU_ENTER();
+    flush_now();                                /* (tiles: what was kept first, in order) */
+    v[0] = a, v[1] = b, v[2] = c;
+    area = fp_edge(a->x, a->y, b->x, b->y, c->x, c->y);
+    if (area == 0) {
+        CORE_FPU_LEAVE();
+        return;
+    }
+    if (area < 0) {                             /* (one winding for the edge functions) */
+        v[1] = c, v[2] = b;
+        area = -area;
+    }
+    if (nvary > SOFT_FP_VARY)
+        nvary = SOFT_FP_VARY;
+    minx = maxx = v[0]->x, miny = maxy = v[0]->y;
+    for (k = 1; k < 3; k++) {
+        if (v[k]->x < minx) minx = v[k]->x;
+        if (v[k]->x > maxx) maxx = v[k]->x;
+        if (v[k]->y < miny) miny = v[k]->y;
+        if (v[k]->y > maxy) maxy = v[k]->y;
+    }
+    x0 = (int)floor(minx) & ~1, y0 = (int)floor(miny) & ~1;   /* (quads at even coordinates) */
+    x1 = (int)ceil(maxx), y1 = (int)ceil(maxy);
+    if (x0 < (S.scissor[0] & ~1)) x0 = S.scissor[0] & ~1;
+    if (y0 < (S.scissor[1] & ~1)) y0 = S.scissor[1] & ~1;
+    if (x1 > S.scissor[2]) x1 = S.scissor[2];
+    if (y1 > S.scissor[3]) y1 = S.scissor[3];
+    for (k = 0; k < 3; k++) {
+        const soft_fvertex *p = v[(k + 1) % 3], *q = v[(k + 2) % 3];
+        own[k] = owns(p->x, p->y, q->x, q->y);
+    }
+    for (y = y0; y < y1; y += 2)
+        for (x = x0; x < x1; x += 2) {
+            float vary[4][SOFT_FP_VARY], rgba[4][4];
+            double l[4][3], zq[4];
+            unsigned cover = 0, keep;
+            int p;
+            for (p = 0; p < 4; p++) {
+                const double px = x + (p & 1) + 0.5, py = y + (p >> 1) + 0.5;
+                int in = 1;
+                for (k = 0; k < 3; k++) {
+                    const soft_fvertex *e0 = v[(k + 1) % 3], *e1 = v[(k + 2) % 3];
+                    const double ev = fp_edge(e0->x, e0->y, e1->x, e1->y, px, py);
+                    l[p][k] = ev / area;
+                    if (ev < 0 || (ev == 0 && !own[k]))
+                        in = 0;
+                }
+                if (in && x + (p & 1) >= S.scissor[0] && x + (p & 1) < S.scissor[2] && y + (p >> 1) >= S.scissor[1] &&
+                    y + (p >> 1) < S.scissor[3])
+                    cover |= 1u << p;
+            }
+            if (!cover)
+                continue;
+            for (p = 0; p < 4; p++) {           /* (perspective-correct: each varying over w, then the sum's 1/w) */
+                const double w0 = l[p][0] * v[0]->oow, w1 = l[p][1] * v[1]->oow, w2 = l[p][2] * v[2]->oow;
+                double sw = w0 + w1 + w2;
+                int m;
+                if (sw == 0)
+                    sw = 1e-30;
+                for (m = 0; m < nvary; m++)
+                    vary[p][m] = (float)((w0 * v[0]->v[m] + w1 * v[1]->v[m] + w2 * v[2]->v[m]) / sw);
+                zq[p] = l[p][0] * v[0]->z + l[p][1] * v[1]->z + l[p][2] * v[2]->z;
+            }
+            keep = shade(user, x, y, (const float (*)[SOFT_FP_VARY])vary, cover, rgba, zq) & cover;
+            for (p = 0; p < 4; p++)
+                if (keep >> p & 1u)
+                    frag_put(x + (p & 1), y + (p >> 1), zq[p], rgba[p]);
+        }
+    soft_count.tris++;
     CORE_FPU_LEAVE();
 }

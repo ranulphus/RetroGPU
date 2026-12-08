@@ -7,6 +7,8 @@
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
+#include "../../gl/gl_prog.h"
+#include "../../gl/progparse.h"
 #include "rg/softbuf.h"
 #include "soft/soft.h"
 #include <math.h>
@@ -283,6 +285,8 @@ static int sop(GLenum o)
     case GL_INCR: return SOFT_SO_INCR;
     case GL_DECR: return SOFT_SO_DECR;
     case GL_INVERT: return SOFT_SO_INVERT;
+    case GL_INCR_WRAP_EXT: return SOFT_SO_INCR_WRAP;       /* (D9) */
+    case GL_DECR_WRAP_EXT: return SOFT_SO_DECR_WRAP;
     default: return SOFT_SO_KEEP;
     }
 }
@@ -423,6 +427,22 @@ static void validate(int draw)
     st.stencil_writemask = dgl_gl.stencil_writemask & 255u;
     st.stencil_fail = sop(dgl_gl.stencil_fail), st.stencil_zfail = sop(dgl_gl.stencil_zfail);
     st.stencil_zpass = sop(dgl_gl.stencil_zpass);
+    /* (D9: the back face's state for back-facing primitives: EXT_stencil_two_side's own while its test is on, else
+     * ATI_separate_stencil's (the front's, unless set apart)) */
+    st.stencil_two_side = 1;
+    if (dgl_gl.stencil_two_side) {
+        st.bstencil_func = (int)(dgl_gl.stencil_efunc - GL_NEVER);
+        st.bstencil_ref = (unsigned)dgl_gl.stencil_eref & 255u, st.bstencil_mask = dgl_gl.stencil_emask & 255u;
+        st.bstencil_writemask = dgl_gl.stencil_ewritemask & 255u;
+        st.bstencil_fail = sop(dgl_gl.stencil_efail), st.bstencil_zfail = sop(dgl_gl.stencil_ezfail);
+        st.bstencil_zpass = sop(dgl_gl.stencil_ezpass);
+    } else {
+        st.bstencil_func = (int)(dgl_gl.stencil_bfunc - GL_NEVER);
+        st.bstencil_ref = (unsigned)dgl_gl.stencil_bref & 255u, st.bstencil_mask = dgl_gl.stencil_bmask & 255u;
+        st.bstencil_writemask = dgl_gl.stencil_bwritemask & 255u;
+        st.bstencil_fail = sop(dgl_gl.stencil_bfail), st.bstencil_zfail = sop(dgl_gl.stencil_bzfail);
+        st.bstencil_zpass = sop(dgl_gl.stencil_bzpass);
+    }
     st.blend = dgl_gl.blend;
     st.blend_src = bfactor(dgl_gl.blend_src), st.blend_dst = bfactor(dgl_gl.blend_dst);
     soft_state_set(&st);
@@ -504,12 +524,13 @@ static void sb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c,
         dgl_prims.zero_area++;
         return;
     }
-    if (dgl_gl.cull_face) {
-        int front = (dgl_gl.front_face == GL_CCW) ? area2 < 0 : area2 > 0;
-        if (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front) {
+    {
+        const int front = (dgl_gl.front_face == GL_CCW) ? area2 < 0 : area2 > 0;
+        if (dgl_gl.cull_face && (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front)) {
             dgl_prims.culled++;
             return;
         }
+        soft_face(!front);                      /* (D9: two-sided stencil's face) */
     }
     {
         double off = offset_for(&v[0], &v[1], &v[2]);
@@ -537,6 +558,7 @@ static void sb_line(const dgl_cvtx *a, const dgl_cvtx *b)
         return;
     project(&out[0], &v[0]);
     project(&out[1], &v[1]);
+    soft_face(0);
     soft_line(&v[0], &v[1], dgl_gl.line_width);
 }
 /* A point: none when its centre is outside the view volume (OpenGL's rule). */
@@ -546,7 +568,296 @@ static void sb_point(const dgl_cvtx *a)
     if (dgl_outcode(a, 1.0f, 1.0f))
         return;
     project(a, &v);
+    soft_face(0);
     soft_point(&v, dgl_gl.point_size);
+}
+
+/* ---- D7-D9: programs' primitives (progdraw.c's wide vertices) ------------------------------------------------ */
+
+/* A wide vertex to the window (x, y down, z, 1/w), with its colours for the face (two-sided) */
+static void wproject(const dgl_pvtx *c, double *x, double *y, double *z, double *oow)
+{
+    const double iw = 1.0 / c->w;
+    *x = dgl_gl.viewport[0] + (c->x * iw + 1.0) * 0.5 * dgl_gl.viewport[2];
+    *y = dgl_ctx.height - (dgl_gl.viewport[1] + (c->y * iw + 1.0) * 0.5 * dgl_gl.viewport[3]);
+    *z = dgl_gl.depth_near + (c->z * iw + 1.0) * 0.5 * (dgl_gl.depth_far - dgl_gl.depth_near);
+    *oow = iw;
+}
+
+/* The fixed function's fragments from a vertex program's results (units 0 and 1, their q per pixel) */
+static void to_soft(const dgl_pvtx *p, const float *col, soft_vertex *v)
+{
+    double x, y, z, oow;
+    int u;
+    wproject(p, &x, &y, &z, &oow);
+    v->x = (float)x, v->y = (float)y, v->z = (float)z, v->oow = (float)oow;
+    v->r = col[0], v->g = col[1], v->b = col[2], v->a = col[3];
+    for (u = 0; u < 2; u++) {
+        v->tex[u][0] = p->tex[u][0], v->tex[u][1] = p->tex[u][1], v->tex[u][2] = p->tex[u][3];
+        v->texr[u] = p->tex[u][2];
+    }
+    v->fog = p->fog;
+}
+
+/* The fragment program's draw: its table and the textures its units read */
+static const pir_prog *fprog;
+static const float (*fconst)[4];
+static int fp_depth;                    /* result.depth written */
+
+static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][4], float out[4][4])
+{
+    dgl_texture *t;
+    int p;
+    (void)q;
+    memset(out, 0, sizeof(float) * 16);
+    for (p = 0; p < 4; p++)
+        out[p][3] = 1.0f;
+    if (unit > 1)                       /* (units beyond 1: none bound yet, D8's unit arrays) */
+        return;
+    if (target == PIR_TEX_CUBE) {
+        soft_stage stg;
+        const soft_texture *faces[6];
+        if (!(t = dgl_unit_cube(unit)) || !prepare_cube(t, faces))
+            return;
+        memset(&stg, 0, sizeof stg);
+        memcpy(stg.cube, faces, sizeof faces);
+        stg.tex = faces[0];
+        stg.lod_bias = dgl_tex_lod_bias_on(unit) ? dgl_tex_lod_bias(unit) : 0.0f;
+        stg.aniso = 1.0f;
+        for (p = 0; p < 4; p++) {
+            double d[3], ddx[3], ddy[3];
+            const int px = p & 2, py = p & 1;
+            int m;
+            for (m = 0; m < 3; m++) {
+                d[m] = c[p][m];
+                ddx[m] = c[px | 1][m] - c[px][m];
+                ddy[m] = c[py | 2][m] - c[py][m];
+            }
+            if (op == PIR_TXB)
+                stg.lod_bias += c[p][3];
+            soft_sample_cube(&stg, d, ddx, ddy, out[p]);
+            if (op == PIR_TXB)
+                stg.lod_bias -= c[p][3];
+        }
+        return;
+    }
+    {
+        const soft_texture *tx;
+        float bias;
+        if (!(t = dgl_unit_texture(unit)) || !(tx = prepare(t)))
+            return;
+        bias = dgl_tex_lod_bias_on(unit) ? dgl_tex_lod_bias(unit) : 0.0f;
+        for (p = 0; p < 4; p++) {
+            const int px = p & 2, py = p & 1;
+            if (tx->compare && target >= PIR_TEX_SHADOW1D)
+                soft_sample_ref(c[p][2]);       /* (the compare against r: ARB_fragment_program_shadow) */
+            soft_sample(tx, bias + (op == PIR_TXB ? c[p][3] : 0.0f), dgl_tex_aniso_on(t) ? dgl_tex_aniso(t) : 1.0,
+                        c[p][0], c[p][1], c[px | 1][0] - c[px][0], c[py | 2][0] - c[py][0], c[px | 1][1] - c[px][1],
+                        c[py | 2][1] - c[py][1], out[p]);
+        }
+    }
+}
+
+/* The varyings: the two colours, the fog coordinate, eight sets */
+enum { V_COL0 = 0, V_COL1 = 4, V_FOG = 8, V_TEX0 = 12, V_N = 44 };
+
+static unsigned shade(void *user, int x, int y, const float vary[4][SOFT_FP_VARY], unsigned cover, float rgba[4][4],
+                      double z[4])
+{
+    float in[4][PIR_FI_COUNT][4], out[4][PIR_FO_COUNT][4];
+    pir_quad q;
+    int p, u;
+    (void)user, (void)cover;
+    memset(&q, 0, sizeof q);
+    for (p = 0; p < 4; p++) {
+        const double sy = y + (p >> 1) + 0.5;
+        in[p][PIR_FI_WPOS][0] = (float)(x + (p & 1) + 0.5);
+        in[p][PIR_FI_WPOS][1] = (float)(dgl_fbo_bound ? sy : dgl_ctx.height - sy);  /* (GL's rows go up) */
+        in[p][PIR_FI_WPOS][2] = (float)z[p], in[p][PIR_FI_WPOS][3] = 1.0f;
+        memcpy(in[p][PIR_FI_COL0], &vary[p][V_COL0], 4 * sizeof(float));
+        memcpy(in[p][PIR_FI_COL1], &vary[p][V_COL1], 4 * sizeof(float));
+        memcpy(in[p][PIR_FI_FOGC], &vary[p][V_FOG], 4 * sizeof(float));
+        for (u = 0; u < 8; u++)
+            memcpy(in[p][PIR_FI_TEX0 + u], &vary[p][V_TEX0 + 4 * u], 4 * sizeof(float));
+        memset(out[p], 0, sizeof out[p]);
+        out[p][PIR_FO_COLOR][3] = 1.0f;
+        out[p][PIR_FO_DEPTH][2] = (float)z[p];
+        q.in[p] = (const float (*)[4])in[p], q.out[p] = out[p];
+    }
+    q.k = fconst, q.sample = sample4;
+    if (pir_run_quad(fprog, &q) != 0)
+        return 0;
+    for (p = 0; p < 4; p++) {
+        memcpy(rgba[p], out[p][PIR_FO_COLOR], sizeof rgba[p]);
+        if (fp_depth)
+            z[p] = out[p][PIR_FO_DEPTH][2] < 0 ? 0.0 : out[p][PIR_FO_DEPTH][2] > 1 ? 1.0 : out[p][PIR_FO_DEPTH][2];
+    }
+    return ~q.killed & 15u;
+}
+
+static int fp_on(void)
+{
+    int lo, hi;
+    const dgl_program *fp = dgl_prog_current(PIR_FRAGMENT, &lo, &hi);
+    if (!fp)
+        return 0;
+    fprog = &fp->ap->prog;
+    fconst = (const float (*)[4])fp->ap->tab.v;
+    fp_depth = (int)(fprog->outputs >> PIR_FO_DEPTH & 1u);
+    return 1;
+}
+
+static void fvert(const dgl_pvtx *p, const float (*col)[4], soft_fvertex *f, double zoff)
+{
+    double x, y, z, oow;
+    int u;
+    wproject(p, &x, &y, &z, &oow);
+    z += zoff;
+    f->x = (float)x, f->y = (float)y, f->z = (float)(z < 0 ? 0 : z > 1 ? 1 : z), f->oow = (float)oow;
+    memcpy(&f->v[V_COL0], col[0], 4 * sizeof(float));
+    memcpy(&f->v[V_COL1], col[1], 4 * sizeof(float));
+    f->v[V_FOG] = p->fog, f->v[V_FOG + 1] = f->v[V_FOG + 2] = 0.0f, f->v[V_FOG + 3] = 1.0f;
+    for (u = 0; u < 8; u++)
+        memcpy(&f->v[V_TEX0 + 4 * u], p->tex[u], 4 * sizeof(float));
+}
+
+static void sb_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c, const dgl_pvtx *prov, int two_side)
+{
+    const dgl_pvtx *P[3] = { a, b, c };
+    double x[3], y[3], z[3], w[3], area2;
+    int i, front, flat = dgl_gl.shade_model == GL_FLAT;
+    for (i = 0; i < 3; i++)
+        wproject(P[i], &x[i], &y[i], &z[i], &w[i]);
+    area2 = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+    if (area2 == 0)
+        return;
+    front = (dgl_gl.front_face == GL_CCW) ? area2 < 0 : area2 > 0;
+    if (dgl_gl.cull_face && (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front))
+        return;
+    soft_face(!front);
+    if (fp_on()) {
+        soft_fvertex f[3];
+        double off;
+        soft_vertex sv[3];
+        for (i = 0; i < 3; i++) {                       /* (the offset as the fixed function's: from window z) */
+            sv[i].x = (float)x[i], sv[i].y = (float)y[i], sv[i].z = (float)z[i];
+        }
+        off = offset_for(&sv[0], &sv[1], &sv[2]);
+        for (i = 0; i < 3; i++) {
+            const dgl_pvtx *cs = flat ? prov : P[i];
+            fvert(P[i], (const float (*)[4])(two_side && !front ? cs->bcol : cs->col), &f[i], off);
+        }
+        soft_triangle_fp(&f[0], &f[1], &f[2], V_N, shade, NULL);
+        return;
+    }
+    {
+        soft_vertex v[3];
+        double off;
+        for (i = 0; i < 3; i++) {
+            const dgl_pvtx *cs = flat ? prov : P[i];
+            to_soft(P[i], (two_side && !front ? cs->bcol : cs->col)[0], &v[i]);
+        }
+        off = offset_for(&v[0], &v[1], &v[2]);
+        if (off != 0)
+            for (i = 0; i < 3; i++) {
+                const double zz = v[i].z + off;
+                v[i].z = (float)(zz < 0 ? 0 : zz > 1 ? 1 : zz);
+            }
+        soft_triangle(&v[0], &v[1], &v[2]);
+    }
+}
+
+/* A point: a square of its size, GL_COORD_REPLACE_ARB's units' (s, t) running 0..1 across it (t down: the upper-left
+ * origin), as two triangles; without a sprite or a fragment program, the core's own point */
+static void sb_ppoint(const dgl_pvtx *a)
+{
+    const int sprite = dgl_gl.point_sprite && (dgl_gl.coord_replace & 0xFFu);
+    double x, y, z, oow, h;
+    float size = a->psize;
+    soft_face(0);
+    if (size < 1.0f)
+        size = 1.0f;
+    if (!sprite && !fp_on()) {
+        soft_vertex v;
+        to_soft(a, a->col[0], &v);
+        soft_point(&v, size);
+        return;
+    }
+    wproject(a, &x, &y, &z, &oow);
+    h = size * 0.5;
+    {
+        static const float cs[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+        int k, u;
+        if (fp_on()) {
+            soft_fvertex f[4];
+            for (k = 0; k < 4; k++) {
+                fvert(a, (const float (*)[4])a->col, &f[k], 0.0);
+                f[k].x = (float)(x + (cs[k][0] ? h : -h)), f[k].y = (float)(y + (cs[k][1] ? h : -h));
+                for (u = 0; u < 8; u++)
+                    if (dgl_gl.point_sprite && (dgl_gl.coord_replace >> u & 1u))
+                        f[k].v[V_TEX0 + 4 * u] = cs[k][0], f[k].v[V_TEX0 + 4 * u + 1] = cs[k][1],
+                        f[k].v[V_TEX0 + 4 * u + 2] = 0.0f, f[k].v[V_TEX0 + 4 * u + 3] = 1.0f;
+            }
+            soft_triangle_fp(&f[0], &f[1], &f[2], V_N, shade, NULL);
+            soft_triangle_fp(&f[0], &f[2], &f[3], V_N, shade, NULL);
+        } else {
+            soft_vertex v[4];
+            for (k = 0; k < 4; k++) {
+                to_soft(a, a->col[0], &v[k]);
+                v[k].x = (float)(x + (cs[k][0] ? h : -h)), v[k].y = (float)(y + (cs[k][1] ? h : -h));
+                for (u = 0; u < 2; u++)
+                    if (dgl_gl.coord_replace >> u & 1u)
+                        v[k].tex[u][0] = cs[k][0], v[k].tex[u][1] = cs[k][1], v[k].tex[u][2] = 1.0f, v[k].texr[u] = 0;
+            }
+            soft_triangle(&v[0], &v[1], &v[2]);
+            soft_triangle(&v[0], &v[2], &v[3]);
+        }
+    }
+}
+
+/* A line: the core's (a vertex program's results); with a fragment program, a quad of its width across the major
+ * axis, as GL widens lines */
+static void sb_pline(const dgl_pvtx *a, const dgl_pvtx *b)
+{
+    soft_face(0);
+    if (!fp_on()) {
+        soft_vertex v[2];
+        to_soft(a, b->col[0], &v[0]);                   /* (flat lines: the second vertex's colour) */
+        to_soft(b, b->col[0], &v[1]);
+        if (dgl_gl.shade_model != GL_FLAT)
+            to_soft(a, a->col[0], &v[0]);
+        soft_line(&v[0], &v[1], dgl_gl.line_width);
+        return;
+    }
+    {
+        soft_fvertex f[4];
+        double xa, ya, za, wa, xb, yb, zb, wb, h = (dgl_gl.line_width < 1 ? 1 : dgl_gl.line_width) * 0.5;
+        int xmajor;
+        wproject(a, &xa, &ya, &za, &wa);
+        wproject(b, &xb, &yb, &zb, &wb);
+        xmajor = fabs(xb - xa) >= fabs(yb - ya);
+        fvert(a, (const float (*)[4])a->col, &f[0], 0.0);
+        f[1] = f[0];
+        fvert(b, (const float (*)[4])b->col, &f[2], 0.0);
+        f[3] = f[2];
+        if (xmajor)
+            f[0].y -= (float)h, f[1].y += (float)h, f[2].y += (float)h, f[3].y -= (float)h;
+        else
+            f[0].x -= (float)h, f[1].x += (float)h, f[2].x += (float)h, f[3].x -= (float)h;
+        soft_triangle_fp(&f[0], &f[1], &f[2], V_N, shade, NULL);
+        soft_triangle_fp(&f[0], &f[2], &f[3], V_N, shade, NULL);
+    }
+}
+
+/* D9: occlusion queries: the core's written-pixel count between begin and end (tiles drawn first) */
+static uint32_t q_start[64], q_count[64];
+static void query_begin(int slot) { soft_flush(); q_start[slot & 63] = soft_count.pixels; }
+static void query_end(int slot) { soft_flush(); q_count[slot & 63] = soft_count.pixels - q_start[slot & 63]; }
+static int query_poll(int slot, uint32_t *samples, int wait)
+{
+    (void)wait;
+    *samples = q_count[slot & 63];
+    return 1;
 }
 
 /* DGL_SOFT_TILE: the tiles' side in pixels (gl/docs/b2.md B2.7); 0, the
@@ -571,6 +882,9 @@ static void install(void)
     dgl_sink.polygon = NULL;                    /* (triangle by triangle) */
     dgl_sink.line = sb_line;
     dgl_sink.point = sb_point;
+    dgl_sink.ptriangle = sb_ptriangle;          /* (D7-D9: programs' wide vertices) */
+    dgl_sink.pline = sb_pline;
+    dgl_sink.ppoint = sb_ppoint;
     dgl_sink.end = sb_end;
 }
 
@@ -603,6 +917,13 @@ static void caps(dgl_caps *c)
     c->depth_tex = 1;
     c->border_clamp = 1;
     c->fbo = 1;                                 /* (GL's copies of the attachments drawn into: target_now) */
+    c->arb_vp = c->arb_fp = 1;                  /* (D7-D9: progdraw.c's wide vertices, the quads' fragment programs) */
+    c->tex_coords = 8;
+    c->tex_image_units = 2;                     /* (the bound units; 16 with D8's unit arrays) */
+    c->point_sprite = 1;
+    c->stencil_sides = 2;
+    c->stencil_wrap = 1;
+    c->occlusion_query = 32;
 }
 
 static void synced(void) { }
@@ -687,6 +1008,9 @@ const dgl_backend dgl_soft_backend = {
     .clear = clear,
     .synced = synced,
     .read_depth = read_depth,
+    .query_begin = query_begin,
+    .query_end = query_end,
+    .query_poll = query_poll,
     .tex_sub = tex_sub,
     .tex_free = tex_free,
     .tex_info = tex_info,
