@@ -172,6 +172,18 @@
  "t54": {
   "_why": "D10: a shadow map (a depth-only framebuffer object, eye-linear S/T/R/Q, the compare, GL_BLEND, a GL_EQUAL second pass, the multiply): Fifth Wheel's ULTRA pass. Skips itself without the extensions."
  },
+ "t55": {
+  "_why": "D7: GL_ARB_vertex_program (state bindings, env/local parameters, generic attributes from arrays and immediate mode, ARL, ARB_position_invariant multipass under GL_EQUAL, the program's texture and fog coordinates). Skips itself without the extension."
+ },
+ "t56": {
+  "_why": "D8: GL_ARB_fragment_program (texture environments as programs, KIL, result.depth, a dependent mipmapped read, SCS/CMP/LRP/_SAT, ARB_fog_linear). Skips itself without the extension."
+ },
+ "t59": {
+  "_why": "D9: a z-pass shadow volume in one pass, by GL_EXT_stencil_two_side (t59_0) and GL_ATI_separate_stencil (t59_1), with GL_EXT_stencil_wrap. Each frame skipped without its extension."
+ },
+ "t60": {
+  "_why": "D9: GL_ARB_occlusion_query: the samples passed for hidden, visible and two-quad queries and an empty one (the test's own checks), and the scene's frame."
+ },
  "t52_1": {
   "r300": {
    "frac": 0.06,

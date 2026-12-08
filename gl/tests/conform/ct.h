@@ -29,6 +29,8 @@ void ct_frame(const char *name);        /* read back the frame being drawn and s
 void ct_log(const char *fmt, ...);      /* free-form result line */
 void ct_check(const char *name, int ok, const char *fmt, ...);   /* a check of the test's own (HX-TEST; the
                                            reference's build prints it, nothing judges it there) */
+void *ct_proc(const char *name);        /* an extension's entry point, as programs get one (OSMesa exports only some
+                                           as symbols; DOS-GL: dglGetProcAddress) */
 
 /* Whether the renderer advertises an extension. A test of a feature not everywhere skips itself without it:
  * ct_log("CT-SKIP ...") and no frames (tools/conform/run.py then reports SKIPPED). */

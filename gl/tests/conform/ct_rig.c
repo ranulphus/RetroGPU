@@ -79,3 +79,5 @@ int main(void)
     printf("HX-DONE 0\n");
     return 0;
 }
+
+void *ct_proc(const char *name) { return (void *)dglGetProcAddress(name); }

@@ -67,9 +67,9 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/savage/tex.c src/rg/savage.c \
               src/rg/mem.c src/rg/vbe_soft.c src/soft/raster.c src/soft/texture.c port/djgpp.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
-# Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45; ct.h's CT_STENCIL) and
+# Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
-ct_flags = $(if $(filter t33 t45,$(1)),-DCT_STENCIL=8)$(if $(filter t45,$(1)), -DCT_DEPTH=24)$(if $(filter t47 t48,$(1)), -DCT_SAMPLES=4)
+ct_flags = $(if $(filter t33 t45 t59,$(1)),-DCT_STENCIL=8)$(if $(filter t45,$(1)), -DCT_DEPTH=24)$(if $(filter t47 t48,$(1)), -DCT_SAMPLES=4)
 DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
             $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \

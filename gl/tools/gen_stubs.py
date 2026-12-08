@@ -13,7 +13,7 @@ APIENTRY definitions in the given source directories, and writes:
                    GL 1.1 function (Quake 2's static ref_gl) therefore links,
                    and any stub reached at run time is visible.
   OUT_DIR/procs.c  dglGetProcAddress: every GL 1.1 function and every
-                   extension function (names ending ARB, EXT or SGIS) the
+                   extension function (names ending ARB, EXT, SGIS or ATI) the
                    sources define, plus the core names later GL versions
                    gave some of them (multitexture, buffer objects,
                    glDrawRangeElements), sorted for a binary search.
@@ -71,7 +71,7 @@ def main():
 
     # The table's translation unit leaves out GL/gl.h: each function is
     # declared with a placeholder type, only its address is taken.
-    procs = sorted(set(r[0] for r in api) | set(n for n in have if re.search(r"(ARB|EXT|SGIS)$", n)))
+    procs = sorted(set(r[0] for r in api) | set(n for n in have if re.search(r"(ARB|EXT|SGIS|ATI)$", n)))
     # Functions that became core also answer to their core names, which
     # renderers written for later versions ask for first (Xash3D's)
     entries = sorted([(n, n) for n in procs] +

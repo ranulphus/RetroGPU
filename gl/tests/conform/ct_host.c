@@ -61,3 +61,5 @@ int main(void)
     OSMesaDestroyContext(ctx);
     return 0;
 }
+
+void *ct_proc(const char *name) { return (void *)OSMesaGetProcAddress(name); }

@@ -67,3 +67,5 @@ int main(int argc, char **argv)
     hx_done(0);
     return 0;
 }
+
+void *ct_proc(const char *name) { return (void *)dglGetProcAddress(name); }

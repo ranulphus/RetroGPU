@@ -364,16 +364,16 @@ static void draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, cons
         for (i = 1; i + 1 < count; i++)
             ptri(I(0), I(i), I(i + 1), I(i + 1));
         break;
-    case GL_QUADS:
+    case GL_QUADS:                              /* (vertex.c's splits: the diagonals Mesa draws) */
         for (i = 0; i + 3 < count; i += 4) {
-            ptri(I(i), I(i + 1), I(i + 3), I(i + 3));
-            ptri(I(i + 1), I(i + 2), I(i + 3), I(i + 3));
+            ptri(I(i), I(i + 1), I(i + 2), I(i + 3));
+            ptri(I(i), I(i + 2), I(i + 3), I(i + 3));
         }
         break;
     case GL_QUAD_STRIP:
         for (i = 0; i + 3 < count; i += 2) {
-            ptri(I(i), I(i + 1), I(i + 2), I(i + 3));
-            ptri(I(i + 1), I(i + 3), I(i + 2), I(i + 3));
+            ptri(I(i), I(i + 1), I(i + 3), I(i + 3));
+            ptri(I(i), I(i + 3), I(i + 2), I(i + 3));
         }
         break;
     case GL_POLYGON:
