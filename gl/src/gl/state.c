@@ -50,6 +50,10 @@ void dgl_gl_reset(void)
     dgl_gl.stencil_func = GL_ALWAYS;
     dgl_gl.stencil_fail = dgl_gl.stencil_zfail = dgl_gl.stencil_zpass = GL_KEEP;
     dgl_gl.stencil_mask = dgl_gl.stencil_writemask = ~0u;
+    dgl_gl.stencil_bfunc = GL_ALWAYS;                                   /* (D9: the back face's, as the front's) */
+    dgl_gl.stencil_bfail = dgl_gl.stencil_bzfail = dgl_gl.stencil_bzpass = GL_KEEP;
+    dgl_gl.stencil_bmask = dgl_gl.stencil_bwritemask = ~0u;
+    dgl_gl.point_max = 64.0f, dgl_gl.point_fade = 1.0f, dgl_gl.point_att[0] = 1.0f;     /* (D9's defaults) */
     dgl_gl.draw_buffer = dgl_gl.read_buffer = GL_BACK;
     dgl_gl.cur_color[0] = dgl_gl.cur_color[1] = dgl_gl.cur_color[2] = dgl_gl.cur_color[3] = 1.0f;
     dgl_gl.va.size = 4; dgl_gl.va.type = GL_FLOAT;

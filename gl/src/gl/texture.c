@@ -720,6 +720,14 @@ static void env(GLenum target, GLenum pname, const GLfloat *v)
         dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
         return;
     }
+    if (target == GL_POINT_SPRITE_ARB && (dgl_gl.ext_d79 & DGL_X_SPRITE)) {     /* (D9: the unit's coordinates
+                                                                                 * replaced across a sprite) */
+        const unsigned bit = 1u << dgl_gl.active_unit;
+        if (pname != GL_COORD_REPLACE_ARB) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        dgl_gl.coord_replace = v[0] != 0.0f ? dgl_gl.coord_replace | bit : dgl_gl.coord_replace & ~bit;
+        dgl_gl.dirty |= DGL_DIRTY_RASTER;
+        return;
+    }
     if (target != GL_TEXTURE_ENV) { dgl_gl_error(GL_INVALID_ENUM); return; }
     before = *e;
     switch (pname) {

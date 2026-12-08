@@ -596,6 +596,8 @@ void APIENTRY glGetVertexAttribivARB(GLuint index, GLenum pname, GLint *params);
 void APIENTRY glGetVertexAttribPointervARB(GLuint index, GLenum pname, void **pointer);
 void APIENTRY glPointParameterfARB(GLenum pname, GLfloat param);
 void APIENTRY glPointParameterfvARB(GLenum pname, const GLfloat *params);
+void APIENTRY glPointParameterfEXT(GLenum pname, GLfloat param);
+void APIENTRY glPointParameterfvEXT(GLenum pname, const GLfloat *params);
 void APIENTRY glActiveStencilFaceEXT(GLenum face);
 void APIENTRY glStencilOpSeparateATI(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass);
 void APIENTRY glStencilFuncSeparateATI(GLenum frontfunc, GLenum backfunc, GLint ref, GLuint mask);

@@ -130,6 +130,33 @@ static int query(GLenum p, double *v)
     case GL_STENCIL_PASS_DEPTH_FAIL: v[0] = dgl_gl.stencil_zfail; return 1;
     case GL_STENCIL_PASS_DEPTH_PASS: v[0] = dgl_gl.stencil_zpass; return 1;
     case GL_STENCIL_CLEAR_VALUE: v[0] = dgl_gl.clear_stencil; return 1;
+    /* D9 (where offered) */
+    case GL_STENCIL_TEST_TWO_SIDE_EXT:
+        if (!(dgl_gl.ext_d79 & DGL_X_TWOSIDE)) return 0;
+        v[0] = dgl_gl.stencil_two_side;
+        return 1;
+    case GL_ACTIVE_STENCIL_FACE_EXT:
+        if (!(dgl_gl.ext_d79 & DGL_X_TWOSIDE)) return 0;
+        v[0] = dgl_gl.active_face ? GL_BACK : GL_FRONT;
+        return 1;
+    case GL_STENCIL_BACK_FUNC_ATI: if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL)) return 0; v[0] = dgl_gl.stencil_bfunc; return 1;
+    case GL_STENCIL_BACK_FAIL_ATI: if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL)) return 0; v[0] = dgl_gl.stencil_bfail; return 1;
+    case GL_STENCIL_BACK_PASS_DEPTH_FAIL_ATI:
+        if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL)) return 0;
+        v[0] = dgl_gl.stencil_bzfail;
+        return 1;
+    case GL_STENCIL_BACK_PASS_DEPTH_PASS_ATI:
+        if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL)) return 0;
+        v[0] = dgl_gl.stencil_bzpass;
+        return 1;
+    case GL_POINT_SIZE_MIN_ARB: if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) return 0; v[0] = dgl_gl.point_min; return 1;
+    case GL_POINT_SIZE_MAX_ARB: if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) return 0; v[0] = dgl_gl.point_max; return 1;
+    case GL_POINT_FADE_THRESHOLD_SIZE_ARB: if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) return 0; v[0] = dgl_gl.point_fade; return 1;
+    case GL_POINT_DISTANCE_ATTENUATION_ARB:
+        if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) return 0;
+        v[0] = dgl_gl.point_att[0], v[1] = dgl_gl.point_att[1], v[2] = dgl_gl.point_att[2];
+        return 3;
+    case GL_POINT_SPRITE_ARB: if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) return 0; v[0] = dgl_gl.point_sprite; return 1;
     case GL_UNPACK_ROW_LENGTH: v[0] = dgl_gl.unpack_row_length; return 1;
     case GL_PACK_ROW_LENGTH: case GL_PACK_SKIP_ROWS: case GL_PACK_SKIP_PIXELS:
     case GL_UNPACK_SKIP_ROWS: case GL_UNPACK_SKIP_PIXELS: case GL_UNPACK_SWAP_BYTES: case GL_UNPACK_LSB_FIRST:

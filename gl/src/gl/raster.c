@@ -333,6 +333,7 @@ void APIENTRY glPointSize(GLfloat size)
 {
     if (size <= 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
     dgl_gl.point_size = size;
+    DGL_CGEN_BUMP(DGL_CG_PROGRAM);              /* (state.point.size) */
 }
 
 void APIENTRY glLineWidth(GLfloat width)
@@ -354,12 +355,22 @@ void APIENTRY glPolygonOffset(GLfloat factor, GLfloat units)
  * written, so the state is only recorded for queries. */
 static int is_stencil_op(GLenum op)
 {
-    return op == GL_KEEP || op == GL_ZERO || op == GL_REPLACE || op == GL_INCR || op == GL_DECR || op == GL_INVERT;
+    return op == GL_KEEP || op == GL_ZERO || op == GL_REPLACE || op == GL_INCR || op == GL_DECR || op == GL_INVERT ||
+           ((op == GL_INCR_WRAP_EXT || op == GL_DECR_WRAP_EXT) && (dgl_gl.ext_d79 & DGL_X_WRAP));
 }
+
+/* D9, GL_EXT_stencil_two_side: glStencilFunc, glStencilOp and glStencilMask set the active face's state (the back
+ * face's after glActiveStencilFaceEXT(GL_BACK)); the test uses it while GL_STENCIL_TEST_TWO_SIDE_EXT is on */
+static int back_active(void) { return dgl_gl.active_face && (dgl_gl.ext_d79 & DGL_X_TWOSIDE); }
 
 void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask)
 {
     if (!is_func(func)) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (back_active()) {
+        dgl_gl.stencil_bfunc = func, dgl_gl.stencil_bref = ref, dgl_gl.stencil_bmask = mask;
+        dgl_gl.dirty |= DGL_DIRTY_RASTER;
+        return;
+    }
     dgl_gl.stencil_func = func;
     dgl_gl.stencil_ref = ref;
     dgl_gl.stencil_mask = mask;
@@ -369,13 +380,87 @@ void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask)
 void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
 {
     if (!is_stencil_op(fail) || !is_stencil_op(zfail) || !is_stencil_op(zpass)) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (back_active()) {
+        dgl_gl.stencil_bfail = fail, dgl_gl.stencil_bzfail = zfail, dgl_gl.stencil_bzpass = zpass;
+        dgl_gl.dirty |= DGL_DIRTY_RASTER;
+        return;
+    }
     dgl_gl.stencil_fail = fail;
     dgl_gl.stencil_zfail = zfail;
     dgl_gl.stencil_zpass = zpass;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 
-void APIENTRY glStencilMask(GLuint mask) { dgl_gl.stencil_writemask = mask; dgl_gl.dirty |= DGL_DIRTY_RASTER; }
+void APIENTRY glStencilMask(GLuint mask)
+{
+    *(back_active() ? &dgl_gl.stencil_bwritemask : &dgl_gl.stencil_writemask) = mask;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
+}
+
+void APIENTRY glActiveStencilFaceEXT(GLenum face)
+{
+    if (!(dgl_gl.ext_d79 & DGL_X_TWOSIDE) || (face != GL_FRONT && face != GL_BACK)) {
+        dgl_gl_error(GL_INVALID_ENUM);
+        return;
+    }
+    dgl_gl.active_face = face == GL_BACK;
+}
+
+/* GL_ATI_separate_stencil: the operations a face (or both), the functions both at once (one reference and mask) */
+void APIENTRY glStencilOpSeparateATI(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass)
+{
+    if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL) || (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) ||
+        !is_stencil_op(sfail) || !is_stencil_op(dpfail) || !is_stencil_op(dppass)) {
+        dgl_gl_error(GL_INVALID_ENUM);
+        return;
+    }
+    if (face != GL_BACK)
+        dgl_gl.stencil_fail = sfail, dgl_gl.stencil_zfail = dpfail, dgl_gl.stencil_zpass = dppass;
+    if (face != GL_FRONT)
+        dgl_gl.stencil_bfail = sfail, dgl_gl.stencil_bzfail = dpfail, dgl_gl.stencil_bzpass = dppass;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
+}
+
+void APIENTRY glStencilFuncSeparateATI(GLenum frontfunc, GLenum backfunc, GLint ref, GLuint mask)
+{
+    if (!(dgl_gl.ext_d79 & DGL_X_SEPSTENCIL) || !is_func(frontfunc) || !is_func(backfunc)) {
+        dgl_gl_error(GL_INVALID_ENUM);
+        return;
+    }
+    dgl_gl.stencil_func = frontfunc, dgl_gl.stencil_bfunc = backfunc;
+    dgl_gl.stencil_ref = dgl_gl.stencil_bref = ref;
+    dgl_gl.stencil_mask = dgl_gl.stencil_bmask = mask;
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
+}
+
+/* D9, GL_ARB_point_parameters (and the EXT's names): the size's clamp, the fade threshold, the attenuation */
+static void point_param(GLenum pname, const GLfloat *v)
+{
+    if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    switch (pname) {
+    case GL_POINT_SIZE_MIN_ARB: if (v[0] < 0) goto bad; dgl_gl.point_min = v[0]; break;
+    case GL_POINT_SIZE_MAX_ARB: if (v[0] < 0) goto bad; dgl_gl.point_max = v[0]; break;
+    case GL_POINT_FADE_THRESHOLD_SIZE_ARB: if (v[0] < 0) goto bad; dgl_gl.point_fade = v[0]; break;
+    case GL_POINT_DISTANCE_ATTENUATION_ARB:
+        dgl_gl.point_att[0] = v[0], dgl_gl.point_att[1] = v[1], dgl_gl.point_att[2] = v[2];
+        break;
+    default: dgl_gl_error(GL_INVALID_ENUM); return;
+    }
+    DGL_CGEN_BUMP(DGL_CG_PROGRAM);              /* (state.point.*) */
+    dgl_gl.dirty |= DGL_DIRTY_RASTER;
+    return;
+bad:
+    dgl_gl_error(GL_INVALID_VALUE);
+}
+
+void APIENTRY glPointParameterfARB(GLenum pname, GLfloat param)
+{
+    if (pname == GL_POINT_DISTANCE_ATTENUATION_ARB) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    point_param(pname, &param);
+}
+void APIENTRY glPointParameterfvARB(GLenum pname, const GLfloat *params) { point_param(pname, params); }
+void APIENTRY glPointParameterfEXT(GLenum pname, GLfloat param) { glPointParameterfARB(pname, param); }
+void APIENTRY glPointParameterfvEXT(GLenum pname, const GLfloat *params) { point_param(pname, params); }
 void APIENTRY glClearStencil(GLint s) { dgl_gl.clear_stencil = s; }
 
 /* ---- Accepted, no effect (PRD §2.2, §6.2) ------------------------------ */
