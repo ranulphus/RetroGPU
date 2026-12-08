@@ -334,10 +334,14 @@ static void defaults(void)
  * the colour and depth buffers then the image at twice the width (2x) or twice both (4x), linear, the pitch the
  * caller's (the doubled image's); RT_HORIZ/VERT and the viewport stay the window's own. */
 int tnt2_rk_ms;
+/* (D10) a render target changed since the texture cache was last flushed: a texture drawn into may be read next */
+static int tex_cache_stale;
+
 
 void tnt2_rankine_target(uint32_t colour, uint32_t zeta, int pitch_bytes, int w, int h, int bpp)
 {
     uint32_t v[8];
+    tex_cache_stale = 1;                        /* (D10: a framebuffer object's texture may be read next) */
     m1(0x1da4, 0);
     v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
     v[2] = 0x100u | (bpp == 32 ? 0x40u | 5u : 0x20u | 3u) |   /* linear; Z24S8 with X8R8G8B8, Z16 with R5G6B5 */
@@ -369,6 +373,7 @@ void tnt2_rankine_target_fbo(uint32_t colour, int cfmt, uint32_t zeta, int zfmt,
     uint32_t v[8];
     int lw = 0, lh = 0;
     const int colour_on = cfmt != 0;
+    tex_cache_stale = 1;
     if (!zfmt)
         zfmt = cfmt == 3 ? 0x20 : 0x40, zeta = colour;
     if (!cfmt)
@@ -542,6 +547,7 @@ void tnt2_rankine_attrs(const int comps[16], const int bytes[16])
 
 static void tex_cache_ctl(void)
 {
+    tex_cache_stale = 0;
     if (tnt2.arch == 40) {                              /* (the NV40's texture cache, before each draw: Mesa's
                                                            nv30_state_validate.c, TEX_CACHE_CTL 2 then 1, 0x1718) */
         m1(0x1fd8, 2);
@@ -606,7 +612,9 @@ void tnt2_curie_idxbuf_draw(int gl_mode, uint32_t off, int u16, uint32_t start, 
     uint32_t w[256], h[2];
     int n = 0;
     h[0] = off, h[1] = u16 ? 0x10u : 0u;        /* (IDXBUF_OFFSET, IDXBUF_FORMAT: DMA_VTXBUF0, video memory) */
-    tex_cache_ctl();                            /* (D10: as every draw: a texture just drawn into, read now) */
+    if (tex_cache_stale)                        /* (D10: a texture just drawn into, read now; not every draw: 3% of
+                                                 * TEXCUBE's engine frames on p4cuda) */
+        tex_cache_ctl();
     tnt2_methods(RK, 0x181c, h, 2);
     m1(0x1808, (uint32_t)gl_mode + 1u);
     while (count) {
