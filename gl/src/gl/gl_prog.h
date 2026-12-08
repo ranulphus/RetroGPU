@@ -97,4 +97,25 @@ typedef struct {
 } dgl_ffv_entry;
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi);
 
+/* ---- ARB programs (progarb.c; D7, D8) -------------------------------------------------------------------------- */
+
+struct dgl_arbprog_s;
+typedef struct dgl_program {
+    GLuint name;
+    int kind;                           /* PIR_VERTEX, PIR_FRAGMENT; -1 before its first bind */
+    char *string;                       /* the text as loaded (GL_PROGRAM_STRING_ARB) */
+    int len;
+    struct dgl_arbprog_s *ap;           /* the parsed program (progparse.h's dgl_arbprog); NULL none loaded */
+    unsigned serial;                    /* changes with each load: a card's compiled copy is keyed by it */
+    GLfloat local[96][4];
+    struct dgl_program *next;
+} dgl_program;
+
+/* The program a draw runs for kind: the bound one with its target enabled and a program loaded (NULL: the fixed
+ * function's). Its constant table updated (lo, hi as dgl_ptable_update's). */
+const dgl_program *dgl_prog_current(int kind, int *lo, int *hi);
+/* A draw may go ahead (GL_INVALID_OPERATION otherwise: an enabled target without a loaded program) */
+int dgl_prog_draw_ok(void);
+void dgl_prog_reset(void);              /* (context creation: the defaults, the programs kept) */
+
 #endif

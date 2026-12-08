@@ -26,7 +26,8 @@ static dgl_mstack *current(void)
     switch (dgl_gl.matrix_mode) {
     case GL_PROJECTION: return &dgl_gl.proj;
     case GL_TEXTURE:    return dgl_gl.active_unit ? &dgl_gl.tex1 : &dgl_gl.tex;
-    default:            return &dgl_gl.mv;
+    case GL_MODELVIEW:  return &dgl_gl.mv;
+    default:            return &dgl_gl.prog_mat[(dgl_gl.matrix_mode - GL_MATRIX0_ARB) & 7];  /* (D7) */
     }
 }
 
@@ -38,6 +39,10 @@ static dgl_mat4 *top(void)
 
 static void changed(void)
 {
+    if (dgl_gl.matrix_mode >= GL_MATRIX0_ARB && dgl_gl.matrix_mode <= GL_MATRIX7_ARB) {
+        DGL_CGEN_BUMP(DGL_CG_PROGRAM);  /* (the programs' matrices: their constants only) */
+        return;
+    }
     DGL_CGEN_BUMP(dgl_gl.matrix_mode == GL_TEXTURE ? DGL_CG_TEX : dgl_gl.matrix_mode == GL_PROJECTION ? DGL_CG_PROJ
                                                                                                     : DGL_CG_MV);
     if (dgl_gl.matrix_mode == GL_TEXTURE) {
@@ -59,6 +64,15 @@ void dgl_matrix_reset(void)
     dgl_mat_identity(&dgl_gl.proj_stack[0]);
     dgl_mat_identity(&dgl_gl.tex_stack[0]);
     dgl_mat_identity(&dgl_gl.tex1_stack[0]);
+    {
+        int i;
+        for (i = 0; i < 8; i++) {
+            dgl_gl.prog_mat[i].stack = dgl_gl.prog_mat_stack[i];
+            dgl_gl.prog_mat[i].max = DGL_PROGMAT_DEPTH;
+            dgl_gl.prog_mat[i].depth = 1;
+            dgl_mat_identity(&dgl_gl.prog_mat_stack[i][0]);
+        }
+    }
     dgl_gl.matrix_mode = GL_MODELVIEW;
     dgl_gl.tex_identity = dgl_gl.tex1_identity = 1;
     dgl_gl.tex_pm[0] = dgl_gl.tex_pm[1] = 0;
@@ -78,8 +92,9 @@ MGA_HOT const dgl_mat4 *dgl_mvp(void)
 
 void APIENTRY glMatrixMode(GLenum mode)
 {
-    if (mode != GL_MODELVIEW && mode != GL_PROJECTION && mode != GL_TEXTURE) {
-        dgl_gl_error(GL_INVALID_ENUM);
+    if (mode != GL_MODELVIEW && mode != GL_PROJECTION && mode != GL_TEXTURE &&
+        !(mode >= GL_MATRIX0_ARB && mode <= GL_MATRIX7_ARB && (dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)))) {
+        dgl_gl_error(GL_INVALID_ENUM);                  /* (GL_MATRIXi_ARB: D7/D8's program matrices) */
         return;
     }
     dgl_gl.matrix_mode = mode;

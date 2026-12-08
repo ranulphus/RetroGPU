@@ -28,6 +28,13 @@ static int *cap_flag(GLenum cap)
     case GL_RESCALE_NORMAL_EXT: return &dgl_gl.rescale_normal;
     case GL_LIGHT0: case GL_LIGHT1: case GL_LIGHT2: case GL_LIGHT3: case GL_LIGHT4: case GL_LIGHT5: case GL_LIGHT6:
     case GL_LIGHT7:       return &dgl_gl.light[cap - GL_LIGHT0].enabled;
+    /* D7-D9: only where offered */
+    case GL_VERTEX_PROGRAM_ARB: return dgl_gl.ext_d79 & DGL_X_VP ? &dgl_gl.vp_enabled : 0;
+    case GL_VERTEX_PROGRAM_POINT_SIZE_ARB: return dgl_gl.ext_d79 & DGL_X_VP ? &dgl_gl.vp_point_size : 0;
+    case GL_VERTEX_PROGRAM_TWO_SIDE_ARB: return dgl_gl.ext_d79 & DGL_X_VP ? &dgl_gl.vp_two_side : 0;
+    case GL_FRAGMENT_PROGRAM_ARB: return dgl_gl.ext_d79 & DGL_X_FP ? &dgl_gl.fp_enabled : 0;
+    case GL_POINT_SPRITE_ARB: return dgl_gl.ext_d79 & DGL_X_SPRITE ? &dgl_gl.point_sprite : 0;
+    case GL_STENCIL_TEST_TWO_SIDE_EXT: return dgl_gl.ext_d79 & DGL_X_TWOSIDE ? &dgl_gl.stencil_two_side : 0;
     default:              return 0;
     }
 }
@@ -45,6 +52,9 @@ static unsigned cap_dirty(GLenum cap)
     case GL_POLYGON_OFFSET_FILL: case GL_STENCIL_TEST: case GL_MULTISAMPLE_ARB: case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB:
     case GL_SAMPLE_ALPHA_TO_ONE_ARB: case GL_SAMPLE_COVERAGE_ARB:
         return DGL_DIRTY_RASTER;
+    case GL_FRAGMENT_PROGRAM_ARB: return DGL_DIRTY_RASTER | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG;
+    case GL_VERTEX_PROGRAM_ARB: case GL_POINT_SPRITE_ARB: case GL_STENCIL_TEST_TWO_SIDE_EXT: return DGL_DIRTY_RASTER;
+    case GL_VERTEX_PROGRAM_POINT_SIZE_ARB: case GL_VERTEX_PROGRAM_TWO_SIDE_ARB: return 0;
     case GL_LIGHTING: case GL_COLOR_MATERIAL: case GL_NORMALIZE: case GL_RESCALE_NORMAL_EXT: case GL_LIGHT0:
     case GL_LIGHT1: case GL_LIGHT2: case GL_LIGHT3: case GL_LIGHT4: case GL_LIGHT5: case GL_LIGHT6: case GL_LIGHT7:
         return 0;                       /* (the vertices' colours only: light.c, each draw) */

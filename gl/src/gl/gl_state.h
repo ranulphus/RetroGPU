@@ -58,7 +58,7 @@ extern dgl_pcount_t dgl_pcount;
 /* Column-major 4x4, as GL stores matrices. */
 typedef struct { GLfloat m[16]; } dgl_mat4;
 
-enum { DGL_MV_DEPTH = 32, DGL_PROJ_DEPTH = 2, DGL_TEX_DEPTH = 2 };
+enum { DGL_MV_DEPTH = 32, DGL_PROJ_DEPTH = 2, DGL_TEX_DEPTH = 2, DGL_PROGMAT_DEPTH = 4 };
 
 typedef struct {
     dgl_mat4 *stack;
@@ -196,12 +196,36 @@ typedef struct {
     unsigned clip_enabled;             /* GL_CLIP_PLANEi: bit i */
     dgl_texgen texgen[2][4];           /* per unit: s, t, r, q */
     unsigned texgen_on[2];             /* per unit: GL_TEXTURE_GEN_S .. Q as bits 0..3 */
+    /* D7-D9 (progarb.c, raster.c): GL_ARB_vertex_program and GL_ARB_fragment_program's enables, environment
+     * parameters (per target), the bound programs' local parameters, the program matrices (GL_MATRIX0-7_ARB);
+     * the generic vertex attributes (current values, arrays, normalised arrays: bit i); the point parameters and
+     * sprites (GL_COORD_REPLACE_ARB: bit per unit); two-sided and separate stencil (the back face's state) */
+    int     vp_enabled, fp_enabled, vp_point_size, vp_two_side;
+    GLfloat prog_env[2][96][4];
+    const GLfloat (*prog_local[2])[4];
+    dgl_mstack prog_mat[8];
+    dgl_mat4 prog_mat_stack[8][DGL_PROGMAT_DEPTH];
+    GLfloat vattr[16][4];
+    dgl_array vattr_arr[16];
+    unsigned vattr_norm;
+    GLfloat point_min, point_max, point_fade, point_att[3];
+    int     point_sprite;
+    unsigned coord_replace;
+    int     stencil_two_side, active_face;     /* (active_face: 0 front, 1 back: EXT_stencil_two_side's) */
+    GLenum  stencil_bfunc, stencil_bfail, stencil_bzfail, stencil_bzpass;
+    GLint   stencil_bref;
+    GLuint  stencil_bmask, stencil_bwritemask;
+    GLfloat texenv_color[16][4];        /* (texture.c's environment colours, mirrored for the programs' bindings) */
+    unsigned ext_d79;                   /* the D7-D9 extensions this context offers (DGL_X_*: context.c from the caps):
+                                         * their enables and calls are GL_INVALID_ENUM without */
     /* Errors */
     GLenum      error;
     unsigned    dirty;
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;
+enum { DGL_X_VP = 1, DGL_X_FP = 2, DGL_X_SPRITE = 4, DGL_X_TWOSIDE = 8, DGL_X_SEPSTENCIL = 16, DGL_X_WRAP = 32,
+       DGL_X_QUERY = 64 };
 
 void dgl_gl_reset(void);                                  /* GL defaults for a w x h window */
 void dgl_gl_set_window(int w, int h);

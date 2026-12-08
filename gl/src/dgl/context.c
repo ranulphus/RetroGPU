@@ -6,6 +6,7 @@
  * own state. */
 #include "dgl.h"
 #include "../gl/gl_fbo.h"
+#include "../gl/gl_prog.h"
 #include "../gl/gl_state.h"
 #include "../gl/gl_tex.h"
 #include "../gl/gl_draw.h"
@@ -442,7 +443,13 @@ static void after_init(const DGLConfig *cp)
         dgl_caps cc;                    /* (D10: projective coordinates to a back end that divides per pixel) */
         dgl_get_caps(&cc);
         dgl_gl.proj_ok = cc.proj_tex;
+        /* (D7-D9: what this context offers; their enables and calls answer GL_INVALID_ENUM without) */
+        dgl_gl.ext_d79 = (cc.arb_vp ? DGL_X_VP : 0) | (cc.arb_fp ? DGL_X_FP : 0) |
+                         (cc.point_sprite ? DGL_X_SPRITE : 0) | (cc.stencil_sides >= 2 ? DGL_X_TWOSIDE : 0) |
+                         (cc.stencil_sides >= 1 ? DGL_X_SEPSTENCIL : 0) | (cc.stencil_wrap ? DGL_X_WRAP : 0) |
+                         (cc.occlusion_query ? DGL_X_QUERY : 0);
     }
+    dgl_prog_reset();                   /* (D7/D8: the default programs bound, the environment cleared) */
     dgl_fbo_reset();                    /* (D10: the window bound, no objects) */
     dgl_buffers_reset();                /* buffer objects (buffer.c) go with the old context */
     dgl_gl_error_hook = log_gl_error;

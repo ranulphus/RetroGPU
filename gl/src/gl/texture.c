@@ -738,7 +738,8 @@ static void env(GLenum target, GLenum pname, const GLfloat *v)
         break;
     case GL_TEXTURE_ENV_COLOR:
         for (i = 0; i < 4; i++)
-            e->color[i] = v[i] < 0 ? 0 : v[i] > 1 ? 1 : v[i];
+            e->color[i] = dgl_gl.texenv_color[dgl_gl.active_unit][i] = v[i] < 0 ? 0 : v[i] > 1 ? 1 : v[i];
+        DGL_CGEN_BUMP(DGL_CG_PROGRAM);          /* (state.texenv[n].color) */
         break;
     case GL_COMBINE_RGB_ARB:
     case GL_COMBINE_ALPHA_ARB:

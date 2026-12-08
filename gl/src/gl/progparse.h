@@ -16,7 +16,7 @@
 #define DGL_ARB_MAX_UNITS      16       /* texture[] (fragment programs' image units) */
 #define DGL_ARB_MAX_COORDS     8        /* texcoord[] */
 
-typedef struct {
+typedef struct dgl_arbprog_s {
     pir_prog prog;                      /* constants indexed into tab */
     dgl_ptable tab;                     /* the parameters' sources (literals' values already in tab.v) */
     int position_invariant;             /* vertex: ARB_position_invariant (result.position by the fixed function's) */

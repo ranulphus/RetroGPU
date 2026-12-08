@@ -340,6 +340,124 @@ typedef ptrdiff_t GLsizeiptrARB;
 #define GL_OPERAND2_ALPHA_ARB 0x859A
 #endif
 
+/* D7-D9 (gl/docs/dx9.md): GL_ARB_vertex_program, GL_ARB_fragment_program (and _shadow), GL_ARB_point_parameters,
+ * GL_ARB_point_sprite, GL_EXT_stencil_two_side, GL_ATI_separate_stencil, GL_EXT_stencil_wrap,
+ * GL_ARB_occlusion_query: offered where the renderer draws them (GL_EXTENSIONS says) */
+#ifndef GL_ARB_vertex_program
+#define GL_ARB_vertex_program 1
+#define GL_ARB_fragment_program 1
+#define GL_VERTEX_PROGRAM_ARB                       0x8620
+#define GL_FRAGMENT_PROGRAM_ARB                     0x8804
+#define GL_VERTEX_ATTRIB_ARRAY_ENABLED_ARB          0x8622
+#define GL_VERTEX_ATTRIB_ARRAY_SIZE_ARB             0x8623
+#define GL_VERTEX_ATTRIB_ARRAY_STRIDE_ARB           0x8624
+#define GL_VERTEX_ATTRIB_ARRAY_TYPE_ARB             0x8625
+#define GL_CURRENT_VERTEX_ATTRIB_ARB                0x8626
+#define GL_PROGRAM_LENGTH_ARB                       0x8627
+#define GL_PROGRAM_STRING_ARB                       0x8628
+#define GL_MAX_PROGRAM_MATRIX_STACK_DEPTH_ARB       0x862E
+#define GL_MAX_PROGRAM_MATRICES_ARB                 0x862F
+#define GL_CURRENT_MATRIX_STACK_DEPTH_ARB           0x8640
+#define GL_CURRENT_MATRIX_ARB                       0x8641
+#define GL_VERTEX_PROGRAM_POINT_SIZE_ARB            0x8642
+#define GL_VERTEX_PROGRAM_TWO_SIDE_ARB              0x8643
+#define GL_VERTEX_ATTRIB_ARRAY_POINTER_ARB          0x8645
+#define GL_PROGRAM_ERROR_POSITION_ARB               0x864B
+#define GL_PROGRAM_BINDING_ARB                      0x8677
+#define GL_COLOR_SUM_ARB                            0x8458
+#define GL_PROGRAM_ALU_INSTRUCTIONS_ARB             0x8805
+#define GL_PROGRAM_TEX_INSTRUCTIONS_ARB             0x8806
+#define GL_PROGRAM_TEX_INDIRECTIONS_ARB             0x8807
+#define GL_PROGRAM_NATIVE_ALU_INSTRUCTIONS_ARB      0x8808
+#define GL_PROGRAM_NATIVE_TEX_INSTRUCTIONS_ARB      0x8809
+#define GL_PROGRAM_NATIVE_TEX_INDIRECTIONS_ARB      0x880A
+#define GL_MAX_PROGRAM_ALU_INSTRUCTIONS_ARB         0x880B
+#define GL_MAX_PROGRAM_TEX_INSTRUCTIONS_ARB         0x880C
+#define GL_MAX_PROGRAM_TEX_INDIRECTIONS_ARB         0x880D
+#define GL_MAX_PROGRAM_NATIVE_ALU_INSTRUCTIONS_ARB  0x880E
+#define GL_MAX_PROGRAM_NATIVE_TEX_INSTRUCTIONS_ARB  0x880F
+#define GL_MAX_PROGRAM_NATIVE_TEX_INDIRECTIONS_ARB  0x8810
+#define GL_MAX_VERTEX_ATTRIBS_ARB                   0x8869
+#define GL_VERTEX_ATTRIB_ARRAY_NORMALIZED_ARB       0x886A
+#define GL_MAX_TEXTURE_COORDS_ARB                   0x8871
+#define GL_MAX_TEXTURE_IMAGE_UNITS_ARB              0x8872
+#define GL_PROGRAM_ERROR_STRING_ARB                 0x8874
+#define GL_PROGRAM_FORMAT_ASCII_ARB                 0x8875
+#define GL_PROGRAM_FORMAT_ARB                       0x8876
+#define GL_PROGRAM_INSTRUCTIONS_ARB                 0x88A0
+#define GL_MAX_PROGRAM_INSTRUCTIONS_ARB             0x88A1
+#define GL_PROGRAM_NATIVE_INSTRUCTIONS_ARB          0x88A2
+#define GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB      0x88A3
+#define GL_PROGRAM_TEMPORARIES_ARB                  0x88A4
+#define GL_MAX_PROGRAM_TEMPORARIES_ARB              0x88A5
+#define GL_PROGRAM_NATIVE_TEMPORARIES_ARB           0x88A6
+#define GL_MAX_PROGRAM_NATIVE_TEMPORARIES_ARB       0x88A7
+#define GL_PROGRAM_PARAMETERS_ARB                   0x88A8
+#define GL_MAX_PROGRAM_PARAMETERS_ARB               0x88A9
+#define GL_PROGRAM_NATIVE_PARAMETERS_ARB            0x88AA
+#define GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB        0x88AB
+#define GL_PROGRAM_ATTRIBS_ARB                      0x88AC
+#define GL_MAX_PROGRAM_ATTRIBS_ARB                  0x88AD
+#define GL_PROGRAM_NATIVE_ATTRIBS_ARB               0x88AE
+#define GL_MAX_PROGRAM_NATIVE_ATTRIBS_ARB           0x88AF
+#define GL_PROGRAM_ADDRESS_REGISTERS_ARB            0x88B0
+#define GL_MAX_PROGRAM_ADDRESS_REGISTERS_ARB        0x88B1
+#define GL_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB     0x88B2
+#define GL_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB 0x88B3
+#define GL_MAX_PROGRAM_LOCAL_PARAMETERS_ARB         0x88B4
+#define GL_MAX_PROGRAM_ENV_PARAMETERS_ARB           0x88B5
+#define GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB          0x88B6
+#define GL_TRANSPOSE_CURRENT_MATRIX_ARB             0x88B7
+#define GL_MATRIX0_ARB                              0x88C0
+#define GL_MATRIX1_ARB                              0x88C1
+#define GL_MATRIX2_ARB                              0x88C2
+#define GL_MATRIX3_ARB                              0x88C3
+#define GL_MATRIX4_ARB                              0x88C4
+#define GL_MATRIX5_ARB                              0x88C5
+#define GL_MATRIX6_ARB                              0x88C6
+#define GL_MATRIX7_ARB                              0x88C7
+#endif
+#ifndef GL_ARB_fragment_program_shadow
+#define GL_ARB_fragment_program_shadow 1
+#endif
+#ifndef GL_ARB_point_parameters
+#define GL_ARB_point_parameters 1
+#define GL_POINT_SIZE_MIN_ARB                       0x8126
+#define GL_POINT_SIZE_MAX_ARB                       0x8127
+#define GL_POINT_FADE_THRESHOLD_SIZE_ARB            0x8128
+#define GL_POINT_DISTANCE_ATTENUATION_ARB           0x8129
+#endif
+#ifndef GL_ARB_point_sprite
+#define GL_ARB_point_sprite 1
+#define GL_POINT_SPRITE_ARB                         0x8861
+#define GL_COORD_REPLACE_ARB                        0x8862
+#endif
+#ifndef GL_EXT_stencil_two_side
+#define GL_EXT_stencil_two_side 1
+#define GL_STENCIL_TEST_TWO_SIDE_EXT                0x8910
+#define GL_ACTIVE_STENCIL_FACE_EXT                  0x8911
+#endif
+#ifndef GL_ATI_separate_stencil
+#define GL_ATI_separate_stencil 1
+#define GL_STENCIL_BACK_FUNC_ATI                    0x8800
+#define GL_STENCIL_BACK_FAIL_ATI                    0x8801
+#define GL_STENCIL_BACK_PASS_DEPTH_FAIL_ATI         0x8802
+#define GL_STENCIL_BACK_PASS_DEPTH_PASS_ATI         0x8803
+#endif
+#ifndef GL_EXT_stencil_wrap
+#define GL_EXT_stencil_wrap 1
+#define GL_INCR_WRAP_EXT                            0x8507
+#define GL_DECR_WRAP_EXT                            0x8508
+#endif
+#ifndef GL_ARB_occlusion_query
+#define GL_ARB_occlusion_query 1
+#define GL_QUERY_COUNTER_BITS_ARB                   0x8864
+#define GL_CURRENT_QUERY_ARB                        0x8865
+#define GL_QUERY_RESULT_ARB                         0x8866
+#define GL_QUERY_RESULT_AVAILABLE_ARB               0x8867
+#define GL_SAMPLES_PASSED_ARB                       0x8914
+#endif
+
 /* Entry points DOS-GL implements, reached through dglGetProcAddress or
  * declared here when GL_GLEXT_PROTOTYPES is defined (as with Mesa's glext.h;
  * programs that keep their own function pointers never see them). */
@@ -438,6 +556,57 @@ void APIENTRY glFramebufferRenderbufferEXT(GLenum target, GLenum attachment, GLe
 void APIENTRY glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum attachment, GLenum pname,
                                                        GLint *params);
 void APIENTRY glGenerateMipmapEXT(GLenum target);
+/* D7-D9 */
+void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void *string);
+void APIENTRY glBindProgramARB(GLenum target, GLuint program);
+void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint *programs);
+void APIENTRY glGenProgramsARB(GLsizei n, GLuint *programs);
+GLboolean APIENTRY glIsProgramARB(GLuint program);
+void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index, const GLfloat *params);
+void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w);
+void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index, const GLdouble *params);
+void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint index, const GLfloat *params);
+void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z,
+                                           GLdouble w);
+void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint index, const GLdouble *params);
+void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint index, GLfloat *params);
+void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint index, GLdouble *params);
+void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint index, GLfloat *params);
+void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint index, GLdouble *params);
+void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void *string);
+void APIENTRY glVertexAttrib4fARB(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void APIENTRY glVertexAttrib4fvARB(GLuint index, const GLfloat *v);
+void APIENTRY glVertexAttrib3fARB(GLuint index, GLfloat x, GLfloat y, GLfloat z);
+void APIENTRY glVertexAttrib3fvARB(GLuint index, const GLfloat *v);
+void APIENTRY glVertexAttrib2fARB(GLuint index, GLfloat x, GLfloat y);
+void APIENTRY glVertexAttrib2fvARB(GLuint index, const GLfloat *v);
+void APIENTRY glVertexAttrib1fARB(GLuint index, GLfloat x);
+void APIENTRY glVertexAttrib1fvARB(GLuint index, const GLfloat *v);
+void APIENTRY glVertexAttrib4NubARB(GLuint index, GLubyte x, GLubyte y, GLubyte z, GLubyte w);
+void APIENTRY glVertexAttrib4NubvARB(GLuint index, const GLubyte *v);
+void APIENTRY glVertexAttribPointerARB(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride,
+                                       const void *pointer);
+void APIENTRY glEnableVertexAttribArrayARB(GLuint index);
+void APIENTRY glDisableVertexAttribArrayARB(GLuint index);
+void APIENTRY glGetVertexAttribfvARB(GLuint index, GLenum pname, GLfloat *params);
+void APIENTRY glGetVertexAttribivARB(GLuint index, GLenum pname, GLint *params);
+void APIENTRY glGetVertexAttribPointervARB(GLuint index, GLenum pname, void **pointer);
+void APIENTRY glPointParameterfARB(GLenum pname, GLfloat param);
+void APIENTRY glPointParameterfvARB(GLenum pname, const GLfloat *params);
+void APIENTRY glActiveStencilFaceEXT(GLenum face);
+void APIENTRY glStencilOpSeparateATI(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass);
+void APIENTRY glStencilFuncSeparateATI(GLenum frontfunc, GLenum backfunc, GLint ref, GLuint mask);
+void APIENTRY glGenQueriesARB(GLsizei n, GLuint *ids);
+void APIENTRY glDeleteQueriesARB(GLsizei n, const GLuint *ids);
+GLboolean APIENTRY glIsQueryARB(GLuint id);
+void APIENTRY glBeginQueryARB(GLenum target, GLuint id);
+void APIENTRY glEndQueryARB(GLenum target);
+void APIENTRY glGetQueryivARB(GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetQueryObjectivARB(GLuint id, GLenum pname, GLint *params);
+void APIENTRY glGetQueryObjectuivARB(GLuint id, GLenum pname, GLuint *params);
 #ifdef __cplusplus
 }
 #endif

@@ -15,6 +15,7 @@
 #include "../gl/gl_state.h"
 #include "../gl/gl_tex.h"
 #include "../gl/gl_fbo.h"
+#include "pir/pir.h"
 
 /* What glGet and the extensions report. The caller zeroes the struct before caps (dgl_get_caps does), so a back
  * end leaves alone what its card can't do. */
@@ -36,7 +37,23 @@ typedef struct {
                                      * GL_EXT_shadow_funcs: all eight functions) */
     int border_clamp;               /* GL_ARB_texture_border_clamp (and the border colour drawn) */
     int fbo;                        /* GL_EXT_framebuffer_object: the back end's fbo hook draws into attachments */
+    /* D7-D9 (gl/docs/dx9.md): */
+    int arb_vp, arb_fp;             /* GL_ARB_vertex_program, GL_ARB_fragment_program (the card runs them; the
+                                     * back end's prog_native says what fits) */
+    int tex_coords, tex_image_units;    /* programs' coordinate sets and image units (GL_MAX_TEXTURE_COORDS_ARB,
+                                         * GL_MAX_TEXTURE_IMAGE_UNITS_ARB); 0: texture_units */
+    int point_sprite;               /* GL_ARB_point_sprite and GL_ARB_point_parameters */
+    int stencil_sides;              /* 2: GL_EXT_stencil_two_side (own reference and masks a face); 1: only
+                                     * GL_ATI_separate_stencil (functions and operations a face); 0: neither */
+    int stencil_wrap;               /* GL_EXT_stencil_wrap */
+    int occlusion_query;            /* GL_ARB_occlusion_query: the counter's bits */
 } dgl_caps;
+
+/* D7/D8: what a program costs on the card (GL_PROGRAM_NATIVE_*), from the back end's compile (prog_native) */
+typedef struct {
+    int instructions, temps, params, attribs, addr, alu, tex, indirections;
+    int under_limits;               /* GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB */
+} dgl_prog_native;
 void dgl_get_caps(dgl_caps *c);     /* ext.c: the back end's caps, zeroed first and made consistent */
 
 /* The back end's counters (DGL_STATS, DGL_FRAMES). */
@@ -91,6 +108,14 @@ typedef struct dgl_backend {
     /* The window's depths 0..1 at GL's (x, y) (rows up), for glReadPixels and depth textures' copies (D10); outside
      * the buffer 0. NULL: not read (GL_DEPTH_COMPONENT reads are then GL_INVALID_OPERATION). */
     void (*read_depth)(int x, int y, int w, int h, float *out);
+    /* D7/D8: a program compiled as the card would run it, for its native counts (NULL: the program's own counts,
+     * under the limits: the soft renderer's) */
+    void (*prog_native)(const pir_prog *p, dgl_prog_native *n);
+    /* D9: GL_ARB_occlusion_query: begin counts samples passed from now (into a query's slot), end stops; poll: the
+     * result once the card has it (1; 0 not yet), wait: until it has (NULL: the soft renderer's counter) */
+    void (*query_begin)(int slot);
+    void (*query_end)(int slot);
+    int  (*query_poll)(int slot, uint32_t *samples, int wait);
 
     /* Diagnostics */
     void (*stats)(dgl_be_stats *s);

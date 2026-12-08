@@ -68,6 +68,14 @@ static const dgl_mat4 *matrix_of(int which)
     case DGL_PM_PROJ: return &dgl_gl.proj.stack[dgl_gl.proj.depth - 1];
     case DGL_PM_MVP: return dgl_mvp();
     default:
+        if (which >= DGL_PM_PROG0 && which < DGL_PM_PROG0 + 8) {
+            const dgl_mstack *s = &dgl_gl.prog_mat[which - DGL_PM_PROG0];
+            return &s->stack[s->depth - 1];
+        }
+        if (which > DGL_PM_TEX0 + 1) {           /* (units 2-7: the identity until the unit arrays, D8) */
+            static const dgl_mat4 id = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+            return &id;
+        }
         return which == DGL_PM_TEX0 ? &dgl_gl.tex.stack[dgl_gl.tex.depth - 1] : &dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1];
     }
 }
@@ -114,8 +122,8 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
         else if (k->b == 5) {
             const float sd = sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
                                    l->spot_dir[2] * l->spot_dir[2]);
-            for (i = 0; i < 3; i++)
-                v[i] = sd > 0 ? l->spot_dir[i] / sd : 0.0f;
+            for (i = 0; i < 3; i++)                 /* (c 1: ARB's spot.direction, as GL keeps it) */
+                v[i] = k->c ? l->spot_dir[i] : sd > 0 ? l->spot_dir[i] / sd : 0.0f;
             v[3] = cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
         } else if (l->position[3] == 0) {   /* (light.c's: a direction, normalised) */
             float d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
@@ -172,6 +180,41 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
     case DGL_PK_CLIP:
         copy4(v, dgl_gl.clip_plane[k->a % 6]);
         break;
+    case DGL_PK_PROG_ENV:
+        copy4(v, dgl_gl.prog_env[k->a & 1][k->b < 96 ? k->b : 0]);
+        break;
+    case DGL_PK_PROG_LOCAL:
+        if (dgl_gl.prog_local[k->a & 1] && k->b < 96)
+            copy4(v, dgl_gl.prog_local[k->a & 1][k->b]);
+        else
+            v[0] = v[1] = v[2] = v[3] = 0.0f;
+        break;
+    case DGL_PK_LIGHTHALF: {
+        /* (ARB_vertex_program: the infinite viewer's half-angle vector, normalise(L + (0, 0, 1)), L the light's
+         * direction normalised (a positional light's position taken as a direction, as the spec's table has it)) */
+        const dgl_light *l = &dgl_gl.light[k->a & 7];
+        float h[3], d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                              l->position[2] * l->position[2]);
+        d = d > 0 ? 1.0f / d : 0.0f;
+        h[0] = l->position[0] * d, h[1] = l->position[1] * d, h[2] = l->position[2] * d + 1.0f;
+        d = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+        d = d > 0 ? 1.0f / d : 0.0f;
+        v[0] = h[0] * d, v[1] = h[1] * d, v[2] = h[2] * d, v[3] = 1.0f;
+        break;
+    }
+    case DGL_PK_POINT:
+        if (k->a == 0)
+            v[0] = dgl_gl.point_size, v[1] = dgl_gl.point_min, v[2] = dgl_gl.point_max, v[3] = dgl_gl.point_fade;
+        else
+            v[0] = dgl_gl.point_att[0], v[1] = dgl_gl.point_att[1], v[2] = dgl_gl.point_att[2], v[3] = 1.0f;
+        break;
+    case DGL_PK_TEXENV:
+        copy4(v, dgl_gl.texenv_color[k->a & 15]);
+        break;
+    case DGL_PK_DEPTH:
+        v[0] = (float)dgl_gl.depth_near, v[1] = (float)dgl_gl.depth_far;
+        v[2] = (float)(dgl_gl.depth_far - dgl_gl.depth_near), v[3] = 1.0f;
+        break;
     default:
         break;
     }
@@ -182,12 +225,16 @@ unsigned dgl_pconst_groups(const dgl_pconst *k)
     switch (k->kind) {
     case DGL_PK_MATRIX:
         return k->a == DGL_PM_MV ? 1u << DGL_CG_MV : k->a == DGL_PM_PROJ ? 1u << DGL_CG_PROJ
-             : k->a == DGL_PM_MVP ? (1u << DGL_CG_MV) | (1u << DGL_CG_PROJ) : 1u << DGL_CG_TEX;
+             : k->a == DGL_PM_MVP ? (1u << DGL_CG_MV) | (1u << DGL_CG_PROJ)
+             : k->a >= DGL_PM_PROG0 ? 1u << DGL_CG_PROGRAM : 1u << DGL_CG_TEX;
     case DGL_PK_NORMAL_MATRIX: return 1u << DGL_CG_MV;
     case DGL_PK_LIGHT: case DGL_PK_LIGHTPROD: case DGL_PK_LIGHTMODEL: case DGL_PK_MATERIAL: return 1u << DGL_CG_LIGHT;
     case DGL_PK_TEXGEN: return 1u << DGL_CG_TEXGEN;
     case DGL_PK_FOG: return 1u << DGL_CG_FOG;
     case DGL_PK_CLIP: return 1u << DGL_CG_CLIP;
+    case DGL_PK_LIGHTHALF: return 1u << DGL_CG_LIGHT;
+    case DGL_PK_PROG_ENV: case DGL_PK_PROG_LOCAL: case DGL_PK_POINT: case DGL_PK_TEXENV: case DGL_PK_DEPTH:
+        return 1u << DGL_CG_PROGRAM;           /* (their setters bump it) */
     default: return 0;
     }
 }

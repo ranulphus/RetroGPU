@@ -150,6 +150,31 @@ static int query(GLenum p, double *v)
     case GL_MAX_CLIP_PLANES: v[0] = 6; return 1;
     case GL_MAX_ATTRIB_STACK_DEPTH: case GL_MAX_CLIENT_ATTRIB_STACK_DEPTH: v[0] = 16; return 1;
     case GL_MAX_TEXTURE_UNITS_ARB: { extern int dgl_texture_units(void); v[0] = dgl_texture_units(); return 1; }
+    /* D7-D9 (where offered: GL_INVALID_ENUM otherwise, as for any unknown name) */
+    case GL_MAX_TEXTURE_COORDS_ARB: case GL_MAX_TEXTURE_IMAGE_UNITS_ARB:
+        if (dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)) {
+            dgl_caps c;
+            extern int dgl_texture_units(void);
+            dgl_get_caps(&c);
+            v[0] = p == GL_MAX_TEXTURE_COORDS_ARB ? (c.tex_coords ? c.tex_coords : dgl_texture_units())
+                                                     : (c.tex_image_units ? c.tex_image_units : dgl_texture_units());
+            return 1;
+        }
+        return 0;
+    case GL_MAX_VERTEX_ATTRIBS_ARB: if (!(dgl_gl.ext_d79 & DGL_X_VP)) return 0; v[0] = 16; return 1;
+    case GL_MAX_PROGRAM_MATRICES_ARB: if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP))) return 0; v[0] = 8; return 1;
+    case GL_MAX_PROGRAM_MATRIX_STACK_DEPTH_ARB:
+        if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP))) return 0;
+        v[0] = DGL_PROGMAT_DEPTH;
+        return 1;
+    case GL_PROGRAM_ERROR_POSITION_ARB: {
+        extern GLint dgl_prog_error_pos(void);
+        if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP))) return 0;
+        v[0] = dgl_prog_error_pos();
+        return 1;
+    }
+    case GL_VERTEX_PROGRAM_ARB: if (!(dgl_gl.ext_d79 & DGL_X_VP)) return 0; v[0] = dgl_gl.vp_enabled; return 1;
+    case GL_FRAGMENT_PROGRAM_ARB: if (!(dgl_gl.ext_d79 & DGL_X_FP)) return 0; v[0] = dgl_gl.fp_enabled; return 1;
     case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: { dgl_caps c; dgl_get_caps(&c); v[0] = c.max_anisotropy; return 1; }
     case GL_NUM_COMPRESSED_TEXTURE_FORMATS_ARB: v[0] = 4; return 1;
     case GL_COMPRESSED_TEXTURE_FORMATS_ARB:
@@ -219,7 +244,7 @@ void APIENTRY glGetBooleanv(GLenum p, GLboolean *out)
  * the rest as the card's caps say (dgl_get_caps). Built again when the back end or device changes. */
 static const char *extensions(void)
 {
-    static char buf[1024];
+    static char buf[1536];
     static const void *be, *dev;
     if (be != (const void *)dgl_be || dev != (const void *)dgl_dev || !buf[0]) {
         dgl_caps c;
@@ -251,6 +276,21 @@ static const char *extensions(void)
             strcat(buf, "GL_ARB_texture_border_clamp ");
         if (c.fbo)
             strcat(buf, "GL_EXT_framebuffer_object ");
+        if (c.arb_vp)                           /* (D7-D9: where the renderer runs them) */
+            strcat(buf, "GL_ARB_vertex_program ");
+        if (c.arb_fp)
+            strcat(buf, c.depth_tex ? "GL_ARB_fragment_program GL_ARB_fragment_program_shadow "
+                                    : "GL_ARB_fragment_program ");
+        if (c.point_sprite)
+            strcat(buf, "GL_ARB_point_parameters GL_EXT_point_parameters GL_ARB_point_sprite ");
+        if (c.stencil_sides >= 2)
+            strcat(buf, "GL_EXT_stencil_two_side ");
+        if (c.stencil_sides >= 1)
+            strcat(buf, "GL_ATI_separate_stencil ");
+        if (c.stencil_wrap)
+            strcat(buf, "GL_EXT_stencil_wrap ");
+        if (c.occlusion_query)
+            strcat(buf, "GL_ARB_occlusion_query ");
         be = dgl_be, dev = dgl_dev;
     }
     return buf;
@@ -268,6 +308,13 @@ const GLubyte *APIENTRY glGetString(GLenum name)
         return (const GLubyte *)renderer;
     case GL_VERSION: return (const GLubyte *)"1.1 DOS-GL 0.3";
     case GL_EXTENSIONS: return (const GLubyte *)extensions();
+    case GL_PROGRAM_ERROR_STRING_ARB:           /* (D7/D8) */
+        if (dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)) {
+            extern const char *dgl_prog_error_string(void);
+            return (const GLubyte *)dgl_prog_error_string();
+        }
+        dgl_gl_error(GL_INVALID_ENUM);
+        return (const GLubyte *)"";
     default: dgl_gl_error(GL_INVALID_ENUM); return (const GLubyte *)"";
     }
 }
