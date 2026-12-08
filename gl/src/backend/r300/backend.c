@@ -29,8 +29,10 @@
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "radeon/r500vs.h"
+#include "radeon/r300fp.h"
 #include "pir/pir.h"
 #include "../../gl/gl_prog.h"
+#include "../../gl/progparse.h"
 #include "../../gl/gl_state.h"
 #include <math.h>
 #include <stdlib.h>
@@ -53,7 +55,7 @@ typedef struct {
 
 static unsigned stamp;
 static uint32_t tris, lines_, points_;
-static int warned[12];
+static int warned[16];
 
 static void warn_once(int k, const char *what)
 {
@@ -565,6 +567,8 @@ static int sop(GLenum o)
     case GL_INCR: return R300_SOP_INCR;
     case GL_DECR: return R300_SOP_DECR;
     case GL_INVERT: return R300_SOP_INVERT;
+    case GL_INCR_WRAP_EXT: return R300_SOP_INCR_WRAP;     /* (D9: EXT_stencil_wrap) */
+    case GL_DECR_WRAP_EXT: return R300_SOP_DECR_WRAP;
     default: return R300_SOP_KEEP;
     }
 }
@@ -657,6 +661,26 @@ static int fogging, vfloats;            /* fog, the vertex's floats */
 static unsigned valid_n;                /* (D6) the CPU layout sent again: the engine's state with it gone */
 static int tnl_now;                     /* (D6) the card's own transform drew last: the CPU path's state to send again */
 static void cpu_mode(void);
+/* (D7-D9) a program draw's state: prog_mode set at its begin (validate leaves the layout, the units and the fragment
+ * program to the program path), valid_prog the mode validated in, pready its state sent this draw; p_loaded the
+ * compiled program the chip has (NULL: the fixed function's since), p_lay its layout's vectors (-1: another's),
+ * p_tx the units it turned on (~0: the fixed function's since) */
+#define D79 __attribute__((cold))
+static int prog_mode, valid_prog, pready, p_lay = -1;
+static const void *p_loaded;
+static uint32_t p_tx = ~0u;
+/* (the R300 and R400 families; the R500 by r300fp.c's words translated (r300_fprog_load), host-checked but not yet
+ * drawn by an X1650 Pro: DGL_R500_PROGS=1 until it is) */
+static int progs_ok(void)
+{
+    static int r500 = -1;
+    if (r500 < 0) {
+        const char *e = getenv("DGL_R500_PROGS");
+        r500 = e && *e == '1';
+    }
+    return (radeon.flags & RADEON_R300) && (!(radeon.flags & RADEON_R500) || r500);
+}
+static void stencil_back(void);
 static float vx_s, vx_o, vy_s, vy_o, vz_s, vz_o;    /* the viewport's scale and offset, from the last validate */
 static void cut(int *c, int x0, int y0, int x1, int y1)
 {
@@ -770,7 +794,7 @@ static void validate(void)
     int k[4], n = 0, u;
     const dgl_fbo_target *fbt = dgl_fbo_now();
     if (valid_ok && t0 == valid_tex[0] && t1 == valid_tex[1] && !(t0 && (t0->dirty || t0->level[0].idx)) &&
-        !(t1 && (t1->dirty || t1->level[0].idx)) && dgl_gl.tex_proj == valid_proj &&
+        !(t1 && (t1->dirty || t1->level[0].idx)) && dgl_gl.tex_proj == valid_proj && prog_mode == valid_prog &&
         !(dgl_gl.dirty & (DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP)))
         return;
     flush();
@@ -807,8 +831,9 @@ static void validate(void)
                         k[2], k[3]);
     }
 
-    /* Textures: stage 0 the first unit with one (unit 1 alone takes stage 0), then the second. */
-    for (u = 0; u < 2; u++) {
+    /* Textures: stage 0 the first unit with one (unit 1 alone takes stage 0), then the second. (D7-D9: a program
+     * draw's units, layout and fragment program are the program path's: pstate) */
+    for (u = 0; u < 2 && !prog_mode; u++) {
         dgl_texture *t = u ? t1 : t0;
         if (!t || !(x[n] = unit_tex(n, u, t)))
             continue;
@@ -832,10 +857,13 @@ static void validate(void)
         r300_fog(dgl_gl.fog_mode == GL_LINEAR ? 1 : dgl_gl.fog_mode == GL_EXP ? 2 : 3, dgl_gl.fog_start, dgl_gl.fog_end,
                  dgl_gl.fog_density);
     }
-    r300_layout_fog(n, fogging);
-    valid_n++;
-    r300_fprog(n, st);
-    vfloats = 4 * (2 + n + fogging);
+    if (!prog_mode) {
+        r300_layout_fog(n, fogging);
+        valid_n++;
+        r300_fprog(n, st);
+        vfloats = 4 * (2 + n + fogging);
+        p_loaded = NULL, p_lay = -1, p_tx = ~0u;    /* (D7-D9: the program path's sent again at its next draw) */
+    }
 
     /* The tests, the blend, the mask. */
     r300_blend(dgl_gl.blend, bfactor(dgl_gl.blend_src), bfactor(dgl_gl.blend_dst));
@@ -855,11 +883,13 @@ static void validate(void)
             r300_depth(0, 0, tg_zbits, -1, 0);
     } else
         r300_depth(0, 0, 16, -1, 0);            /* (D10: a framebuffer object without depth: the test off) */
-    if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up)      /* (no stencil in a framebuffer object yet: D10) */
+    if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up) {    /* (no stencil in a framebuffer object yet: D10) */
         r300_stencil(1, zs_of(dgl_gl.stencil_func), dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref,
                      (int)(dgl_gl.stencil_mask & 255u), (int)(dgl_gl.stencil_writemask & 255u), sop(dgl_gl.stencil_fail),
                      sop(dgl_gl.stencil_zfail), sop(dgl_gl.stencil_zpass));
-    else {
+        if (progs_ok())
+            stencil_back();                     /* (D9: ATI_separate_stencil's back faces) */
+    } else {
         r300_stencil(0, 0, 0, 0, 0, 0, 0, 0);
         if (dgl_gl.stencil_test)
             warn_once(5, "the stencil test needs a 32-bit context (Z24S8): not drawn at 16 bits");
@@ -870,6 +900,7 @@ static void validate(void)
         r300_blend(0, 0, 0);                    /* (D10: no colour drawn: no blending reads it either) */
     dgl_gl.dirty &= ~(DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP);
     valid_ok = 1;
+    valid_prog = prog_mode;
     valid_tex[0] = t0, valid_tex[1] = t1;
     valid_proj = dgl_gl.tex_proj;
 }
@@ -916,6 +947,8 @@ static int rb_begin(void)
         return 0;
     if (radeon_cp_stuck || radeon_stalled)
         stuck_end();
+    prog_mode = (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) && progs_ok();     /* (D7-D9) */
+    pready = 0;
     validate();
     return 1;
 }
@@ -1035,8 +1068,8 @@ static void rb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c,
     float v[9 * MAX_FLOATS];
     int n, i, flat = dgl_gl.shade_model == GL_FLAT;
     unsigned ga, gb, gc;
-    if (tnl_now)
-        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
+    if (tnl_now | prog_mode)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform; D8 a program's) */
     dgl_prims.tris_in++;
     if (outcodes(a, &ga) & outcodes(b, &gb) & outcodes(c, &gc)) {
         dgl_prims.clipped++;
@@ -1073,8 +1106,8 @@ static void rb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
     float w[16 * MAX_FLOATS];
     unsigned oc = 0, out = ~0u;
     int i, flat = dgl_gl.shade_model == GL_FLAT;
-    if (tnl_now)
-        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
+    if (tnl_now | prog_mode)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform; D8 a program's) */
     if (n < 3)
         return;
     for (i = 0; i < n; i++) {
@@ -1107,8 +1140,8 @@ static void rb_line(const dgl_cvtx *a, const dgl_cvtx *b)
     float p[2 * MAX_FLOATS], q[4 * MAX_FLOATS];
     float hw = (dgl_gl.line_width > 1.0f ? dgl_gl.line_width : 1.0f) * 0.5f;
     int i;
-    if (tnl_now)
-        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
+    if (tnl_now | prog_mode)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform; D8 a program's) */
     in[0] = *a; in[1] = *b; in[2] = *b;
     if (dgl_gl.shade_model == GL_FLAT) {
         in[0].r = b->r; in[0].g = b->g; in[0].b = b->b; in[0].a = b->a;
@@ -1134,8 +1167,8 @@ static void rb_point(const dgl_cvtx *a)
     float p[MAX_FLOATS], q[4 * MAX_FLOATS];
     float h = (dgl_gl.point_size > 1.0f ? dgl_gl.point_size : 1.0f) * 0.5f;
     int i;
-    if (tnl_now)
-        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform) */
+    if (tnl_now | prog_mode)
+        cpu_mode();                     /* (D6: the CPU path's state again after the card's transform; D8 a program's) */
     if (dgl_outcode(a, 1.0f, 1.0f))
         return;
     project(a, p, a);
@@ -1204,12 +1237,14 @@ static void tnl_leave(void)
     tnl_now = 0;
     r300_tcl_off();
     valid_ok = 0;                               /* (the layout and the pass-through program at the next validate) */
+    p_lay = -1;
     tcl_cur = -1;
 }
 
 static void cpu_mode(void)
 {
     tnl_leave();
+    prog_mode = 0;
     validate();
 }
 
@@ -1770,8 +1805,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     uint32_t cull;
     float cur[7];
     unsigned long tris = 0;
-    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active)
-        return 0;
+    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active || prog_mode)
+        return 0;                               /* (D7-D9: a program's draws are the program path's) */
     if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON) {
         tnl_no[0]++;
         return 0;
@@ -1932,11 +1967,593 @@ drawn:
     return 1;
 }
 
+static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first);     /* (D7-D9, below) */
 static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
-    int o = PROF_SWITCH(PROF_D_VALID), r = tnl_draw(mode, count, idx, first);
+    int o = PROF_SWITCH(PROF_D_VALID), r = prog_mode ? tnl_prog_draw(mode, count, idx, first)
+                                                    : tnl_draw(mode, count, idx, first);
     PROF_BACK(o);
     return r;
+}
+
+/* ---- D7-D9: programs on the R300 and R400 families (gl/docs/dx9.md) ------------------------------------------------
+ *
+ * progdraw.c's wide vertices (a vertex program run by the CPU, or the fixed function's) to the window as the CPU path's
+ * go, each input the fragment program reads a four-float vector the rasteriser puts in a temp of its own (r300fp.c's
+ * in_temp, r300_layout_vec); the fragment program the ARB one, else the fixed function's (progfff.c), compiled by
+ * r300fp.c: past the R300's 64 ALU and 32 texture instructions, four indirections, 32 temps and constants or eight
+ * inputs its draws are skipped (said once). Image unit u is the chip's unit u. */
+typedef struct {
+    const void *src;
+    unsigned serial;
+    int ok;
+    r300_fp f;
+} pfp_t;
+#define PFP_N 6
+static pfp_t *pfp;                              /* (the compiled programs: made at the first program draw) */
+static int pfp_next;
+static float (*p_kv)[4];                        /* the constants sent with p_loaded (p_kn of them; -1 none yet) */
+static int p_kn = -1;
+static int p_src[8], p_nvec;                    /* each vector's input (PIR_FI_*), how many */
+static unsigned long pdraws, pskipped;
+
+/* A program's lookups the chip draws: 1D and 2D textures (no cube maps, 3D or rectangles on this back end) */
+D79 static int targets_ok(const pir_prog *p)
+{
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXB || p->ins[i].op == PIR_TXP) &&
+            p->ins[i].target != PIR_TEX_1D && p->ins[i].target != PIR_TEX_2D)
+            return 0;
+    return 1;
+}
+
+D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
+{
+    int lo, hi, i;
+    const void *src;
+    unsigned serial;
+    const dgl_program *fp = dgl_prog_current(PIR_FRAGMENT, &lo, &hi);
+    if (!pfp) {
+        pfp = (pfp_t *)calloc(PFP_N, sizeof *pfp);
+        p_kv = (float (*)[4])malloc(R300FP_CONSTS * sizeof *p_kv);
+        if (!pfp || !p_kv) {
+            free(pfp), free(p_kv);
+            pfp = NULL, p_kv = NULL;
+            return NULL;
+        }
+    }
+    if (fp) {
+        *prog = &fp->ap->prog, *k = (const float (*)[4])fp->ap->tab.v;
+        src = fp->ap, serial = fp->serial;
+    } else {
+        const dgl_fff_entry *e = dgl_fff_current(&lo, &hi);
+        if (!e)
+            return NULL;
+        *prog = &e->prog, *k = (const float (*)[4])e->table.v;
+        src = e, serial = e->serial;
+    }
+    for (i = 0; i < PFP_N; i++)
+        if (pfp[i].src == src && pfp[i].serial == serial)
+            return pfp[i].ok ? &pfp[i] : NULL;
+    i = pfp_next;
+    pfp_next = (pfp_next + 1) % PFP_N;
+    if (p_loaded == &pfp[i])
+        p_loaded = NULL;
+    pfp[i].src = src, pfp[i].serial = serial;
+    pfp[i].ok = r300_fp_compile(*prog, &pfp[i].f) == 0 && targets_ok(*prog);
+    if (!pfp[i].ok && !warned[7]) {
+        warned[7] = 1;
+        DGL_WARN("DGL-WARN r300: a fragment program the chip can't run (%s): its draws skipped",
+                 pfp[i].f.error ? pfp[i].f.error : "a cube map, 3D or rectangle lookup");
+    }
+    return pfp[i].ok ? &pfp[i] : NULL;
+}
+
+/* A program draw's fragment side: validate's state (the target, the tests, the blend), then the units the program
+ * reads, its words and constants where they changed; the compiled program (NULL: it can't be drawn) */
+static const r300_fp *pr_fp;                    /* (the one pstate_frag sent) */
+D79 static const r300_fp *pstate_frag(void)
+{
+    const pir_prog *prog;
+    const float (*k)[4];
+    pfp_t *e;
+    float kv[R300FP_CONSTS][4];
+    uint32_t tx = 0;
+    int u;
+    prog_mode = 1;
+    validate();
+    flush();
+    if (!(e = pfp_get(&prog, &k))) {
+        pskipped++;
+        return NULL;
+    }
+    for (u = 0; u < 16; u++)                    /* (GL's image unit u on the chip's u) */
+        if (e->f.tex_units >> u & 1u) {
+            dgl_texture *t = dgl_unit_texture(u);
+            if (t && unit_tex(u, u, t))
+                tx |= 1u << u;
+        }
+    if (tx != p_tx) {
+        r300_tx_enable(tx);
+        p_tx = tx;
+    }
+    if (p_loaded != e) {
+        r300_fprog_load(&e->f);
+        p_loaded = e;
+        p_kn = -1;
+    }
+    r300_fp_consts(&e->f, k, kv);
+    if (p_kn != e->f.nconst || memcmp(kv, p_kv, (size_t)e->f.nconst * sizeof kv[0])) {
+        r300_fprog_consts((const float (*)[4])kv, e->f.nconst);
+        memcpy(p_kv, kv, (size_t)e->f.nconst * sizeof kv[0]);
+        p_kn = e->f.nconst;
+    }
+    pr_fp = &e->f;
+    return pr_fp;
+}
+
+/* The CPU path's program draw: the fragment side, then the layout for its inputs */
+D79 static int pstate(void)
+{
+    const r300_fp *f;
+    int i;
+    if (pready)
+        return 1;
+    if (tnl_now)
+        tnl_leave();
+    if (!(f = pstate_frag()))
+        return 0;
+    p_nvec = f->nin;
+    for (i = 0; i < PIR_FI_COUNT; i++)
+        if (f->in_temp[i] >= 0)
+            p_src[(int)f->in_temp[i]] = i;
+    if (p_lay != p_nvec) {
+        r300_layout_vec(p_nvec);
+        p_lay = p_nvec;
+    }
+    vfloats = 4 + 4 * p_nvec;
+    pdraws++;
+    pready = 1;
+    return 1;
+}
+
+/* (D7) A program draw through the card's own transform: the ARB vertex program (or the fixed function's under an ARB
+ * fragment program) compiled by r500vs.c for the family, each attribute it reads a stream of four floats (the
+ * draw's vertices from dgl_prog_fetch, inline), its outputs on the routes the fragment program reads them from
+ * (position, then the fragment program's inputs in its temps' order), culled by the setup unit as the fixed
+ * function's engine draws. The CPU's path (progdraw.c) for what this doesn't take: lines and points,
+ * polygon modes and offset, flat shading, two-sided colours, user clip planes, more than nine attributes, programs
+ * the family doesn't run (SIN and COS on the R300 and R400 families, past 256 instructions). */
+static unsigned long tnl_prog_draws;
+D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+{
+    const dgl_program *vp;
+    const pir_prog *src;
+    const r300_fp *f;
+    const float (*tab)[4];
+    int ntab, lo = 0, hi = -1, i, ci, k, nf, nb, t, v3[3], out_map[PIR_VO_COUNT];
+    unsigned serial;
+    int sig;
+    uint32_t cull;
+    float cur[7];
+    tnl_vpc *c = NULL;
+    unsigned long tris = 0;
+    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active || radeon_cp_stuck || radeon_stalled)
+        return 0;
+    if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON || dgl_gl.polygon_mode != GL_FILL ||
+        dgl_gl.offset_fill || dgl_gl.shade_model == GL_FLAT) {   /* (immediate mode too: as the fixed function's
+                                                                  * engine, so ARB_position_invariant's passes agree) */
+        tnl_no[1]++;
+        return 0;
+    }
+    if ((vp = dgl_prog_current(PIR_VERTEX, &lo, &hi)) != NULL) {
+        if (dgl_gl.vp_two_side || dgl_gl.clip_enabled)
+            return 0;                           /* (two-sided colours, user clip planes: the CPU's) */
+        src = &vp->ap->prog, tab = (const float (*)[4])vp->ap->tab.v, ntab = vp->ap->tab.n;
+        serial = vp->serial, sig = 0x1000;
+    } else {
+        const dgl_ffv_entry *e = dgl_ffv_current(&lo, &hi);
+        if (!e || e->key.clip || (dgl_gl.lighting && dgl_gl.light_two_side))
+            return 0;
+        src = &e->prog, tab = (const float (*)[4])e->table.v, ntab = e->table.n;
+        serial = e->serial, sig = 0x2000;
+    }
+    if (!(f = pstate_frag()))                   /* (the fragment program, its units, the state) */
+        return 1;                               /* (skipped: said once) */
+    sig |= (int)(f->in_temp[PIR_FI_COL0] >= 0) | (int)(f->in_temp[PIR_FI_COL1] >= 0) << 1 |
+           (int)(f->in_temp[PIR_FI_FOGC] >= 0) << 2;
+    for (k = 0; k < 8; k++)
+        sig |= (int)(f->in_temp[PIR_FI_TEX0 + k] >= 0) << (3 + k);
+    for (i = 0; i < TNL_VPC; i++)
+        if (vpc[i].ok && vpc[i].serial == serial && vpc[i].sig == sig) {
+            c = &vpc[i];
+            break;
+        }
+    if (!c) {
+        const int fam = (radeon.flags & RADEON_R500) ? R500VS_FAMILY_R5XX : R500VS_FAMILY_R3XX;
+        const int room = (radeon.flags & RADEON_R500) ? R500VS_MAX_INST : R300VS_MAX_INST;
+        int imap[PIR_VI_COUNT], ni = 0;
+        static const int fo[3][2] = { { PIR_FI_COL0, PIR_VO_COL0 }, { PIR_FI_COL1, PIR_VO_COL1 },
+                                      { PIR_FI_FOGC, PIR_VO_FOGC } };
+        for (i = 0; i < PIR_VI_COUNT; i++)
+            imap[i] = src->inputs >> i & 1u ? ni++ : -1;
+        for (i = 0; i < PIR_VO_COUNT; i++)
+            out_map[i] = -1;
+        out_map[PIR_VO_HPOS] = 0;
+        for (i = 0; i < 3; i++)
+            if (f->in_temp[fo[i][0]] >= 0)
+                out_map[fo[i][1]] = 1 + f->in_temp[fo[i][0]];
+        for (k = 0; k < 8; k++)
+            if (f->in_temp[PIR_FI_TEX0 + k] >= 0)
+                out_map[PIR_VO_TEX0 + k] = 1 + f->in_temp[PIR_FI_TEX0 + k];
+        if (ni == 0 || ni > 9 || r500_vs_compile_family(src, imap, out_map, 0, fam, &tnl_vs) != 0) {
+            tnl_no[4]++;
+            if (!warned[9]) {
+                warned[9] = 1;
+                DGL_WARN("DGL-WARN r300: a vertex program the card's transform doesn't take (%s): the CPU's",
+                         ni > 9 ? "more than nine attributes" : tnl_vs.error ? tnl_vs.error : "no attributes");
+            }
+            return 0;
+        }
+        if (vp_slot_next + tnl_vs.n > room) {
+            if (16 + tnl_vs.n > room) {
+                tnl_no[4]++;
+                return 0;
+            }
+            for (i = 0; i < TNL_VPC; i++)
+                vpc[i].ok = 0;
+            vp_slot_next = 16;
+            tcl_cur = tconst_of = -1;
+        }
+        c = &vpc[vpc_next];
+        if (tcl_cur == vpc_next)
+            tcl_cur = -1;
+        if (tconst_of == vpc_next)
+            tconst_of = -1;
+        vpc_next = (vpc_next + 1) % TNL_VPC;
+        c->serial = serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
+        c->nconst = ntab, c->ni = ni, c->ok = 1;
+        memcpy(c->imap, imap, sizeof imap);
+        r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
+        vp_slot_next += tnl_vs.n;
+    }
+    ci = (int)(c - vpc);
+    if (!tnl_now) {
+        flush();
+        tnl_now = 1;
+    }
+    {                                           /* (the fixed function's engine draws' culling and face) */
+        static int flip = -1;
+        int ccw = dgl_gl.front_face == GL_CCW;
+        if (flip < 0) {
+            const char *e = getenv("DGL_R300_FACE");
+            flip = e && *e == '1';
+        }
+        if (vy_s >= 0)
+            ccw = !ccw;
+        if (flip)
+            ccw = !ccw;
+        cull = ccw ? R300_FRONT_FACE_CCW : R300_FRONT_FACE_CW;
+        if (dgl_gl.cull_face)
+            cull |= dgl_gl.cull_mode == GL_FRONT ? R300_CULL_FRONT : dgl_gl.cull_mode == GL_BACK ? R300_CULL_BACK
+                    : R300_CULL_FRONT | R300_CULL_BACK;
+    }
+    cur[0] = vx_s, cur[1] = vy_s, cur[2] = vz_s, cur[3] = vx_o, cur[4] = vy_o, cur[5] = vz_o, cur[6] = (float)cull;
+    if (tcl_cur != ci || tcl_valid_n != valid_n || p_lay != -2 || memcmp(cur, tcl_last, sizeof cur)) {
+        const float sc[3] = { vx_s, vy_s, vz_s }, of[3] = { vx_o, vy_o, vz_o };
+        r300_tcl_on(c->slot, c->n, c->nconst + (c->kconst >= 0), c->ni, f->nin, sc, of, cull);
+        fd_fmt_ok = 0;                          /* (its streams four floats each) */
+        tcl_cur = ci, tcl_valid_n = valid_n;
+        memcpy(tcl_last, cur, sizeof cur);
+        p_lay = -2;                             /* (the routes are this program's: the CPU path's layout again later) */
+    }
+    if (tconst_of != ci) {
+        r300_tcl_const(0, tab, ntab);
+        if (c->kconst >= 0) {                   /* (r500vs's own: (1 / 2pi, 0.5, 2pi, -pi)) */
+            static const float kc[1][4] = { { 0.159154943f, 0.5f, 6.28318531f, -3.14159265f } };
+            r300_tcl_const(c->kconst, kc, 1);
+        }
+        tconst_of = ci;
+    } else if (lo <= hi)
+        r300_tcl_const(lo, tab + lo, hi - lo + 1);
+    if (fd_draw(mode, count, idx, first, c)) { /* (the fixed function's attributes only: from memory, kept copies) */
+        tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
+               mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
+        goto drawn;
+    }
+    if (fd_fmt_ok) {                            /* (inline: four floats a stream again) */
+        uint32_t ty[9], sw[9];
+        for (k = 0; k < c->ni && k < 9; k++)
+            ty[k] = R300_DATA_TYPE_FLOAT_4, sw[k] = SWZ(SX, SY, SZ, SW);
+        r300_tcl_streams(c->ni, ty, sw);
+        fd_fmt_ok = 0;
+    }
+    nf = 4 * c->ni;
+    {                                           /* (DGL_R300_PTRACE=1: the first program draws, their inputs) */
+        static int tr = -1, n_tr;
+        if (tr < 0) {
+            const char *e = getenv("DGL_R300_PTRACE");
+            tr = e && *e == '1';
+        }
+        if (tr && n_tr < 12) {
+            float in[PIR_VI_COUNT][4];
+            n_tr++;
+            dgl_prog_fetch(idx ? idx[0] : first, in);
+            DGL_WARN("DGL-R300-PTRACE mode %x count %d first %d idx %d imm %d ni %d nin %d slot %d n %d consts %d",
+                     (unsigned)mode, (int)count, (int)first, idx != NULL, !dgl_draw_from_arrays(), c->ni, f->nin,
+                     c->slot, c->n, c->nconst);
+            for (i = 0; i < PIR_VI_COUNT; i++)
+                if (c->imap[i] >= 0)
+                    DGL_WARN("DGL-R300-PTRACE  input %d -> stream %d: %g %g %g %g", i, c->imap[i], in[i][0], in[i][1],
+                             in[i][2], in[i][3]);
+            for (i = 0; i < ntab && i < 12; i++)
+                DGL_WARN("DGL-R300-PTRACE  const %d: %g %g %g %g", i, tab[i][0], tab[i][1], tab[i][2], tab[i][3]);
+        }
+    }
+    for (nb = 0, t = 0; tri_of(mode, count, t, v3); t++, tris++) {
+        for (k = 0; k < 3; k++) {
+            float in[PIR_VI_COUNT][4];
+            float *o = tnl_buf + (nb + k) * nf;
+            dgl_prog_fetch(idx ? idx[v3[k]] : first + v3[k], in);
+            for (i = 0; i < PIR_VI_COUNT; i++)
+                if (c->imap[i] >= 0)
+                    memcpy(o + 4 * c->imap[i], in[i], 4 * sizeof(float));
+        }
+        nb += 3;
+        if ((nb + 3) * nf > TNL_STAGE) {
+            r300_draw(tnl_buf, nb);
+            nb = 0;
+        }
+    }
+    if (nb)
+        r300_draw(tnl_buf, nb);
+drawn:
+    dgl_prims.tris_in += tris;
+    if (!tnl_prog_draws++)
+        DGL_WARN("DGL-R300 the card's own transform draws programs' draws");
+    tnl_tris_n += tris;
+    return 1;
+}
+
+/* A wide vertex to the window: x, y, z, 1/w, then each input the program reads in its temp's order */
+D79 static void pvert(const dgl_pvtx *p, const float *c0, const float *c1, float *v)
+{
+    const float iw = 1.0f / p->w;
+    int k;
+    v[0] = p->x * iw * vx_s + vx_o, v[1] = p->y * iw * vy_s + vy_o, v[2] = p->z * iw * vz_s + vz_o, v[3] = iw;
+    for (k = 0; k < p_nvec; k++) {
+        float *d = v + 4 + 4 * k;
+        const int in = p_src[k];
+        if (in == PIR_FI_COL0)
+            memcpy(d, c0, 4 * sizeof(float));
+        else if (in == PIR_FI_COL1)
+            memcpy(d, c1, 4 * sizeof(float));
+        else if (in == PIR_FI_FOGC)
+            d[0] = p->fog, d[1] = 0.0f, d[2] = 0.0f, d[3] = 1.0f;
+        else
+            memcpy(d, p->tex[in - PIR_FI_TEX0], 4 * sizeof(float));
+    }
+}
+
+D79 static void ptri_out(const float *a, const float *b, const float *c)
+{
+    const int most = (BATCH_VERTS * MAX_FLOATS / vfloats) / 3 * 3;
+    if (nbatch + 3 > most)
+        flush();
+    put_vertex(a), put_vertex(b), put_vertex(c);
+    tris++;
+}
+
+#define PV_FLOATS (4 + 4 * 8)
+D79 static void rb_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c, const dgl_pvtx *prov, int two_side)
+{
+    const dgl_pvtx *P[3];
+    float v[3][PV_FLOATS];
+    double area2, off;
+    int i, front, flat = dgl_gl.shade_model == GL_FLAT;
+    P[0] = a, P[1] = b, P[2] = c;
+    if (!pstate())
+        return;
+    for (i = 0; i < 3; i++) {
+        const float iw = 1.0f / P[i]->w;
+        v[i][0] = P[i]->x * iw * vx_s + vx_o, v[i][1] = P[i]->y * iw * vy_s + vy_o;
+    }
+    area2 = ((double)v[1][0] - v[0][0]) * ((double)v[2][1] - v[0][1]) -
+            ((double)v[2][0] - v[0][0]) * ((double)v[1][1] - v[0][1]);
+    if (area2 == 0)
+        return;
+    front = (dgl_gl.front_face == GL_CCW) != rows_up ? area2 < 0 : area2 > 0;
+    if (dgl_gl.cull_face && (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front))
+        return;
+    for (i = 0; i < 3; i++) {
+        const dgl_pvtx *cs = flat ? prov : P[i];
+        const int back = two_side && !front;
+        pvert(P[i], back ? cs->bcol[0] : cs->col[0], back ? cs->bcol[1] : cs->col[1], v[i]);
+    }
+    if ((off = offset_for(v[0], v[1], v[2])) != 0)
+        for (i = 0; i < 3; i++) {
+            const double z = v[i][2] + off;
+            v[i][2] = (float)(z < 0 ? 0 : z > 1 ? 1 : z);
+        }
+    ptri_out(v[0], v[1], v[2]);
+}
+
+/* A square of the point's size (two triangles); with sprites on, the sets GL_COORD_REPLACE_ARB names run 0..1 across
+ * it from its top (GL's upper-left origin) */
+D79 static void rb_ppoint(const dgl_pvtx *a)
+{
+    static const float cs[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+    float v[4][PV_FLOATS], base[PV_FLOATS];
+    const float h = (a->psize < 1.0f ? 1.0f : a->psize) * 0.5f;
+    int k, j;
+    if (!pstate())
+        return;
+    pvert(a, a->col[0], a->col[1], base);
+    for (k = 0; k < 4; k++) {
+        memcpy(v[k], base, sizeof base);
+        v[k][0] = base[0] + (cs[k][0] ? h : -h), v[k][1] = base[1] + (cs[k][1] ? h : -h);
+        for (j = 0; j < p_nvec; j++) {
+            const int in = p_src[j], u = in - PIR_FI_TEX0;
+            if (u >= 0 && u < 8 && dgl_gl.point_sprite && (dgl_gl.coord_replace >> u & 1u)) {
+                float *d = v[k] + 4 + 4 * j;
+                d[0] = cs[k][0], d[1] = rows_up ? 1.0f - cs[k][1] : cs[k][1], d[2] = 0.0f, d[3] = 1.0f;
+            }
+        }
+    }
+    ptri_out(v[0], v[1], v[2]);
+    ptri_out(v[0], v[2], v[3]);
+}
+
+/* A line: a quad of its width across its major axis, as GL widens lines */
+D79 static void rb_pline(const dgl_pvtx *a, const dgl_pvtx *b)
+{
+    float v[4][PV_FLOATS];
+    const float h = (dgl_gl.line_width < 1.0f ? 1.0f : dgl_gl.line_width) * 0.5f;
+    const dgl_pvtx *c = dgl_gl.shade_model == GL_FLAT ? b : a;
+    int xmajor;
+    if (!pstate())
+        return;
+    pvert(a, c->col[0], c->col[1], v[0]);
+    pvert(b, b->col[0], b->col[1], v[2]);
+    memcpy(v[1], v[0], sizeof v[0]);
+    memcpy(v[3], v[2], sizeof v[2]);
+    xmajor = fabsf(v[2][0] - v[0][0]) >= fabsf(v[2][1] - v[0][1]);
+    if (xmajor)
+        v[0][1] -= h, v[1][1] += h, v[2][1] += h, v[3][1] -= h;
+    else
+        v[0][0] -= h, v[1][0] += h, v[2][0] += h, v[3][0] -= h;
+    ptri_out(v[0], v[1], v[2]);
+    ptri_out(v[0], v[2], v[3]);
+}
+
+/* (D9) ATI_separate_stencil: the back faces' function and operations where they differ from the front's (the reference
+ * and masks shared, as the extension has them); the faces the chip calls front as the engine path's culling found
+ * them on the X1650 Pro (GL's, turned where the viewport's y scale is positive; DGL_R300_FACE=1 the other way) */
+D79 static void stencil_back(void)
+{
+    static int flip = -1;
+    int ccw;
+    if (dgl_gl.stencil_bfunc == dgl_gl.stencil_func && dgl_gl.stencil_bfail == dgl_gl.stencil_fail &&
+        dgl_gl.stencil_bzfail == dgl_gl.stencil_zfail && dgl_gl.stencil_bzpass == dgl_gl.stencil_zpass)
+        return;                                 /* (r300_stencil set both faces alike) */
+    if (flip < 0) {
+        const char *f = getenv("DGL_R300_FACE");
+        flip = f && *f == '1';
+    }
+    ccw = dgl_gl.front_face == GL_CCW;
+    if (vy_s >= 0)
+        ccw = !ccw;
+    if (flip)
+        ccw = !ccw;
+    r300_front_face(!ccw);
+    r300_stencil_back(1, zs_of(dgl_gl.stencil_bfunc), sop(dgl_gl.stencil_bfail), sop(dgl_gl.stencil_bzfail),
+                      sop(dgl_gl.stencil_bzpass));
+}
+
+/* (D7/D8) What a program costs on the chip (GL_PROGRAM_NATIVE_*): r300fp.c's compile for a fragment program (over the
+ * limits: its draws skipped); a vertex program the CPU runs (progdraw.c) */
+D79 static void r3_prog_native(const pir_prog *p, dgl_prog_native *n)
+{
+    static r300_fp *f;                          /* (the compile's room: at the first query) */
+    int i;
+    memset(n, 0, sizeof *n);
+    for (i = 0; i < 32; i++)
+        n->attribs += (int)(p->inputs >> i & 1u);
+    n->params = p->nconsts, n->addr = p->uses_addr, n->indirections = 1;
+    if (p->kind != PIR_FRAGMENT) {
+        n->under_limits = 1;
+        n->instructions = n->alu = p->n, n->temps = p->ntemps;
+        return;
+    }
+    if (!f && !(f = (r300_fp *)malloc(sizeof *f)))
+        return;
+    n->under_limits = r300_fp_compile(p, f) == 0 && targets_ok(p);
+    n->alu = f->nalu, n->tex = f->ntex, n->instructions = f->nalu + f->ntex, n->temps = f->pixsize + 1;
+    n->indirections = f->nodes, n->params = f->nconst;
+}
+
+/* ---- D9: occlusion queries: each slot's words in video memory (a pipe each), set to ~0 before the end's writes, the
+ * pipes' counts summed once none is ~0 (r300_query_end, Mesa's r300_emit_query_end_frag_pipes) ------------------ */
+#define QSLOTS 64
+static uint32_t q_block, q_off;
+
+D79 static int q_area(void)
+{
+    if (q_off)
+        return 1;
+    if (!q_block && dgl_vram_alloc(QSLOTS * 16u + 64u, &q_block) != 0) {
+        q_block = 0;
+        return 0;
+    }
+    q_off = (q_block + 63u) & ~63u;
+    return 1;
+}
+
+D79 static void r3_query_begin(int slot)
+{
+    (void)slot;
+    if (!q_area())
+        return;
+    flush();
+    r300_query_begin();
+}
+
+D79 static void r3_query_end(int slot)
+{
+    const uint32_t o = q_off + (uint32_t)(slot % QSLOTS) * 16u;
+    int p;
+    if (!q_off)
+        return;
+    flush();
+    for (p = 0; p < 4; p++)
+        *(volatile uint32_t *)(radeon.fb + o + 4u * (uint32_t)p) = ~0u;
+    r300_query_end(o);
+    radeon_cp_flush();                          /* (the ring's words to the chip: a poll sees them done) */
+}
+
+D79 static int r3_query_poll(int slot, uint32_t *samples, int wait)
+{
+    const uint32_t o = q_off + (uint32_t)(slot % QSLOTS) * 16u;
+    const int pipes = radeon_r300_pipes();
+    int p, tries;
+    if (!q_off) {
+        *samples = 0;
+        return 1;
+    }
+    for (tries = 0;; tries++) {
+        uint32_t sum = 0;
+        int ready = 1;
+        for (p = 0; p < pipes; p++) {
+            const uint32_t v = *(volatile uint32_t *)(radeon.fb + o + 4u * (uint32_t)p);
+            if (v == ~0u)
+                ready = 0;
+            else
+                sum += v;
+        }
+        if (ready) {
+            *samples = sum;
+            return 1;
+        }
+        if (!wait)
+            return 0;
+        if (tries) {                            /* (the engine idle and still no count: none will come) */
+            if (!warned[8])
+                DGL_WARN("DGL-WARN r300: an occlusion query's count never came (words %08lx %08lx %08lx %08lx at "
+                         "%08lx, %d pipes): 0 given", (unsigned long)((volatile uint32_t *)(radeon.fb + o))[0],
+                         (unsigned long)((volatile uint32_t *)(radeon.fb + o))[1],
+                         (unsigned long)((volatile uint32_t *)(radeon.fb + o))[2],
+                         (unsigned long)((volatile uint32_t *)(radeon.fb + o))[3], (unsigned long)o, pipes);
+            warned[8] = 1;
+            *samples = 0;
+            return 1;
+        }
+        flush();
+        radeon_cp_flush();
+        radeon_sync(1000000);
+        r300_hdp_invalidate();                  /* (a read before the pipes wrote may still be held there) */
+        radeon_sync(1000000);
+    }
 }
 
 static void install(void)
@@ -1967,6 +2584,18 @@ static void install(void)
     dgl_sink.end = rb_end;
     dgl_sink.tnl = tnl_enabled() ? rb_tnl : NULL;      /* (D6) */
     dgl_sink.tnl_imm = tnl_enabled();
+    if (progs_ok()) {                           /* (D7-D9: programs' wide vertices on the R300 and R400 families) */
+        const char *f = getenv("DGL_R300_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
+        dgl_prog_route = f && f[0] == '1';
+        dgl_sink.ptriangle = rb_ptriangle;
+        dgl_sink.pline = rb_pline;
+        dgl_sink.ppoint = rb_ppoint;
+    }
+    prog_mode = valid_prog = pready = 0;
+    p_loaded = NULL, p_lay = -1, p_tx = ~0u, p_kn = -1;
+    if (pfp)
+        memset(pfp, 0, PFP_N * sizeof *pfp);
+    pfp_next = 0;
 }
 
 static uint32_t ub(float v)
@@ -2221,6 +2850,16 @@ static void caps(dgl_caps *c)
         c->proj_tex = 1;
     }
     c->hw_tnl = tnl_enabled();                  /* (D6: GL_DGL_hw_tnl while the card's transform draws) */
+    if (progs_ok()) {                           /* (D7-D9 on the R300 and R400 families; the R500 by DGL_R500_PROGS=1) */
+        c->arb_vp = c->arb_fp = 1;
+        c->tex_coords = 8;                      /* (the rasteriser's eight interpolators: colours and sets alike) */
+        c->tex_image_units = 16;
+        c->point_sprite = 1;
+        c->stencil_sides = 1;                   /* (ATI_separate_stencil: the reference and masks shared) */
+        c->stencil_wrap = 1;
+        if (!(radeon.flags & RADEON_R500))      /* (the RV530 counts by FG_ZBREG_DEST's Z pipes: not yet) */
+            c->occlusion_query = 32;            /* (ZB_ZPASS's counts, a pipe each, summed) */
+    }
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
@@ -2282,10 +2921,17 @@ static void tex_reset(uint32_t start, uint32_t end)
     fk_block = fk_used = 0, fk_count = 0;
     memset(fk_head, 0, sizeof fk_head);
     fd_fmt_ok = 0;
+    q_block = q_off = 0;                        /* (D9: the queries' words with the heap) */
 }
 
 static void stats(dgl_be_stats *s)
 {
+    static unsigned long pd0 = ~0ul, ps0 = ~0ul;
+    if ((pdraws + tnl_prog_draws != pd0 || pskipped != ps0) && (pdraws || pskipped || tnl_prog_draws)) {
+        DGL_WARN("DGL-R300 programs (D7-D9): the card's transform draws %lu, the CPU path's %lu, skipped %lu",
+                 tnl_prog_draws, pdraws, pskipped);
+        pd0 = pdraws + tnl_prog_draws, ps0 = pskipped;
+    }
     memset(s, 0, sizeof *s);
     s->tris_offloaded = tris;                   /* (every triangle: the chip sets them up) */
     s->mem_used = dgl_vram_used();
@@ -2313,5 +2959,9 @@ const dgl_backend dgl_r300_backend = {
     .fbo_free = fbo_free,
     .tex_readback = tex_readback,
     .read_depth = read_depth,
+    .prog_native = r3_prog_native,
+    .query_begin = r3_query_begin,
+    .query_end = r3_query_end,
+    .query_poll = r3_query_poll,
     .stats = stats,
 };

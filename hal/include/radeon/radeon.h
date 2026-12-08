@@ -351,6 +351,7 @@ void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear);
 /* RX3's general path. A vertex: x, y, z, w, then r, g, b, a, then n texture coordinate sets of s, t, r, q (n 0-2). */
 void r300_layout(int n);
 void r300_layout_fog(int n, int fog);
+void r300_layout_vec(int nvec);             /* (D8) nvec four-float vectors after the position into temps 0.. (1-8) */
 /* Texture unit u mipmapped: ARGB8888 levels from w x h (powers of two) down to levels of them, each at
  * r300_mip_offset's place from off; min 0 nearest 1 linear; mip 0 none 1 nearest 2 linear; mag 0 nearest 1 linear. */
 void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag);
@@ -385,6 +386,16 @@ void r300_alpha_test(int on, int func, int ref);
 #define R300_SOP_DECR    4
 #define R300_SOP_INVERT  5
 void r300_stencil(int on, int func, int ref, int mask, int wmask, int fail, int zfail, int zpass);
+/* (D9, R300 and R400 families) the back faces' stencil function and operations (ATI_separate_stencil: the reference
+ * and masks shared), after r300_stencil; the faces called front (cw: clockwise in the target's rows); occlusion
+ * counts: begin clears the counter, end has each pipe write its count to off + 4 pipe (radeon_r300_pipes words) */
+#define R300_SOP_INCR_WRAP 6
+#define R300_SOP_DECR_WRAP 7
+void r300_stencil_back(int on, int func, int fail, int zfail, int zpass);
+void r300_front_face(int cw);
+void r300_query_begin(void);
+void r300_query_end(uint32_t off);
+void r300_hdp_invalidate(void);             /* (the host path's read buffer emptied: the CPU reads the chip's writes) */
 void r300_color_mask(int on);
 /* RX5, for DOS-GL's back end: the colour buffer (ARGB8888 at 32 bits, RGB565 at 16) and the scissor [x0, x1) x
  * [y0, y1); the channels written (bit 0 red, 1 green, 2 blue, 3 alpha); the vertices' w as 1/w (perspective-correct
@@ -400,7 +411,7 @@ void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scal
 void r300_tcl_off(void);
 /* (D6) The engine's inputs from memory in their own types: stream formats (after r300_tcl_on), the streams' pointers,
  * a draw of the vertices in order, and a draw by indices in the packet (-1: too many for one) */
-void r300_tcl_streams(int n, const uint32_t type[6], const uint32_t swz[6]);
+void r300_tcl_streams(int n, const uint32_t *type, const uint32_t *swz);
 extern int r300_tcl_settle;             /* (1: caches flushed and the engine idle after each draw from memory) */
 void r300_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const uint32_t addr[6], int indexed);
 void r300_draw_vbuf(uint32_t prim, uint32_t count);
@@ -463,6 +474,12 @@ typedef struct {
     int proj, cmp, dmode;
 } r300_stage;
 void r300_fprog(int n, const r300_stage *st);
+/* (D8, R300 and R400 families) an ARB fragment program compiled by r300fp.c: its words, nodes, temps and depth
+ * output; its constant slots' values (24-bit floats) */
+struct r300_fp_s;
+void r300_fprog_load(const struct r300_fp_s *f);
+void r300_fprog_consts(const float (*k)[4], int n);
+void r300_tx_enable(uint32_t mask);         /* (D8) the units a program reads on, the rest off */
 void r300_trace_dump(void (*say)(const char *line));   /* the layer's last 32 calls, a DGL-R300TRACE line each */
 /* Glide's colour and alpha combines (RX6) as the fragment program, exactly (differences unclamped until the end): per
  * half the function (R300_GF_*, Glide's GR_COMBINE_FUNCTION_ numbering), local, other, the local alpha and the factor

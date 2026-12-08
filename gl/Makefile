@@ -59,7 +59,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/tnt2/tnt2.c src/tnt2/rankine.c src/tnt2/rkfprog.c src/tnt2/ctxnv40.c src/tnt2/nv40vp.c src/tnt2/nvfp.c src/rg/tnt2.c \
               src/r128/chip.c src/r128/engine2d.c src/r128/cursor.c src/r128/cce.c src/r128/tri.c \
               src/r128/cce_ucode.c src/rg/r128.c \
-              src/radeon/chip.c src/radeon/engine2d.c src/radeon/cursor.c src/radeon/tri.c src/radeon/cp.c \
+              src/radeon/chip.c src/radeon/engine2d.c src/radeon/cursor.c src/radeon/tri.c src/radeon/cp.c src/radeon/r300fp.c \
               src/radeon/cp_ucode.c src/radeon/tcl.c src/radeon/r300tri.c src/radeon/r500fp.c src/radeon/r500vs.c \
               src/radeon/r200tri.c src/radeon/r200tcl.c \
               src/rg/radeon.c src/pir/pir.c \
@@ -97,7 +97,7 @@ build/build_id: FORCE
 # (D7-D9's own code in sections of their own: the linker puts every .text.* after the whole .text, so the fixed
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
-build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o: DJ_CFLAGS += -ffunction-sections
+build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o: DJ_CFLAGS += -ffunction-sections
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -253,15 +253,16 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -Ithird_party/classicube -o $@ $<
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
-UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp
+UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
-UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c
+UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_nv40vp := $(UNIT_progff) $(MGAHAL)/hal/src/tnt2/nv40vp.c
-UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c
+UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
 UNIT_nvfp := $(MGAHAL)/hal/src/pir/pir.c $(MGAHAL)/hal/src/tnt2/nvfp.c
-UNIT_r500vs := $(UNIT_progff) $(MGAHAL)/hal/src/radeon/r500vs.c
+UNIT_r300fp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r300fp.c
+UNIT_r500vs := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_progparse := $(UNIT_progff) src/gl/progparse.c
 UNIT_texstore := src/gl/texstore.c src/gl/texconv.c src/backend/mga/texconv.c
 UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c

@@ -11,6 +11,8 @@
 #include "radeon/radeon.h"
 #include "radeon/r500fp.h"
 #include "radeon/regs_r500.h"
+#include "radeon/r300fp.h"
+#include <math.h>
 #include <string.h>
 
 /* ---- r300tri.c's surroundings: the chip, its register writes captured ---------------------------------------- */
@@ -20,6 +22,7 @@ int radeon_cp_running(void) { return 0; }
 uint32_t *radeon_cp_reserve(int n) { (void)n; return NULL; }
 void radeon_cp_advance(int n) { (void)n; }
 int radeon_r300_pipes(void) { return 1; }
+uint32_t radeon_rd(uint32_t reg) { (void)reg; return 0; }
 uint32_t radeon_r300_tile_config(void) { return 0; }
 
 typedef struct { float v[4]; } vec;
@@ -693,6 +696,336 @@ static void test_cmp(void)
                 }
 }
 
+/* ---- D8: ARB fragment programs on the R500 (r300fp.c's words translated by r300_fprog_load) ------------------- */
+
+static vec PT[128], PH;
+static float PZ;
+static int pbad, pkilled, pnonfinite;
+static const char *pwhy;
+
+static void prule(const char *w) { if (!pbad) pwhy = w; pbad++; }
+
+static void psample(int unit, const float c[4], float out[4])
+{
+    int i;
+    for (i = 0; i < 4; i++)
+        out[i] = 0.25f + 0.5f * sinf(c[i & 1] * (1.0f + (float)unit) + (float)(i * 2 + unit));
+}
+
+static vec pfetch(uint32_t a)
+{
+    const unsigned i = a & 0xFFu;
+    if (a & R500_ADDR_CONST)
+        return kmem[i];
+    if (i >= 128) { prule("a temp past 127"); return V(0, 0, 0, 0); }
+    return PT[i];
+}
+
+static float parg(const vec *rs, const vec *as, int sel, int c, int mod)
+{
+    float x;
+    if (c == R500_SW_0) x = 0;
+    else if (c == R500_SW_HALF) x = 0.5f;
+    else if (c == R500_SW_1) x = 1;
+    else if (c > R500_SW_1) { prule("a swizzle code past 1"); x = 0; }
+    else if (sel == 3) { prule("a presubtract source"); x = 0; }
+    else x = c == R500_SW_A ? as[sel].v[3] : rs[sel].v[c];
+    if (mod == 1) x = -x;
+    else if (mod == 2) x = fabsf(x);
+    else if (mod == 3) x = -fabsf(x);
+    return x;
+}
+
+/* The program in imem, from code_start to its LAST: texture loads (after ALU instructions too: a dependent read's
+ * block), the semaphore's rules per block (its last load waits and acquires; the first ALU instruction after a block
+ * waits), every operation r300fp.c's words translate to, KIL, PROJ, LODBIAS, the depth (ALPHA_W_OMASK) */
+static void prun(void)
+{
+    unsigned pc;
+    int after_tex = 0;
+    for (pc = code_start; pc <= code_end && pc < 512 && !pkilled; pc++) {
+        const uint32_t *w = imem + pc * 6;
+        const int type = (int)(w[0] & 3u);
+        if (type == 3) {
+            const int unit = (int)(w[1] >> 16 & 15u), op = (int)(w[1] >> 22 & 7u);
+            const int src = (int)(w[2] & 127u), dst = (int)(w[2] >> 16 & 127u);
+            float c[4];
+            int k;
+            if ((w[2] >> 8 & 0xFFu) != 0xE4u || (w[2] >> 24) != 0xE4u)
+                prule("a texture swizzle not xyzw");
+            if (pc + 1 <= code_end && (imem[(pc + 1) * 6] & 3u) != 3u &&
+                (!(w[1] & R500_TEX_SEM_ACQUIRE) || !(w[0] & R500_INST_TEX_SEM_WAIT)))
+                prule("a block's last load without the semaphore");
+            memcpy(c, PT[src].v, sizeof c);
+            for (k = 0; k < 4; k++)
+                if (!isfinite(c[k])) pnonfinite = 1;
+            if (op == 2) {
+                if (c[0] < 0 || c[1] < 0 || c[2] < 0 || c[3] < 0)
+                    pkilled = 1;
+                if (w[0] >> 11 & 15u)
+                    prule("KIL writing a temp");
+            } else if (op == 1 || op == 3 || op == 4) {
+                vec t;
+                if (op == 3 && c[3] != 0)
+                    c[0] /= c[3], c[1] /= c[3], c[2] /= c[3];
+                psample(unit, c, t.v);
+                for (k = 0; k < 4; k++)
+                    if ((k < 3 ? w[0] >> (11 + k) : w[0] >> 14) & 1u)
+                        PT[dst].v[k] = t.v[k];
+            } else
+                prule("a texture operation");
+            after_tex = 1;
+        } else if (type == 0 || type == 1) {
+            vec rs[3], as[3], r;
+            const uint32_t ri = w[3], ai = w[4], rgba = w[5];
+            const int rop = (int)(rgba & 15u), aop = (int)(ai & 15u);
+            float a[3][3], al[3], dot = 0;
+            int i, c, k;
+            if (after_tex && !(w[0] & R500_INST_TEX_SEM_WAIT))
+                prule("the ALU instruction after a block not waiting");
+            after_tex = 0;
+            for (i = 0; i < 3; i++)
+                rs[i] = pfetch(w[1] >> (10 * i) & 0x3FFu), as[i] = pfetch(w[2] >> (10 * i) & 0x3FFu);
+            for (c = 0; c < 3; c++) {
+                a[0][c] = parg(rs, as, (int)(ri & 3u), (int)(ri >> (2 + 3 * c) & 7u), (int)(ri >> 11 & 3u));
+                a[1][c] = parg(rs, as, (int)(ri >> 13 & 3u), (int)(ri >> (15 + 3 * c) & 7u), (int)(ri >> 24 & 3u));
+                a[2][c] = parg(rs, as, (int)(rgba >> 12 & 3u), (int)(rgba >> (14 + 3 * c) & 7u), (int)(rgba >> 23 & 3u));
+            }
+            al[0] = parg(rs, as, (int)(ai >> 12 & 3u), (int)(ai >> 14 & 7u), (int)(ai >> 17 & 3u));
+            al[1] = parg(rs, as, (int)(ai >> 19 & 3u), (int)(ai >> 21 & 7u), (int)(ai >> 24 & 3u));
+            al[2] = parg(rs, as, (int)(rgba >> 25 & 3u), (int)(rgba >> 27 & 7u), (int)(rgba >> 30 & 3u));
+            if (rop == R500_ALU_RGBA_OP_DP3 || rop == R500_ALU_RGBA_OP_DP4) {
+                dot = a[0][0] * a[1][0] + a[0][1] * a[1][1] + a[0][2] * a[1][2];
+                if (rop == R500_ALU_RGBA_OP_DP4)
+                    dot += al[0] * al[1];
+            }
+            switch (aop) {
+            case 0: r.v[3] = al[0] * al[1] + al[2]; break;
+            case 1: if (rop != 1 && rop != 2) prule("the alpha DP without the RGB dot"); r.v[3] = dot; break;
+            case 2: r.v[3] = al[0] < al[1] ? al[0] : al[1]; break;
+            case 3: r.v[3] = al[0] > al[1] ? al[0] : al[1]; break;
+            case 6: r.v[3] = al[2] >= 0 ? al[0] : al[1]; break;
+            case 7: r.v[3] = al[0] - floorf(al[0]); break;
+            case 8: r.v[3] = exp2f(al[0]); break;
+            case 9: r.v[3] = log2f(al[0]); break;
+            case 10: r.v[3] = 1.0f / al[0]; break;
+            case 11: r.v[3] = 1.0f / sqrtf(al[0]); break;
+            default: prule("an alpha op"); r.v[3] = 0; break;
+            }
+            if (aop >= 8 && aop <= 11 && !(fabsf(r.v[3]) < 1e5f))
+                pnonfinite = 1;                         /* (near a pole: the last bit of the operand decides) */
+            for (c = 0; c < 3; c++)
+                switch (rop) {
+                case 0: r.v[c] = a[0][c] * a[1][c] + a[2][c]; break;
+                case 1: case 2: r.v[c] = dot; break;
+                case 4: r.v[c] = a[0][c] < a[1][c] ? a[0][c] : a[1][c]; break;
+                case 5: r.v[c] = a[0][c] > a[1][c] ? a[0][c] : a[1][c]; break;
+                case 8: r.v[c] = a[2][c] >= 0 ? a[0][c] : a[1][c]; break;
+                case 9: r.v[c] = a[0][c] - floorf(a[0][c]); break;
+                case 10:                                /* (SOP: the alpha unit's transcendental, replicated) */
+                    if (aop < 8 || aop > 11) prule("SOP of a non-transcendental");
+                    r.v[c] = r.v[3];
+                    break;
+                default: prule("an RGB op"); r.v[c] = 0; break;
+                }
+            if ((ri >> 26 & 7u) || (ai >> 26 & 7u))
+                prule("an output modifier");
+            for (c = 0; c < 3; c++)
+                if (w[0] & R500_INST_RGB_CLAMP)
+                    r.v[c] = clampf(r.v[c]);
+            if (w[0] & R500_INST_ALPHA_CLAMP)
+                r.v[3] = clampf(r.v[3]);
+            for (c = 0; c < 4; c++)
+                if (!isfinite(r.v[c]) && ((c < 3 ? w[0] >> (11 + c) : w[0] >> 14) & 1u))
+                    pnonfinite = 1;
+            k = (int)(rgba >> 4 & 127u);
+            for (c = 0; c < 3; c++)
+                if (w[0] >> (11 + c) & 1u)
+                    PT[k].v[c] = r.v[c];
+            k = (int)(ai >> 4 & 127u);
+            if (w[0] & R500_INST_ALPHA_WMASK)
+                PT[k].v[3] = r.v[3];
+            for (c = 0; c < 3; c++)
+                if (w[0] >> (15 + c) & 1u)
+                    PH.v[c] = r.v[c];
+            if (w[0] & R500_INST_ALPHA_OMASK)
+                PH.v[3] = r.v[3];
+            if (ai >> 31)
+                PZ = r.v[3];
+            if ((type == 1) != (((w[0] >> 15 & 15u) != 0) || (ai >> 31)))
+                prule("OUT exactly when it writes a result");
+        } else
+            prule("an instruction type");
+        if (w[0] & R500_INST_LAST) {
+            if (pc != code_end || !(w[0] & R500_INST_TEX_SEM_WAIT))
+                prule("LAST not the last, or not waiting");
+            return;
+        }
+    }
+    if (!pkilled)
+        prule("no LAST");
+}
+
+static unsigned prng = 0x5A5A5Au;
+static unsigned prnd(unsigned n) { prng = prng * 1664525u + 1013904223u; return (prng >> 8) % n; }
+static float pfrnd(float lo, float hi) { return lo + (hi - lo) * (float)prnd(10001) / 10000.0f; }
+
+static pir_src psrc(int nt)
+{
+    static const int ins[] = { PIR_FI_COL0, PIR_FI_COL1, PIR_FI_FOGC, PIR_FI_TEX0, PIR_FI_TEX0 + 1 };
+    pir_src s;
+    int c, w = (int)prnd(10);
+    if (w < 4 && nt > 0) s = pir_s(PIR_TEMP, (int)prnd((unsigned)nt));
+    else if (w < 7) s = pir_s(PIR_INPUT, ins[prnd(5)]);
+    else s = pir_s(PIR_CONST, (int)prnd(7));
+    s.swz = 0;
+    if (prnd(3) == 0) s.swz = PIR_SWZ_XYZW;
+    else for (c = 0; c < 4; c++) s.swz |= (uint16_t)((prnd(20) == 0 ? PIR_ZERO + prnd(2) : prnd(4)) << (4 * c));
+    s.neg = (uint8_t)(prnd(4) == 0 ? prnd(16) : prnd(2) ? 0 : 15);
+    return s;
+}
+
+static int pmake(pir_prog *p)
+{
+    static const int ops[] = { PIR_ABS, PIR_ADD, PIR_CMP, PIR_DP3, PIR_DP4, PIR_DPH, PIR_DST, PIR_EX2, PIR_FLR, PIR_FRC,
+                               PIR_KIL, PIR_LG2, PIR_LRP, PIR_MAD, PIR_MAX, PIR_MIN, PIR_MOV, PIR_MUL, PIR_POW, PIR_RCP,
+                               PIR_RSQ, PIR_SGE, PIR_SLT, PIR_SUB, PIR_TEX, PIR_TXB, PIR_TXP, PIR_XPD };
+    const int n = 2 + (int)prnd(10);
+    int i, nt = 0;
+    pir_init(p, PIR_FRAGMENT);
+    for (i = 0; i < n; i++) {
+        const int op = ops[prnd(sizeof ops / sizeof ops[0])];
+        pir_src a = psrc(nt), b = psrc(nt), c = psrc(nt);
+        const unsigned mask = prnd(3) == 0 ? 15u : 1u + prnd(15);
+        const int t = nt < 8 && (nt == 0 || prnd(2)) ? nt++ : (int)prnd((unsigned)nt);
+        int at;
+        if (op == PIR_POW)
+            a = pir_scalar(pir_s(PIR_CONST, 7), PIR_X);
+        if (op == PIR_KIL)
+            at = pir_emit(p, op, pir_d(PIR_NONE, 0, 0), a, pir_s(PIR_NONE, 0), pir_s(PIR_NONE, 0));
+        else if (op == PIR_TEX || op == PIR_TXB || op == PIR_TXP) {
+            a = pir_s(PIR_INPUT, PIR_FI_TEX0 + (int)prnd(2));
+            if (prnd(3) == 0 && nt > 0) a = pir_s(PIR_TEMP, (int)prnd((unsigned)nt));
+            at = pir_emit(p, op, pir_d(PIR_TEMP, t, mask), a, pir_s(PIR_NONE, 0), pir_s(PIR_NONE, 0));
+            if (at >= 0) p->ins[at].unit = (uint8_t)prnd(4), p->ins[at].target = PIR_TEX_2D;
+        } else
+            at = (prnd(5) == 0 ? pir_emit_sat : pir_emit)(p, op, pir_d(PIR_TEMP, t, mask), a, b, c);
+        if (at < 0) return -1;
+    }
+    if (!nt) return -1;
+    pir_emit(p, PIR_MOV, pir_d(PIR_OUTPUT, PIR_FO_COLOR, 15u), pir_s(PIR_TEMP, nt - 1), pir_s(PIR_NONE, 0),
+             pir_s(PIR_NONE, 0));
+    if (prnd(4) == 0)
+        pir_emit_sat(p, PIR_MOV, pir_d(PIR_OUTPUT, PIR_FO_DEPTH, 4u), pir_scalar(pir_s(PIR_TEMP, 0), PIR_Y),
+                     pir_s(PIR_NONE, 0), pir_s(PIR_NONE, 0));
+    p->ntemps = nt;
+    for (i = 0; i < p->n; i++) {
+        int j;
+        for (j = 0; j < 3; j++)
+            if (p->ins[i].s[j].file == PIR_INPUT) p->inputs |= 1u << p->ins[i].s[j].index;
+        if (p->ins[i].d.file == PIR_OUTPUT) p->outputs |= 1u << p->ins[i].d.index;
+    }
+    return 0;
+}
+
+static void ref_sample(pir_env *e, int unit, int target, int op, const float coords[4], float out[4])
+{
+    (void)e, (void)target, (void)op;
+    psample(unit, coords, out);
+}
+
+static int p_close(float a, float b)
+{
+    if (!isfinite(a) || !isfinite(b))
+        return !isfinite(a) && !isfinite(b) ? 1 : fabsf(isfinite(a) ? a : b) > 1e6f;
+    return fabsf(a - b) <= 2e-3f * (1.0f + fabsf(a) + fabsf(b));
+}
+
+static void test_programs(void)
+{
+    static pir_prog p;
+    static r300_fp o;
+    float k[8][4], kv[R300FP_CONSTS][4];
+    int n, made = 0, compiled = 0, broke = 0, mism = 0, skipped = 0, j, c;
+    for (n = 0; n < 2000; n++) {
+        int f;
+        if (pmake(&p) != 0)
+            continue;
+        made++;
+        for (j = 0; j < 8; j++)
+            for (c = 0; c < 4; c++) k[j][c] = pfrnd(-2.0f, 2.0f);
+        k[7][0] = pfrnd(0.2f, 3.0f);
+        if (r300_fp_compile(&p, &o) != 0)
+            continue;
+        compiled++;
+        forbidden = 0;
+        r300_fprog_load(&o);
+        r300_fp_consts(&o, (const float (*)[4])k, kv);
+        r300_fprog_consts((const float (*)[4])kv, o.nconst);
+        CHECK(forbidden == 0);
+        for (f = 0; f < 3; f++) {
+            float gin[PIR_FI_COUNT][4], gout[PIR_FO_COUNT][4];
+            pir_env e;
+            int ok = 1;
+            memset(gin, 0, sizeof gin), memset(gout, 0, sizeof gout);
+            for (j = 0; j < PIR_FI_COUNT; j++)
+                for (c = 0; c < 4; c++) gin[j][c] = pfrnd(-1.5f, 1.5f);
+            gin[PIR_FI_FOGC][1] = gin[PIR_FI_FOGC][2] = 0.0f, gin[PIR_FI_FOGC][3] = 1.0f;
+            memset(PT, 0, sizeof PT);
+            for (j = 0; j < PIR_FI_COUNT; j++)
+                if (o.in_temp[j] >= 0)
+                    memcpy(PT[o.in_temp[j]].v, gin[j], sizeof gin[j]);
+            memset(&PH, 0, sizeof PH), PZ = 0, pkilled = 0, pbad = 0, pnonfinite = 0;
+            memset(&e, 0, sizeof e);
+            e.in = (const float (*)[4])gin, e.out = gout, e.k = (const float (*)[4])k, e.sample = ref_sample;
+            pir_run(&p, &e);
+            prun();
+            if (pbad) {
+                if (broke < 5)
+                    printf("r500 programs: a rule broken: %s (%d instructions, %d ALU, %d tex, %d nodes)\n", pwhy, p.n,
+                           o.nalu, o.ntex, o.nodes);
+                broke++;
+                break;
+            }
+            if (pnonfinite) { skipped++; continue; }
+            if (e.killed != pkilled) ok = 0;
+            else if (!pkilled) {
+                for (c = 0; c < 4; c++)
+                    if (!p_close(gout[PIR_FO_COLOR][c], PH.v[c])) ok = 0;
+                if ((p.outputs >> PIR_FO_DEPTH & 1u) && !p_close(gout[PIR_FO_DEPTH][2], PZ)) ok = 0;
+            }
+            if (!ok) {
+                if (mism < 5)
+                    printf("r500 programs: mismatch: ref %g %g %g %g (killed %d), chip %g %g %g %g (killed %d)\n",
+                           gout[0][0], gout[0][1], gout[0][2], gout[0][3], e.killed, PH.v[0], PH.v[1], PH.v[2], PH.v[3],
+                           pkilled);
+                if (mism < 2) {
+                    for (j = 0; j < p.n; j++) {
+                        const pir_inst *q = &p.ins[j];
+                        int m;
+                        printf("   %s%s d%d.%d[%x]", pir_op_name(q->op), q->sat ? "_SAT" : "", q->d.file, q->d.index,
+                               q->d.mask);
+                        for (m = 0; m < pir_op_srcs(q->op); m++)
+                            printf(" s%d.%d/%04x/%x", q->s[m].file, q->s[m].index, q->s[m].swz, q->s[m].neg);
+                        printf("\n");
+                    }
+                    printf("   nodes %d alu %d tex %d inputs:", o.nodes, o.nalu, o.ntex);
+                    for (j = 0; j < PIR_FI_COUNT; j++)
+                        if (o.in_temp[j] >= 0) printf(" %d->t%d", j, o.in_temp[j]);
+                    printf("\n");
+                }
+                mism++;
+                break;
+            }
+        }
+    }
+    CHECK(made > 1500 && compiled > made * 8 / 10);
+    CHECK(broke == 0);
+    CHECK(mism == 0);
+    printf("r500 programs: %d made, %d compiled, %d rule breaks, %d mismatches, %d fragments past infinities\n", made,
+           compiled, broke, mism, skipped);
+}
+
 void unit_run(void)
 {
     test_words();
@@ -702,5 +1035,6 @@ void unit_run(void)
     test_fog();
     test_glide();
     test_cmp();
+    test_programs();
     CHECK(cases >= 771 + 192);                      /* (every case above ran; D10's compares) */
 }

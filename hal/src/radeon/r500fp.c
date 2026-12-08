@@ -59,11 +59,20 @@ void r500_alu_words(const r500_alu *a, uint32_t w[6])
  * showed the coordinates, read before the load had written them (R5-3, 2026-12-02). */
 void r500_tex_words(int unit, int src, int dst, int proj, int last, uint32_t w[6])
 {
-    w[0] = R500_INST_TYPE_TEX | (last ? R500_INST_TEX_SEM_WAIT : 0u) | (7u << R500_INST_RGB_WMASK_SHIFT) |
-           R500_INST_ALPHA_WMASK | R500_INST_RGB_CLAMP | R500_INST_ALPHA_CLAMP;
-    w[1] = R500_TEX_ID(unit) | (proj ? R500_TEX_INST_PROJ : R500_TEX_INST_LD) | (last ? R500_TEX_SEM_ACQUIRE : 0u) |
+    r500_tex_op_words(unit, src, dst, proj ? 3 : 1, last, 1, w);
+}
+
+/* (D8) The same for an operation (the R300's numbers, the R500's too: 1 LD, 2 KIL, 3 PROJ, 4 LODBIAS), clamped or
+ * not (an ARB program's texel isn't: the formats' own range); KIL writes nothing */
+void r500_tex_op_words(int unit, int src, int dst, int op, int last, int clamp, uint32_t w[6])
+{
+    const int kil = op == 2;
+    w[0] = R500_INST_TYPE_TEX | (last ? R500_INST_TEX_SEM_WAIT : 0u) |
+           (kil ? 0u : (7u << R500_INST_RGB_WMASK_SHIFT) | R500_INST_ALPHA_WMASK) |
+           (clamp ? R500_INST_RGB_CLAMP | R500_INST_ALPHA_CLAMP : 0u);
+    w[1] = R500_TEX_ID(kil ? 0 : unit) | ((uint32_t)op << 22) | (last ? R500_TEX_SEM_ACQUIRE : 0u) |
            R500_TEX_IGNORE_UNCOVERED;
-    w[2] = R500_TEX_SRC_ADDR(src) | (0xE4u << R500_TEX_SRC_SWIZ_SHIFT) | R500_TEX_DST_ADDR(dst) |
+    w[2] = R500_TEX_SRC_ADDR(src) | (0xE4u << R500_TEX_SRC_SWIZ_SHIFT) | R500_TEX_DST_ADDR(kil ? 0 : dst) |
            (0xE4u << R500_TEX_DST_SWIZ_SHIFT);
     w[3] = w[4] = w[5] = 0;
 }
@@ -165,8 +174,8 @@ void r500_from_r300(uint32_t ra, uint32_t ri, uint32_t aa, uint32_t ai, uint32_t
     const r500_arg rC = rgb_sel(ri >> 14 & 31u, ri >> 19 & 3u);
     const r500_arg aA = alpha_sel(ai & 31u, ai >> 5 & 3u), aB = alpha_sel(ai >> 7 & 31u, ai >> 12 & 3u);
     const r500_arg aC = alpha_sel(ai >> 14 & 31u, ai >> 19 & 3u);
-    const uint32_t romask = ra >> 26 & 7u, aomask = aa >> 24 & 1u;
-    w[0] = ((romask || aomask) ? R500_INST_TYPE_OUT : R500_INST_TYPE_ALU) |
+    const uint32_t romask = ra >> 26 & 7u, aomask = aa >> 24 & 1u, depth = aa >> 27 & 1u;
+    w[0] = ((romask || aomask || depth) ? R500_INST_TYPE_OUT : R500_INST_TYPE_ALU) |
            ((ra >> 23 & 7u) << R500_INST_RGB_WMASK_SHIFT) | ((aa >> 23 & 1u) ? R500_INST_ALPHA_WMASK : 0u) |
            (romask << R500_INST_RGB_OMASK_SHIFT) | (aomask ? R500_INST_ALPHA_OMASK : 0u) |
            ((ri >> 30 & 1u) ? R500_INST_RGB_CLAMP : 0u) | ((ai >> 30 & 1u) ? R500_INST_ALPHA_CLAMP : 0u);
@@ -180,7 +189,7 @@ void r500_from_r300(uint32_t ra, uint32_t ri, uint32_t aa, uint32_t ai, uint32_t
            ((uint32_t)aA.sw[0] << R500_ALPHA_SWIZ_A_SHIFT) | ((uint32_t)aA.mod << R500_ALPHA_MOD_A_SHIFT) |
            ((uint32_t)aB.sel << R500_ALPHA_SEL_B_SHIFT) | ((uint32_t)aB.sw[0] << R500_ALPHA_SWIZ_B_SHIFT) |
            ((uint32_t)aB.mod << R500_ALPHA_MOD_B_SHIFT) | ((ai >> 27 & 7u) << R500_ALPHA_OMOD_SHIFT) |
-           R500_ALPHA_TARGET(0);
+           R500_ALPHA_TARGET(0) | (depth ? 1u << 31 : 0u);     /* (D8: the R300's DSTA_DEPTH: R500_ALPHA_W_OMASK) */
     w[5] = (ri >> 23 & 15u) | R500_ALU_RGBA_ADDRD(ra >> 18 & 31u) | ((uint32_t)rC.sel << R500_ALU_RGBA_SEL_C_SHIFT) |
            (sw3(&rC) << R500_ALU_RGBA_SWIZ_C_SHIFT) | ((uint32_t)rC.mod << R500_ALU_RGBA_MOD_C_SHIFT) |
            ((uint32_t)aC.sel << R500_ALU_RGBA_ALPHA_SEL_C_SHIFT) |

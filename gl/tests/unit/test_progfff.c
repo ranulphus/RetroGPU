@@ -6,6 +6,7 @@
 #include "../../src/gl/gl_prog.h"
 #include "../../src/gl/gl_tex.h"
 #include "tnt2/nvfp.h"
+#include "radeon/r300fp.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,7 +41,8 @@ void unit_run(void)
     static pir_prog p;
     static dgl_ptable t;
     static tnt2_nvfp nf;
-    int n, bad_build = 0, bad_size = 0, bad_range = 0, most = 0, bad_nv = 0;
+    static r300_fp rf;
+    int n, bad_build = 0, bad_size = 0, bad_range = 0, most = 0, bad_nv = 0, r3_try = 0, r3_unfit = 0, r3_most = 0;
     for (n = 0; n < 4000; n++) {
         dgl_fff_key k;
         float in[4][PIR_FI_COUNT][4], out[4][PIR_FO_COUNT][4];
@@ -77,6 +79,15 @@ void unit_run(void)
             most = alu;
         if (tnt2_nvfp_compile(&p, 0, &nf) != 0 || tnt2_nvfp_compile(&p, 1, &nf) != 0)
             bad_nv++;                           /* (the FX 5200's and the GeForce 6/7's compiler takes every one) */
+        if (k.target[0] != 3 && k.target[1] != 3) {     /* (the R300 family's compare: r300_fprog's, not the IR's) */
+            r3_try++;
+            if (r300_fp_compile(&p, &rf) != 0) {
+                if (r3_unfit < 3)
+                    printf("progfff: r300fp: %s\n", rf.error);
+                r3_unfit++;
+            } else if (rf.nalu > r3_most)
+                r3_most = rf.nalu;
+        }
         /* run it: random colours, the table's constants as random values, fog coordinate in range */
         for (i = 0; i < t.n; i++)
             for (c = 0; c < 4; c++)
@@ -107,6 +118,9 @@ void unit_run(void)
     CHECK(bad_size == 0);
     CHECK(bad_range == 0);
     CHECK(bad_nv == 0);
+    CHECK(r3_unfit == 0);                       /* (two units' environments fit the R300's 64 and four nodes) */
+    printf("progfff: two units on the R300 family: %d states, %d past its limits, at most %d ALU instructions\n",
+           r3_try, r3_unfit, r3_most);
     if (bad_build || bad_size || bad_range)
         printf("progfff: %d failed to build or run, %d too large, %d out of range (most ALU %d)\n", bad_build,
                bad_size, bad_range, most);

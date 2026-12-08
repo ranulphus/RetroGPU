@@ -54,6 +54,7 @@
 #define     RADEON_SOFT_RESET_RB    (1u << 6)
 #define RADEON_CONFIG_MEMSIZE       0x00F8
 #define RADEON_HOST_PATH_CNTL       0x0130
+#define RADEON_HDP_READ_BUFFER_INVALIDATE (1u << 27)   /* (the host path's read buffer emptied: the DRM's fences) */
 #define     RADEON_HDP_SOFT_RESET   (1u << 26)
 #define RADEON_MC_FB_LOCATION       0x0148      /* (the frame buffer in the chip's own address space: start >> 16 in
                                                  * the low word, end >> 16 in the high) */

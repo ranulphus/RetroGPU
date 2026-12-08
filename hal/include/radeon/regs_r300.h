@@ -223,6 +223,10 @@
 /* (which pipes take the register writes, Mesa's r300_emit.c: 0xF every pipe; it reset it to that after its per-pipe
  * query writes. A one-pipe RV3xx never cares; the X700's two do) */
 #define R300_SU_REG_DEST 0x42C8
+#define R300_ZB_ZPASS_DATA 0x4f58                /* (D9: the passed-sample counter, cleared by a write) */
+#define R300_ZB_ZPASS_ADDR 0x4f5c                /* (... written to this GPU address by the pipes SU_REG_DEST selects) */
+#define R300_ZB_STENCIL_FRONT_BACK (1u << 4)     /* (ZB_CNTL: the back faces' function and operations their own) */
+#define R300_ZB_BACK_SHIFT 12                    /* (ZSTENCILCNTL: the back faces' fields, the front's 12 bits up) */
 #define R300_RASTER_PIPE_SELECT_ALL 0xFu
 #define R300_ALU_CODE_OFFSET(x) ((x) << 0)
 #define R300_ALU_CODE_SIZE(x) ((x) << 6)

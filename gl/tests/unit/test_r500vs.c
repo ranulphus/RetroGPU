@@ -11,6 +11,7 @@
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "radeon/r500vs.h"
+#include "../../src/gl/progparse.h"
 #include "ffstate.h"
 #include "randprog.h"
 #include <string.h>
@@ -94,12 +95,14 @@ static int run_pvs(const r500_vs *v)
             if ((!math && op > 14) || (math && op > 17) || (math && (op == R500VS_ME_SIN || op == R500VS_ME_COS)))
                 complain("an opcode the R300 family hasn't", pc);
         }
-        /* the source rules: no two different inputs, no two different (or relative) constants */
+        /* the source rules: no two different inputs, no two different constants (a relative one and another, or
+         * two relative ones at different places; the same relative constant twice is one: Mesa's unused operands
+         * copy source 0's register with its relative bit, and the X700 draws t55's ARL program so, 2026-12-08) */
         for (i = 1; i < 4; i++)
             for (j = i + 1; j < 4; j++) {
                 const uint32_t x = w[i], y = w[j];
                 if ((x & 3u) == (y & 3u) && ((x & 3u) == 1 || (x & 3u) == 2) &&
-                    ((x >> 5 & 0xFFu) != (y >> 5 & 0xFFu) || (x >> 4 & 1u) || (y >> 4 & 1u)))
+                    ((x >> 5 & 0xFFu) != (y >> 5 & 0xFFu) || (x >> 4 & 1u) != (y >> 4 & 1u)))
                     complain("two different inputs or constants", pc);
             }
         {
@@ -282,6 +285,88 @@ static int compare(const pir_prog *p, const float (*k)[4], const char *what)
     return ok;
 }
 
+/* t55's vertex programs (DOS-GL's parser), their inputs on streams in input order as the R300 back end's
+ * tnl_prog_draw maps them, the outputs where the fixed function's fragments read them */
+static const char *const conf_vp[] = {
+    "!!ARBvp1.0\nATTRIB pos = vertex.position;\nATTRIB col = vertex.attrib[3];\nPARAM mvp[4] = { state.matrix.mvp };\n"
+    "PARAM tint = program.local[1];\nPARAM shift = program.env[2];\nTEMP p;\nADD p, pos, shift;\n"
+    "DP4 result.position.x, mvp[0], p;\nDP4 result.position.y, mvp[1], p;\nDP4 result.position.z, mvp[2], p;\n"
+    "DP4 result.position.w, mvp[3], p;\nMUL result.color, col, tint;\nEND\n",
+    "!!ARBvp1.0\nPARAM pal[4] = { {1,0,0,1}, {0,1,0,1}, {0,0,1,1}, {1,1,0,1} };\nADDRESS a;\n"
+    "ARL a.x, vertex.attrib[5].x;\nMOV result.color, pal[a.x];\n"
+    "DP4 result.position.x, state.matrix.mvp.row[0], vertex.position;\n"
+    "DP4 result.position.y, state.matrix.mvp.row[1], vertex.position;\n"
+    "DP4 result.position.z, state.matrix.mvp.row[2], vertex.position;\n"
+    "DP4 result.position.w, state.matrix.mvp.row[3], vertex.position;\nEND\n",
+    "!!ARBvp1.0\nOPTION ARB_position_invariant;\nPARAM m[4] = { state.matrix.program[0] };\n"
+    "PARAM amb = state.lightprod[0].front.ambient;\nTEMP c;\nDP4 c.x, m[0], vertex.color;\nDP4 c.y, m[1], vertex.color;\n"
+    "DP4 c.z, m[2], vertex.color;\nADD result.color.xyz, c, amb;\nMOV result.color.w, 1.0;\nEND\n",
+    "!!ARBvp1.0\nDP4 result.position.x, state.matrix.mvp.row[0], vertex.position;\n"
+    "DP4 result.position.y, state.matrix.mvp.row[1], vertex.position;\n"
+    "DP4 result.position.z, state.matrix.mvp.row[2], vertex.position;\n"
+    "DP4 result.position.w, state.matrix.mvp.row[3], vertex.position;\n"
+    "MUL result.texcoord[0], vertex.texcoord[0], {3, 2, 1, 1};\nMOV result.color, vertex.color;\nTEMP f;\n"
+    "DP4 f.x, state.matrix.modelview.row[2], vertex.position;\nMUL result.fogcoord.x, f.x, -1;\nEND\n",
+};
+
+static void conf_vps(void)
+{
+    static dgl_arbprog ap;
+    static r500_vs v;
+    int i, j, c, vtx, imap[PIR_VI_COUNT], omap[PIR_VO_COUNT], ni;
+    for (i = 0; i < (int)(sizeof conf_vp / sizeof conf_vp[0]); i++) {
+        float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
+        float k[64][4];
+        pir_env e;
+        int ok = 1;
+        CHECK(dgl_arb_parse(PIR_VERTEX, conf_vp[i], (int)strlen(conf_vp[i]), 0, &ap) == 0);
+        for (ni = 0, j = 0; j < PIR_VI_COUNT; j++)
+            imap[j] = ap.prog.inputs >> j & 1u ? ni++ : -1;
+        for (j = 0; j < PIR_VO_COUNT; j++)
+            omap[j] = -1;
+        omap[PIR_VO_HPOS] = 0, omap[PIR_VO_COL0] = 1, omap[PIR_VO_TEX0] = 2, omap[PIR_VO_FOGC] = 3;
+        if (r500_vs_compile_family(&ap.prog, imap, omap, 0, R500VS_FAMILY_R3XX, &v) != 0) {
+            fprintf(stderr, "t55 program %d: no compile: %s\n", i, v.error);
+            unit_failures++;
+            continue;
+        }
+        fam = R500VS_FAMILY_R3XX;
+        for (j = 0; j < ap.tab.n && j < 64; j++)
+            for (c = 0; c < 4; c++)
+                k[j][c] = ap.tab.src[j].kind == DGL_PK_LITERAL ? ap.tab.v[j][c] : rr(-2, 2);
+        for (j = 0; j < ap.tab.n && j < 64; j++)
+            memcpy(C[j], k[j], sizeof k[j]);
+        for (vtx = 0; vtx < 8; vtx++) {
+            memset(in, 0, sizeof in), memset(out, 0, sizeof out), memset(O, 0, sizeof O), memset(IN, 0, sizeof IN);
+            for (j = 0; j < PIR_VI_COUNT; j++)
+                for (c = 0; c < 4; c++)
+                    in[j][c] = rr(-2, 2);
+            in[PIR_VI_GENERIC0 + 5][0] = (float)(vtx & 3) + 0.3f;     /* (the palette index: 0..3) */
+            for (j = 0; j < PIR_VI_COUNT; j++)
+                if (imap[j] >= 0)
+                    memcpy(IN[imap[j]], in[j], sizeof IN[0]);
+            memset(&e, 0, sizeof e);
+            e.in = (const float (*)[4])in, e.out = out, e.k = (const float (*)[4])k;
+            pir_run(&ap.prog, &e);
+            bad = 0;
+            if (!run_pvs(&v))
+                ok = 0;
+            for (j = 0; j < PIR_VO_COUNT; j++)
+                if ((ap.prog.outputs >> j & 1u) && omap[j] >= 0)
+                    for (c = 0; c < 4; c++)
+                        if ((j != PIR_VO_FOGC || c == 0) && !close(O[omap[j]][c], out[j][c])) {
+                            if (ok)
+                                fprintf(stderr, "t55 program %d: output %d.%d %g, want %g\n", i, j, c, O[omap[j]][c],
+                                        out[j][c]);
+                            ok = 0;
+                        }
+        }
+        fprintf(stderr, "t55 program %d: %d PVS instructions, %d inputs, %s\n", i, v.n, ni, ok ? "as pir_run" : "WRONG");
+        if (!ok)
+            unit_failures++;
+    }
+}
+
 void unit_run(void)
 {
     static pir_prog p;
@@ -293,6 +378,7 @@ void unit_run(void)
         in_map[i] = i < 16 ? i : -1;
     for (i = 0; i < PIR_VO_COUNT; i++)          /* (the clip distances: the VAP's planes, not the program's) */
         out_map[i] = i < PIR_VO_CLIP0 ? i : -1;
+    conf_vps();
     for (fam = R500VS_FAMILY_R5XX; fam >= R500VS_FAMILY_R3XX; fam--) {
         int ff_refused;
         programs = compared = refused = refused_trig = 0;
