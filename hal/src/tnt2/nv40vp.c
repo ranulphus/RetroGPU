@@ -23,6 +23,7 @@ typedef struct {
     const pir_prog *p;
     int base, scratch0, scratch, nk;
     int nv30;                           /* the NV30 family's words (nv30_vp_compile) */
+    int tshift;                         /* (1 with ARL: the program's temps from 1, temp 0 ARL's destination) */
     const char *err;
 } cc;
 
@@ -216,7 +217,7 @@ static hsrc reg_of(cc *c, const pir_src *s)
     memset(&h, 0, sizeof h);
     h.swz[0] = 0, h.swz[1] = 1, h.swz[2] = 2, h.swz[3] = 3;
     switch (s->file) {
-    case PIR_TEMP: h.kind = HS_TEMP, h.index = s->index; break;
+    case PIR_TEMP: h.kind = HS_TEMP, h.index = s->index + c->tshift; break;
     case PIR_INPUT:
         h.kind = HS_INPUT, h.index = s->index;
         if (s->index > 15)
@@ -445,8 +446,8 @@ static void one(cc *c, const pir_inst *in)
          * distance's place) */
         pir_inst t = *in;
         pir_src x;
-        const int stage = c->scratch0 + 4;
-        if (stage >= 31)
+        const int stage = c->scratch0 + 4 - c->tshift;     /* (a pir temp: + tshift where it's mapped) */
+        if (stage + c->tshift >= 31)
             fail(c, "too many temps");
         t.d = pir_d(PIR_TEMP, stage, 1u), t.sat = in->sat;
         one(c, &t);
@@ -460,9 +461,11 @@ static void one(cc *c, const pir_inst *in)
         s[i] = legal(c, &in->s[i]);
     /* the destination */
     if (in->d.file == PIR_TEMP)
-        dk = HS_TEMP, di = in->d.index;
-    else if (in->d.file == PIR_ADDR)
-        dk = HS_NONE, di = 0;
+        dk = HS_TEMP, di = in->d.index + c->tshift;
+    else if (in->d.file == PIR_ADDR)        /* (ARL: A0 the opcode's, the destination temp 0 with the mask, as Mesa's
+                                             * r_address (NVFXSR_TEMP 0); with the temp field's "none" the 7600 GT and
+                                             * the FX 5200 left A0 unset: t55's palette black, 2026-12-08) */
+        dk = HS_TEMP, di = 0;
     else if (c->nv30) {                 /* (the NV30's numbers: Mesa's NV30_VP_INST_DEST_*) */
         const int o = in->d.index;
         dk = -1;
@@ -534,10 +537,15 @@ static int compile(const pir_prog *p, int const_base, int nv30, nv40_vp *v)
     int i;
     memset(v, 0, sizeof *v);
     v->kconst = -1;
-    c.v = v, c.p = p, c.base = const_base, c.scratch0 = p->ntemps, c.scratch = 0, c.nk = 0, c.err = NULL;
+    c.tshift = p->uses_addr ? 1 : 0;
+    c.v = v, c.p = p, c.base = const_base, c.scratch0 = p->ntemps + c.tshift, c.scratch = 0, c.nk = 0, c.err = NULL;
     c.nv30 = nv30;
     if (p->kind != PIR_VERTEX)
         fail(&c, "not a vertex program");
+    if (p->uses_addr)                   /* (relative addressing: every constant read through A0 came out 0 on the 7600
+                                         * GT and the FX 5200, from ARL of a literal too, with Mesa's encoding,
+                                         * 2026-12-08: the CPU runs these, GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB 0) */
+        fail(&c, "relative addressing (ARL): not on the NV cards yet");
     for (i = 0; i < p->n && !c.err; i++)
         one(&c, &p->ins[i]);
     if (!c.err && v->n == 0)            /* (a program of nothing: one NOP to carry LAST) */
@@ -547,7 +555,8 @@ static int compile(const pir_prog *p, int const_base, int nv30, nv40_vp *v)
         return -1;
     }
     v->w[4 * (v->n - 1) + 3] |= 1u;    /* LAST (word 3's bit 0 on both) */
-    v->temps = p->ntemps + 5 < (nv30 ? NV30VP_TEMPS : NV40VP_TEMPS) ? p->ntemps + 5 : (nv30 ? NV30VP_TEMPS : NV40VP_TEMPS);
+    v->temps = p->ntemps + c.tshift + 5 < (nv30 ? NV30VP_TEMPS : NV40VP_TEMPS) ? p->ntemps + c.tshift + 5
+                                                                             : (nv30 ? NV30VP_TEMPS : NV40VP_TEMPS);
     return 0;
 }
 

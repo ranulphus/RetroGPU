@@ -2143,7 +2143,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 /* (D7-D9, P3b) A program draw by the card's transform: the ARB vertex program (or the fixed function's) by nv40vp,
  * its generic attributes on the slots they alias (Mesa's: generic n on attribute n; generic 0 the position), every
- * slot read sent as four floats from dgl_prog_fetch (the inline path: arrays only, immediate mode on the CPU's);
+ * slot read sent as four floats from dgl_prog_fetch (the inline path: arrays and immediate mode);
  * the fragment program nvfp.c's as pstate sends it for the CPU path. 0: the CPU's path (progdraw.c) */
 /* A vertex program with its generic attributes on the slots they alias (dst a copy of src): 0, or -1 when a slot is
  * read both as itself and as its generic */
@@ -2213,7 +2213,10 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     uint32_t clip = 0;
     tnl_vpc *c = NULL;
     unsigned long tris;
-    if (!dgl_draw_from_arrays() || dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill) {
+    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill) {      /* (immediate mode too: dgl_prog_fetch reads
+                                                                         * it, and the fixed function's engine takes
+                                                                         * it: ARB_position_invariant's passes agree
+                                                                         * under GL_EQUAL at Z24 (t55 on the FX 5200)) */
         tnl_no[1]++;
         return 0;
     }
@@ -2318,7 +2321,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu)) {
         /* (only the attributes the fixed function's engine draws: its slots, kept buffers and streams, Echoes'
          * plants: many small draws from one buffer, local parameters between them) */
-        comps[0] = dgl_pl_v.size <= 3 ? 3 : 4;
+        comps[0] = dgl_draw_from_arrays() && dgl_pl_v.size <= 3 ? 3 : 4;     /* (immediate mode's w: tnl_draw's) */
         if (c->attrib_en & 0x4u)
             comps[2] = 3;
         if (c->attrib_en & 0x8u)

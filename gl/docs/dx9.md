@@ -23,9 +23,9 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D3 | Multisampling and alpha-to-coverage | the X1650 Pro's merged d9ef7c4; the 7600 GT's merged d7abef9 |
 | D4-D5 | The 7600 GT's hardware T&L: inline vertices through the generated program, then VBOs and index buffers in VRAM | D4 48d37aa, D5 1be03d4/980bf00; on by default (the owner, 12-04; `DGL_TNL=0` off) |
 | D6 | Revised 2026-12-07: the card's own transform on by default on every T&L card, with and without write-combining, by one way of feeding vertices | FX 5200, 7600 GT, X1650 Pro and X700 merged 2026-12-07, and write-combining by default (a known-bad list); the RV280 without write-combining, the RV350 and the T42's M7 to come |
-| D7 | GL_ARB_vertex_program | |
-| D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | |
-| D9 | Point sprites, two-sided stencil, occlusion queries | |
+| D7 | GL_ARB_vertex_program | one body of work with D8 and D9 (the owner, 2026-12-08), branch d789: below |
+| D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | with D7 |
+| D9 | Point sprites, two-sided stencil, occlusion queries | with D7 |
 | D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | Brought ahead of D7-D9 (the owner, 2026-12-07: both games' Ultra presets wait on it alone); the shadow-map part first: the soft renderer (D10-1) and the 7600 GT (D10-2) done, the X700/X1650 next |
 
 ## D0: the baselines (athlon64 and p4cuda, 2026-12-03)
@@ -87,6 +87,69 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
   the runs again with `--pre "SET CT_BPP=32"`, 2026-12-03 evening, t33 and t45 drawn.)
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
+
+## D7-D9: ARB programs, more units, sprites, two-sided stencil, occlusion queries (2026-12-08)
+
+The owner, 2026-12-08: D7, D8 and D9 as one body of work, one merge at the end; GL_ARB_vertex_program only where the
+card runs it. Every feature is offered by its extension name where the back end draws it; GL_VERSION stays 1.1.
+
+**The front end** (`gl/src/gl`): `progparse.c` turns ARB_vertex_program 1.0 and ARB_fragment_program 1.0 text into
+pir (`hal/src/pir`), with the options lowered (position-invariant, the three fog options, precision hints ignored);
+`progarb.c` keeps program objects, env and local parameters, the GL_PROGRAM_* queries (native counts from the back
+end's `prog_native`), generic attributes (attribute 0 aliasing the position, Mesa's rule) and GL_MATRIXi_ARB; a
+program's serial is unique across objects (the cards key their compiled copies by it). `progdraw.c` draws a program's
+primitives as wide vertices (`dgl_pvtx`: two colours each face, fog, point size, eight sets) when the card's transform
+doesn't take them: the vertex program run by `pir_run` (the fixed function's under a fragment program alone),
+clipped, then the back end's `ptriangle`/`pline`/`ppoint`. `progfff.c` makes the fixed function's fragments as a
+program (GL 1.3's table, combine, dot3, fog), for programs' draws and for `DGL_NV_FFF=1`/`DGL_R300_FFF=1`/`DGL_FFF=1`.
+Unit state is arrays (16 image units, 8 coordinate sets); the fixed function's hot path keeps its two units
+(`dgl_cvtx`), its state at the end of `dgl_gl`, the new code cold and in sections of its own (the 7600 GT's GLQuake
+moved 2% with the layout before that). D9's state: point parameters and sprites, EXT_stencil_two_side's and
+ATI_separate_stencil's back faces, the wrap operations, query objects (`query.c`, the back end's begin/end/poll).
+
+**The software renderer** is the reference: programs per pixel in 2x2 quads (derivatives for dependent reads), KIL,
+depth output, 16 units, both stencil faces, a passed-sample counter. Conformance t55-t62 against OSMesa.
+
+| Card | Vertex programs | Fragment programs | Sets / units | Stencil | Queries |
+|---|---|---|---|---|---|
+| Soft | `pir_run` | `pir_run_quad` | 8 / 16 | both faces own (EXT and ATI) | yes |
+| 7600 GT, 6200 (NV40) | the card's (`nv40vp.c`), inline or kept buffers | `nvfp.c`, in a 256 KB ring | 8 / 8 (units 8-15 unproven) | EXT_stencil_two_side, wrap | QUERY_GET reports |
+| FX 5200 (NV30) | the card's (`nv30_vp_compile`) | `nvfp.c`'s NV30 words | 8 / 8 | as the NV40 | as the NV40 |
+| X700, X550 (R420, R300) | the card's (`r500vs.c`'s R300 family), inline or kept buffers | `r300fp.c` | 8 (the rasteriser's eight, colours included) / 16 | ATI_separate_stencil (shared reference and masks), wrap | ZB_ZPASS a pipe each |
+| X1650 Pro (R500) | the card's | `r300fp.c`'s words translated | 8 / 16 | as the R420 | not yet (the RV530's Z pipes) |
+
+The NV cards' vertex programs with ARL (relative constants) run on the CPU for now (every read through A0 came out 0
+on both chips with Mesa's encoding). Known gap in the front end: on the CPU path, sets 0 and 1 of an immediate-mode
+vertex have q divided out (a program reading fragment.texcoord[0] after glTexCoord4f(s, t, r, q) with q not 1 sees
+s/q ...); from arrays they're as given.
+
+A program past a card's limits still loads: GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB says 0; a vertex program then runs on
+the CPU (progdraw.c), a fragment program's draws are skipped with a DGL-WARN line, once.
+
+**The R300 family's fragment programs** (`hal/src/radeon/r300fp.c`, after Mesa's r300 compiler, MIT): the inputs the
+program reads in temps of their own (the rasteriser routes each), the IR's temps after them, scratch temps per
+instruction; RGB and alpha halves on three shared address ports; RGB swizzles the chip lacks made by masked moves;
+EX2, LG2, RCP, RSQ in the alpha half; SIN and COS by Mesa's parabola (within 0.0011); TEX, TXB, TXP and KIL in up to
+four nodes; a pairing pass putting an RGB-only and an alpha-only instruction together where nothing between conflicts
+(the programs past the R300's 64 ALU instructions halved). Its host test runs an interpreter of the encoding that
+refuses what the chip refuses, against `pir_run` (4,000 random programs, t56's through DOS-GL's own parser). Found on
+the X700, 2026-12-08:
+- REPL_ALPHA copies only a transcendental's alpha result (EX2, LG2, RCP, RSQ: Mesa's only use); after a MAD it read 0
+  (t56's SCS);
+- a program's depth needs FG_DEPTH_SRC 1 as well as US_W_FMT W24 (Mesa's r300_fs.c);
+- occlusion counts written by the pipes (ZB_ZPASS_ADDR) need the DRM's fence tail after them: the Z cache flushed, the
+  3D engine idle and clean, and HOST_PATH_CNTL's HDP_READ_BUFFER_INVALIDATE: a poll that read the words before the
+  pipes wrote them kept getting the host path's stale line.
+
+**Speed** (clean builds, alternating, vsync off), main 262b47d against d789: the 7600 GT GLQuake 371.0 → 366.9
+(-1.1%, the remaining cost unproven: layout or a few checks), FW1 ±0, FW1H -0.35%, Duke -0.4..-0.9%; the X700 GLQuake
+418.0/419.7 → 420.7/420.7, FW1 559.9 and FW1H 540.7 the same. Echoes' plants (300 instanced meshes, a vertex program
+with four local parameters a draw): the 7600 GT 477 fps by its transform against 37.3 by the CPU's batch; the X700
+104.3 against 69.5 (its engine settles after every draw, D6's rule: about 30 µs a draw).
+
+**Switches:** `DGL_TNL=0` (programs' vertices by the CPU too), `DGL_NV_FFF=1` and `DGL_R300_FFF=1` (the fixed
+function's triangles through progfff.c and the card's fragment compiler, as a check), `DGL_R500_PROGS=1`,
+`DGL_R300_PTRACE=1` (the first program draws' inputs and constants).
 
 ## D10: framebuffer objects, depth textures and shadow comparison: the shadow-map part (2026-12-07)
 

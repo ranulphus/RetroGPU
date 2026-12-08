@@ -44,7 +44,7 @@ void r500_alu_words(const r500_alu *a, uint32_t w[6]);
 /* A texture load (LD, or LD projected): unit's texture at temp src's s, t (r, q) into temp dst's r, g, b, a; last:
  * the block's last load (it waits for and acquires the texture semaphore) */
 void r500_tex_words(int unit, int src, int dst, int proj, int last, uint32_t w[6]);
-void r500_tex_op_words(int unit, int src, int dst, int op, int last, int clamp, uint32_t w[6]);   /* (D8) */
+void r500_tex_op_words(int unit, int src, int dst, int op, int last, int ff, uint32_t w[6]);   /* (D8) */
 
 /* R5-4: an R300 ALU instruction (its RGB address, RGB instruction, alpha address and alpha instruction words, as
  * r300tri.c builds them) as the R500's: the same operations, modifiers, presubtracts, clamps and masks; the

@@ -762,8 +762,8 @@ static void prun(void)
             if (op == 2) {
                 if (c[0] < 0 || c[1] < 0 || c[2] < 0 || c[3] < 0)
                     pkilled = 1;
-                if (w[0] >> 11 & 15u)
-                    prule("KIL writing a temp");
+                if ((w[0] >> 11 & 15u) != 15u || dst != 0)
+                    prule("KIL not as Mesa's (the mask xyzw, temp 0: the R500 skips a load writing nothing)");
             } else if (op == 1 || op == 3 || op == 4) {
                 vec t;
                 if (op == 3 && c[3] != 0)

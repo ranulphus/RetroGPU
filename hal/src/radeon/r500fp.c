@@ -62,16 +62,20 @@ void r500_tex_words(int unit, int src, int dst, int proj, int last, uint32_t w[6
     r500_tex_op_words(unit, src, dst, proj ? 3 : 1, last, 1, w);
 }
 
-/* (D8) The same for an operation (the R300's numbers, the R500's too: 1 LD, 2 KIL, 3 PROJ, 4 LODBIAS), clamped or
- * not (an ARB program's texel isn't: the formats' own range); KIL writes nothing */
-void r500_tex_op_words(int unit, int src, int dst, int op, int last, int clamp, uint32_t w[6])
+/* (D8) The same for an operation (the R300's numbers, the R500's too: 1 LD, 2 KIL, 3 PROJ, 4 LODBIAS); ff: the
+ * fixed function's (X.org's) word, clamped and ignoring uncovered pixels; an ARB program's as Mesa's emit_tex: neither
+ * (helper pixels' loads feed a dependent read's derivatives; on the X1650 Pro with IGNORE_UNCOVERED t56's dependent
+ * read broke along each quad's diagonal and KIL killed nothing, 2026-12-08); KIL writes nothing */
+void r500_tex_op_words(int unit, int src, int dst, int op, int last, int ff, uint32_t w[6])
 {
     const int kil = op == 2;
+    /* (KIL with the write mask xyzw and temp 0, as Mesa's: its instructions start with DstReg's mask XYZW and KIL
+     * sets no destination; with the mask 0 the X1650 Pro killed nothing, not even KIL {-1,...}, 2026-12-08) */
     w[0] = R500_INST_TYPE_TEX | (last ? R500_INST_TEX_SEM_WAIT : 0u) |
-           (kil ? 0u : (7u << R500_INST_RGB_WMASK_SHIFT) | R500_INST_ALPHA_WMASK) |
-           (clamp ? R500_INST_RGB_CLAMP | R500_INST_ALPHA_CLAMP : 0u);
+           (7u << R500_INST_RGB_WMASK_SHIFT) | R500_INST_ALPHA_WMASK |
+           (ff ? R500_INST_RGB_CLAMP | R500_INST_ALPHA_CLAMP : 0u);
     w[1] = R500_TEX_ID(kil ? 0 : unit) | ((uint32_t)op << 22) | (last ? R500_TEX_SEM_ACQUIRE : 0u) |
-           R500_TEX_IGNORE_UNCOVERED;
+           (ff ? R500_TEX_IGNORE_UNCOVERED : 0u);
     w[2] = R500_TEX_SRC_ADDR(src) | (0xE4u << R500_TEX_SRC_SWIZ_SHIFT) | R500_TEX_DST_ADDR(kil ? 0 : dst) |
            (0xE4u << R500_TEX_DST_SWIZ_SHIFT);
     w[3] = w[4] = w[5] = 0;

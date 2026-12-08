@@ -1188,6 +1188,30 @@ Offered on the R420 and the R500 (the X700, the X1650 Pro); the R300s share the 
   border quads showed the edge texels past s or t = 1. TX_BORDER_COLOR is ARGB8888.
 - **Read-back** of drawn levels and renderbuffers (linear rows) before GL reads them, as on the 7600 GT.
 
+## D7-D9: programs, separate stencil and occlusion queries on the R300 family (2026-12-08, gl/docs/dx9.md)
+
+- **Fragment programs**: `hal/src/radeon/r300fp.c` (pir to US words, after Mesa's r300 compiler) loaded by
+  `r300_fprog_load` (code, nodes, US_PIXSIZE, constants at PFS_PARAM as 24-bit floats); the rasteriser routes each
+  input the program reads into a temp of its own (`r300_layout_vec`, up to eight: colours and sets alike). The R300's
+  limits on the R420 too (no r390 mode yet). On the R500 the same words translated (`r500_from_r300`, KIL and
+  LODBIAS by `r500_tex_op_words`, the depth by ALPHA_W_OMASK), each node's loads then its ALU instructions with the
+  texture semaphore, the constants through the vector port. Found on the X1650 Pro (2026-12-08): a program's loads
+  must not set IGNORE_UNCOVERED (X.org's single-texture word has it: the helper pixels' loads then feed no
+  derivatives, and a dependent read broke along each quad's diagonal), and TEXKILL needs the write mask xyzw (temp 0,
+  as Mesa's): with the mask 0 the chip skipped it, killing nothing.
+- **Found on the X700:** REPL_ALPHA copies only a transcendental's result (EX2, LG2, RCP, RSQ); a program's depth needs
+  FG_DEPTH_SRC 1 with US_W_FMT W24; the occlusion counts need the DRM's fence tail (ZC flush, WAIT_UNTIL 3D idle
+  clean, HOST_PATH_CNTL bit 27 HDP_READ_BUFFER_INVALIDATE) or a re-read gets the host path's stale line.
+- **Vertex programs** by the card's transform (`r500vs.c`'s R300 family: no SIN/COS, 256 instructions), immediate mode
+  too, the attributes inline from `dgl_prog_fetch` or from the fixed function's kept buffers; the outputs on the routes
+  the fragment program reads; culling and the face as D6's.
+- **ATI_separate_stencil** (`r300_stencil_back`: ZB_CNTL's STENCIL_FRONT_BACK, the back fields 12 bits up; the
+  reference and masks shared) with the face sense of D6's culling (`r300_front_face`); EXT_stencil_wrap (6, 7).
+- **Occlusion queries**: ZB_ZPASS_DATA cleared at the start, each pipe's count to its word at the end (SU_REG_DEST one
+  pipe at a time, `radeon_r300_pipes`), summed once none is ~0. The RV530's (FG_ZBREG_DEST by Z pipe) not yet.
+- The X700: conformance 62/62 at 16 and 32 bits by default, at 32 with `DGL_TNL=0`, and with `DGL_R300_FFF=1` but
+  the two compare tests (r300fp.c has no shadow targets: GL_ARB_fragment_program_shadow isn't offered here).
+
 ## The Radeon Mobility 7500 (M7) in the owner's ThinkPad T42 (2026-12-03)
 
 - **The chip:** 1002:4C57 rev 00 on the AGP bus (1:0), IBM's subsystem 05301014, 32 MB, AGP 2.0, VBE 2.0 with 60

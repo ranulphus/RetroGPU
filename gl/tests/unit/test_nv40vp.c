@@ -11,6 +11,7 @@
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "tnt2/nv40vp.h"
+#include "../../src/gl/progparse.h"
 #include "ffstate.h"
 #include "randprog.h"
 #include <string.h>
@@ -112,7 +113,11 @@ static int run_nv40(const nv40_vp *v)
             case NV40VP_VEC_SGE: pir_eval(PIR_SGE, a, b, b, r); break;
             case NV40VP_VEC_FRC: pir_eval(PIR_FRC, a, a, a, r); break;
             case NV40VP_VEC_FLR: pir_eval(PIR_FLR, a, a, a, r); break;
-            case NV40VP_VEC_ARL: A0 = (int)floorf(a[0]), A0def = 1; continue;
+            case NV40VP_VEC_ARL:
+                if ((w[0] >> 15 & 63u) != 0 || (w[0] & (1u << 30)) || (w[3] >> 13 & 15u) == 0)
+                    complain("ARL not as Mesa's (temp 0 with a mask: the chip skips it without)", pc);
+                A0 = (int)floorf(a[0]), A0def = 1;
+                continue;
             default: complain("an unknown vector opcode", pc); continue;
             }
             m = w[3] >> 13 & 15u;
@@ -256,8 +261,8 @@ static int run_nv30(const nv40_vp *v)
             case NV40VP_VEC_FRC: pir_eval(PIR_FRC, a, a, a, r); break;
             case NV40VP_VEC_FLR: pir_eval(PIR_FLR, a, a, a, r); break;
             case NV40VP_VEC_ARL:
-                if (tid != 15 || vdest)
-                    complain("ARL with a destination", pc);
+                if (tid != 0 || vdest || !(w[3] >> 20 & 15u))
+                    complain("ARL not as Mesa's (temp 0 with a mask: the chip skips it without)", pc);
                 A0 = (int)floorf(a[0]), A0def = 1;
                 continue;
             default: complain("an unknown vector opcode", pc); continue;
@@ -464,8 +469,55 @@ static void test_random(void)
     }
 }
 
+/* t55's vertex programs (DOS-GL's parser), generics on their aliasing slots as the back end's vp_generics puts them */
+static const char *const conf_vp[] = {
+    "!!ARBvp1.0\nATTRIB pos = vertex.position;\nATTRIB col = vertex.attrib[3];\nPARAM mvp[4] = { state.matrix.mvp };\n"
+    "PARAM tint = program.local[1];\nPARAM shift = program.env[2];\nTEMP p;\nADD p, pos, shift;\n"
+    "DP4 result.position.x, mvp[0], p;\nDP4 result.position.y, mvp[1], p;\nDP4 result.position.z, mvp[2], p;\n"
+    "DP4 result.position.w, mvp[3], p;\nMUL result.color, col, tint;\nEND\n",
+    "!!ARBvp1.0\nPARAM pal[4] = { {1,0,0,1}, {0,1,0,1}, {0,0,1,1}, {1,1,0,1} };\nADDRESS a;\n"
+    "ARL a.x, vertex.attrib[5].x;\nMOV result.color, pal[a.x];\n"
+    "DP4 result.position.x, state.matrix.mvp.row[0], vertex.position;\n"
+    "DP4 result.position.y, state.matrix.mvp.row[1], vertex.position;\n"
+    "DP4 result.position.z, state.matrix.mvp.row[2], vertex.position;\n"
+    "DP4 result.position.w, state.matrix.mvp.row[3], vertex.position;\nEND\n",
+    "!!ARBvp1.0\nOPTION ARB_position_invariant;\nPARAM m[4] = { state.matrix.program[0] };\n"
+    "PARAM amb = state.lightprod[0].front.ambient;\nTEMP c;\nDP4 c.x, m[0], vertex.color;\nDP4 c.y, m[1], vertex.color;\n"
+    "DP4 c.z, m[2], vertex.color;\nADD result.color.xyz, c, amb;\nMOV result.color.w, 1.0;\nEND\n",
+};
+
+static void conf_vps(void)
+{
+    static dgl_arbprog ap;
+    static pir_prog q;
+    float k[64][4];
+    int i, j, c;
+    for (i = 0; i < (int)(sizeof conf_vp / sizeof conf_vp[0]); i++) {
+        char what[48];
+        CHECK(dgl_arb_parse(PIR_VERTEX, conf_vp[i], (int)strlen(conf_vp[i]), 0, &ap) == 0);
+        q = ap.prog;                            /* (vp_generics: generic n read from slot n) */
+        for (j = 0; j < q.n; j++)
+            for (c = 0; c < 3; c++)
+                if (q.ins[j].s[c].file == PIR_INPUT && q.ins[j].s[c].index >= PIR_VI_GENERIC0)
+                    q.ins[j].s[c].index = (int16_t)(q.ins[j].s[c].index - PIR_VI_GENERIC0);
+        for (j = 0; j < ap.tab.n && j < 64; j++)
+            for (c = 0; c < 4; c++)
+                k[j][c] = ap.tab.src[j].kind == DGL_PK_LITERAL ? ap.tab.v[j][c] : rr(-2, 2);
+        snprintf(what, sizeof what, "%s t55 program %d", nv30 ? "NV30" : "NV40", i);
+        if (q.uses_addr) {                      /* (refused: the CPU runs it) */
+            static nv40_vp v;
+            CHECK((nv30 ? nv30_vp_compile(&q, 0, &v) : nv40_vp_compile(&q, 0, &v)) != 0);
+            continue;
+        }
+        if (!compare(&q, (const float (*)[4])k, what))
+            fprintf(stderr, "%s WRONG\n", what);
+    }
+}
+
 void unit_run(void)
 {
+    conf_vps();
+    nv30 = 1, conf_vps(), nv30 = 0;
     test_ff();
     test_random();
     fprintf(stderr, "NV40: %d programs, %d vertices compared\n", programs, compared);
