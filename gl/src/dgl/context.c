@@ -234,6 +234,10 @@ static int opened(const DGLConfig *c, const rg_opened *op)
     retrace0_us = rs.retrace_us;
     after_init(c);
     dgl_textures_reset(op->mem_start, op->mem_end);
+    {
+        extern int dgl_prog_route;
+        dgl_prog_route = 0;                     /* (D8: a back end's install sets it: its fixed function by programs) */
+    }
     dgl_be->install();
     dgl_ctx.samples = 0;
     if (c->samples > 1) {                       /* (D3: the back end's own multisample buffers) */

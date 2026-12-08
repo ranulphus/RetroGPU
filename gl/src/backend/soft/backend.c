@@ -655,6 +655,10 @@ static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][
                         c[p][0], c[p][1], c[px | 1][0] - c[px][0], c[py | 2][0] - c[py][0], c[px | 1][1] - c[px][1],
                         c[py | 2][1] - c[py][1], out[p]);
         }
+        if (t->level[0].ifc == DGL_IF_ALPHA)    /* (an ALPHA texel is (0, 0, 0, A) to a program; kept as (1, 1, 1, A)
+                                                 * for the core's environments) */
+            for (p = 0; p < 4; p++)
+                out[p][0] = out[p][1] = out[p][2] = 0.0f;
     }
 }
 
@@ -707,6 +711,19 @@ static int fp_on(void)
     return 1;
 }
 
+/* D8's check of progfff.c (DGL_FFF=1): the fixed function's triangles drawn by its fragments as a program */
+static int fff_on(void)
+{
+    int lo, hi;
+    const dgl_fff_entry *e;
+    if (!dgl_prog_route || dgl_gl.fp_enabled || !(e = dgl_fff_current(&lo, &hi)))
+        return 0;
+    fprog = &e->prog;
+    fconst = (const float (*)[4])e->table.v;
+    fp_depth = 0;
+    return 1;
+}
+
 static void fvert(const dgl_pvtx *p, const float (*col)[4], soft_fvertex *f, double zoff)
 {
     double x, y, z, oow;
@@ -735,7 +752,7 @@ static void sb_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c
     if (dgl_gl.cull_face && (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front))
         return;
     soft_face(!front);
-    if (fp_on()) {
+    if (fp_on() || fff_on()) {
         soft_fvertex f[3];
         double off;
         soft_vertex sv[3];
@@ -883,6 +900,10 @@ static void install(void)
     dgl_sink.line = sb_line;
     dgl_sink.point = sb_point;
     dgl_sink.ptriangle = sb_ptriangle;          /* (D7-D9: programs' wide vertices) */
+    {
+        const char *f = getenv("DGL_FFF");      /* (D8: the fixed function's fragments by progfff.c, its check) */
+        dgl_prog_route = f && f[0] == '1';
+    }
     dgl_sink.pline = sb_pline;
     dgl_sink.ppoint = sb_ppoint;
     dgl_sink.end = sb_end;

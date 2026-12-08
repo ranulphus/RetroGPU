@@ -97,6 +97,33 @@ typedef struct {
 } dgl_ffv_entry;
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi);
 
+/* ---- The fixed function's fragments as a program (progfff.c; D8) ------------------------------------------------ */
+
+#define DGL_FFF_UNITS 8
+typedef struct {
+    uint8_t  target[DGL_FFF_UNITS];     /* 0 off, 1 2D, 2 cube, 3 2D with GL_ARB_shadow's compare */
+    uint8_t  ifc[DGL_FFF_UNITS];        /* the base format the environment sees (DGL_IF_*; depth by its mode) */
+    uint16_t mode[DGL_FFF_UNITS];       /* the environment's mode */
+    uint16_t combine_rgb[DGL_FFF_UNITS], combine_alpha[DGL_FFF_UNITS];          /* GL_COMBINE_ARB's */
+    uint16_t src_rgb[DGL_FFF_UNITS][3], src_alpha[DGL_FFF_UNITS][3], op_rgb[DGL_FFF_UNITS][3], op_alpha[DGL_FFF_UNITS][3];
+    uint8_t  rgb_scale[DGL_FFF_UNITS], alpha_scale[DGL_FFF_UNITS];              /* 1, 2, 4 */
+    uint8_t  fog;                       /* 0 off, 1 linear, 2 exp, 3 exp2 */
+} dgl_fff_key;
+void dgl_fff_key_make(dgl_fff_key *k);
+int dgl_fff_build(const dgl_fff_key *k, pir_prog *p, dgl_ptable *t);  /* 0, or -1 when it doesn't fit */
+typedef struct {
+    dgl_fff_key key;
+    pir_prog prog;
+    dgl_ptable table;
+    unsigned serial;
+} dgl_fff_entry;
+const dgl_fff_entry *dgl_fff_current(int *lo, int *hi);        /* as dgl_ffv_current */
+void dgl_fff_reset(void);
+
+/* vertex.c: the fixed function's draws through progdraw.c too (a back end that draws its fixed function by programs;
+ * the soft renderer's DGL_FFF=1 check) */
+extern int dgl_prog_route;
+
 /* ---- ARB programs (progarb.c; D7, D8) -------------------------------------------------------------------------- */
 
 struct dgl_arbprog_s;

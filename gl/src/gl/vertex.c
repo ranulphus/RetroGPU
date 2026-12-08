@@ -596,6 +596,7 @@ int (*dgl_draw_gate)(void);
 void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first, const void *imm);
 void (*dgl_prog_imm)(int index);
 int (*dgl_prog_gate)(void);
+int dgl_prog_route;
 
 /* D9: whether points need more than the plain square: a sprite, or ARB_point_parameters' size by distance and its
  * clamps away from their defaults */
@@ -621,6 +622,8 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
         if ((dgl_gl.vp_enabled | dgl_gl.fp_enabled) || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
                                                         point_wide()))
             dgl_gl.tex_proj = 0xFFu;            /* (D7-D9: progdraw.c's coordinates are a program's, q undivided) */
+        else if (__builtin_expect(dgl_prog_route, 0) && mode >= GL_TRIANGLES)
+            dgl_gl.tex_proj = 0xFFu;
         else
             dgl_gl.tex_proj = (((dgl_gl.texgen_on[0] >> 3) | (unsigned)dgl_gl.tex_pm[0]) & 1u) |
                               (((dgl_gl.texgen_on[1] >> 3) | (unsigned)dgl_gl.tex_pm[1]) & 1u) << 1;
@@ -657,7 +660,8 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
             dgl_sink.end();
         return;
     }
-    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled, 0) && dgl_prog_draw) {
+    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled | (dgl_prog_route & (mode >= GL_TRIANGLES)), 0) &&
+        dgl_prog_draw) {
         cur_imm = NULL;                         /* (D7/D8: a program's draw the card didn't take: progdraw.c) */
         dgl_prog_draw(mode, count, idx, first, imm);
         if (dgl_sink.end)
