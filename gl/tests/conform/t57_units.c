@@ -2,7 +2,8 @@
  * 1. a quad whose vertices carry all sets by glMultiTexCoord4fARB (q not 1 on some), a vertex program passing sets 2-7
  *    through their texture matrices (set 3 scaled, set 6 moved), a fragment program making colour from sets 2, 5 and
  *    7 (7 divided by its q);
- * 2. one small quad per image unit, each bound its own 4x4 texture, each drawn by a fragment program reading that unit;
+ * 2. sixteen small quads, quad u its own 4x4 texture through unit u mod the renderer's units (bound again between
+ *    quads where there are fewer than 16), drawn by a fragment program reading that unit: the same frame everywhere;
  * 3. set 5 from an array (glClientActiveTextureARB, four components), a vertex program making colour of it.
  * Frame t57_0. The test's own checks: the limits, a texture matrix read back on set 5, GL_INVALID_OPERATION for
  * GL_TEXTURE_2D enabled on a unit past the fixed function's. Skipped without both program extensions. */
@@ -144,8 +145,8 @@ void ct_run(void)
     glDisable(GL_VERTEX_PROGRAM_ARB);
 
     /* 2. One quad per image unit */
-    glGenTextures(units, tex);
-    for (u = 0; u < units; u++) {
+    glGenTextures(16, tex);
+    for (u = 0; u < 16; u++) {
         unsigned char px[4 * 4 * 4];
         char s[200];
         for (i = 0; i < 16; i++) {
@@ -154,19 +155,26 @@ void ct_run(void)
             px[i * 4 + 2] = (unsigned char)(((u * 7) & 15) * 16 + (i & 3) * 10);
             px[i * 4 + 3] = 255;
         }
-        glActiveTextureARB(GL_TEXTURE0_ARB + u);
+        glActiveTextureARB(GL_TEXTURE0_ARB + u % units);
         glBindTexture(GL_TEXTURE_2D, tex[u]);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        snprintf(s, sizeof s, "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[%d], 2D;\nEND\n", u);
-        fpu[u] = prog(GL_FRAGMENT_PROGRAM_ARB, s);
+        if (u < units) {
+            snprintf(s, sizeof s, "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[%d], 2D;\nEND\n", u);
+            fpu[u] = prog(GL_FRAGMENT_PROGRAM_ARB, s);
+        }
     }
     glActiveTextureARB(GL_TEXTURE0_ARB);
     glEnable(GL_FRAGMENT_PROGRAM_ARB);
-    for (u = 0; u < units; u++) {
+    for (u = 0; u < 16; u++) {
         const float x = 340 + (u & 3) * 70.0f, y = 250 + (u >> 2) * 52.0f;
-        glBindProgramARB(GL_FRAGMENT_PROGRAM_ARB, fpu[u]);
+        if (units < 16) {                       /* (fewer units: texture u through unit u mod units, bound again) */
+            glActiveTextureARB(GL_TEXTURE0_ARB + u % units);
+            glBindTexture(GL_TEXTURE_2D, tex[u]);
+            glActiveTextureARB(GL_TEXTURE0_ARB);
+        }
+        glBindProgramARB(GL_FRAGMENT_PROGRAM_ARB, fpu[u % units]);
         glBegin(GL_QUADS);
         glMultiTexCoord2fARB(GL_TEXTURE0_ARB, 0, 0); glVertex2f(x, y);
         glMultiTexCoord2fARB(GL_TEXTURE0_ARB, 1, 0); glVertex2f(x + 64, y);
@@ -198,5 +206,5 @@ void ct_run(void)
     ct_frame("t57_0");
     glDeleteProgramsARB(1, &vp1), glDeleteProgramsARB(1, &fp1), glDeleteProgramsARB(1, &vp3);
     glDeleteProgramsARB(units, fpu);
-    glDeleteTextures(units, tex);
+    glDeleteTextures(16, tex);
 }

@@ -4,8 +4,8 @@
  * NV40 lacks (LRP, RSQ, LIT, POW) or the NV30 lacks (LITEX2), H0 other than R0's, a missing END. Random fragment
  * programs (every fragment opcode but LIT, sources of temps, inputs and constants with 0/1 selectors and mixed
  * negation, KIL, TEX/TXB/TXP on four units, result.color and sometimes result.depth) against pir_run, fragment by
- * fragment: colours, depth and whether the fragment was killed. The chip's own oddities are given to the interpreter
- * (fragment.fogcoord's w 0, fragment.position's y down) so the compiler's fixes are tested too. */
+ * fragment: colours, depth and whether the fragment was killed. The chip's fragment.fogcoord.w (0) is given to the
+ * interpreter so the compiler's fix is tested too (fragment.position's origin is COORD_CONVENTIONS', the back end's). */
 #include "unit.h"
 #include "tnt2/nvfp.h"
 #include <math.h>
@@ -274,8 +274,7 @@ void unit_run(void)
                 gin[PIR_FI_FOGC][1] = gin[PIR_FI_FOGC][2] = 0.0f, gin[PIR_FI_FOGC][3] = 1.0f;     /* (GL's) */
                 gin[PIR_FI_WPOS][0] = frnd(0, 640), gin[PIR_FI_WPOS][1] = frnd(0, 480);
                 memset(in, 0, sizeof in);
-                memcpy(in[0].v, gin[PIR_FI_WPOS], sizeof in[0].v);
-                in[0].v[1] = 480.0f - gin[PIR_FI_WPOS][1];                   /* (the chip's y runs down) */
+                memcpy(in[0].v, gin[PIR_FI_WPOS], sizeof in[0].v);         /* (COORD_CONVENTIONS: GL's y) */
                 memcpy(in[1].v, gin[PIR_FI_COL0], sizeof in[1].v);
                 memcpy(in[2].v, gin[PIR_FI_COL1], sizeof in[2].v);
                 memcpy(in[3].v, gin[PIR_FI_FOGC], sizeof in[3].v);

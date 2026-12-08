@@ -15,6 +15,8 @@ typedef struct {
     int regs;                           /* registers declared (FP_CONTROL's count: the highest used + 1) */
     unsigned tex_units;                 /* units read, a bit each */
     uint32_t control;                   /* FP_CONTROL's own bits: KIL used (bit 7), depth written (0xe) */
+    int wpos;                           /* fragment.position read: COORD_CONVENTIONS' origin inverted for GL's (window
+                                         * rows down), as Mesa sets it */
     int nk;                             /* constant blocks to fill: words k_off[i] .. + 3 get constant k_idx[i] */
     uint16_t k_off[TNT2_NVFP_KMAX], k_idx[TNT2_NVFP_KMAX];
 } tnt2_nvfp;

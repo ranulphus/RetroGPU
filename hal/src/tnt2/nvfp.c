@@ -4,8 +4,9 @@
  * - an instruction reads at most one input (word 0's input field) and one constant (four words right after it):
  *   a second of either goes through a register first;
  * - IR temps are R2 up; R0's low half H0 is the colour output, R1.z the depth (FP_CONTROL 0xe); scratch registers
- *   above the temps, reused instruction to instruction; fragment.fogcoord's w is 0 from the chip (GL: 1) and
- *   fragment.position's y runs down (GL's up): each made once into a register at the start;
+ *   above the temps, reused instruction to instruction; fragment.fogcoord's w is 0 from the chip (GL: 1): made once
+ *   into a register at the start; fragment.position read as it is (the back end sets COORD_CONVENTIONS' origin, as
+ *   Mesa: o->wpos says it is read);
  * - KIL and CMP by the condition register (a MOV updating it, then KIL or MOVs tested LT/GE);
  * - the NV40 has no LRP, POW, RSQ or LIT (two MADs; LG2, MUL, EX2; LG2, MUL by -0.5, EX2; Mesa's LITEX2 form);
  * - no destination scale (the NV30 ignores it: rkfprog.c), so RSQ's halving is a MUL;
@@ -40,7 +41,7 @@ typedef struct {
     int persist;                        /* the first register past the temps and the start's (fog, position) */
     int scratch;                        /* the next scratch register this instruction */
     int maxreg;
-    int fog_reg, wpos_reg;              /* -1: not used */
+    int fog_reg;                        /* -1: not used */
 } cc;
 
 static uint32_t f2u(float f) { union { float f; uint32_t u; } c; c.f = f; return c.u; }
@@ -198,8 +199,6 @@ static ns source(cc *c, pir_src p)
     case PIR_INPUT:
         if (p.index == PIR_FI_FOGC && c->fog_reg >= 0)
             s = R(c->fog_reg);
-        else if (p.index == PIR_FI_WPOS && c->wpos_reg >= 0)
-            s = R(c->wpos_reg);
         else
             s.type = S_INPUT, s.idx = p.index == PIR_FI_COL0 ? 1 : p.index == PIR_FI_COL1 ? 2 : p.index == PIR_FI_FOGC ? 3
                                        : p.index == PIR_FI_WPOS ? 0 : 4 + (p.index - PIR_FI_TEX0);
@@ -263,20 +262,14 @@ int tnt2_nvfp_compile(const pir_prog *p, int nv40, tnt2_nvfp *o)
     memset(&c, 0, sizeof c);
     c.o = o, c.nv40 = nv40, c.maxreg = 1;
     c.persist = 2 + p->ntemps;
-    c.fog_reg = c.wpos_reg = -1;
+    c.fog_reg = -1;
     c.scratch = c.persist;
     if (p->inputs >> PIR_FI_FOGC & 1u) {        /* (GL's fogcoord.w 1; the chip's 0) */
         c.fog_reg = scratch(&c);
         put(&c, OP_ADD, c.fog_reg, 15u, 0, 0, C_TR, 0, (ns){ S_INPUT, 3, 0xE4u, 0, 0, 0, { 0 } },
             LIT4(0, 0, 0, 1), NONE());
     }
-    if (p->inputs >> PIR_FI_WPOS & 1u) {        /* (GL's y up from the bottom: (x, H - y, z, w)) */
-        ns h = NONE();
-        h.type = S_CONST, h.kind = K_HEIGHT;
-        c.wpos_reg = scratch(&c);
-        put(&c, OP_MAD, c.wpos_reg, 15u, 0, 0, C_TR, 0, (ns){ S_INPUT, 0, 0xE4u, 0, 0, 0, { 0 } }, SW(h, 0, 1, 0, 0),
-            SW(h, 3, 2, 3, 3));
-    }
+    o->wpos = (int)(p->inputs >> PIR_FI_WPOS & 1u);
     c.persist = c.scratch;
     for (i = 0; i < p->n; i++) {
         const pir_inst *in = &p->ins[i];

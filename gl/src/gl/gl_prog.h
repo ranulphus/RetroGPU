@@ -123,6 +123,8 @@ void dgl_fff_reset(void);
 /* vertex.c: the fixed function's draws through progdraw.c too (a back end that draws its fixed function by programs;
  * the soft renderer's DGL_FFF=1 check) */
 extern int dgl_prog_route;
+/* progdraw.c: an array draw's vertex i as a vertex program reads it (every input: conventional, generic) */
+void dgl_prog_fetch(GLint i, float in[PIR_VI_COUNT][4]);
 
 /* ---- ARB programs (progarb.c; D7, D8) -------------------------------------------------------------------------- */
 

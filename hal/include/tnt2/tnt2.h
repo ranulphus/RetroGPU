@@ -102,6 +102,18 @@ void tnt2_rankine_vprog(const uint32_t *w, int n, uint32_t engine);
 /* A fragment program: n instructions of 4 words (constants inline) written at off in video memory (64-byte aligned),
  * made the active one; regs its temporaries (2 at least), tex_units the texture units it reads (a mask). */
 void tnt2_rankine_fprog(uint32_t off, const uint32_t *w, int n, int regs, unsigned tex_units);
+/* (D7-D9, the NV40) programs' vertices on the CPU path: attribute i to output out[i]; result_en VP_RESULT_EN's */
+void tnt2_curie_layout_prog(int na, const int *out, uint32_t result_en);
+/* (D9) occlusion queries: DMA_QUERY bound; counting on; the count to the 16 bytes at off (below 16 MB) */
+void tnt2_curie_query_dma(void);
+void tnt2_curie_query_begin(void);
+void tnt2_curie_query_end(uint32_t off);
+/* (D9) the back faces' stencil (0: the front's for both) */
+void tnt2_rankine_stencil_back(int on, uint32_t func, int ref, int mask, int wmask, uint32_t fail, uint32_t zfail,
+                               uint32_t zpass);
+/* (D8) an nvfp.c program at off in use: its registers, FP_CONTROL's own bits, the units it reads (the NV30's) */
+void tnt2_curie_fprog_use(uint32_t off, int regs, uint32_t control, unsigned tex_units);
+void tnt2_rankine_coord_conv(uint32_t v);        /* (D8) COORD_CONVENTIONS (0x1d88) as it is */
 /* Vertex attributes: n of them, attribute i comps[i] floats, the vertex's floats packed in that order */
 void tnt2_rankine_layout(int n, const int *comps);
 void tnt2_rankine_tris(const float *v, int nverts, int floats_per_vertex);  /* GL_TRIANGLES, the vertices inline */

@@ -808,6 +808,37 @@ void tnt2_rankine_stencil(int on, uint32_t func, int ref, int mask, int wmask, u
     tnt2_methods(RK, 0x0328, v, 8);                     /* the front stencil, 0x328-0x344 in order */
 }
 
+/* (D9) The back faces' stencil (STENCIL(1), 0x348-0x364: Mesa's two-sided stencil): on, its own state; off, the
+ * front's for both faces. The operations as GL's enums, GL_INCR_WRAP and GL_DECR_WRAP included (Mesa's nvgl_stencil_op) */
+void tnt2_rankine_stencil_back(int on, uint32_t func, int ref, int mask, int wmask, uint32_t fail, uint32_t zfail,
+                               uint32_t zpass)
+{
+    uint32_t v[8];
+    if (!on) {
+        m1(0x0348, 0);
+        return;
+    }
+    v[0] = 1u, v[1] = (uint32_t)wmask & 0xFFu, v[2] = func, v[3] = (uint32_t)ref & 0xFFu;
+    v[4] = (uint32_t)mask & 0xFFu, v[5] = fail, v[6] = zfail, v[7] = zpass;
+    tnt2_methods(RK, 0x0348, v, 8);
+}
+
+/* (D9) Occlusion queries (Mesa's nv30_query.c): DMA_QUERY on the video memory's object (the null object there raises an
+ * interrupt: bound only when a query is first used); begin QUERY_RESET 1 and QUERY_ENABLE 1; end QUERY_GET (report 1,
+ * the samples passed, to the 16 bytes at off: word 2 the count, word 3's top byte 0 once written) and QUERY_ENABLE 0 */
+void tnt2_curie_query_dma(void) { m1(0x01a8, H_DMAVRAM); }
+void tnt2_curie_query_begin(void)
+{
+    m1(0x17c8, 1);
+    m1(0x17cc, 1);
+}
+void tnt2_curie_query_end(uint32_t off)
+{
+    m1(0x1800, 1u << 24 | (off & 0x00FFFFFFu));
+    m1(0x17cc, 0);
+    tnt2_kick();
+}
+
 void tnt2_rankine_blend(int on, uint32_t src, uint32_t dst)
 {
     m1(0x0310, on ? 1u : 0u);
@@ -894,6 +925,43 @@ void tnt2_rankine_scissor(int x0, int y0, int x1, int y1)
     v[0] = (uint32_t)(x1 - x0) << 16 | (uint32_t)x0, v[1] = (uint32_t)(y1 - y0) << 16 | (uint32_t)y0;
     tnt2_methods(RK, 0x08c0, v, 2);
 }
+
+/* (D7-D9) Programs' vertices on the CPU path (the NV40): attribute i moved to output out[i] by the NV40's MOV words
+ * (layout_gl's), four floats each; result_en the outputs the fragment program reads (Mesa's VP_RESULT_EN bits:
+ * COL0 0, COL1 1, FOGC 4, the sets from 14) */
+void tnt2_curie_layout_prog(int na, const int *out, uint32_t result_en)
+{
+    uint32_t vp[4 * 16];
+    int comps[16], i, k = 0;
+    for (i = 0; i < na && i < 16; i++) {
+        vp[k++] = 0x401f9c6c, vp[k++] = 0x0040000du | (uint32_t)i << 8, vp[k++] = 0x8106c083;
+        vp[k++] = 0x6041ff80u | (uint32_t)out[i] << 2 | (i == na - 1 ? 1u : 0u);
+        comps[i] = 4;
+    }
+    tnt2_rankine_vprog(vp, na, 0x103);
+    tnt2_curie_vp_io((1u << na) - 1u, result_en);
+    tnt2_rankine_layout(na, comps);
+}
+
+/* (D8) A program of nvfp.c's at off (written there by the caller) in use: its registers and FP_CONTROL's own bits
+ * (KIL, the depth), Mesa's nv30_fragprog_validate */
+void tnt2_curie_fprog_use(uint32_t off, int regs, uint32_t control, unsigned tex_units)
+{
+    if (regs < 2)
+        regs = 2;
+    m1(0x08e4, off | 1u);
+    if (tnt2.arch == 40) {
+        m1(0x1d60, (uint32_t)regs << 24 | control);
+        m1(0x0b40, 0);
+        return;
+    }
+    m1(0x1d60, (uint32_t)(regs - 1) / 2u | control);
+    m1(0x1450, 0x00010004);
+    m1(0x023c, tex_units);
+}
+
+/* (D8) COORD_CONVENTIONS: the height, the origin (0x1000 inverted: GL's y up on a window's rows down), the centre */
+void tnt2_rankine_coord_conv(uint32_t v) { m1(0x1d88, v); }
 
 void tnt2_rankine_layout_gl(int n, int fog)
 {

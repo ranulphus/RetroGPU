@@ -122,6 +122,12 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
     memcpy(in[PIR_VI_GENERIC0], in[PIR_VI_POS], sizeof in[0]);  /* (generic 0 is the position) */
 }
 
+/* An array draw's vertex i as a vertex program reads it (D7: a card's own transform packs its slots from these) */
+void dgl_prog_fetch(GLint i, float in[PIR_VI_COUNT][4])
+{
+    inputs(i, NULL, in);
+}
+
 /* ---- Vertices --------------------------------------------------------------------------------------------------- */
 
 static const pir_prog *vprog;           /* the draw's vertex program and its constants */
