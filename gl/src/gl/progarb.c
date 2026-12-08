@@ -40,9 +40,12 @@ static void set_local(int kind)
     DGL_CGEN_BUMP(DGL_CG_PROGRAM);
 }
 
+void dgl_progdraw_install(void);       /* progdraw.c */
+
 void dgl_prog_reset(void)
 {
     int k;
+    dgl_progdraw_install();
     for (k = 0; k < 2; k++) {
         def_prog[k].kind = k;
         if (!bound[k])

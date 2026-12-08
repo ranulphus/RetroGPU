@@ -3,6 +3,23 @@
 #define DGL_GL_DRAW_H
 #include "gl_state.h"
 
+/* D7-D9: a program's vertex (progdraw.c): clip position, primary and secondary colours of each face (clamped to
+ * 0..1), the fog coordinate, the point size, eight coordinate sets, the user clip planes' distances */
+typedef struct {
+    float x, y, z, w;
+    float col[2][4], bcol[2][4];
+    float fog, psize;
+    float tex[8][4];
+    float clipd[6];
+} dgl_pvtx;
+
+/* (progdraw.c's, set when a context opens: NULL in the unit tests' builds) a draw with an ARB program or the
+ * fragment program enabled, after the card's tnl hook declined it; and immediate mode's generic attributes kept
+ * with the vertex just captured (its index) */
+extern void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first, const void *imm);
+extern void (*dgl_prog_imm)(int index);
+extern int (*dgl_prog_gate)(void);
+
 /* An input vertex: object position (x, y, z, w), colour 0..1, texcoord. */
 typedef struct { float pos[4], col[4], tex[2], tex1[2], nrm[3], texr[2]; } dgl_vin;   /* tex1: unit 1; texr: r */
 void dgl_light_vertex(const dgl_vin *in, dgl_cvtx *o);      /* light.c: o's colour (and back colour) lit */
@@ -36,6 +53,11 @@ typedef struct {
     /* (D4) The tnl hook takes immediate mode's draws too, whatever their size (one transform for every draw: the
      * 7600 GT's); 0: only with DGL_TNL_IMM=n, of n vertices or more (the Radeon's opt-in). */
     int  tnl_imm;
+    /* D7-D9: a program's primitives (progdraw.c), clipped; two_side: pick bcol on back faces. NULL: programs aren't
+     * drawn by this sink (its caps don't offer them) */
+    void (*ptriangle)(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c, const dgl_pvtx *provoking, int two_side);
+    void (*pline)(const dgl_pvtx *a, const dgl_pvtx *b);
+    void (*ppoint)(const dgl_pvtx *a);
     /* Display lists (lists.c): return 1 when the call was captured. */
     int  (*record)(GLenum mode, GLsizei count, const GLint *idx, GLint first);
     int  (*record_imm)(GLenum mode, GLsizei count, const dgl_vin *v);

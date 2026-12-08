@@ -585,6 +585,9 @@ static void point(GLint a, const dgl_vin *imm)
 
 /* D10: while a framebuffer object is bound, whether it may be drawn into (fbo.c's dgl_fbo_ok); NULL otherwise. */
 int (*dgl_draw_gate)(void);
+void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first, const void *imm);
+void (*dgl_prog_imm)(int index);
+int (*dgl_prog_gate)(void);
 
 MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm)
 {
@@ -592,6 +595,10 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
 #define I(k) (idx ? idx[k] : first + (k))
     if (__builtin_expect(dgl_draw_gate != NULL, 0) && !dgl_draw_gate())
         return;                                 /* (D10: an incomplete framebuffer object draws nothing) */
+    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled, 0) && dgl_prog_gate && !dgl_prog_gate()) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (D7/D8: a target enabled with no program loaded) */
+        return;
+    }
     vc.cur++;
     dgl_prims.begins++;
     if (__builtin_expect(dgl_gl.proj_ok, 0))   /* (D10: which units' q the back end divides per pixel) */
@@ -617,6 +624,13 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
     cur_imm = imm;
     if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && dgl_sink.tnl(mode, count, idx, first)) {
         cur_imm = NULL;
+        if (dgl_sink.end)
+            dgl_sink.end();
+        return;
+    }
+    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled, 0) && dgl_prog_draw) {
+        cur_imm = NULL;                         /* (D7/D8: a program's draw the card didn't take: progdraw.c) */
+        dgl_prog_draw(mode, count, idx, first, imm);
         if (dgl_sink.end)
             dgl_sink.end();
         return;
@@ -775,6 +789,8 @@ MGA_HOT static void imm_vertex(float x, float y, float z, float w)
     memcpy(v->tex1, dgl_gl.cur_tex1, sizeof v->tex1);
     if (__builtin_expect(dgl_gl.nrm_used | dgl_gl.texr_used, 0))
         imm_extra(v);
+    if (__builtin_expect(dgl_gl.vp_enabled, 0) && dgl_prog_imm)
+        dgl_prog_imm((int)(imm.n - 1));         /* (D7: the generic attributes with it) */
 }
 
 MGA_HOT void APIENTRY glEnd(void)
