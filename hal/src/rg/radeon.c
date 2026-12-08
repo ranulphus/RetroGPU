@@ -246,24 +246,48 @@ static void draw_buffer(int front) { st.draw_front = front; }
 
 static int idle(void) { return !mapped || (radeon_cp_running() ? radeon_cp_idle_poll() : radeon_idle()); }
 
+static uint32_t flip_seq;                /* the last flip queued in the command stream */
+
+/* Swaps that don't wait for the card (2026-12-08): without vsync the flip already waits for the 3D in the command
+ * stream (radeon_flip_queue), so the caller may skip its drain; the frames the card has finished are the flips it
+ * has made (SCRATCH_REG0), counted conservatively (a flip of a drained swap counts as one still to come). */
+static int async_armed;
+static uint32_t async_issued, async_floor;
+
+static int async_swap(int vsync)
+{
+    return async_armed = st.active && st.double_buffer && !vsync && radeon_cp_running() &&
+                         !(radeon.flags & RADEON_R500);
+}
+
+static uint32_t frames_done(void)
+{
+    const uint32_t pend = flip_seq - radeon_flip_seen(), d = async_issued - (pend < async_issued ? pend : async_issued);
+    return (int32_t)(d - async_floor) > 0 ? d : async_floor;
+}
+
 static int sync(void)
 {
     if (radeon_sync(500000) != 0) {
         timeouts++;
         return -1;
     }
+    async_floor = async_issued;         /* (everything drawn) */
     if (st_hooks.on_sync)
         st_hooks.on_sync();
     return 0;
 }
 
-static uint32_t flip_seq;                /* the last flip queued in the command stream */
 
 static int swap(int vsync)
 {
     uint32_t show;
+    const int armed = async_armed;
+    async_armed = 0;
     if (!st.active || !st.double_buffer)
         return 0;
+    if (armed)
+        async_issued++;                 /* (a flip in the stream counts it done; one by register follows a sync) */
     show = st.front_is_a ? st.back_off : st.front_off;
     /* Without the vertical sync a start is taken at the next scan line (FLIP_CNTL): changed with the engine idle. */
     if (line_flips != !vsync) {
@@ -297,6 +321,8 @@ static int swap(int vsync)
      * the end of the vertical blank) */
     if (radeon_sync(500000) != 0)
         timeouts++;
+    else
+        async_floor = async_issued;
     if (vsync && (radeon.flags & RADEON_R420)) {
         /* (the R400 family: no pending start to wait on (radeon_flip_queue), so the retrace first and the start
          * written inside the blank: shown from there whether the chip takes it at once or at the next blank) */
@@ -616,6 +642,8 @@ const rg_device rg_radeon_device = {
     .close = close_dev,
     .swap = swap,
     .present_front = present_front,
+    .async_swap = async_swap,
+    .frames_done = frames_done,
     .draw_buffer = draw_buffer,
     .surface = surface,
     .target = target,
