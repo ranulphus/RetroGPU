@@ -143,7 +143,8 @@ the X700, 2026-12-08:
 
 **Speed** (clean builds, alternating, vsync off), main 262b47d against d789: the 7600 GT GLQuake 371.0 → 366.9
 (-1.1%, the remaining cost unproven: layout or a few checks), FW1 ±0, FW1H -0.35%, Duke -0.4..-0.9%; the X700 GLQuake
-418.0/419.7 → 420.7/420.7, FW1 559.9 and FW1H 540.7 the same. Echoes' plants (300 instanced meshes, a vertex program
+418.0/419.7 → 420.7/420.7, FW1 559.9 and FW1H 540.7 the same; the X1650 Pro GLQuake 370.3/371.7 → 371.9/371.8,
+FW1 152.6 → 152.9, FW1H 360.5 → 360.4. Echoes' plants (300 instanced meshes, a vertex program
 with four local parameters a draw): the 7600 GT 477 fps by its transform against 37.3 by the CPU's batch; the X700
 104.3 against 69.5 (its engine settles after every draw, D6's rule: about 30 µs a draw).
 
