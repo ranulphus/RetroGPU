@@ -124,12 +124,16 @@ static int is_func(GLenum f) { return f >= GL_NEVER && f <= GL_ALWAYS; }
 void APIENTRY glDepthFunc(GLenum func)
 {
     if (!is_func(func)) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (dgl_gl.depth_func == func)
+        return;                         /* (as it was: no group to validate again; Polymost sets state before each draw) */
     dgl_gl.depth_func = func;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 
 void APIENTRY glDepthMask(GLboolean flag)
 {
+    if (dgl_gl.depth_mask == (flag != 0))
+        return;
     dgl_gl.depth_mask = flag != 0;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
@@ -137,8 +141,11 @@ void APIENTRY glDepthMask(GLboolean flag)
 void APIENTRY glAlphaFunc(GLenum func, GLfloat ref)
 {
     if (!is_func(func)) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    ref = ref < 0 ? 0 : ref > 1 ? 1 : ref;
+    if (dgl_gl.alpha_func == func && dgl_gl.alpha_ref == ref)
+        return;
     dgl_gl.alpha_func = func;
-    dgl_gl.alpha_ref = ref < 0 ? 0 : ref > 1 ? 1 : ref;
+    dgl_gl.alpha_ref = ref;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 
@@ -151,6 +158,8 @@ void APIENTRY glBlendFunc(GLenum s, GLenum d)
     int d_ok = d == GL_ZERO || d == GL_ONE || d == GL_SRC_COLOR || d == GL_ONE_MINUS_SRC_COLOR ||
                (d >= GL_SRC_ALPHA && d <= GL_ONE_MINUS_DST_ALPHA);
     if (!s_ok || !d_ok) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (dgl_gl.blend_src == s && dgl_gl.blend_dst == d)
+        return;
     dgl_gl.blend_src = s;
     dgl_gl.blend_dst = d;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
@@ -186,6 +195,8 @@ void APIENTRY glPolygonMode(GLenum face, GLenum mode)
 
 void APIENTRY glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
 {
+    if (dgl_gl.color_mask[0] == r && dgl_gl.color_mask[1] == g && dgl_gl.color_mask[2] == b && dgl_gl.color_mask[3] == a)
+        return;
     dgl_gl.color_mask[0] = r; dgl_gl.color_mask[1] = g; dgl_gl.color_mask[2] = b; dgl_gl.color_mask[3] = a;
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
@@ -245,6 +256,17 @@ void APIENTRY glPixelStorei(GLenum pname, GLint param)
 /* ---- Fog (the factor is computed per vertex, PRD §7) ---------------------- */
 static void fog_param(GLenum pname, const GLfloat *v)
 {
+    switch (pname) {                    /* (a value as it was changes nothing: no group to validate again) */
+    case GL_FOG_MODE:    if ((GLfloat)dgl_gl.fog_mode == v[0]) return; break;
+    case GL_FOG_DENSITY: if (dgl_gl.fog_density == v[0]) return; break;
+    case GL_FOG_START:   if (dgl_gl.fog_start == v[0]) return; break;
+    case GL_FOG_END:     if (dgl_gl.fog_end == v[0]) return; break;
+    case GL_FOG_COLOR:
+        if (dgl_gl.fog_color[0] == clampf(v[0]) && dgl_gl.fog_color[1] == clampf(v[1]) &&
+            dgl_gl.fog_color[2] == clampf(v[2]) && dgl_gl.fog_color[3] == clampf(v[3]))
+            return;
+        break;
+    }
     switch (pname) {
     case GL_FOG_MODE: {
         GLenum m = (GLenum)v[0];

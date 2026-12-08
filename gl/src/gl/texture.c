@@ -707,7 +707,7 @@ static const GLenum alpha_operands[] = { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 0
 
 static void env(GLenum target, GLenum pname, const GLfloat *v)
 {
-    dgl_texenv *e = &cur_env;
+    dgl_texenv *e = &cur_env, before;
     GLenum x = (GLenum)(GLint)v[0];
     int i;
     if (target == GL_TEXTURE_FILTER_CONTROL_EXT) {     /* GL_EXT_texture_lod_bias (any value: clamped when drawn) */
@@ -721,6 +721,7 @@ static void env(GLenum target, GLenum pname, const GLfloat *v)
         return;
     }
     if (target != GL_TEXTURE_ENV) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    before = *e;
     switch (pname) {
     case GL_TEXTURE_ENV_MODE:
         /* GL_BLEND is drawn by the G400's combiner (with a black environment
@@ -773,6 +774,8 @@ static void env(GLenum target, GLenum pname, const GLfloat *v)
         dgl_gl_error(GL_INVALID_ENUM);
         return;
     }
+    if (!memcmp(&before, e, sizeof before))
+        return;                         /* (as it was: no group to validate again) */
     dgl_gl.dirty |= DGL_DIRTY_TEXTURE | DGL_DIRTY_RASTER;
 }
 
