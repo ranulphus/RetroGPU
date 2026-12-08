@@ -589,6 +589,14 @@ void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first,
 void (*dgl_prog_imm)(int index);
 int (*dgl_prog_gate)(void);
 
+/* D9: whether points need more than the plain square: a sprite, or ARB_point_parameters' size by distance and its
+ * clamps away from their defaults */
+static int point_wide(void)
+{
+    return dgl_gl.point_sprite || dgl_gl.point_att[0] != 1.0f || dgl_gl.point_att[1] != 0.0f ||
+           dgl_gl.point_att[2] != 0.0f || dgl_gl.point_min > dgl_gl.point_size || dgl_gl.point_max < dgl_gl.point_size;
+}
+
 MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm)
 {
     GLsizei i;
@@ -601,9 +609,14 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
     }
     vc.cur++;
     dgl_prims.begins++;
-    if (__builtin_expect(dgl_gl.proj_ok, 0))   /* (D10: which units' q the back end divides per pixel) */
-        dgl_gl.tex_proj = (((dgl_gl.texgen_on[0] >> 3) | (unsigned)dgl_gl.tex_pm[0]) & 1u) |
-                          (((dgl_gl.texgen_on[1] >> 3) | (unsigned)dgl_gl.tex_pm[1]) & 1u) << 1;
+    if (__builtin_expect(dgl_gl.proj_ok, 0)) { /* (D10: which units' q the back end divides per pixel) */
+        if ((dgl_gl.vp_enabled | dgl_gl.fp_enabled) || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
+                                                        point_wide()))
+            dgl_gl.tex_proj = 0xFFu;            /* (D7-D9: progdraw.c's coordinates are a program's, q undivided) */
+        else
+            dgl_gl.tex_proj = (((dgl_gl.texgen_on[0] >> 3) | (unsigned)dgl_gl.tex_pm[0]) & 1u) |
+                              (((dgl_gl.texgen_on[1] >> 3) | (unsigned)dgl_gl.tex_pm[1]) & 1u) << 1;
+    }
     if (dgl_sink.begin) {
         int ok, o = PROF_SWITCH(PROF_D_VALID);
         ok = dgl_sink.begin();
@@ -622,6 +635,14 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
                                                                      * instruction-cache lines) */
     tri_slow = clip_user || (dgl_gl.lighting && dgl_gl.light_two_side);
     cur_imm = imm;
+    if (__builtin_expect(mode == GL_POINTS, 0) && (dgl_gl.ext_d79 & DGL_X_SPRITE) && point_wide() && dgl_prog_draw) {
+        cur_imm = NULL;                         /* (D9: sprites, sizes by distance: progdraw.c's points, the fixed
+                                                 * function's vertex program feeding them) */
+        dgl_prog_draw(mode, count, idx, first, imm);
+        if (dgl_sink.end)
+            dgl_sink.end();
+        return;
+    }
     if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && dgl_sink.tnl(mode, count, idx, first)) {
         cur_imm = NULL;
         if (dgl_sink.end)

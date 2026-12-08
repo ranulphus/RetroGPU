@@ -767,11 +767,11 @@ static void sb_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c
     }
 }
 
-/* A point: a square of its size, GL_COORD_REPLACE_ARB's units' (s, t) running 0..1 across it (t down: the upper-left
- * origin), as two triangles; without a sprite or a fragment program, the core's own point */
+/* A point: with sprites on, a quad of its exact size (two triangles), GL_COORD_REPLACE_ARB's units' (s, t) running 0..1
+ * across it (t down: the upper-left origin); without sprites or a fragment program, the core's own point */
 static void sb_ppoint(const dgl_pvtx *a)
 {
-    const int sprite = dgl_gl.point_sprite && (dgl_gl.coord_replace & 0xFFu);
+    const int sprite = dgl_gl.point_sprite;     /* (a quad of the exact size while sprites are on, as Mesa) */
     double x, y, z, oow, h;
     float size = a->psize;
     soft_face(0);

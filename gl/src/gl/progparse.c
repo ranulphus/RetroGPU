@@ -169,6 +169,15 @@ static float signed_float(P *p)
 }
 
 /* [n] with n below lim; def when there are no brackets (and def >= 0) */
+/* The renderer's own limits (dgl_arb_limits): texcoord[] and texture[] indices below them */
+static int lim_coords = DGL_ARB_MAX_COORDS, lim_units = DGL_ARB_MAX_UNITS;
+
+void dgl_arb_limits(int coords, int units)
+{
+    lim_coords = coords < 1 ? 1 : coords > DGL_ARB_MAX_COORDS ? DGL_ARB_MAX_COORDS : coords;
+    lim_units = units < 1 ? 1 : units > DGL_ARB_MAX_UNITS ? DGL_ARB_MAX_UNITS : units;
+}
+
 static int opt_index(P *p, int def, int lim)
 {
     int v;
@@ -280,7 +289,7 @@ static int input_binding(P *p)
             }
             return PIR_VI_COL0;
         }
-        if (member(p, "texcoord")) { next(p); return PIR_VI_TEX0 + opt_index(p, 0, DGL_ARB_MAX_COORDS); }
+        if (member(p, "texcoord")) { next(p); return PIR_VI_TEX0 + opt_index(p, 0, lim_coords); }
         if (member(p, "attrib")) {
             int n;
             next(p);
@@ -304,7 +313,7 @@ static int input_binding(P *p)
         }
         return PIR_FI_COL0;
     }
-    if (member(p, "texcoord")) { next(p); return PIR_FI_TEX0 + opt_index(p, 0, DGL_ARB_MAX_COORDS); }
+    if (member(p, "texcoord")) { next(p); return PIR_FI_TEX0 + opt_index(p, 0, lim_coords); }
     err(p, "a fragment attribute expected");
     return 0;
 }
@@ -321,7 +330,7 @@ static int output_binding(P *p)
     if (member(p, "position")) { next(p); return PIR_VO_HPOS; }
     if (member(p, "fogcoord")) { next(p); return PIR_VO_FOGC; }
     if (member(p, "pointsize")) { next(p); return PIR_VO_PSIZ; }
-    if (member(p, "texcoord")) { next(p); return PIR_VO_TEX0 + opt_index(p, 0, DGL_ARB_MAX_COORDS); }
+    if (member(p, "texcoord")) { next(p); return PIR_VO_TEX0 + opt_index(p, 0, lim_coords); }
     if (member(p, "color")) {
         int back = 0, sec = 0, k;
         next(p);
@@ -373,7 +382,7 @@ static void matrix_binding(P *p, bind *b, int *n, int many)
         which = DGL_PM_MVP;
     } else if (is_id(p, "texture")) {
         next(p);
-        which = DGL_PM_TEX0 + opt_index(p, 0, DGL_ARB_MAX_COORDS);
+        which = DGL_PM_TEX0 + opt_index(p, 0, lim_coords);
     } else if (is_id(p, "program")) {
         next(p);
         which = DGL_PM_PROG0 + opt_index(p, -1, DGL_ARB_MAX_MATRICES);
@@ -481,7 +490,7 @@ static void state_binding(P *p, bind *b, int *n, int many)
     if (is_id(p, "texgen")) {
         int u, eye, c;
         next(p);
-        u = opt_index(p, 0, DGL_ARB_MAX_COORDS);
+        u = opt_index(p, 0, lim_coords);
         want_ch(p, '.');
         if (is_id(p, "eye")) eye = 1; else if (is_id(p, "object")) eye = 0;
         else { err(p, "'eye' or 'object' expected"); return; }
@@ -1009,7 +1018,7 @@ static void instruction(P *p)
         a = src_operand(p, 0);
         want_ch(p, ',');
         want_id(p, "texture");
-        unit = opt_index(p, 0, DGL_ARB_MAX_UNITS);
+        unit = opt_index(p, 0, lim_units);
         want_ch(p, ',');
         if (is_id(p, "1D")) target = PIR_TEX_1D;
         else if (is_id(p, "2D")) target = PIR_TEX_2D;

@@ -173,6 +173,11 @@ void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, cons
     p = bound[kind];
     if (!(ap = (dgl_arbprog *)malloc(sizeof *ap))) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
     dgl_get_caps(&c);
+    {                                           /* (get.c's figures for GL_MAX_TEXTURE_COORDS/IMAGE_UNITS_ARB) */
+        extern int dgl_texture_units(void);
+        dgl_arb_limits(c.tex_coords ? c.tex_coords : dgl_texture_units(),
+                       c.tex_image_units ? c.tex_image_units : dgl_texture_units());
+    }
     if (dgl_arb_parse(kind, (const char *)string, (int)len, c.depth_tex, ap) != 0) {
         /* (the program as it was: the error's position and text for the queries) */
         err_pos = ap->error_pos;
