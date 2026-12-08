@@ -22,12 +22,12 @@ static dgl_texture *tex[MAX_TEXTURES];
  * 5800-5805). Few enough for a list. */
 static dgl_texture **far_tex;
 static int nfar, capfar;
-static GLuint bound_u[2];                /* names bound to GL_TEXTURE_2D, per texture unit */
+static GLuint bound_u[DGL_IMAGE_UNITS];  /* names bound to GL_TEXTURE_2D, per texture unit (D8: 16, programs') */
 #define bound (bound_u[dgl_gl.active_unit])   /* the active unit's */
-static GLuint cube_u[2];                 /* ... to GL_TEXTURE_CUBE_MAP_ARB (0: the default cube map, cube0) */
+static GLuint cube_u[DGL_IMAGE_UNITS];   /* ... to GL_TEXTURE_CUBE_MAP_ARB (0: the default cube map, cube0) */
 #define bound_cube (cube_u[dgl_gl.active_unit])
 static dgl_texture *cube0;              /* the default cube map (GL_ARB_texture_cube_map's object 0) */
-static dgl_texenv env_u[2];             /* per texture unit (env_defaults) */
+static dgl_texenv env_u[2];             /* per fixed-function unit (env_defaults; D8: none on programs' units) */
 #define cur_env (env_u[dgl_gl.active_unit])
 
 dgl_tex_counts dgl_texc;
@@ -108,7 +108,7 @@ GLfloat dgl_tex_lod_bias(int unit)
     if (!q.read)
         quality_read();
     dgl_get_caps(&c);
-    b = env_u[unit].lod_bias + q.lod_bias;
+    b = (unit < 2 ? env_u[unit].lod_bias : 0.0f) + q.lod_bias;
     return b > c.max_lod_bias ? c.max_lod_bias : b < -c.max_lod_bias ? -c.max_lod_bias : b;
 }
 
@@ -275,8 +275,8 @@ void dgl_textures_reset(uint32_t heap_start, uint32_t heap_end)
         destroy(i);
     while (nfar)
         destroy(far_tex[nfar - 1]->name);
-    bound_u[0] = bound_u[1] = 0;
-    cube_u[0] = cube_u[1] = 0;
+    memset(bound_u, 0, sizeof bound_u);
+    memset(cube_u, 0, sizeof cube_u);
     if (cube0)
         free_texture(cube0);
     cube0 = NULL;
@@ -475,12 +475,14 @@ void APIENTRY glDeleteTextures(GLsizei n, const GLuint *names)
     for (i = 0; i < n; i++) {
         if (!names[i])
             continue;
-        if (names[i] == bound_u[0] || names[i] == bound_u[1] || names[i] == cube_u[0] || names[i] == cube_u[1]) {
-            if (names[i] == bound_u[0]) bound_u[0] = 0;
-            if (names[i] == bound_u[1]) bound_u[1] = 0;
-            if (names[i] == cube_u[0]) cube_u[0] = 0;
-            if (names[i] == cube_u[1]) cube_u[1] = 0;
-            dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
+        {
+            int u;
+            for (u = 0; u < DGL_IMAGE_UNITS; u++)
+                if (names[i] == bound_u[u] || names[i] == cube_u[u]) {
+                    if (names[i] == bound_u[u]) bound_u[u] = 0;
+                    if (names[i] == cube_u[u]) cube_u[u] = 0;
+                    dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
+                }
         }
         destroy(names[i]);
         dgl_fbo_tex_changed(NULL);              /* (an attachment's texture may have gone: D10) */
@@ -707,9 +709,16 @@ static const GLenum alpha_operands[] = { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 0
 
 static void env(GLenum target, GLenum pname, const GLfloat *v)
 {
-    dgl_texenv *e = &cur_env, before;
+    dgl_texenv *e, before;
     GLenum x = (GLenum)(GLint)v[0];
     int i;
+    if (target == GL_POINT_SPRITE_ARB && dgl_gl.active_unit >= dgl_coord_sets()) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (D8: a coordinate set's, not an image unit's) */
+        return;
+    }
+    if (target != GL_POINT_SPRITE_ARB && !dgl_ff_unit())
+        return;                                 /* (D8: environments only on the fixed function's units) */
+    e = &cur_env;
     if (target == GL_TEXTURE_FILTER_CONTROL_EXT) {     /* GL_EXT_texture_lod_bias (any value: clamped when drawn) */
         dgl_caps c;
         dgl_get_caps(&c);
@@ -839,6 +848,10 @@ void APIENTRY glTexEnviv(GLenum target, GLenum pname, const GLint *v)
 /* glGetTexEnv of GL_TEXTURE_FILTER_CONTROL_EXT: 1 when it was that target (the value or the error given). */
 static int filter_control(GLenum target, GLenum pname, GLfloat *v)
 {
+    if (!dgl_ff_unit()) {
+        *v = 0.0f;
+        return 1;                               /* (D8: a program's unit: GL_INVALID_OPERATION) */
+    }
     if (target != GL_TEXTURE_FILTER_CONTROL_EXT)
         return 0;
     if (pname == GL_TEXTURE_LOD_BIAS_EXT)

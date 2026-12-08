@@ -199,7 +199,10 @@ static dgl_texgen *coord(GLenum c)
 
 static void texgen(GLenum c, GLenum p, const GLfloat *v)
 {
-    dgl_texgen *g = coord(c);
+    dgl_texgen *g;
+    if (!dgl_ff_unit())
+        return;                                 /* (D8: texgen only on the fixed function's units) */
+    g = coord(c);
     if (!g) { dgl_gl_error(GL_INVALID_ENUM); return; }
     switch (p) {
     case GL_TEXTURE_GEN_MODE: {
@@ -251,7 +254,10 @@ void APIENTRY glTexGendv(GLenum c, GLenum p, const GLdouble *v)
 
 void APIENTRY glGetTexGenfv(GLenum c, GLenum p, GLfloat *v)
 {
-    const dgl_texgen *g = coord(c);
+    const dgl_texgen *g;
+    if (!dgl_ff_unit())
+        return;
+    g = coord(c);
     if (!g) { dgl_gl_error(GL_INVALID_ENUM); return; }
     switch (p) {
     case GL_TEXTURE_GEN_MODE: v[0] = (GLfloat)g->mode; break;

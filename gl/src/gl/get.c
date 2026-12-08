@@ -54,7 +54,10 @@ static int query(GLenum p, double *v)
     case GL_MODELVIEW_MATRIX: m = &dgl_gl.mv.stack[dgl_gl.mv.depth - 1]; break;
     case GL_PROJECTION_MATRIX: m = &dgl_gl.proj.stack[dgl_gl.proj.depth - 1]; break;
     case GL_TEXTURE_MATRIX:
-        m = dgl_gl.active_unit ? &dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1] : &dgl_gl.tex.stack[dgl_gl.tex.depth - 1];
+        {
+            const dgl_mstack *s = dgl_tex_mstack(dgl_gl.active_unit);
+            m = &s->stack[s->depth - 1];
+        }
         break;
     case GL_CULL_FACE: v[0] = dgl_gl.cull_face; return 1;
     case GL_DEPTH_TEST: v[0] = dgl_gl.depth_test; return 1;
@@ -62,12 +65,13 @@ static int query(GLenum p, double *v)
     case GL_ALPHA_TEST: v[0] = dgl_gl.alpha_test; return 1;
     case GL_FOG: v[0] = dgl_gl.fog; return 1;
     case GL_SCISSOR_TEST: v[0] = dgl_gl.scissor_test; return 1;
-    case GL_TEXTURE_2D: v[0] = dgl_gl.active_unit ? dgl_gl.texture_2d1 : dgl_gl.texture_2d; return 1;
+    case GL_TEXTURE_2D: v[0] = dgl_gl.active_unit >= 2 ? 0 : dgl_gl.active_unit ? dgl_gl.texture_2d1 : dgl_gl.texture_2d;
+        return 1;
     case GL_ACTIVE_TEXTURE_ARB: v[0] = GL_TEXTURE0_ARB + dgl_gl.active_unit; return 1;
     case GL_CLIENT_ACTIVE_TEXTURE_ARB: v[0] = GL_TEXTURE0_ARB + dgl_gl.client_unit; return 1;
     case GL_TEXTURE_BINDING_2D: { extern GLuint dgl_bound_name(void); v[0] = dgl_bound_name(); return 1; }
     case GL_TEXTURE_BINDING_CUBE_MAP_ARB: { extern GLuint dgl_bound_cube_name(void); v[0] = dgl_bound_cube_name(); return 1; }
-    case GL_TEXTURE_CUBE_MAP_ARB: v[0] = dgl_gl.texture_cube[dgl_gl.active_unit]; return 1;
+    case GL_TEXTURE_CUBE_MAP_ARB: v[0] = dgl_gl.active_unit >= 2 ? 0 : dgl_gl.texture_cube[dgl_gl.active_unit]; return 1;
     case GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB: { dgl_caps c; dgl_get_caps(&c); v[0] = c.cube ? c.max_texture_size : 0; return 1; }
     case GL_DITHER: v[0] = dgl_gl.dither; return 1;
     case GL_MULTISAMPLE_ARB: v[0] = dgl_gl.multisample; return 1;
@@ -102,10 +106,11 @@ static int query(GLenum p, double *v)
     case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2: case GL_CLIP_PLANE3: case GL_CLIP_PLANE4:
     case GL_CLIP_PLANE5: v[0] = (dgl_gl.clip_enabled >> (p - GL_CLIP_PLANE0)) & 1; return 1;
     case GL_TEXTURE_GEN_S: case GL_TEXTURE_GEN_T: case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
-        v[0] = (dgl_gl.texgen_on[dgl_gl.active_unit] >> (p == GL_TEXTURE_GEN_S ? 0 : p == GL_TEXTURE_GEN_T ? 1
+        v[0] = dgl_gl.active_unit >= 2 ? 0
+             : (dgl_gl.texgen_on[dgl_gl.active_unit] >> (p == GL_TEXTURE_GEN_S ? 0 : p == GL_TEXTURE_GEN_T ? 1
                                                           : p == GL_TEXTURE_GEN_R ? 2 : 3)) & 1;
         return 1;
-    case GL_TEXTURE_COORD_ARRAY: v[0] = (dgl_gl.client_unit ? dgl_gl.ta1 : dgl_gl.ta).enabled; return 1;
+    case GL_TEXTURE_COORD_ARRAY: v[0] = dgl_tc_array(dgl_gl.client_unit)->enabled; return 1;
     case GL_POLYGON_MODE: v[0] = v[1] = dgl_gl.polygon_mode; return 2;
     /* The framebuffer DOS-GL has (16-bit RGB, no stencil, accumulation or aux buffers). */
     case GL_RGBA_MODE: case GL_SUBPIXEL_BITS: v[0] = p == GL_RGBA_MODE ? 1 : 4; return 1;
@@ -164,13 +169,18 @@ static int query(GLenum p, double *v)
         v[0] = 0; return 1;
     case GL_CURRENT_COLOR: for (i = 0; i < 4; i++) v[i] = dgl_gl.cur_color[i]; return 4;
     case GL_CURRENT_TEXTURE_COORDS: {
-        const GLfloat *c = dgl_gl.active_unit ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
-        v[0] = c[0]; v[1] = c[1]; v[2] = 0; v[3] = 1;
+        if (dgl_gl.active_unit >= 2 && dgl_gl.active_unit < DGL_COORD_SETS) {     /* (D8: a program's set) */
+            const GLfloat *c = dgl_gl.cur_tcx[dgl_gl.active_unit - 2];
+            v[0] = c[0]; v[1] = c[1]; v[2] = c[2]; v[3] = c[3];
+        } else {
+            const GLfloat *c = dgl_gl.active_unit ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
+            v[0] = c[0]; v[1] = c[1]; v[2] = 0; v[3] = 1;
+        }
         return 4;
     }
     case GL_MODELVIEW_STACK_DEPTH: v[0] = dgl_gl.mv.depth; return 1;
     case GL_PROJECTION_STACK_DEPTH: v[0] = dgl_gl.proj.depth; return 1;
-    case GL_TEXTURE_STACK_DEPTH: v[0] = dgl_gl.active_unit ? dgl_gl.tex1.depth : dgl_gl.tex.depth; return 1;
+    case GL_TEXTURE_STACK_DEPTH: v[0] = dgl_tex_mstack(dgl_gl.active_unit)->depth; return 1;
     case GL_LIST_BASE: { extern GLuint dgl_list_base(void); v[0] = dgl_list_base(); return 1; }
     case GL_MAX_LIST_NESTING: v[0] = 64; return 1;
     case GL_MAX_LIGHTS: v[0] = 8; return 1;
@@ -252,7 +262,7 @@ void APIENTRY glGetPointerv(GLenum p, GLvoid **out)
     case GL_VERTEX_ARRAY_POINTER: *out = (GLvoid *)dgl_gl.va.ptr; break;
     case GL_COLOR_ARRAY_POINTER: *out = (GLvoid *)dgl_gl.ca.ptr; break;
     case GL_NORMAL_ARRAY_POINTER: *out = (GLvoid *)dgl_gl.na.ptr; break;
-    case GL_TEXTURE_COORD_ARRAY_POINTER: *out = (GLvoid *)(dgl_gl.client_unit ? dgl_gl.ta1 : dgl_gl.ta).ptr; break;
+    case GL_TEXTURE_COORD_ARRAY_POINTER: *out = (GLvoid *)dgl_tc_array(dgl_gl.client_unit)->ptr; break;
     default: *out = NULL; dgl_gl_error(GL_INVALID_ENUM);
     }
 }

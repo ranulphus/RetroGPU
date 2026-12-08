@@ -38,29 +38,68 @@ MGA_HOT int dgl_texture_units(void)
     return n;
 }
 
-/* The unit a GL_TEXTUREi_ARB or GL_TEXTUREi_SGIS names; -1 (and
- * GL_INVALID_ENUM) for any other. */
-MGA_HOT static int unit_of(GLenum target)
+/* D8: with programs, the coordinate sets and image units (GL_MAX_TEXTURE_COORDS/IMAGE_UNITS_ARB); without, the fixed
+ * function's units. glActiveTexture selects up to the larger of the two, glClientActiveTexture and glMultiTexCoord
+ * up to the coordinate sets. */
+int dgl_coord_sets(void)
+{
+    dgl_caps c;
+    int n;
+    if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)))
+        return dgl_texture_units();
+    dgl_get_caps(&c);
+    n = c.tex_coords ? c.tex_coords : dgl_texture_units();
+    return n > DGL_COORD_SETS ? DGL_COORD_SETS : n;
+}
+
+int dgl_active_units(void)
+{
+    dgl_caps c;
+    int n, k;
+    if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)))
+        return dgl_texture_units();
+    dgl_get_caps(&c);
+    n = c.tex_image_units ? c.tex_image_units : dgl_texture_units();
+    k = dgl_coord_sets();
+    n = n > k ? n : k;
+    return n > DGL_IMAGE_UNITS ? DGL_IMAGE_UNITS : n;
+}
+
+/* Whether the active unit has the fixed function's state (enables, environments, texgen): GL_INVALID_OPERATION past
+ * it (a program's unit) */
+int dgl_ff_unit(void)
+{
+    if (dgl_gl.active_unit < dgl_texture_units())
+        return 1;
+    dgl_gl_error(GL_INVALID_OPERATION);
+    return 0;
+}
+
+/* The unit a GL_TEXTUREi_ARB or GL_TEXTUREi_SGIS names, below lim (the fixed function's units unless D8's programs
+ * widen it); -1 (and GL_INVALID_ENUM) for any other. */
+MGA_HOT static int unit_lim(GLenum target, int lim)
 {
     int u = target >= GL_TEXTURE0_ARB && target < GL_TEXTURE0_ARB + 32 ? (int)(target - GL_TEXTURE0_ARB)
           : target == GL_TEXTURE0_SGIS ? 0 : target == GL_TEXTURE1_SGIS ? 1 : -1;
-    if (u < 0 || u >= dgl_texture_units()) {
+    if (u < 0 || u >= lim) {
         dgl_gl_error(GL_INVALID_ENUM);
         return -1;
     }
     return u;
 }
+#define unit_of(t) unit_lim((t), dgl_texture_units())
+#define set_of(t) unit_lim((t), __builtin_expect(dgl_gl.ext_d79 != 0, 0) ? dgl_coord_sets() : dgl_texture_units())
 
 MGA_HOT void APIENTRY glActiveTextureARB(GLenum target)
 {
-    int u = unit_of(target);
+    int u = unit_lim(target, __builtin_expect(dgl_gl.ext_d79 != 0, 0) ? dgl_active_units() : dgl_texture_units());
     if (u >= 0)
         dgl_gl.active_unit = u;
 }
 
 void APIENTRY glClientActiveTextureARB(GLenum target)
 {
-    int u = unit_of(target);
+    int u = set_of(target);
     if (u >= 0)
         dgl_gl.client_unit = u;
 }
@@ -68,10 +107,15 @@ void APIENTRY glClientActiveTextureARB(GLenum target)
 /* Texture coordinates for a unit; q divides, as glTexCoord4 does here. */
 static void coords4(GLenum target, float s, float t, float r, float q)
 {
-    int u = unit_of(target);
+    int u = set_of(target);
     float *c;
     if (u < 0)
         return;
+    if (u >= 2) {                               /* (D8: a program's set, as given) */
+        c = dgl_gl.cur_tcx[u - 2];
+        c[0] = s, c[1] = t, c[2] = r, c[3] = q;
+        return;
+    }
     c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
     if (q != 0 && q != 1) {
         s /= q;
@@ -87,10 +131,15 @@ static void coords4(GLenum target, float s, float t, float r, float q)
 /* One and two components: r is 0 (only stored once vertices carry r: GLQuake calls this for every vertex). */
 MGA_HOT static void coords(GLenum target, float s, float t, float q)
 {
-    int u = unit_of(target);
+    int u = set_of(target);
     float *c;
     if (u < 0)
         return;
+    if (__builtin_expect(u >= 2, 0)) {          /* (D8: a program's set) */
+        c = dgl_gl.cur_tcx[u - 2];
+        c[0] = s, c[1] = t, c[2] = 0.0f, c[3] = q;
+        return;
+    }
     c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
     if (q != 0 && q != 1) {
         s /= q;

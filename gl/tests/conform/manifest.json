@@ -178,6 +178,9 @@
  "t56": {
   "_why": "D8: GL_ARB_fragment_program (texture environments as programs, KIL, result.depth, a dependent mipmapped read, SCS/CMP/LRP/_SAT, ARB_fog_linear). Skips itself without the extension."
  },
+ "t57": {
+  "_why": "D8: programs' 8 coordinate sets (glMultiTexCoord4fARB with q, texture matrices of sets 3 and 6, set 5 from an array) and 16 image units (a quad per unit), the limits and a unit past the fixed function's refusing GL_TEXTURE_2D. Skips itself without both program extensions or with fewer than 8 sets."
+ },
  "t58": {
   "_why": "D9: GL_ARB_point_sprite (coordinate replacement on unit 0, two sizes) and GL_ARB_point_parameters (sizes by distance, clamped), and a vertex program's result.pointsize. Skips itself without the extensions."
  },

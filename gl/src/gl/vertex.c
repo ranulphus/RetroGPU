@@ -47,9 +47,17 @@ void APIENTRY glVertexPointer(GLint size, GLenum type, GLsizei stride, const GLv
 { set_array(&dgl_gl.va, size, type, stride, p, 2, pos_types); }
 void APIENTRY glColorPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p)
 { set_array(&dgl_gl.ca, size, type, stride, p, 3, col_types); }
+/* A coordinate set's array: units 0 and 1's for the fixed function, D8's sets 2-7 for programs */
+dgl_array *dgl_tc_array(int set)
+{
+    return set <= 0 ? &dgl_gl.ta : set == 1 ? &dgl_gl.ta1
+         : &dgl_gl.tax[set < DGL_COORD_SETS ? set - 2 : DGL_COORD_SETS - 3];
+}
+
 void APIENTRY glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p)
 {
-    if (set_array(dgl_gl.client_unit ? &dgl_gl.ta1 : &dgl_gl.ta, size, type, stride, p, 1, pos_types) && size >= 3)
+    if (set_array(dgl_tc_array(dgl_gl.client_unit), size, type, stride, p, 1, pos_types) && size >= 3 &&
+        dgl_gl.client_unit < 2)
         dgl_gl.texr_used = 1;
 }
 void APIENTRY glNormalPointer(GLenum type, GLsizei stride, const GLvoid *p)
@@ -63,7 +71,7 @@ static dgl_array *client_array(GLenum a)
     switch (a) {
     case GL_VERTEX_ARRAY: return &dgl_gl.va;
     case GL_COLOR_ARRAY: return &dgl_gl.ca;
-    case GL_TEXTURE_COORD_ARRAY: return dgl_gl.client_unit ? &dgl_gl.ta1 : &dgl_gl.ta;
+    case GL_TEXTURE_COORD_ARRAY: return dgl_tc_array(dgl_gl.client_unit);
     case GL_NORMAL_ARRAY: return &dgl_gl.na;
     default: return NULL;
     }

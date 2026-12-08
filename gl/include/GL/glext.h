@@ -36,6 +36,97 @@
 #ifndef GL_TEXTURE1_ARB
 #define GL_TEXTURE1_ARB 0x84C1
 #endif
+/* (D8: programs' units and coordinate sets, to GL_MAX_TEXTURE_IMAGE_UNITS_ARB and GL_MAX_TEXTURE_COORDS_ARB) */
+#ifndef GL_TEXTURE2_ARB
+#define GL_TEXTURE2_ARB 0x84C2
+#endif
+#ifndef GL_TEXTURE3_ARB
+#define GL_TEXTURE3_ARB 0x84C3
+#endif
+#ifndef GL_TEXTURE4_ARB
+#define GL_TEXTURE4_ARB 0x84C4
+#endif
+#ifndef GL_TEXTURE5_ARB
+#define GL_TEXTURE5_ARB 0x84C5
+#endif
+#ifndef GL_TEXTURE6_ARB
+#define GL_TEXTURE6_ARB 0x84C6
+#endif
+#ifndef GL_TEXTURE7_ARB
+#define GL_TEXTURE7_ARB 0x84C7
+#endif
+#ifndef GL_TEXTURE8_ARB
+#define GL_TEXTURE8_ARB 0x84C8
+#endif
+#ifndef GL_TEXTURE9_ARB
+#define GL_TEXTURE9_ARB 0x84C9
+#endif
+#ifndef GL_TEXTURE10_ARB
+#define GL_TEXTURE10_ARB 0x84CA
+#endif
+#ifndef GL_TEXTURE11_ARB
+#define GL_TEXTURE11_ARB 0x84CB
+#endif
+#ifndef GL_TEXTURE12_ARB
+#define GL_TEXTURE12_ARB 0x84CC
+#endif
+#ifndef GL_TEXTURE13_ARB
+#define GL_TEXTURE13_ARB 0x84CD
+#endif
+#ifndef GL_TEXTURE14_ARB
+#define GL_TEXTURE14_ARB 0x84CE
+#endif
+#ifndef GL_TEXTURE15_ARB
+#define GL_TEXTURE15_ARB 0x84CF
+#endif
+#ifndef GL_TEXTURE16_ARB
+#define GL_TEXTURE16_ARB 0x84D0
+#endif
+#ifndef GL_TEXTURE17_ARB
+#define GL_TEXTURE17_ARB 0x84D1
+#endif
+#ifndef GL_TEXTURE18_ARB
+#define GL_TEXTURE18_ARB 0x84D2
+#endif
+#ifndef GL_TEXTURE19_ARB
+#define GL_TEXTURE19_ARB 0x84D3
+#endif
+#ifndef GL_TEXTURE20_ARB
+#define GL_TEXTURE20_ARB 0x84D4
+#endif
+#ifndef GL_TEXTURE21_ARB
+#define GL_TEXTURE21_ARB 0x84D5
+#endif
+#ifndef GL_TEXTURE22_ARB
+#define GL_TEXTURE22_ARB 0x84D6
+#endif
+#ifndef GL_TEXTURE23_ARB
+#define GL_TEXTURE23_ARB 0x84D7
+#endif
+#ifndef GL_TEXTURE24_ARB
+#define GL_TEXTURE24_ARB 0x84D8
+#endif
+#ifndef GL_TEXTURE25_ARB
+#define GL_TEXTURE25_ARB 0x84D9
+#endif
+#ifndef GL_TEXTURE26_ARB
+#define GL_TEXTURE26_ARB 0x84DA
+#endif
+#ifndef GL_TEXTURE27_ARB
+#define GL_TEXTURE27_ARB 0x84DB
+#endif
+#ifndef GL_TEXTURE28_ARB
+#define GL_TEXTURE28_ARB 0x84DC
+#endif
+#ifndef GL_TEXTURE29_ARB
+#define GL_TEXTURE29_ARB 0x84DD
+#endif
+#ifndef GL_TEXTURE30_ARB
+#define GL_TEXTURE30_ARB 0x84DE
+#endif
+#ifndef GL_TEXTURE31_ARB
+#define GL_TEXTURE31_ARB 0x84DF
+#endif
 #ifndef GL_ACTIVE_TEXTURE_ARB
 #define GL_ACTIVE_TEXTURE_ARB 0x84E0
 #endif

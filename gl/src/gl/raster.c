@@ -76,10 +76,20 @@ static unsigned *cap_bits(GLenum cap, unsigned *bit)
     return NULL;
 }
 
+/* The fixed function's per-unit enables: GL_INVALID_OPERATION on a program's unit (D8) */
+static int unit_cap(GLenum cap)
+{
+    return cap == GL_TEXTURE_2D || cap == GL_TEXTURE_CUBE_MAP_ARB || (cap >= GL_TEXTURE_GEN_S && cap <= GL_TEXTURE_GEN_Q);
+}
+
 static void set_cap(GLenum cap, int on)
 {
-    unsigned bit, *bits = cap_bits(cap, &bit);
-    int *f = cap_flag(cap);
+    unsigned bit, *bits;
+    int *f;
+    if (unit_cap(cap) && !dgl_ff_unit())
+        return;
+    bits = cap_bits(cap, &bit);
+    f = cap_flag(cap);
     if (bits) {
         *bits = on ? *bits | bit : *bits & ~bit;
         return;
@@ -110,8 +120,12 @@ void APIENTRY glDisable(GLenum cap) { set_cap(cap, 0); }
 
 GLboolean APIENTRY glIsEnabled(GLenum cap)
 {
-    unsigned bit, *bits = cap_bits(cap, &bit);
-    int *f = cap_flag(cap);
+    unsigned bit, *bits;
+    int *f;
+    if (unit_cap(cap) && !dgl_ff_unit())
+        return GL_FALSE;
+    bits = cap_bits(cap, &bit);
+    f = cap_flag(cap);
     if (bits)
         return (GLboolean)((*bits & bit) != 0);
     if (f)
@@ -119,7 +133,7 @@ GLboolean APIENTRY glIsEnabled(GLenum cap)
     switch (cap) {
     case GL_VERTEX_ARRAY:        return (GLboolean)dgl_gl.va.enabled;
     case GL_COLOR_ARRAY:         return (GLboolean)dgl_gl.ca.enabled;
-    case GL_TEXTURE_COORD_ARRAY: return (GLboolean)(dgl_gl.client_unit ? dgl_gl.ta1 : dgl_gl.ta).enabled;
+    case GL_TEXTURE_COORD_ARRAY: return (GLboolean)dgl_tc_array(dgl_gl.client_unit)->enabled;
     case GL_NORMAL_ARRAY:        return (GLboolean)dgl_gl.na.enabled;
     case GL_POINT_SMOOTH: case GL_LINE_SMOOTH: case GL_POLYGON_SMOOTH:
     case GL_LINE_STIPPLE: case GL_POLYGON_STIPPLE: case GL_POLYGON_OFFSET_POINT: case GL_POLYGON_OFFSET_LINE:

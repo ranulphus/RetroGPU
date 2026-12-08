@@ -218,7 +218,7 @@ int dgl_buffer_query(GLenum p, double *v)
     case GL_VERTEX_ARRAY_BUFFER_BINDING_ARB: v[0] = dgl_gl.va.buf ? dgl_gl.va.buf->name : 0; return 1;
     case GL_COLOR_ARRAY_BUFFER_BINDING_ARB: v[0] = dgl_gl.ca.buf ? dgl_gl.ca.buf->name : 0; return 1;
     case GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING_ARB: {
-        const dgl_array *a = dgl_gl.client_unit ? &dgl_gl.ta1 : &dgl_gl.ta;
+        const dgl_array *a = dgl_tc_array(dgl_gl.client_unit);
         v[0] = a->buf ? a->buf->name : 0;
         return 1;
     }

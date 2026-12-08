@@ -59,6 +59,9 @@ extern dgl_pcount_t dgl_pcount;
 typedef struct { GLfloat m[16]; } dgl_mat4;
 
 enum { DGL_MV_DEPTH = 32, DGL_PROJ_DEPTH = 2, DGL_TEX_DEPTH = 2, DGL_PROGMAT_DEPTH = 4 };
+/* D8: programs' coordinate sets and image units. The fixed function keeps its units (dgl_texture_units(): 1 or 2, its
+ * state two wide); sets 2-7 and units 2-15 exist only for programs (their own state below, texture.c's bindings). */
+enum { DGL_COORD_SETS = 8, DGL_IMAGE_UNITS = 16 };
 
 typedef struct {
     dgl_mat4 *stack;
@@ -153,7 +156,7 @@ typedef struct {
     int depth_test, cull_face, blend, alpha_test, fog, scissor_test, texture_2d, dither;
     int texture_2d1;                   /* GL_TEXTURE_2D on texture unit 1 */
     int texture_cube[2];               /* GL_TEXTURE_CUBE_MAP_ARB per unit (above GL_TEXTURE_2D where both are on) */
-    int active_unit, client_unit;      /* GL_ARB_multitexture: 0 or 1 */
+    int active_unit, client_unit;      /* GL_ARB_multitexture: 0 or 1; D8: to the image units / coordinate sets */
     /* GL_ARB_multisample (D3): GL_MULTISAMPLE (on by default), alpha to coverage and to one, the sample coverage */
     int multisample, sample_a2c, sample_a2one, sample_coverage, sample_cov_invert;
     GLfloat sample_cov_value;
@@ -207,6 +210,11 @@ typedef struct {
     dgl_mat4 prog_mat_stack[8][DGL_PROGMAT_DEPTH];
     GLfloat vattr[16][4];
     dgl_array vattr_arr[16];
+    /* D8: coordinate sets 2-7 (programs only): current coordinates as given (q not divided out), arrays, matrices */
+    GLfloat cur_tcx[DGL_COORD_SETS - 2][4];
+    dgl_array tax[DGL_COORD_SETS - 2];
+    dgl_mstack texx[DGL_COORD_SETS - 2];
+    dgl_mat4 texx_stack[DGL_COORD_SETS - 2][DGL_TEX_DEPTH];
     unsigned vattr_norm;
     GLfloat point_min, point_max, point_fade, point_att[3];
     int     point_sprite;
@@ -306,5 +314,12 @@ unsigned dgl_outcode(const dgl_cvtx *v, float gx, float gy);
  * divides' results at any x87 precision.) */
 extern const float dgl_ub_f[256];
 #define DGL_UB(c) (dgl_ub_f[(unsigned char)(c)])
+
+/* D8: units and coordinate sets (ext.c, vertex.c, matrix.c) */
+int dgl_coord_sets(void);               /* GL_MAX_TEXTURE_COORDS_ARB with programs, else the fixed function's units */
+int dgl_active_units(void);             /* units glActiveTexture selects (image units and coordinate sets) */
+int dgl_ff_unit(void);                  /* the active unit has fixed-function state; else GL_INVALID_OPERATION, 0 */
+dgl_array *dgl_tc_array(int set);       /* a coordinate set's array (ta, ta1, tax[]) */
+dgl_mstack *dgl_tex_mstack(int set);    /* a coordinate set's texture matrix stack (tex, tex1, texx[]) */
 
 #endif

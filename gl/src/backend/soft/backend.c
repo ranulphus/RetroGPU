@@ -612,7 +612,7 @@ static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][
     memset(out, 0, sizeof(float) * 16);
     for (p = 0; p < 4; p++)
         out[p][3] = 1.0f;
-    if (unit > 1)                       /* (units beyond 1: none bound yet, D8's unit arrays) */
+    if (unit >= DGL_IMAGE_UNITS)
         return;
     if (target == PIR_TEX_CUBE) {
         soft_stage stg;
@@ -919,7 +919,7 @@ static void caps(dgl_caps *c)
     c->fbo = 1;                                 /* (GL's copies of the attachments drawn into: target_now) */
     c->arb_vp = c->arb_fp = 1;                  /* (D7-D9: progdraw.c's wide vertices, the quads' fragment programs) */
     c->tex_coords = 8;
-    c->tex_image_units = 2;                     /* (the bound units; 16 with D8's unit arrays) */
+    c->tex_image_units = 16;                    /* (D8: programs' units; the fixed function keeps 2) */
     c->point_sprite = 1;
     c->stencil_sides = 2;
     c->stencil_wrap = 1;

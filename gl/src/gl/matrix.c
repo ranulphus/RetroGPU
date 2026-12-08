@@ -21,11 +21,30 @@ void dgl_mat_mul(dgl_mat4 *r, const dgl_mat4 *a, const dgl_mat4 *b)
     *r = t;
 }
 
+/* A coordinate set's texture matrix stack: units 0 and 1's, D8's sets 2-7 (programs'); past the sets (an image unit
+ * only) a stack of no use, GL_INVALID_OPERATION */
+static dgl_mstack junk;
+static dgl_mat4 junk_stack[DGL_TEX_DEPTH];
+
+dgl_mstack *dgl_tex_mstack(int set)
+{
+    if (set <= 0)
+        return &dgl_gl.tex;
+    if (set == 1)
+        return &dgl_gl.tex1;
+    if (set < DGL_COORD_SETS)
+        return &dgl_gl.texx[set - 2];
+    return &junk;
+}
+
 static dgl_mstack *current(void)
 {
     switch (dgl_gl.matrix_mode) {
     case GL_PROJECTION: return &dgl_gl.proj;
-    case GL_TEXTURE:    return dgl_gl.active_unit ? &dgl_gl.tex1 : &dgl_gl.tex;
+    case GL_TEXTURE:
+        if (__builtin_expect(dgl_gl.active_unit >= DGL_COORD_SETS, 0))
+            dgl_gl_error(GL_INVALID_OPERATION);
+        return dgl_tex_mstack(dgl_gl.active_unit);
     case GL_MODELVIEW:  return &dgl_gl.mv;
     default:            return &dgl_gl.prog_mat[(dgl_gl.matrix_mode - GL_MATRIX0_ARB) & 7];  /* (D7) */
     }
@@ -45,7 +64,7 @@ static void changed(void)
     }
     DGL_CGEN_BUMP(dgl_gl.matrix_mode == GL_TEXTURE ? DGL_CG_TEX : dgl_gl.matrix_mode == GL_PROJECTION ? DGL_CG_PROJ
                                                                                                     : DGL_CG_MV);
-    if (dgl_gl.matrix_mode == GL_TEXTURE) {
+    if (dgl_gl.matrix_mode == GL_TEXTURE && dgl_gl.active_unit < 2) {     /* (the fixed function's units) */
         static const dgl_mat4 id = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
         const float *m = top()->m;
         *(dgl_gl.active_unit ? &dgl_gl.tex1_identity : &dgl_gl.tex_identity) = !memcmp(top(), &id, sizeof id);
@@ -66,6 +85,14 @@ void dgl_matrix_reset(void)
     dgl_mat_identity(&dgl_gl.tex1_stack[0]);
     {
         int i;
+        for (i = 0; i < DGL_COORD_SETS - 2; i++) {     /* (D8: programs' sets 2-7) */
+            dgl_gl.texx[i].stack = dgl_gl.texx_stack[i];
+            dgl_gl.texx[i].max = DGL_TEX_DEPTH;
+            dgl_gl.texx[i].depth = 1;
+            dgl_mat_identity(&dgl_gl.texx_stack[i][0]);
+        }
+        junk.stack = junk_stack, junk.max = DGL_TEX_DEPTH, junk.depth = 1;
+        dgl_mat_identity(&junk_stack[0]);
         for (i = 0; i < 8; i++) {
             dgl_gl.prog_mat[i].stack = dgl_gl.prog_mat_stack[i];
             dgl_gl.prog_mat[i].max = DGL_PROGMAT_DEPTH;

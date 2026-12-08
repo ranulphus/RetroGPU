@@ -57,6 +57,11 @@ void dgl_gl_reset(void)
     dgl_gl.stencil_efail = dgl_gl.stencil_ezfail = dgl_gl.stencil_ezpass = GL_KEEP;
     dgl_gl.stencil_emask = dgl_gl.stencil_ewritemask = ~0u;
     dgl_gl.point_max = 64.0f, dgl_gl.point_fade = 1.0f, dgl_gl.point_att[0] = 1.0f;     /* (D9's defaults) */
+    {
+        int k;
+        for (k = 0; k < DGL_COORD_SETS - 2; k++)
+            dgl_gl.cur_tcx[k][3] = 1.0f;        /* (D8: sets 2-7's current coordinates (0, 0, 0, 1)) */
+    }
     dgl_gl.draw_buffer = dgl_gl.read_buffer = GL_BACK;
     dgl_gl.cur_color[0] = dgl_gl.cur_color[1] = dgl_gl.cur_color[2] = dgl_gl.cur_color[3] = 1.0f;
     dgl_gl.va.size = 4; dgl_gl.va.type = GL_FLOAT;

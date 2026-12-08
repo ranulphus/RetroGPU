@@ -13,7 +13,8 @@
 
 /* ---- Immediate mode's generic attributes (kept with each vertex while a vertex program is on) ---------------- */
 
-static float (*imm_attr)[15][4];        /* [vertex][generic 1..15] */
+typedef struct { float g[15][4], tc[DGL_COORD_SETS - 2][4]; } imm_extra;   /* generics 1-15, sets 2-7 (D8) */
+static imm_extra *imm_attr;             /* [vertex] */
 static int imm_cap;
 
 static void keep_imm(int index)
@@ -25,10 +26,11 @@ static void keep_imm(int index)
             nc *= 2;
         if (!(n = realloc(imm_attr, (size_t)nc * sizeof *imm_attr)))
             return;
-        imm_attr = (float (*)[15][4])n;
+        imm_attr = (imm_extra *)n;
         imm_cap = nc;
     }
-    memcpy(imm_attr[index], dgl_gl.vattr[1], sizeof imm_attr[index]);
+    memcpy(imm_attr[index].g, dgl_gl.vattr[1], sizeof imm_attr[index].g);
+    memcpy(imm_attr[index].tc, dgl_gl.cur_tcx, sizeof imm_attr[index].tc);
 }
 
 /* ---- Inputs --------------------------------------------------------------------------------------------------- */
@@ -95,15 +97,25 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
     in[PIR_VI_TEX0][3] = 1.0f;
     in[PIR_VI_TEX0 + 1][0] = v.tex1[0], in[PIR_VI_TEX0 + 1][1] = v.tex1[1], in[PIR_VI_TEX0 + 1][2] = v.texr[1];
     in[PIR_VI_TEX0 + 1][3] = 1.0f;
-    for (g = 2; g < 8; g++)
-        in[PIR_VI_TEX0 + g][3] = 1.0f;
+    for (g = 0; g < DGL_COORD_SETS; g++) {     /* (arrays as given, q too; D8's sets 2-7 from their own state) */
+        const dgl_array *a = dgl_tc_array(g);
+        float *d = in[PIR_VI_TEX0 + g];
+        if (!imm && a->enabled)
+            read_generic(a, 0, i, d);
+        else if (g < 2)
+            continue;
+        else if (imm && imm_attr && i < imm_cap && dgl_gl.vp_enabled)
+            memcpy(d, imm_attr[i].tc[g - 2], sizeof in[0]);
+        else
+            memcpy(d, dgl_gl.cur_tcx[g - 2], sizeof in[0]);
+    }
     in[PIR_VI_WEIGHT][3] = in[PIR_VI_FOG][3] = 1.0f;
     for (g = 1; g < 16; g++) {
         float *d = in[PIR_VI_GENERIC0 + g];
         if (!imm && dgl_gl.vattr_arr[g].enabled)
             read_generic(&dgl_gl.vattr_arr[g], (int)(dgl_gl.vattr_norm >> g & 1u), i, d);
         else if (imm && imm_attr && i < imm_cap && dgl_gl.vp_enabled)
-            memcpy(d, imm_attr[i][g - 1], sizeof in[0]);
+            memcpy(d, imm_attr[i].g[g - 1], sizeof in[0]);
         else
             memcpy(d, dgl_gl.vattr[g], sizeof in[0]);
     }

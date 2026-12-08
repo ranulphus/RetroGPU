@@ -72,11 +72,10 @@ static const dgl_mat4 *matrix_of(int which)
             const dgl_mstack *s = &dgl_gl.prog_mat[which - DGL_PM_PROG0];
             return &s->stack[s->depth - 1];
         }
-        if (which > DGL_PM_TEX0 + 1) {           /* (units 2-7: the identity until the unit arrays, D8) */
-            static const dgl_mat4 id = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
-            return &id;
+        {
+            const dgl_mstack *s = dgl_tex_mstack(which - DGL_PM_TEX0);     /* (D8: sets 2-7 too) */
+            return &s->stack[s->depth - 1];
         }
-        return which == DGL_PM_TEX0 ? &dgl_gl.tex.stack[dgl_gl.tex.depth - 1] : &dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1];
     }
 }
 
