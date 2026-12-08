@@ -190,6 +190,9 @@
  "t60": {
   "_why": "D9: GL_ARB_occlusion_query: the samples passed for hidden, visible and two-quad queries and an empty one (the test's own checks), and the scene's frame."
  },
+ "t62": {
+  "_why": "D7: Echoes of the Void's plants (its own vertex program): one species' mesh in kept buffers, 40 indexed draws with four local parameters each, the camera's rotation as the modelview, leaves alpha-tested by the program's coordinates; GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB 1. Skips itself without the extensions."
+ },
  "t61": {
   "_why": "D7/D8: programs that must fail to load (syntax, END, KIL in a vertex program, foreign inputs, ADDRESS in a fragment program, one TEMP over the limit, a unit past the last), their error positions and strings, the object kept as it was, counts and limits read back. Skips itself without GL_ARB_vertex_program."
  },

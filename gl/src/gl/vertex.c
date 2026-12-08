@@ -597,6 +597,8 @@ void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first,
 void (*dgl_prog_imm)(int index);
 int (*dgl_prog_gate)(void);
 int dgl_prog_route;
+int dgl_progs_on;                       /* (D7/D8: bit 0 vertex, bit 1 fragment programs on: dgl_gl's two flags
+                                         * mirrored here, beside the vertex path's data, for its per-vertex test) */
 
 /* D9: whether points need more than the plain square: a sprite, or ARB_point_parameters' size by distance and its
  * clamps away from their defaults */
@@ -612,14 +614,14 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
 #define I(k) (idx ? idx[k] : first + (k))
     if (__builtin_expect(dgl_draw_gate != NULL, 0) && !dgl_draw_gate())
         return;                                 /* (D10: an incomplete framebuffer object draws nothing) */
-    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled, 0) && dgl_prog_gate && !dgl_prog_gate()) {
+    if (__builtin_expect(dgl_progs_on, 0) && dgl_prog_gate && !dgl_prog_gate()) {
         dgl_gl_error(GL_INVALID_OPERATION);     /* (D7/D8: a target enabled with no program loaded) */
         return;
     }
     vc.cur++;
     dgl_prims.begins++;
     if (__builtin_expect(dgl_gl.proj_ok, 0)) { /* (D10: which units' q the back end divides per pixel) */
-        if ((dgl_gl.vp_enabled | dgl_gl.fp_enabled) || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
+        if (dgl_progs_on || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
                                                         point_wide()))
             dgl_gl.tex_proj = 0xFFu;            /* (D7-D9: progdraw.c's coordinates are a program's, q undivided) */
         else if (__builtin_expect(dgl_prog_route, 0) && mode >= GL_TRIANGLES)
@@ -660,7 +662,7 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
             dgl_sink.end();
         return;
     }
-    if (__builtin_expect(dgl_gl.vp_enabled | dgl_gl.fp_enabled | (dgl_prog_route & (mode >= GL_TRIANGLES)), 0) &&
+    if (__builtin_expect(dgl_progs_on | (dgl_prog_route & (mode >= GL_TRIANGLES)), 0) &&
         dgl_prog_draw) {
         cur_imm = NULL;                         /* (D7/D8: a program's draw the card didn't take: progdraw.c) */
         dgl_prog_draw(mode, count, idx, first, imm);
@@ -822,7 +824,7 @@ MGA_HOT static void imm_vertex(float x, float y, float z, float w)
     memcpy(v->tex1, dgl_gl.cur_tex1, sizeof v->tex1);
     if (__builtin_expect(dgl_gl.nrm_used | dgl_gl.texr_used, 0))
         imm_extra(v);
-    if (__builtin_expect(dgl_gl.vp_enabled, 0) && dgl_prog_imm)
+    if (__builtin_expect(dgl_progs_on & 1, 0) && dgl_prog_imm)
         dgl_prog_imm((int)(imm.n - 1));         /* (D7: the generic attributes with it) */
 }
 

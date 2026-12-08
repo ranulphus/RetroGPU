@@ -94,6 +94,10 @@ build/djgpp/mgahal/%.o: $(MGAHAL)/%.c build/prof_mode
 build/build_id: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
+# (D7-D9's own code in sections of their own: the linker puts every .text.* after the whole .text, so the fixed
+# function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
+build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
+build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o: DJ_CFLAGS += -ffunction-sections
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -113,7 +117,7 @@ $(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call h
 lib: $(LIB)
 
 # Examples: one directory each, linked with the guest test shim (HX- lines).
-EXAMPLES := hello probe clear tri cube texcube g4exp texexp resgl shadow
+EXAMPLES := hello probe clear tri cube texcube g4exp texexp resgl shadow plants
 build/exe/%.EXE: $(LIB) $(MGAHAL)/tests/shim/hx.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"

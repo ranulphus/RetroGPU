@@ -35,6 +35,8 @@
 #include <string.h>
 
 #define GUARD 2.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
+/* (D7-D9's paths after the fixed function's hot code: .text.unlikely, which the linker places after all .text) */
+#define D79 __attribute__((cold))
 #define BATCH_VERTS 1536                /* vertices kept before they go (a multiple of 3) */
 #define MAX_FLOATS 20                   /* a vertex's floats at most: position, colour, two sets, fog */
 
@@ -783,7 +785,7 @@ static void layout(int n, int fog)
  * too: its front face sent as the card's transform sends it (GL's; turned for a framebuffer's rows up) */
 static int back_on;
 static uint32_t cpu_ff = 0x901u;                /* (the front face the CPU path last sent: tnl_leave's) */
-static void stencil_back(void)
+D79 static void stencil_back(void)
 {
     const int two = dgl_gl.stencil_two_side;
     const GLenum f = two ? dgl_gl.stencil_efunc : dgl_gl.stencil_bfunc;
@@ -966,10 +968,12 @@ static float batch[BATCH_VERTS * MAX_FLOATS];
 static int nbatch;                      /* vertices in it */
 
 static void pflush(void);
+static int pnbatch;
 
 static void flush(void)
 {
-    pflush();
+    if (pnbatch)                                /* (D7-D9: the program path's triangles first) */
+        pflush();
     if (nbatch) {
         PROF_SCOPE(PROF_D_SETUP);
         tnt2_rankine_tris(batch, nbatch, vfloats);
@@ -1391,6 +1395,7 @@ static int tnl_pack(float *o, GLint i, const int *comps)
  * them only when they change; each invalidates the other's. con_ok: a bit a slot whose value for every vertex is
  * con_last's as sent (a packed or inline draw's vertices overwrite them all) */
 static int fmt_packed_ok, fmt_nat_ok;
+static int pfmt_ok;                             /* (D7: tnl_prog_draw's four-float formats sent) */
 static uint32_t con_ok;
 static int fmt_packed_last[16];
 static uint32_t fmt_nat_last[16];
@@ -1406,6 +1411,7 @@ static void packed_fmt(const int *comps)
         tnt2_rankine_attrs(comps, bytes);
         memcpy(fmt_packed_last, comps, sizeof fmt_packed_last);
         fmt_packed_ok = 1, fmt_nat_ok = 0;
+        pfmt_ok = 0;                            /* (D7: the program path's four-float formats replaced) */
     }
     con_ok = 0;
 }
@@ -1575,6 +1581,7 @@ static void nat_send(const nlay *L)
         tnt2_rankine_vtxfmt(L->fmt);
         memcpy(fmt_nat_last, L->fmt, sizeof fmt_nat_last);
         fmt_nat_ok = 1, fmt_packed_ok = 0, con_ok = 0;
+        pfmt_ok = 0;
     }
     for (i = 0; i < L->ncon; i++) {
         const int sl = L->cslot[i];
@@ -2140,7 +2147,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * the fragment program nvfp.c's as pstate sends it for the CPU path. 0: the CPU's path (progdraw.c) */
 /* A vertex program with its generic attributes on the slots they alias (dst a copy of src): 0, or -1 when a slot is
  * read both as itself and as its generic */
-static int vp_generics(pir_prog *dst, const pir_prog *src)
+D79 static int vp_generics(pir_prog *dst, const pir_prog *src)
 {
     uint32_t conv = 0, gen = 0;
     int i, j;
@@ -2161,34 +2168,39 @@ static int vp_generics(pir_prog *dst, const pir_prog *src)
 
 /* (D7/D8) What a program costs on the chip: nvfp.c's or nv40vp.c's compile (GL_PROGRAM_NATIVE_*); a vertex program
  * over the limits still draws (by the CPU, progdraw.c), a fragment program's draws are skipped */
-static void nv_prog_native(const pir_prog *p, dgl_prog_native *n)
+D79 static void nv_prog_native(const pir_prog *p, dgl_prog_native *n)
 {
-    static tnt2_nvfp f;
-    static pir_prog q;
-    static nv40_vp v;
+    static tnt2_nvfp *f;                        /* (the compiles' room: at the first query) */
+    static pir_prog *q;
+    static nv40_vp *v;
     int i;
     memset(n, 0, sizeof *n);
+    if (!f && (!(f = (tnt2_nvfp *)malloc(sizeof *f)) || !(q = (pir_prog *)malloc(sizeof *q)) ||
+               !(v = (nv40_vp *)malloc(sizeof *v)))) {
+        free(f), free(q);
+        f = NULL, q = NULL;
+        return;
+    }
     for (i = 0; i < 32; i++)
         n->attribs += (int)(p->inputs >> i & 1u);
     n->params = p->nconsts, n->addr = p->uses_addr, n->indirections = 1;
     if (p->kind == PIR_FRAGMENT) {
-        n->under_limits = tnt2_nvfp_compile(p, tnt2.arch == 40, &f) == 0;
-        n->instructions = f.insns, n->temps = f.regs;
+        n->under_limits = tnt2_nvfp_compile(p, tnt2.arch == 40, f) == 0;
+        n->instructions = f->insns, n->temps = f->regs;
         for (i = 0; i < p->n; i++)
             n->tex += p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXB || p->ins[i].op == PIR_TXP;
         n->alu = n->instructions - n->tex;
         return;
     }
-    n->under_limits = tnt2.arch == 40 && vp_generics(&q, p) == 0 && nv40_vp_compile(&q, 0, &v) == 0;
-    n->instructions = v.n, n->temps = v.temps;
+    n->under_limits = tnt2.arch == 40 && vp_generics(q, p) == 0 && nv40_vp_compile(q, 0, v) == 0;
+    n->instructions = v->n, n->temps = v->temps;
     n->alu = n->instructions;
 }
 
-static int pfmt_ok;
 static int pfmt_last[16];
 static uint32_t tres_last;
 static unsigned long tnl_prog_draws;
-static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
+D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
     static const float kc[1][4] = { { 0.0f, 1.0f, -1.0f, 0.0f } };
     static const int zero[16];
@@ -2302,6 +2314,36 @@ static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint fir
         }
     }
     memset(comps, 0, sizeof comps);
+    if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu)) {
+        /* (only the attributes the fixed function's engine draws: its slots, kept buffers and streams, Echoes'
+         * plants: many small draws from one buffer, local parameters between them) */
+        comps[0] = dgl_pl_v.size <= 3 ? 3 : 4;
+        if (c->attrib_en & 0x4u)
+            comps[2] = 3;
+        if (c->attrib_en & 0x8u)
+            comps[3] = 4;
+        if (c->attrib_en & 0x100u)
+            comps[8] = dgl_gl.texr_used ? 3 : 2;
+        if (c->attrib_en & 0x200u)
+            comps[9] = dgl_gl.texr_used ? 3 : 2;
+        for (fl = 0, i = 0; i < 16; i++)
+            fl += i == 3 && comps[3] ? 1 : comps[i];
+        if (!tnl_stream(mode, count, idx, first, comps, fl)) {
+            packed_fmt(comps);
+            tnt2_rankine_prim_begin((int)mode);
+            for (nb = 0, i = 0; i < count; i++) {
+                tnl_pack(tnl_buf + nb * fl, idx ? idx[i] : first + i, comps);
+                if (++nb * fl + fl > TNL_STAGE) {
+                    tnt2_rankine_prim_data(tnl_buf, nb, fl);
+                    nb = 0;
+                }
+            }
+            if (nb)
+                tnt2_rankine_prim_data(tnl_buf, nb, fl);
+            tnt2_rankine_prim_end();
+        }
+        goto counted;
+    }
     for (fl = 0, i = 0; i < 16; i++)
         if (c->attrib_en >> i & 1u)
             comps[i] = 4, fl += 4;
@@ -2335,6 +2377,7 @@ static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint fir
     if (nb)
         tnt2_rankine_prim_data(tnl_buf, nb, fl);
     tnt2_rankine_prim_end();
+counted:
     tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
            mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
     dgl_prims.tris_in += tris;
@@ -2360,20 +2403,20 @@ static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * a ring in video memory (a new place each time either changes; the ring reused after a sync). */
 #define PFP_N 6
 typedef struct { const void *src; unsigned serial; int ok; tnt2_nvfp f; } pfp_t;
-static pfp_t pfp[PFP_N];
+static pfp_t *pfp;                              /* (PFP_N, allocated at the first program draw) */
 static int pfp_next;
 #define PR_SIZE (256u << 10)
 static uint32_t pr_block, pr_n, pr_off = ~0u;   /* the ring, its next byte, the program in use (~0u: none of ours) */
 static const pfp_t *pr_prog;
-static uint32_t pr_words[TNT2_NVFP_WORDS];      /* what was written at pr_off */
+static uint32_t *pr_words;                      /* what was written at pr_off (TNT2_NVFP_WORDS, with pfp) */
 static int pr_nw;
 #define PB_FLOATS 48                            /* position, two colours, fog, 8 sets */
-static float pbatch[BATCH_VERTS * PB_FLOATS];
-static int pnbatch, pfloats, p_col1, p_fog;
+static float *pbatch;                           /* (BATCH_VERTS * PB_FLOATS, with pfp) */
+static int pfloats, p_col1, p_fog;
 static unsigned p_sets;                         /* the sets sent */
 static unsigned long pdraws, pskipped;
 
-static void pflush(void)
+D79 static void pflush(void)
 {
     if (pnbatch) {
         tnt2_rankine_tris(pbatch, pnbatch, pfloats);
@@ -2382,12 +2425,22 @@ static void pflush(void)
 }
 
 /* The fragment program the draw needs, compiled: the ARB one, else the fixed function's; NULL when it can't be */
-static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
+D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
 {
     int lo, hi, i;
     const void *src;
     unsigned serial;
     const dgl_program *fp = dgl_prog_current(PIR_FRAGMENT, &lo, &hi);
+    if (!pfp) {                                 /* (the program path's buffers: only when programs draw) */
+        pfp = (pfp_t *)calloc(PFP_N, sizeof *pfp);
+        pr_words = (uint32_t *)malloc(TNT2_NVFP_WORDS * sizeof *pr_words);
+        pbatch = (float *)malloc((size_t)BATCH_VERTS * PB_FLOATS * sizeof *pbatch);
+        if (!pfp || !pr_words || !pbatch) {
+            free(pfp), free(pr_words), free(pbatch);
+            pfp = NULL, pr_words = NULL, pbatch = NULL;
+            return NULL;
+        }
+    }
     if (fp) {
         *prog = &fp->ap->prog, *k = (const float (*)[4])fp->ap->tab.v;
         src = fp->ap, serial = fp->serial;
@@ -2413,7 +2466,7 @@ static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
 }
 
 /* The program's words with its constants now, written to the ring when they differ from those in use */
-static void pfp_send(pfp_t *e, const float (*k)[4])
+D79 static void pfp_send(pfp_t *e, const float (*k)[4])
 {
     tnt2_nvfp *f = &e->f;
     const uint32_t bytes = ((uint32_t)f->n * 4u + 255u) & ~255u;
@@ -2457,7 +2510,7 @@ static void pfp_send(pfp_t *e, const float (*k)[4])
  * 0 when it can't be drawn */
 static uint32_t pr_vp_or;
 static const pir_prog *pr_fprog;                /* the fragment program sent (its inputs: the layout's) */
-static int pstate_frag(void)
+D79 static int pstate_frag(void)
 {
     const pir_prog *prog;
     const float (*k)[4];
@@ -2494,7 +2547,7 @@ static int pstate_frag(void)
 }
 
 /* The CPU path's program draw: the fragment side, then the pass-through layout for what the program reads */
-static int pstate(void)
+D79 static int pstate(void)
 {
     const pir_prog *prog;
     unsigned sets, lay, u;
@@ -2530,7 +2583,7 @@ static int pstate(void)
 }
 
 /* A wide vertex to the window as the pass-through takes it: x, y, z, 1/w; the colour (and the second); fog; sets */
-static void pvert(const dgl_pvtx *p, const float *c0, const float *c1, float *v)
+D79 static void pvert(const dgl_pvtx *p, const float *c0, const float *c1, float *v)
 {
     const float iw = 1.0f / p->w;
     int k = 8, u;
@@ -2545,7 +2598,7 @@ static void pvert(const dgl_pvtx *p, const float *c0, const float *c1, float *v)
             memcpy(v + k, p->tex[u], 4 * sizeof(float)), k += 4;
 }
 
-static void pput(const float *v)
+D79 static void pput(const float *v)
 {
     float *d = pbatch + (size_t)pnbatch * (size_t)pfloats;
     d[0] = v[0], d[1] = v[1], d[2] = v[2], d[3] = 1.0f / v[3];
@@ -2553,7 +2606,7 @@ static void pput(const float *v)
     pnbatch++;
 }
 
-static void ptri_out(const float *a, const float *b, const float *c)
+D79 static void ptri_out(const float *a, const float *b, const float *c)
 {
     if (pnbatch + 3 > BATCH_VERTS)
         pflush();
@@ -2561,7 +2614,7 @@ static void ptri_out(const float *a, const float *b, const float *c)
     tris++;
 }
 
-static void nv_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c, const dgl_pvtx *prov, int two_side)
+D79 static void nv_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c, const dgl_pvtx *prov, int two_side)
 {
     const dgl_pvtx *P[3];
     float v[3][PB_FLOATS];
@@ -2596,7 +2649,7 @@ static void nv_ptriangle(const dgl_pvtx *a, const dgl_pvtx *b, const dgl_pvtx *c
 
 /* A square of the point's size (two triangles); with sprites on, the sets GL_COORD_REPLACE_ARB names run 0..1
  * across it from its top (GL's upper-left origin) */
-static void nv_ppoint(const dgl_pvtx *a)
+D79 static void nv_ppoint(const dgl_pvtx *a)
 {
     static const float cs[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
     float v[4][PB_FLOATS], base[PB_FLOATS];
@@ -2623,7 +2676,7 @@ static void nv_ppoint(const dgl_pvtx *a)
 }
 
 /* A line: a quad of its width across its major axis, as GL widens lines */
-static void nv_pline(const dgl_pvtx *a, const dgl_pvtx *b)
+D79 static void nv_pline(const dgl_pvtx *a, const dgl_pvtx *b)
 {
     float v[4][PB_FLOATS];
     const float h = (dgl_gl.line_width < 1.0f ? 1.0f : dgl_gl.line_width) * 0.5f;
@@ -2649,7 +2702,7 @@ static void nv_pline(const dgl_pvtx *a, const dgl_pvtx *b)
 static uint32_t q_block, q_off;                 /* (q_off 0: none: the area not taken, or past 16 MB) */
 static int q_dma;
 
-static int q_area(void)
+D79 static int q_area(void)
 {
     if (q_off)
         return 1;
@@ -2666,7 +2719,7 @@ static int q_area(void)
     return 1;
 }
 
-static void nv_query_begin(int slot)
+D79 static void nv_query_begin(int slot)
 {
     (void)slot;
     if (!q_area())
@@ -2679,7 +2732,7 @@ static void nv_query_begin(int slot)
     tnt2_curie_query_begin();
 }
 
-static void nv_query_end(int slot)
+D79 static void nv_query_end(int slot)
 {
     volatile uint32_t *r;
     if (!q_off)
@@ -2691,7 +2744,7 @@ static void nv_query_end(int slot)
     tnt2_curie_query_end(q_off + (uint32_t)(slot % QSLOTS) * 32u);
 }
 
-static int nv_query_poll(int slot, uint32_t *samples, int wait)
+D79 static int nv_query_poll(int slot, uint32_t *samples, int wait)
 {
     volatile uint32_t *r;
     uint64_t t0;
@@ -2747,7 +2800,8 @@ static void install(void)
     q_dma = 0;                                  /* (DMA_QUERY bound again at the first query) */
     p_lay = ~0u, p_units = 0, p_cc = 0;
     pnbatch = 0;
-    memset(pfp, 0, sizeof pfp);
+    if (pfp)
+        memset(pfp, 0, PFP_N * sizeof *pfp);
     pfp_next = 0;
     dgl_sink.tnl_imm = tnl_enabled();
     tnl_now = tvp_ok = tattr_ok = trast_ok = 0;

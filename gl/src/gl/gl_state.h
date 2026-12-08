@@ -199,6 +199,10 @@ typedef struct {
     unsigned clip_enabled;             /* GL_CLIP_PLANEi: bit i */
     dgl_texgen texgen[2][4];           /* per unit: s, t, r, q */
     unsigned texgen_on[2];             /* per unit: GL_TEXTURE_GEN_S .. Q as bits 0..3 */
+    /* Errors */
+    GLenum      error;
+    unsigned    dirty;
+    /* (D7-D9's state last: the fixed function's fields at main's offsets, its hot ones where they were) */
     /* D7-D9 (progarb.c, raster.c): GL_ARB_vertex_program and GL_ARB_fragment_program's enables, environment
      * parameters (per target), the bound programs' local parameters, the program matrices (GL_MATRIX0-7_ARB);
      * the generic vertex attributes (current values, arrays, normalised arrays: bit i); the point parameters and
@@ -231,9 +235,6 @@ typedef struct {
     GLfloat texenv_color[16][4];        /* (texture.c's environment colours, mirrored for the programs' bindings) */
     unsigned ext_d79;                   /* the D7-D9 extensions this context offers (DGL_X_*: context.c from the caps):
                                          * their enables and calls are GL_INVALID_ENUM without */
-    /* Errors */
-    GLenum      error;
-    unsigned    dirty;
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;
@@ -316,6 +317,7 @@ extern const float dgl_ub_f[256];
 #define DGL_UB(c) (dgl_ub_f[(unsigned char)(c)])
 
 /* D8: units and coordinate sets (ext.c, vertex.c, matrix.c) */
+extern int dgl_progs_on;                /* vertex.c: bit 0 vertex, bit 1 fragment programs on (raster.c keeps it) */
 int dgl_coord_sets(void);               /* GL_MAX_TEXTURE_COORDS_ARB with programs, else the fixed function's units */
 int dgl_active_units(void);             /* units glActiveTexture selects (image units and coordinate sets) */
 int dgl_ff_unit(void);                  /* the active unit has fixed-function state; else GL_INVALID_OPERATION, 0 */

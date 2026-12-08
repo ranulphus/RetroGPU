@@ -1,6 +1,7 @@
 /* pir.c - the program IR (pir.h): making programs, running them, renumbering their temps. */
 #include "pir/pir.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* (DJGPP's libm: no exp2f or log2f) */
@@ -271,9 +272,11 @@ static void fetch_q(const pir_quad *q, const float (*t)[4], int px, const pir_sr
 
 int pir_run_quad(const pir_prog *p, pir_quad *q)
 {
-    static float t[4][PIR_MAX_VTEMPS][4];
+    static float (*t)[PIR_MAX_VTEMPS][4];      /* (64 KB: allocated at the first quad, not in every program's .bss) */
     const size_t nt = (size_t)(p->ntemps < PIR_MAX_VTEMPS ? p->ntemps : PIR_MAX_VTEMPS);
     int pc, px, c;
+    if (!t && !(t = (float (*)[PIR_MAX_VTEMPS][4])malloc(4 * sizeof *t)))
+        return -1;
     for (px = 0; px < 4; px++)
         memset(t[px], 0, sizeof(float) * 4 * nt);
     q->killed = 0;

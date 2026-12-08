@@ -54,6 +54,7 @@ void dgl_prog_reset(void)
     }
     memset(dgl_gl.prog_env, 0, sizeof dgl_gl.prog_env);
     dgl_gl.vp_enabled = dgl_gl.fp_enabled = dgl_gl.vp_point_size = dgl_gl.vp_two_side = 0;
+    dgl_progs_on = 0;
     err_pos = -1;
     err_str[0] = 0;
 }

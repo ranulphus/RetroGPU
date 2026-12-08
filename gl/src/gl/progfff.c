@@ -5,6 +5,7 @@
  * check of this file against Mesa). */
 #include "gl_prog.h"
 #include "gl_tex.h"
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- The key ------------------------------------------------------------------------------------------------- */
@@ -276,7 +277,8 @@ int dgl_fff_build(const dgl_fff_key *k, pir_prog *p, dgl_ptable *t)
 /* ---- The cache ------------------------------------------------------------------------------------------------ */
 
 #define FFF_ENTRIES 8
-static dgl_fff_entry fff[FFF_ENTRIES];
+static dgl_fff_entry *fff;              /* (allocated at the first use: programs' cards and the soft check only)
+                                         */
 static unsigned fff_used[FFF_ENTRIES], fff_clock, fff_serial;
 static int fff_live[FFF_ENTRIES];
 
@@ -284,6 +286,8 @@ const dgl_fff_entry *dgl_fff_current(int *lo, int *hi)
 {
     dgl_fff_key k;
     int i, victim = 0;
+    if (!fff && !(fff = (dgl_fff_entry *)calloc(FFF_ENTRIES, sizeof *fff)))
+        return NULL;
     dgl_fff_key_make(&k);
     for (i = 0; i < FFF_ENTRIES; i++)
         if (fff_live[i] && !memcmp(&fff[i].key, &k, sizeof k))

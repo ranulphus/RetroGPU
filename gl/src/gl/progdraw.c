@@ -195,7 +195,8 @@ static int make(GLint i, const dgl_vin *imm, dgl_pvtx *o)
 
 /* A small cache by index, as vertex.c's: shared vertices run once */
 #define PC 64
-static struct { GLint key; unsigned gen; dgl_pvtx v; } pc[PC];
+typedef struct { GLint key; unsigned gen; dgl_pvtx v; } pc_slot;
+static pc_slot *pc;                     /* (PC slots, allocated at the first program draw) */
 static unsigned pc_gen;
 
 static const dgl_vin *imm_cur;          /* (the draw's immediate-mode vertices, or NULL: the arrays) */
@@ -203,6 +204,8 @@ static const dgl_vin *imm_cur;          /* (the draw's immediate-mode vertices, 
 static const dgl_pvtx *vtx(GLint i)
 {
     const unsigned slot = (unsigned)i & (PC - 1);
+    if (!pc && !(pc = (pc_slot *)calloc(PC, sizeof *pc)))
+        return NULL;
     if (pc[slot].gen != pc_gen || pc[slot].key != i) {
         if (make(i, imm_cur, &pc[slot].v) != 0)
             return NULL;

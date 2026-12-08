@@ -41,28 +41,43 @@ MGA_HOT int dgl_texture_units(void)
 /* D8: with programs, the coordinate sets and image units (GL_MAX_TEXTURE_COORDS/IMAGE_UNITS_ARB); without, the fixed
  * function's units. glActiveTexture selects up to the larger of the two, glClientActiveTexture and glMultiTexCoord
  * up to the coordinate sets. */
-int dgl_coord_sets(void)
+/* (cached as dgl_texture_units is: glMultiTexCoord and glActiveTexture ask for them every call, GLQuake's -mtex
+ * twice a vertex) */
+static const void *lim_be, *lim_dev;
+static unsigned lim_x;
+static int lim_sets, lim_units;
+
+static void limits(void)
 {
-    dgl_caps c;
-    int n;
-    if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)))
-        return dgl_texture_units();
-    dgl_get_caps(&c);
-    n = c.tex_coords ? c.tex_coords : dgl_texture_units();
-    return n > DGL_COORD_SETS ? DGL_COORD_SETS : n;
+    if (lim_be != (const void *)dgl_be || lim_dev != (const void *)dgl_dev || lim_x != dgl_gl.ext_d79) {
+        const int ff = dgl_texture_units();
+        lim_sets = lim_units = ff;
+        if (dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)) {
+            dgl_caps c;
+            dgl_get_caps(&c);
+            lim_sets = c.tex_coords ? c.tex_coords : ff;
+            if (lim_sets > DGL_COORD_SETS)
+                lim_sets = DGL_COORD_SETS;
+            lim_units = c.tex_image_units ? c.tex_image_units : ff;
+            if (lim_units < lim_sets)
+                lim_units = lim_sets;
+            if (lim_units > DGL_IMAGE_UNITS)
+                lim_units = DGL_IMAGE_UNITS;
+        }
+        lim_be = dgl_be, lim_dev = dgl_dev, lim_x = dgl_gl.ext_d79;
+    }
 }
 
-int dgl_active_units(void)
+MGA_HOT int dgl_coord_sets(void)
 {
-    dgl_caps c;
-    int n, k;
-    if (!(dgl_gl.ext_d79 & (DGL_X_VP | DGL_X_FP)))
-        return dgl_texture_units();
-    dgl_get_caps(&c);
-    n = c.tex_image_units ? c.tex_image_units : dgl_texture_units();
-    k = dgl_coord_sets();
-    n = n > k ? n : k;
-    return n > DGL_IMAGE_UNITS ? DGL_IMAGE_UNITS : n;
+    limits();
+    return lim_sets;
+}
+
+MGA_HOT int dgl_active_units(void)
+{
+    limits();
+    return lim_units;
 }
 
 /* Whether the active unit has the fixed function's state (enables, environments, texgen): GL_INVALID_OPERATION past

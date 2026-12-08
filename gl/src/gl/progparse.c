@@ -1110,10 +1110,17 @@ static void append_fog(P *p)
 
 int dgl_arb_parse(int kind, const char *src, int len, int shadow_ok, dgl_arbprog *out)
 {
-    static P ps;                        /* (large: not on DJGPP's stack) */
-    P *p = &ps;
+    static P *ps;                       /* (large: not on DJGPP's stack; allocated at the first parse) */
+    P *p;
     const char *head = kind == PIR_VERTEX ? "!!ARBvp1.0" : "!!ARBfp1.0";
     const int hl = (int)strlen(head);
+    if (!ps && !(ps = (P *)malloc(sizeof *ps))) {
+        memset(out, 0, sizeof *out);
+        out->error_pos = 0;
+        strcpy(out->error, "out of memory");
+        return -1;
+    }
+    p = ps;
     memset(p, 0, sizeof *p);
     memset(out, 0, sizeof *out);
     p->src = src, p->len = len, p->kind = kind, p->shadow_ok = shadow_ok, p->o = out;
