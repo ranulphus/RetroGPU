@@ -3,7 +3,7 @@
  * front faces GL_INCR_WRAP_EXT, back faces GL_DECR_WRAP_EXT on the depth test's pass (z-pass); then a dark quad over
  * the screen where the stencil isn't 0: the volume's shadow on the floor (frame t59_0). Then the same with
  * GL_ATI_separate_stencil's calls instead, into a cleared stencil (frame t59_1). Each skipped without its
- * extensions (and GL_EXT_stencil_wrap). */
+ * extensions (and GL_EXT_stencil_wrap): a frame alone by a CT-SKIP-FRAME line (the runner's). */
 #include "ct.h"
 #include <GL/glext.h>
 
@@ -96,7 +96,8 @@ void ct_run(void)
         glDepthMask(GL_TRUE);
         shade_where_stencil();
         ct_frame("t59_0");
-    }
+    } else
+        ct_log("CT-SKIP-FRAME t59_0 no GL_EXT_stencil_two_side");     /* (the R300 and R400 families: ATI's only) */
     if (ati) {
         scene();
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -110,5 +111,6 @@ void ct_run(void)
         glDepthMask(GL_TRUE);
         shade_where_stencil();
         ct_frame("t59_1");
-    }
+    } else
+        ct_log("CT-SKIP-FRAME t59_1 no GL_ATI_separate_stencil");
 }

@@ -127,6 +127,19 @@ def skipped(out):
     return None
 
 
+def frames_skipped(out):
+    """The frames the test said it couldn't draw here (CT-SKIP-FRAME name why: an extension one frame needs)."""
+    names = {}
+    for f in glob.glob(os.path.join(out, "*.log")):
+        for line in open(f, errors="replace"):
+            i = line.find("CT-SKIP-FRAME ")
+            if i >= 0:
+                w = line[i + len("CT-SKIP-FRAME "):].split(None, 1)
+                if w:
+                    names[w[0]] = line[i:].strip()
+    return names
+
+
 def check(test, card, pc=None):
     out = os.path.join(ROOT, "out", "conform", pc or card, test)
     ref = os.path.join(ROOT, "out", "conform", "ref", test)
@@ -163,8 +176,9 @@ def check(test, card, pc=None):
         m.update({k: v for k, v in MANIFEST.get(name, {}).items() if not isinstance(v, dict)})
         m.update(MANIFEST.get(name, {}).get(rend, {}))
         if not os.path.exists(got):
-            report["frames"][name] = {"ok": False, "reason": "missing"}
-            ok = False
+            why = frames_skipped(out).get(name)
+            report["frames"][name] = {"ok": True, "reason": why} if why else {"ok": False, "reason": "missing"}
+            ok = ok and bool(why)
             continue
         try:
             c = imgcmp.compare(rp, got, m.get("tol", 24), m.get("frac", 0.005), m.get("edge", True),

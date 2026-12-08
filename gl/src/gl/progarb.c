@@ -197,7 +197,12 @@ void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, cons
     }
     p->len = len;
     p->ap = ap;
-    p->serial++;
+    {                                           /* (one counter for every object: the cards' caches of compiled
+                                                 * vertex programs are keyed by the serial alone; per object, two
+                                                 * programs loaded once each shared serial 1: t55 on the X700) */
+        static unsigned serial_next;
+        p->serial = ++serial_next;
+    }
     DGL_CGEN_BUMP(DGL_CG_PROGRAM);
 }
 

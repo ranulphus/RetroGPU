@@ -541,6 +541,7 @@ MGA_HOT void dgl_tri_general(GLint a, GLint b, GLint c, GLint provoking)
 static const dgl_vin *cur_imm;
 
 int dgl_draw_from_arrays(void) { return cur_imm == NULL; }
+const dgl_vin *dgl_draw_imm(void) { return cur_imm; }      /* (D7: the immediate draw's vertices, NULL: arrays) */
 
 dgl_elems dgl_cur_elems;
 

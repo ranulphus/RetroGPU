@@ -69,6 +69,7 @@ extern int (*dgl_draw_gate)(void);   /* (vertex.c; D10: fbo.c's check while a fr
 void dgl_transform(const dgl_vin *in, dgl_cvtx *out);
 void dgl_vertex_of(GLint i, dgl_vin *v);   /* the draw being assembled's vertex i (immediate or from the arrays) */
 int dgl_draw_from_arrays(void);             /* (X3b) the draw being assembled comes from the arrays, not glBegin's */
+const dgl_vin *dgl_draw_imm(void);          /* (D7) ... and when not, its vertices (glBegin's) */
 /* (D6) The glDrawElements being drawn, its indices as the program gave them (p NULL otherwise: glDrawArrays, lists,
  * immediate mode), for a back end that keeps them on the card: p their address in memory, buf the element buffer
  * they're in (NULL: the program's memory, which may change between draws) */

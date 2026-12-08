@@ -135,7 +135,8 @@ typedef struct dgl_program {
     char *string;                       /* the text as loaded (GL_PROGRAM_STRING_ARB) */
     int len;
     struct dgl_arbprog_s *ap;           /* the parsed program (progparse.h's dgl_arbprog); NULL none loaded */
-    unsigned serial;                    /* changes with each load: a card's compiled copy is keyed by it */
+    unsigned serial;                    /* new at each load, unique across objects: a card's compiled copy is
+                                         * keyed by it */
     GLfloat local[96][4];
     struct dgl_program *next;
 } dgl_program;
