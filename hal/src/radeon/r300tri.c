@@ -129,17 +129,19 @@ static int r5n, r5tex;
 static void prog_begin(void) { r5n = r5tex = 0; }
 static void fprog_finish(int n, int pixsize);
 
-/* Unit u's texture at temp src's coordinates into temp dst (R300_TEX_INST LD) */
-static void tex_inst(int u, int src, int dst)
+/* Unit u's texture at temp src's coordinates into temp dst (R300_TEX_INST LD; D10: PROJ dividing by q) */
+static void tex_inst_p(int u, int src, int dst, int proj)
 {
     if (!R500) {
         out(R300_US_TEX_INST(u), R300_TEX_SRC_ADDR(src) | R300_TEX_DST_ADDR(dst) | R300_TEX_ID(u) |
-                                 R300_TEX_INST(R300_TEX_INST_LD));
+                                 R300_TEX_INST(proj ? R300_TEX_INST_PROJ : R300_TEX_INST_LD));
         return;
     }
     if (r5n < R5_MAX)
-        r500_tex_words(u, src, dst, 0, 0, r5w + 6 * r5n++), r5tex++;
+        r500_tex_words(u, src, dst, proj, 0, r5w + 6 * r5n++), r5tex++;
 }
+
+static void tex_inst(int u, int src, int dst) { tex_inst_p(u, src, dst, 0); }
 
 /* The VAP's FPUs (X.org's RADEONInit3DEngine by family: two on the RV3xx, as the X550 and X700 have run; five on the
  * RV530, the only R500 the layer names) */
@@ -845,6 +847,37 @@ void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int
     out(R300_TX_BORDER_COLOR_0 + o, 0);
 }
 
+void r300_unit_border(int u, uint32_t border) { out(R300_TX_BORDER_COLOR_0 + 4u * (uint32_t)u, border); }
+
+void r300_unit_z(int u, uint32_t off, int w, int h, int min, int mag, int wrap_s, int wrap_t, int fmt, int cmp,
+                 int dmode, float border)
+{
+    const uint32_t o = 4u * (uint32_t)u;
+    /* (the depth's channel: X, but Y16X16's Y for Z24 on the R300/R420) */
+    const uint32_t c = fmt == R300_TEXF_Z24 && !R500 ? R300_TX_FORMAT_Y : R300_TX_FORMAT_X;
+    const uint32_t lay = fmt == R300_TEXF_Z16 ? R300_TX_FORMAT_X16 : R500 ? R300_TX_FORMAT_Y8X24 : R300_TX_FORMAT_Y16X16;
+    uint32_t rgb = c, a = cmp ? c : dmode == 0 ? R300_TX_FORMAT_ONE : c;
+    double b = border < 0 ? 0 : border > 1 ? 1 : border;
+    if (!cmp && dmode == 2)
+        rgb = R300_TX_FORMAT_ZERO;
+    TR('T', off, (uint32_t)w | (uint32_t)h << 16, (uint32_t)u | 1u << 4 | (uint32_t)fmt << 8);
+    out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    out(R300_TX_INVALTAGS, 0);
+    out(R300_TX_FILTER0_0 + o, ((uint32_t)u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S((uint32_t)wrap_s) |
+                               R300_TX_CLAMP_T((uint32_t)wrap_t) |
+                               (mag ? R300_TX_MAG_FILTER_LINEAR : R300_TX_MAG_FILTER_NEAREST) |
+                               ((uint32_t)(min ? 2 : 1) << R300_TX_MIN_FILTER_SHIFT));
+    out(R300_TX_FILTER1_0 + o, 0);
+    out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT));
+    out(R300_TX_FORMAT1_0 + o, rgb << R300_TX_FORMAT_B_SHIFT | rgb << R300_TX_FORMAT_G_SHIFT |
+                               rgb << R300_TX_FORMAT_R_SHIFT | a << R300_TX_FORMAT_A_SHIFT | lay);
+    out(R300_TX_FORMAT2_0 + o, fmt == R300_TEXF_Z24 && R500 ? R500_TXFORMAT_MSB : 0u);
+    out(R300_TX_OFFSET_0 + o, radeon.fb_location + off);
+    /* (the border as the texture's own depth: Mesa's r300_state_derived.c) */
+    out(R300_TX_BORDER_COLOR_0 + o, fmt == R300_TEXF_Z16 ? (uint32_t)(b * 65535.0 + 0.5)
+                                    : R500 ? (uint32_t)(b * 16777215.0 + 0.5) << 8 : (uint32_t)(b * 65535.0 + 0.5) << 16);
+}
+
 /* GL's fog per pixel (RX5): mode 1 LINEAR, 2 EXP, 3 EXP2 from the distance the fog set carries, its constants in the
  * alpha of fragment constants 6 (LINEAR's scale, or EXP's and EXP2's exponent factor, log2 e folded in for EX2) and 5
  * (LINEAR's offset): the alpha half reads them through its own ports (an alpha operand's r, g or b comes through the
@@ -950,13 +983,16 @@ uint32_t r300_tex_format(int f)
     case R300_TEXF_DXT1A: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT1);
     case R300_TEXF_DXT3: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT3);
     case R300_TEXF_DXT5: return R300_EASY_TX_FORMAT(X, Y, Z, W, DXT5);
+    case R300_TEXF_Z16: return R300_EASY_TX_FORMAT(X, X, X, X, X16);           /* (D10: r300_unit_z's own swizzles) */
+    case R300_TEXF_Z24: return R500 ? R300_EASY_TX_FORMAT(X, X, X, X, Y8X24) : R300_EASY_TX_FORMAT(Y, Y, Y, Y, Y16X16);
     default: return R300_EASY_TX_FORMAT(X, Y, Z, W, W8Z8Y8X8);
     }
 }
 
 int r300_tex_cpp(int f)
 {
-    return f == R300_TEXF_ARGB8888 ? 4 : f == R300_TEXF_L8 || f == R300_TEXF_I8 || f == R300_TEXF_A8 ? 1 : 2;
+    return f == R300_TEXF_ARGB8888 || f == R300_TEXF_Z24 ? 4 : f == R300_TEXF_L8 || f == R300_TEXF_I8 || f == R300_TEXF_A8
+         ? 1 : 2;
 }
 
 void r300_unit_mip(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag)
@@ -1425,17 +1461,92 @@ static void fprog_finish(int n, int pixsize)
                              R300_TEX_SIZE(n ? n - 1 : 0) | R300_RGBA_OUT);
 }
 
+/* (D10) A depth texture's compare for a unit (Mesa's radeon_program_tex.c, but EQUAL and NOTEQUAL exact, by two
+ * compares): its texel looked up into temp d, r (temp c's z, over its w when projective) held to 0..1 into temp r's
+ * alpha, the difference r - d (d - r for LEQUAL and GREATER) into temp t's alpha, then CMP (C >= 0 ? A : B) into
+ * temp c: 1 where the function passes, else 0, by the mode (s->dmode: luminance (v, v, v, 1), intensity, alpha
+ * (1, 1, 1, v)). Each instruction's RGB and alpha ports read the same temps: an alpha operand's r or b comes through
+ * the RGB port of its number, an RGB operand's alpha through the alpha port. */
+#define PORTS_RGB(a, b, c) (R300_ALU_RGB_ADDR0(a) | R300_ALU_RGB_ADDR1(b) | R300_ALU_RGB_ADDR2(c))
+#define PORTS_A(a, b, c) (R300_ALU_ALPHA_ADDR0(a) | R300_ALU_ALPHA_ADDR1(b) | R300_ALU_ALPHA_ADDR2(c))
+static void cmp_unit(const r300_stage *s, int c, int d, int r, int t)
+{
+    const int f = s->cmp - 1;
+    const uint32_t Z3 = RGB3(R300_ALU_RGB_0_0, R300_ALU_RGB_0_0, R300_ALU_RGB_0_0);
+    uint32_t rs, as;
+    if (s->proj) {                                      /* r.a = 1 / q */
+        alu_aop = R300_ALU_ALPHA_OP_RCP, alu_wm = 2, alu_cl = 0;
+        alu(PORTS_RGB(c, c, c), Z3, PORTS_A(c, c, c), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_0_0, R300_ALU_ALPHA_0_0),
+            r, 0);
+    }
+    alu_wm = 2, alu_cl = 2;                             /* r.a = sat(r (* 1 / q)) */
+    alu(PORTS_RGB(c, r, c), Z3, PORTS_A(c, r, c),
+        ALPHA3(R300_ALU_ALPHA_SRC0_B, s->proj ? R300_ALU_ALPHA_SRC1_A : R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), r, 0);
+    if (f != 0 && f != 7) {                             /* t.a = r - d, or d - r (LEQUAL 3, GREATER 4) */
+        const int dr = f == 3 || f == 4;
+        alu_wm = 2, alu_cl = 0;
+        alu(PORTS_RGB(r, d, r), Z3, PORTS_A(r, d, r),
+            (dr ? ALPHA3(R300_ALU_ALPHA_SRC1_R, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_SRC0_A)
+                : ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_SRC1_R)) |
+                R300_ALU_ALPHA_MOD_C(R300_ALU_ALPHA_MOD_NEG), t, 0);
+    }
+    if (f == 2 || f == 5) {                             /* EQUAL, NOTEQUAL: r >= d (r < d) into t's RGB, then d - r */
+        alu_rop = R300_ALU_RGB_OP_CMP, alu_wm = 1, alu_cl = 0;
+        alu(PORTS_RGB(t, t, t), RGB3(f == 2 ? R300_ALU_RGB_1_0 : R300_ALU_RGB_0_0, f == 2 ? R300_ALU_RGB_0_0
+                                     : R300_ALU_RGB_1_0, R300_ALU_RGB_SRC0_AAA),
+            PORTS_A(t, t, t), ALPHA3(R300_ALU_ALPHA_0_0, R300_ALU_ALPHA_0_0, R300_ALU_ALPHA_0_0), t, 0);
+        alu_wm = 2, alu_cl = 0;
+        alu(PORTS_RGB(r, d, r), Z3, PORTS_A(r, d, r),
+            ALPHA3(R300_ALU_ALPHA_SRC1_R, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_SRC0_A) |
+                R300_ALU_ALPHA_MOD_C(R300_ALU_ALPHA_MOD_NEG), t, 0);
+    }
+    {                                                   /* the result into c */
+        uint32_t ra, rb, aa_, ab;
+        const int cmp = f != 0 && f != 7;
+        if (f == 2 || f == 5)
+            ra = R300_ALU_RGB_SRC0_RRR, rb = f == 2 ? R300_ALU_RGB_0_0 : R300_ALU_RGB_1_0,
+            aa_ = R300_ALU_ALPHA_SRC0_R, ab = f == 2 ? R300_ALU_ALPHA_0_0 : R300_ALU_ALPHA_1_0;
+        else if (f == 6 || f == 3)                      /* (GEQUAL r - d >= 0, LEQUAL d - r >= 0: pass) */
+            ra = R300_ALU_RGB_1_0, rb = R300_ALU_RGB_0_0, aa_ = R300_ALU_ALPHA_1_0, ab = R300_ALU_ALPHA_0_0;
+        else if (f == 1 || f == 4)                      /* (LESS r - d < 0, GREATER d - r < 0: pass) */
+            ra = R300_ALU_RGB_0_0, rb = R300_ALU_RGB_1_0, aa_ = R300_ALU_ALPHA_0_0, ab = R300_ALU_ALPHA_1_0;
+        else                                            /* (NEVER 0, ALWAYS 1: the constant, by MAD) */
+            ra = rb = f == 7 ? R300_ALU_RGB_1_0 : R300_ALU_RGB_0_0,
+            aa_ = ab = f == 7 ? R300_ALU_ALPHA_1_0 : R300_ALU_ALPHA_0_0;
+        if (s->dmode == 2)                              /* (alpha: the colour white) */
+            rs = RGB3(R300_ALU_RGB_1_0, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0);
+        else if (cmp)
+            alu_rop = R300_ALU_RGB_OP_CMP, rs = RGB3(ra, rb, R300_ALU_RGB_SRC0_AAA);
+        else
+            rs = RGB3(ra, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0);
+        if (s->dmode == 0)                              /* (luminance: alpha 1) */
+            as = ALPHA3(R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0);
+        else if (cmp)
+            alu_aop = R300_ALU_ALPHA_OP_CMP, as = ALPHA3(aa_, ab, R300_ALU_ALPHA_SRC0_A);
+        else
+            as = ALPHA3(aa_, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0);
+        alu_cl = 3;
+        alu(PORTS_RGB(t, t, t), rs, PORTS_A(t, t, t), as, c, 0);
+    }
+}
+
 void r300_fprog(int n, const r300_stage *st)
 {
-    int u;
+    int u, any_cmp = 0;
     const int k = n + 1 + lay_fog;                          /* (the spare temp for a difference) */
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     TR('P', n, lay_fog, st && n ? st[0].env | st[n - 1].env << 4 : 0);
     out(R300_TX_ENABLE, (1u << n) - 1u);
     prog_begin();
-    for (u = 0; u < n; u++)
-        tex_inst(u, u + 1, u + 1);
+    for (u = 0; u < n; u++) {                               /* (D10: a compare's texel into its own temp: k + 6 + u) */
+        const int c = st[u].cmp != 0;
+        tex_inst_p(u, u + 1, c ? k + 6 + u : u + 1, st[u].proj);
+        any_cmp |= c;
+    }
     nalu = 0;
+    for (u = 0; u < n; u++)
+        if (st[u].cmp)
+            cmp_unit(&st[u], u + 1, k + 6 + u, k + 8, k + 9);
     if (!n && !lay_fog)
         alu(R300_ALU_RGB_ADDR0(0), RGB3(R300_ALU_RGB_SRC0_RGB, R300_ALU_RGB_1_0, R300_ALU_RGB_0_0),
             R300_ALU_ALPHA_ADDR0(0), ALPHA3(R300_ALU_ALPHA_SRC0_A, R300_ALU_ALPHA_1_0, R300_ALU_ALPHA_0_0), 0, 1);
@@ -1500,7 +1611,8 @@ void r300_fprog(int n, const r300_stage *st)
     }
     if (lay_fog)
         fog_tail(n, 0);
-    fprog_finish(n, n + 6 + lay_fog);       /* (the highest temp: GL_COMBINE_ARB's prim) */
+    fprog_finish(n, any_cmp ? n + 10 + lay_fog : n + 6 + lay_fog);  /* (the highest temp: GL_COMBINE_ARB's prim, or
+                                                                      * D10's compare's last) */
 }
 
 /* ---- RX6: Glide's combines ------------------------------------------------------------------------------------

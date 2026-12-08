@@ -97,11 +97,11 @@ mirror through a framebuffer object) and Echoes' Ultra (real shadow maps) wait o
 
 | Extension | What | Where (so far) |
 |---|---|---|
-| GL_EXT_framebuffer_object | One colour attachment (a 2D texture's level 0, or an RGB/RGBA renderbuffer) and a depth attachment (a depth texture's level 0, or a DEPTH_COMPONENT renderbuffer); glDrawBuffer/glReadBuffer GL_NONE or GL_COLOR_ATTACHMENT0_EXT; glGenerateMipmapEXT. A stencil attachment, another level or a cube face: GL_FRAMEBUFFER_UNSUPPORTED_EXT (truthful; later). GL_MAX_COLOR_ATTACHMENTS_EXT 1 | soft, 7600 GT (power-of-two sizes, colour and depth of one class) |
-| GL_ARB_depth_texture (and GL_SGIX_depth_texture's names) | DEPTH_COMPONENT, 16, 24, 32 textures (2D), uploaded as any of GL's integer types or floats; GL_DEPTH_TEXTURE_MODE_ARB; glCopyTexImage2D/glCopyTexSubImage2D from the depth buffer; glGetTexImage and glReadPixels of GL_DEPTH_COMPONENT | soft, 7600 GT |
-| GL_ARB_shadow, GL_EXT_shadow_funcs | GL_TEXTURE_COMPARE_MODE_ARB, all eight functions | soft, 7600 GT (TEX_WRAP's RCOMP) |
-| GL_ARB_texture_border_clamp | GL_CLAMP_TO_BORDER_ARB with the border colour (a depth texture's: its red as the depth) | soft, 7600 GT |
-| (GL 1.1) | Projective coordinates divided at each pixel: texgen on Q, or a texture matrix whose last row isn't (0, 0, 0, 1). Before, every renderer divided at the vertices (wrong inside a triangle); those without `dgl_caps.proj_tex` still do | soft, 7600 GT (TXP) |
+| GL_EXT_framebuffer_object | One colour attachment (a 2D texture's level 0, or an RGB/RGBA renderbuffer) and a depth attachment (a depth texture's level 0, or a DEPTH_COMPONENT renderbuffer); glDrawBuffer/glReadBuffer GL_NONE or GL_COLOR_ATTACHMENT0_EXT; glGenerateMipmapEXT. A stencil attachment, another level or a cube face: GL_FRAMEBUFFER_UNSUPPORTED_EXT (truthful; later). GL_MAX_COLOR_ATTACHMENTS_EXT 1 | soft, 7600 GT (power-of-two sizes, colour and depth of one class), X700 |
+| GL_ARB_depth_texture (and GL_SGIX_depth_texture's names) | DEPTH_COMPONENT, 16, 24, 32 textures (2D), uploaded as any of GL's integer types or floats; GL_DEPTH_TEXTURE_MODE_ARB; glCopyTexImage2D/glCopyTexSubImage2D from the depth buffer; glGetTexImage and glReadPixels of GL_DEPTH_COMPONENT | soft, 7600 GT, X700 (Z24 compared on its top 16 bits) |
+| GL_ARB_shadow, GL_EXT_shadow_funcs | GL_TEXTURE_COMPARE_MODE_ARB, all eight functions | soft, 7600 GT (TEX_WRAP's RCOMP), X700 (the fragment program's compare) |
+| GL_ARB_texture_border_clamp | GL_CLAMP_TO_BORDER_ARB with the border colour (a depth texture's: its red as the depth) | soft, 7600 GT, X700 |
+| (GL 1.1) | Projective coordinates divided at each pixel: texgen on Q, or a texture matrix whose last row isn't (0, 0, 0, 1). Before, every renderer divided at the vertices (wrong inside a triangle); those without `dgl_caps.proj_tex` still do | soft, 7600 GT, X700 (TXP) |
 
 **The front end** (`gl/src/gl/fbo.c`, `gl_fbo.h`):
 - An attachment's image is GL's copy of its texels: a texture level's `rgba`, or a renderbuffer's own memory; RGBA8, or
@@ -146,8 +146,12 @@ where an alpha texture's colour is white), fixed.
 - The CPU path sends (s, t, r, q) with TXP. Levels the card drew into are read back (un-swizzled) before GL reads them.
 - t51-t54 within 9 levels of Mesa, with the engine and with DGL_TNL=0.
 
-**Next**: the X700 and X1650 (D10-4: linear targets, X16 / Y8X24 / Y16X16, the compare in the fragment program after
-the lookup).
+**The X700 (D10-4, docs/radeon.md's D10)**:
+- Linear targets where the texture's level lives; depth textures as X16 / Y16X16 (Y8X24 on the R500).
+- No compare in the texture unit: the fragment program compares after the lookup (EQUAL and NOTEQUAL exact), so
+  LINEAR compares the filtered depth (t52_1's r300 allowance).
+- TXP for projective units, on the engine path too; border clamp is code 6.
+- The X1650 Pro shares the code (Y8X24's 24 bits); its silicon check waits for the owner's swap.
 
 ## D6: the card's own transform on by default on every T&L card (2026-12-07, first part merged)
 

@@ -1162,6 +1162,32 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   MC_FB_LOCATION 1fff0000, MC_AGP_LOCATION 27ff2000 (DPROBE, 2026-12-07); in chip.c since D6-0 with FORCE_VAP and
   the AIC GART (cp.c's AGP R300 branch), not yet run.
 
+## D10: framebuffer objects, depth textures and the compare on the R300 family (2026-12-08, gl/docs/dx9.md)
+
+Offered on the R420 and the R500 (the X700, the X1650 Pro); the R300s share the code but no bench has proved it.
+- **Targets**: an attachment is drawn where its texture's level 0 lives: linear, rows 32-byte aligned
+  (`r300_level_pitch`), so COLORPITCH and DEPTHPITCH take it as it is. Renderbuffers get linear surfaces of their own
+  (any size). Rows go up in a framebuffer object: no flip in the viewport, the scissor in GL's terms, and the CPU
+  path's culling sign turned (the engine's facing already turns with the viewport's sign). Without colour, the colour
+  target names the zeta's memory, with every colour write and blending off. Multisampling is off while one is bound
+  (`r300_msaa(0)`) and back after. Clears go through the 2D engine onto the surfaces.
+- **Depth textures** (`r300_unit_z`, Mesa's r300_texture.c): Z16 is read as X16. Z24S8 (the depth in bits 8-31, as
+  the Z buffer keeps it) is read as Y8X24 with TX_FORMAT2's MSB on the R500 (all 24 bits), and as Y16X16's Y on the
+  R300/R420 (the top 16 bits only). Without the compare the mode is in TX_FORMAT1's swizzle. The border is the
+  texture's own depth.
+- **No compare in the texture unit**: the fragment program compares (`cmp_unit` in `r300_fprog`, after Mesa's
+  radeon_program_tex.c). The texel goes into a temp of its own; RCP of q (when projective) and r held to 0..1; the
+  difference; CMP (C >= 0 ? A : B) gives 1 or 0 by the mode. EQUAL and NOTEQUAL take a second compare, so they are
+  exact where Mesa approximates them. 3-6 ALU instructions a unit. LINEAR compares the filtered depth, not the four
+  texels, so t52_1 differs from llvmpipe's percentage-closer filter on 3.9% of pixels (the manifest's r300 class).
+  test_r500fp runs all eight functions, the three modes, plain and projective, through its R500 interpreter (now
+  with CMP, RCP and PROJ).
+- **Projective coordinates**: the lookups use TEX_INST PROJ (TXP) for those units. The CPU path sends (s, t, r, q),
+  and the engine path no longer refuses texgen on Q or a projective texture matrix.
+- **Border clamp**: TX_FILTER0's clamp code 6 is CLAMP_TO_BORDER (Mesa's numbering; 4 is GL_CLAMP). With 4, t52's
+  border quads showed the edge texels past s or t = 1. TX_BORDER_COLOR is ARGB8888.
+- **Read-back** of drawn levels and renderbuffers (linear rows) before GL reads them, as on the 7600 GT.
+
 ## The Radeon Mobility 7500 (M7) in the owner's ThinkPad T42 (2026-12-03)
 
 - **The chip:** 1002:4C57 rev 00 on the AGP bus (1:0), IBM's subsystem 05301014, 32 MB, AGP 2.0, VBE 2.0 with 60

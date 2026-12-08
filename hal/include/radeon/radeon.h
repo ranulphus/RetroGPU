@@ -408,7 +408,16 @@ int r300_draw_indices(uint32_t prim, const int32_t *idx, int n, uint32_t vmax);
 /* A texture format (RX5): its TX_FORMAT1 word (the layout and the channels' swizzle: luminance read as L, L, L, 1,
  * intensity as I, I, I, I, alpha as 0, 0, 0, A, luminance-alpha as L, L, L, A) and its bytes a texel. */
 enum { R300_TEXF_ARGB8888, R300_TEXF_RGB565, R300_TEXF_ARGB1555, R300_TEXF_ARGB4444, R300_TEXF_L8, R300_TEXF_I8,
-       R300_TEXF_A8, R300_TEXF_LA88, R300_TEXF_DXT1, R300_TEXF_DXT1A, R300_TEXF_DXT3, R300_TEXF_DXT5 };
+       R300_TEXF_A8, R300_TEXF_LA88, R300_TEXF_DXT1, R300_TEXF_DXT1A, R300_TEXF_DXT3, R300_TEXF_DXT5,
+       R300_TEXF_Z16, R300_TEXF_Z24 };  /* (D10: depth textures as the Z buffer keeps them: Z16, Z24S8 with the depth in
+                                         * bits 8-31) */
+/* (D10) A depth texture's unit, one level (Mesa 20.3.5's r300_texture.c): Z16 read as X16; Z24 as Y8X24 with
+ * TX_FORMAT2's MSB on the R500 (all 24 bits), as Y16X16's Y on the R300/R420 (the top 16). With cmp the depth in
+ * every channel, for the fragment program's compare (r300_stage.cmp); without, by the mode (dmode 0 luminance, 1
+ * intensity, 2 alpha). Wraps as r300_unit_tex's (R300_TX_CLAMP_CLAMP_BORDER too), border: the border's depth 0..1. */
+void r300_unit_z(int u, uint32_t off, int w, int h, int min, int mag, int wrap_s, int wrap_t, int fmt, int cmp,
+                 int dmode, float border);
+void r300_unit_border(int u, uint32_t border);   /* (D10) a unit's border colour (ARGB8888), after r300_unit_tex_q */
 /* A level's layout in format f (Mesa 20.3.5's r300_texture_desc.c): rows (of texels, or of 4x4 blocks for DXT) each
  * 32-byte aligned, levels one after another from the base. */
 uint32_t r300_level_pitch(int f, int w);                    /* bytes a row */
@@ -447,6 +456,11 @@ typedef struct {
     int env, family;
     int fn[2], scale[2];                    /* [0] colour, [1] alpha */
     r300_arg arg[2][3];
+    /* (D10) proj: the coordinates projective, the lookup divides by q (TEX_INST PROJ); cmp: 1 + GL's compare function
+     * (0 never .. 7 always, GL's order) for a depth texture's unit, the compare done by the program after the lookup
+     * (Mesa's radeon_program_tex.c, but EQUAL and NOTEQUAL exact): r over q, held to 0..1, against the texel's depth,
+     * 1 or 0 by the mode (dmode 0 luminance (v, v, v, 1), 1 intensity, 2 alpha (1, 1, 1, v)) as the unit's texel */
+    int proj, cmp, dmode;
 } r300_stage;
 void r300_fprog(int n, const r300_stage *st);
 void r300_trace_dump(void (*say)(const char *line));   /* the layer's last 32 calls, a DGL-R300TRACE line each */

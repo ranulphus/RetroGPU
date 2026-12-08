@@ -48,6 +48,7 @@ typedef struct {
     unsigned stamp;
     unsigned palgen;                    /* colour-index levels: the palette's generation expanded through */
     const dgl_palette *pal;
+    int      drawn;                     /* (D10) level 0 drawn into by the card (a framebuffer object's): GL's copy older */
 } xtex;
 
 static unsigned stamp;
@@ -97,6 +98,7 @@ static int chip_format(const dgl_level *l, int pal)
     case DGL_IF_INTENSITY: return R300_TEXF_I8;
     case DGL_IF_ALPHA: return R300_TEXF_A8;
     case DGL_IF_LUMINANCE_ALPHA: return R300_TEXF_LA88;
+    case DGL_IF_DEPTH: return dgl_depth_bits(l->ifmt) == 16 ? R300_TEXF_Z16 : R300_TEXF_Z24;   /* (D10) */
     default: return R300_TEXF_ARGB8888;
     }
 }
@@ -110,6 +112,14 @@ static void put_texels(volatile uint8_t *d, const uint8_t *s, int n, int fmt, in
 {
     int i;
     switch (fmt) {
+    case R300_TEXF_Z24:                 /* (D10: GL's 32-bit depths as Z24S8, the depth in bits 8-31) */
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint32_t *)d)[i] = *(const uint32_t *)(const void *)s & 0xffffff00u;
+        break;
+    case R300_TEXF_Z16:
+        for (i = 0; i < n; i++, s += 4)
+            ((volatile uint16_t *)d)[i] = (uint16_t)(*(const uint32_t *)(const void *)s >> 16);
+        break;
     case R300_TEXF_RGB565:
         for (i = 0; i < n; i++, s += 4)
             ((volatile uint16_t *)d)[i] = (uint16_t)(q(s[0], 5) << 11 | q(s[1], 6) << 5 | q(s[2], 5));
@@ -149,9 +159,62 @@ static void put_texels(volatile uint8_t *d, const uint8_t *s, int n, int fmt, in
 static const xtex *cur_tx[2];           /* the copies the state sent draws with */
 static void flush(void);
 
+/* (D10) A linear level the card drew into, read back into GL's copy (RGBA8, or 32-bit depths), rows in GL's order (a
+ * framebuffer object's are drawn so): the engine idle first. */
+static void read_level(uint32_t off, int fmt, int w, int h, unsigned char *dst)
+{
+    const uint32_t pitch = r300_level_pitch(fmt, w);
+    int x, y;
+    flush();
+    radeon_sync(1000000);
+    for (y = 0; y < h; y++) {
+        const volatile uint8_t *row = radeon.fb + off + (uint32_t)y * pitch;
+        for (x = 0; x < w; x++) {
+            unsigned char *p = dst + ((size_t)y * w + x) * 4;
+            switch (fmt) {
+            case R300_TEXF_Z24: {
+                uint32_t d = ((const volatile uint32_t *)row)[x] >> 8;
+                *(uint32_t *)(void *)p = d << 8 | d >> 16;
+                break;
+            }
+            case R300_TEXF_Z16:
+                *(uint32_t *)(void *)p = ((const volatile uint16_t *)row)[x] * 0x10001u;
+                break;
+            case R300_TEXF_RGB565: {
+                unsigned v = ((const volatile uint16_t *)row)[x];
+                p[0] = (unsigned char)((v >> 11) << 3 | (v >> 13)), p[1] = (unsigned char)(((v >> 5) & 63) << 2 | ((v >> 9) & 3));
+                p[2] = (unsigned char)((v & 31) << 3 | ((v >> 2) & 7)), p[3] = 255;
+                break;
+            }
+            default: {                          /* (ARGB8888) */
+                uint32_t v = ((const volatile uint32_t *)row)[x];
+                p[0] = (unsigned char)(v >> 16), p[1] = (unsigned char)(v >> 8), p[2] = (unsigned char)v;
+                p[3] = (unsigned char)(v >> 24);
+                break;
+            }
+            }
+        }
+    }
+}
+
+/* (D10) A texture the card drew into: its level 0 into GL's copy, which is then the newer again. */
+static void readback(dgl_texture *t)
+{
+    xtex *x = (xtex *)t->be;
+    dgl_level *L = &t->level[0];
+    if (!x || !x->drawn)
+        return;
+    x->drawn = 0;
+    if (!L->rgba || L->w != x->w || L->h != x->h)
+        return;
+    read_level(x->base, x->fmt, x->w, x->h, L->rgba);
+}
+
 static void tex_drop(dgl_texture *t)
 {
     xtex *x = (xtex *)t->be;
+    if (x && x->drawn)
+        readback(t);                            /* (D10: what the card drew kept before its copy goes) */
     if (x == cur_tx[0]) cur_tx[0] = NULL;
     if (x == cur_tx[1]) cur_tx[1] = NULL;
     if (x) {
@@ -253,6 +316,8 @@ static xtex *prepare(dgl_texture *t)
     }
     if (!l0->rgba && !l0->idx)
         return NULL;
+    if (x && x->drawn)
+        readback(t);                            /* (D10: drawn into, then made again: the card's texels kept) */
     lw = log2_of(l0->w), lh = log2_of(l0->h);
     if ((1 << lw) != l0->w || (1 << lh) != l0->h || lw > 11 || lh > 11) {
         warn_once(2, "a texture larger than 2048 or not a power of two: drawn untextured");
@@ -326,6 +391,140 @@ static xtex *prepare(dgl_texture *t)
     dgl_texc.uploads++;
     dgl_texc.upload_bytes += size;
     return x;
+}
+
+/* ---- Framebuffer objects (D10, gl/docs/dx9.md) ------------------------------------------------------------- */
+
+/* A renderbuffer's surface on the card (linear, the rows 32-byte aligned as a texture level's), found by GL's copy of
+ * it (dgl_image.mem). */
+typedef struct { const void *mem; uint32_t block, base; int w, h, fmt, drawn; } rbsurf;
+#define RBS 16
+static rbsurf rbs[RBS];
+
+static int rb_format(const dgl_image *im)
+{
+    if (im->kind == DGL_IMG_DEPTH)
+        return dgl_depth_bits(im->ifmt) == 16 ? R300_TEXF_Z16 : R300_TEXF_Z24;
+    return im->ifmt == GL_RGB5 || im->ifmt == GL_RGB4 || im->ifmt == GL_R3_G3_B2 ? R300_TEXF_RGB565 : R300_TEXF_ARGB8888;
+}
+
+/* The card's format for an attachment, -1 where it can't be drawn into: colour ARGB8888 or RGB565, depth Z16 or Z24 */
+static int image_format(const dgl_image *im)
+{
+    int f;
+    if (im->w < 1 || im->h < 1 || im->w > 2048 || im->h > 2048)
+        return -1;
+    f = im->tex ? chip_format(&im->tex->level[im->level], 0) : rb_format(im);
+    if (im->kind == DGL_IMG_COLOR)
+        return f == R300_TEXF_ARGB8888 || f == R300_TEXF_RGB565 ? f : -1;
+    return f == R300_TEXF_Z16 || f == R300_TEXF_Z24 ? f : -1;
+}
+
+static int fbo_check(const dgl_fbo_target *t)
+{
+    if (!(radeon.flags & (RADEON_R420 | RADEON_R500)))
+        return 0;                               /* (the X700 and the X1650 Pro are where it was proved) */
+    if ((t->color.kind && image_format(&t->color) < 0) || (t->depth.kind && image_format(&t->depth) < 0))
+        return 0;
+    return 1;
+}
+
+static rbsurf *rb_surface(const dgl_image *im)
+{
+    int i, free_at = -1, fmt = rb_format(im);
+    rbsurf *s;
+    for (i = 0; i < RBS; i++) {
+        if (rbs[i].mem == im->mem && rbs[i].w == im->w && rbs[i].h == im->h && rbs[i].fmt == fmt)
+            return &rbs[i];
+        if (!rbs[i].mem && free_at < 0)
+            free_at = i;
+    }
+    if (free_at < 0)
+        return NULL;
+    s = &rbs[free_at];
+    if (room(r300_level_pitch(fmt, im->w) * (uint32_t)im->h + 32u, &s->block, NULL) != 0)
+        return NULL;
+    s->mem = im->mem, s->w = im->w, s->h = im->h, s->fmt = fmt, s->drawn = 0;
+    s->base = (s->block + 31u) & ~31u;
+    return s;
+}
+
+static void fbo_free(const void *mem)
+{
+    int i;
+    for (i = 0; i < RBS; i++)
+        if (mem && rbs[i].mem == mem) {
+            if (dgl_vram_retire(rbs[i].block) != 0) {
+                flush();
+                radeon_sync(1000000);
+                dgl_vram_sync_done();
+                dgl_vram_free(rbs[i].block);
+            }
+            memset(&rbs[i], 0, sizeof rbs[i]);
+        }
+}
+
+/* An image's surface (its offset, format, pitch in bytes) for the target: a texture's copy made where needed. */
+static int image_surface(const dgl_image *im, uint32_t *off, int *fmt, uint32_t *pitch)
+{
+    if (im->tex) {
+        xtex *x = prepare(im->tex);
+        if (!x || (x->fmt != R300_TEXF_ARGB8888 && x->fmt != R300_TEXF_RGB565 && x->fmt != R300_TEXF_Z16 &&
+                   x->fmt != R300_TEXF_Z24))
+            return -1;
+        x->drawn = 1;                           /* (from now its texels are the card's: readback before GL reads) */
+        *off = x->base, *fmt = x->fmt, *pitch = r300_level_pitch(x->fmt, x->w);
+        return 0;
+    } else {
+        rbsurf *s = rb_surface(im);
+        if (!s)
+            return -1;
+        s->drawn = 1;
+        *off = s->base, *fmt = s->fmt, *pitch = r300_level_pitch(s->fmt, s->w);
+        return 0;
+    }
+}
+
+static void fbo_readback(const dgl_image *im)
+{
+    int i;
+    if (im->tex) {
+        readback(im->tex);
+        return;
+    }
+    for (i = 0; i < RBS; i++)
+        if (rbs[i].mem && rbs[i].mem == im->mem && rbs[i].drawn) {
+            read_level(rbs[i].base, rbs[i].fmt, rbs[i].w, rbs[i].h, (unsigned char *)im->mem);
+            rbs[i].drawn = 0;
+        }
+}
+
+static void tex_readback(dgl_texture *t, int level)
+{
+    if (level == 0)
+        readback(t);
+}
+
+static void tex_change(dgl_texture *t) { readback(t); }   /* (GL's copy about to change: the card's texels first) */
+
+/* (D10) The window's depths (linear, Z16 or Z24S8 with the depth in bits 8-31), GL's rows up: depth copies and
+ * glReadPixels. */
+static void read_depth(int x, int y, int w, int h, float *out)
+{
+    int r, c;
+    flush();
+    radeon_sync(1000000);
+    for (r = 0; r < h; r++)
+        for (c = 0; c < w; c++) {
+            int sx = x + c, sy = rg_radeon.height - 1 - (y + r);
+            float v = 0;
+            if (rg_radeon.z_off && sx >= 0 && sy >= 0 && sx < rg_radeon.width && sy < rg_radeon.height) {
+                const volatile uint8_t *row = radeon.fb + rg_radeon.z_off + (uint32_t)sy * (uint32_t)rg_radeon.z_pitch_bytes;
+                v = rg_radeon.depth_bits == 24 ? (float)((((const volatile uint32_t *)row)[sx] >> 8) / 16777215.0)
+                                               : (float)(((const volatile uint16_t *)row)[sx] / 65535.0);
+            }
+            out[(size_t)r * w + c] = v;
+        }
 }
 
 /* ---- State ------------------------------------------------------------------ */
@@ -432,10 +631,27 @@ static int wrap_of(GLenum w)
 {
     /* (GL_CLAMP as clamp to the edge, as DOS-GL's other back ends: the chip's GL clamp drew the border colour beyond
      * the edge even with nearest sampling, where GL and Mesa give the edge texel: t06) */
-    return w == GL_REPEAT ? R300_TX_CLAMP_WRAP : R300_TX_CLAMP_CLAMP_LAST;
+    return w == GL_REPEAT ? R300_TX_CLAMP_WRAP : w == GL_CLAMP_TO_BORDER_ARB ? R300_TX_CLAMP_CLAMP_BORDER   /* (D10) */
+         : R300_TX_CLAMP_CLAMP_LAST;
+}
+
+/* (D10) GL's border colour as TX_BORDER_COLOR's ARGB8888 */
+static uint32_t border_of(const dgl_texture *t)
+{
+    uint32_t c[4];
+    int i;
+    for (i = 0; i < 4; i++)
+        c[i] = (uint32_t)(t->border[i] * 255.0f + 0.5f);
+    return c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2];
 }
 
 static int valid_ok;                    /* the chip's state is GL's now (until a dirty bit or a texture change) */
+/* (D10) The target drawn into: its size, colour bytes (0: none drawn), depth bits (0: none), depth offset and pitch in
+ * pixels, colour offset and pitch in bytes; rows_up while it is a framebuffer object's, drawn in GL's row order (no
+ * flip: the viewport, the scissor and culling's sign follow); valid_proj the projective units validated for */
+static int tg_w, tg_h, tg_cbytes, tg_zbits, tg_zpx, rows_up;
+static uint32_t tg_zoff, tg_coff, tg_cpitch;
+static unsigned valid_proj;
 static const dgl_texture *valid_tex[2];
 static int fogging, vfloats;            /* fog, the vertex's floats */
 static unsigned valid_n;                /* (D6) the CPU layout sent again: the engine's state with it gone */
@@ -454,7 +670,18 @@ static void cut(int *c, int x0, int y0, int x1, int y1)
 static void scissor(int draw, int *c)
 {
     int h = dgl_ctx.height;
-    c[0] = 0, c[1] = 0, c[2] = rg_radeon.width, c[3] = rg_radeon.height;
+    c[0] = 0, c[1] = 0, c[2] = tg_w, c[3] = tg_h;
+    if (rows_up) {                              /* (D10: a framebuffer object's rows go up, as GL's) */
+        if (dgl_gl.scissor_test)
+            cut(c, dgl_gl.scissor[0], dgl_gl.scissor[1], dgl_gl.scissor[0] + dgl_gl.scissor[2],
+                dgl_gl.scissor[1] + dgl_gl.scissor[3]);
+        if (draw)
+            cut(c, dgl_gl.viewport[0], dgl_gl.viewport[1], dgl_gl.viewport[0] + dgl_gl.viewport[2],
+                dgl_gl.viewport[1] + dgl_gl.viewport[3]);
+        if (c[2] < c[0]) c[2] = c[0];
+        if (c[3] < c[1]) c[3] = c[1];
+        return;
+    }
     if (dgl_gl.scissor_test)
         cut(c, dgl_gl.scissor[0], h - (dgl_gl.scissor[1] + dgl_gl.scissor[3]), dgl_gl.scissor[0] + dgl_gl.scissor[2],
             h - dgl_gl.scissor[1]);
@@ -485,19 +712,54 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
     mip = t->min_filter != GL_NEAREST && t->min_filter != GL_LINEAR && x->levels > 1;
     min = t->min_filter == GL_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_NEAREST || t->min_filter == GL_LINEAR_MIPMAP_LINEAR;
     mipf = !mip ? 0 : (t->min_filter == GL_NEAREST_MIPMAP_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_LINEAR) ? 2 : 1;
+    if (x->fmt == R300_TEXF_Z16 || x->fmt == R300_TEXF_Z24) {  /* (D10: a depth texture, level 0; the compare is the
+                                                                  * program's: validate's stage) */
+        const int dm = t->depth_mode == GL_INTENSITY ? 1 : t->depth_mode == GL_ALPHA ? 2 : 0;
+        x->family = dm == 1 ? R300_FAM_INT : dm == 2 ? R300_FAM_ALPHA : R300_FAM_RGB;
+        r300_unit_z(hw, x->base, x->w, x->h, min, t->mag_filter == GL_LINEAR, wrap_of(t->wrap_s), wrap_of(t->wrap_t),
+                    x->fmt, t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB, dm, t->border[0]);
+        return x;
+    }
     /* (the anisotropy and bias as drawn: 1 and 0 where the caps offer none, every chip but the R500) */
     r300_unit_tex_q(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
                     wrap_of(t->wrap_s), wrap_of(t->wrap_t), x->fmt,
                     dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit));
+    if (t->wrap_s == GL_CLAMP_TO_BORDER_ARB || t->wrap_t == GL_CLAMP_TO_BORDER_ARB)
+        r300_unit_border(hw, border_of(t));
     return x;
+}
+
+/* (D10) The target's tg_* and rows_up: the window's, or the framebuffer object's surfaces (made where needed) */
+static int ms_n, ms_pitch, ms_rows;
+static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
+static void target_vars(const dgl_fbo_target *fbt)
+{
+    rows_up = fbt != NULL;
+    if (fbt) {
+        uint32_t co = 0, cp = 0, zo = 0, zp = 0;
+        int cf = -1, zf = -1;
+        if (fbt->draw_color && image_surface(&fbt->color, &co, &cf, &cp) != 0)
+            cf = -1;
+        if (fbt->depth.kind && image_surface(&fbt->depth, &zo, &zf, &zp) != 0)
+            zf = -1;
+        tg_w = fbt->width, tg_h = fbt->height;
+        tg_cbytes = cf < 0 ? 0 : cf == R300_TEXF_RGB565 ? 2 : 4;
+        tg_zbits = zf < 0 ? 0 : zf == R300_TEXF_Z16 ? 16 : 24;
+        tg_zoff = zo, tg_zpx = zf < 0 ? 0 : (int)(zp / (zf == R300_TEXF_Z16 ? 2u : 4u));
+        tg_coff = co, tg_cpitch = cp;
+        return;
+    }
+    tg_w = rg_radeon.width, tg_h = rg_radeon.height;
+    tg_cbytes = rg_radeon.bpp == 32 ? 4 : 2;
+    tg_zbits = rg_radeon.z_off ? rg_radeon.depth_bits : 0;
+    tg_zoff = ms_n ? ms_z : rg_radeon.z_off;
+    tg_zpx = ms_n ? ms_pitch : rg_radeon.z_pitch_bytes / (rg_radeon.depth_bits == 16 ? 2 : 4);
 }
 
 /* (D3, gl/docs/dx9.md) Multisampling on the R500 at 32 bits: the back end's own colour and depth buffers, macro and
  * micro tiled, samples times a pixel's (Mesa's r300_texture_desc.c: the layer the single-sample size x samples, the
  * pitch the single-sample one, 32 x 16 pixel tiles); drawing goes there, and resolve averages them into the buffer
  * GL draws to. ms_n 0: none. */
-static int ms_n, ms_pitch, ms_rows;
-static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
 
 static void validate(void)
 {
@@ -506,21 +768,44 @@ static void validate(void)
     xtex *x[2] = { NULL, NULL };
     r300_stage st[2];
     int k[4], n = 0, u;
+    const dgl_fbo_target *fbt = dgl_fbo_now();
     if (valid_ok && t0 == valid_tex[0] && t1 == valid_tex[1] && !(t0 && (t0->dirty || t0->level[0].idx)) &&
-        !(t1 && (t1->dirty || t1->level[0].idx)) &&
+        !(t1 && (t1->dirty || t1->level[0].idx)) && dgl_gl.tex_proj == valid_proj &&
         !(dgl_gl.dirty & (DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP)))
         return;
     flush();
+    rows_up = fbt != NULL;
     vx_s = dgl_gl.viewport[2] * 0.5f, vx_o = dgl_gl.viewport[0] + dgl_gl.viewport[2] * 0.5f;
-    vy_s = -dgl_gl.viewport[3] * 0.5f, vy_o = dgl_ctx.height - (dgl_gl.viewport[1] + dgl_gl.viewport[3] * 0.5f);
+    if (rows_up)
+        vy_s = dgl_gl.viewport[3] * 0.5f, vy_o = dgl_gl.viewport[1] + dgl_gl.viewport[3] * 0.5f;
+    else
+        vy_s = -dgl_gl.viewport[3] * 0.5f, vy_o = dgl_ctx.height - (dgl_gl.viewport[1] + dgl_gl.viewport[3] * 0.5f);
     vz_s = (float)((dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     vz_o = (float)(dgl_gl.depth_near + (dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
-    scissor(1, k);
-    if (ms_n)
-        r300_target(ms_col, ms_pitch * 4, 32, k[0], k[1], k[2], k[3]);
-    else
-        r300_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp, k[0], k[1], k[2],
-                    k[3]);
+    target_vars(fbt);
+    if (fbt) {                                  /* (D10: a framebuffer object's images, linear, rows in GL's order) */
+        if (ms_n && r300_ms) {                  /* (no multisampling into a framebuffer object) */
+            r300_ms = 0;
+            r300_msaa(0);
+        }
+        scissor(1, k);
+        if (tg_cbytes)
+            r300_target(tg_coff, (int)tg_cpitch, tg_cbytes * 8, k[0], k[1], k[2], k[3]);
+        else                                    /* (no colour: the zeta's memory named, every colour write off below) */
+            r300_target(tg_zoff, tg_zpx ? tg_zpx * (tg_zbits == 16 ? 2 : 4) : 64, tg_zbits == 16 ? 16 : 32, k[0], k[1],
+                        k[2], k[3]);
+    } else {
+        if (ms_n && !r300_ms) {
+            r300_ms = 1;
+            r300_msaa(ms_n);
+        }
+        scissor(1, k);
+        if (ms_n)
+            r300_target(ms_col, ms_pitch * 4, 32, k[0], k[1], k[2], k[3]);
+        else
+            r300_target(rg_radeon_color_off(dgl_ctx.draw_front), rg_radeon.pitch_bytes, rg_radeon.bpp, k[0], k[1],
+                        k[2], k[3]);
+    }
 
     /* Textures: stage 0 the first unit with one (unit 1 alone takes stage 0), then the second. */
     for (u = 0; u < 2; u++) {
@@ -530,6 +815,10 @@ static void validate(void)
         unit_src[n] = u;
         st[n].env = env_of(dgl_tex_env(u));
         st[n].family = x[n]->family;
+        st[n].proj = (int)(dgl_gl.tex_proj >> u & 1u);      /* (D10: TXP; the compare in the program) */
+        st[n].cmp = (x[n]->fmt == R300_TEXF_Z16 || x[n]->fmt == R300_TEXF_Z24) && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB
+                  ? 1 + (int)((t->compare_func - GL_NEVER) & 7u) : 0;
+        st[n].dmode = t->depth_mode == GL_INTENSITY ? 1 : t->depth_mode == GL_ALPHA ? 2 : 0;
         if (st[n].env == R300_ENV_COMBINE)
             combine_of(&st[n], dgl_tex_env(u), n);
         r300_env_color(n, dgl_tex_env(u)->color);
@@ -550,23 +839,23 @@ static void validate(void)
 
     /* The tests, the blend, the mask. */
     r300_blend(dgl_gl.blend, bfactor(dgl_gl.blend_src), bfactor(dgl_gl.blend_dst));
-    r300_a2c = ms_n && dgl_gl.multisample && dgl_gl.sample_a2c;   /* (D3: with r300_ms, through r300_alpha_test) */
+    r300_a2c = ms_n && !rows_up && dgl_gl.multisample && dgl_gl.sample_a2c;   /* (D3: with r300_ms, through
+                                                                                 * r300_alpha_test) */
     if (dgl_gl.alpha_test) {
         float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
         r300_alpha_test(1, (int)(dgl_gl.alpha_func - GL_NEVER), rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
     } else
         r300_alpha_test(0, 0, 0);
-    if (rg_radeon.z_off) {
-        const int zpx = ms_n ? ms_pitch : rg_radeon.z_pitch_bytes / (rg_radeon.depth_bits == 16 ? 2 : 4);
-        const uint32_t zoff = ms_n ? ms_z : rg_radeon.z_off;
+    if (tg_zbits) {
         if (dgl_gl.depth_test)
-            r300_depth(zoff, zpx, rg_radeon.depth_bits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
-        else if (dgl_gl.stencil_test && rg_radeon.depth_bits == 24)
-            r300_depth(zoff, zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
+            r300_depth(tg_zoff, tg_zpx, tg_zbits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
+        else if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up)
+            r300_depth(tg_zoff, tg_zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
         else
-            r300_depth(0, 0, rg_radeon.depth_bits, -1, 0);
-    }
-    if (dgl_gl.stencil_test && rg_radeon.depth_bits == 24)
+            r300_depth(0, 0, tg_zbits, -1, 0);
+    } else
+        r300_depth(0, 0, 16, -1, 0);            /* (D10: a framebuffer object without depth: the test off) */
+    if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up)      /* (no stencil in a framebuffer object yet: D10) */
         r300_stencil(1, zs_of(dgl_gl.stencil_func), dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref,
                      (int)(dgl_gl.stencil_mask & 255u), (int)(dgl_gl.stencil_writemask & 255u), sop(dgl_gl.stencil_fail),
                      sop(dgl_gl.stencil_zfail), sop(dgl_gl.stencil_zpass));
@@ -575,11 +864,14 @@ static void validate(void)
         if (dgl_gl.stencil_test)
             warn_once(5, "the stencil test needs a 32-bit context (Z24S8): not drawn at 16 bits");
     }
-    r300_color_mask4((dgl_gl.color_mask[0] ? 1u : 0u) | (dgl_gl.color_mask[1] ? 2u : 0u) |
-                     (dgl_gl.color_mask[2] ? 4u : 0u) | (dgl_gl.color_mask[3] ? 8u : 0u));
+    r300_color_mask4(!tg_cbytes ? 0u : (dgl_gl.color_mask[0] ? 1u : 0u) | (dgl_gl.color_mask[1] ? 2u : 0u) |
+                                       (dgl_gl.color_mask[2] ? 4u : 0u) | (dgl_gl.color_mask[3] ? 8u : 0u));
+    if (!tg_cbytes)
+        r300_blend(0, 0, 0);                    /* (D10: no colour drawn: no blending reads it either) */
     dgl_gl.dirty &= ~(DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP);
     valid_ok = 1;
     valid_tex[0] = t0, valid_tex[1] = t1;
+    valid_proj = dgl_gl.tex_proj;
 }
 
 /* ---- Drawing ---------------------------------------------------------------- */
@@ -641,9 +933,11 @@ static void project(const dgl_cvtx *c, float *v, const dgl_cvtx *colour)
     v[2] = c->z * iw * vz_s + vz_o;
     v[3] = iw;
     v[4] = colour->r, v[5] = colour->g, v[6] = colour->b, v[7] = colour->a;
-    for (u = 0; u < nunits; u++) {
+    for (u = 0; u < nunits; u++) {             /* (D10: r for a depth texture's compare, q for projective units) */
         float *p = v + 8 + 4 * u;
-        p[0] = unit_src[u] ? c->s1 : c->s, p[1] = unit_src[u] ? c->t1 : c->t, p[2] = 0.0f, p[3] = 1.0f;
+        const int g = unit_src[u];
+        p[0] = g ? c->s1 : c->s, p[1] = g ? c->t1 : c->t, p[2] = g ? c->tr1 : c->tr;
+        p[3] = dgl_gl.tex_proj >> g & 1u ? (g ? c->q1 : c->q) : 1.0f;
     }
     if (fogging) {                      /* (the distance: the factor per pixel in the fragment program) */
         float *p = v + 8 + 4 * nunits;
@@ -663,7 +957,7 @@ static double offset_for(const float *p0, const float *p1, const float *p2)
         double dzdx = fabs((z1 * y2 - z2 * y1) / det), dzdy = fabs((x1 * z2 - x2 * z1) / det);
         m = dzdx > dzdy ? dzdx : dzdy;
     }
-    return dgl_gl.offset_factor * m + dgl_gl.offset_units / (rg_radeon.depth_bits == 24 ? 16777215.0 : 65535.0);
+    return dgl_gl.offset_factor * m + dgl_gl.offset_units / (tg_zbits == 24 ? 16777215.0 : 65535.0);
 }
 
 /* Culling and the polygon offset on the window vertices (vfloats apart): 0 when culled or of no area. */
@@ -680,7 +974,7 @@ static int finish(float *v, int n)
         return 0;
     }
     if (dgl_gl.cull_face) {
-        int front = (dgl_gl.front_face == GL_CCW) ? area2 < 0 : area2 > 0;
+        int front = (dgl_gl.front_face == GL_CCW) != rows_up ? area2 < 0 : area2 > 0;    /* (D10: rows up flip it) */
         if (dgl_gl.cull_mode == GL_FRONT_AND_BACK || (dgl_gl.cull_mode == GL_BACK) != front) {
             dgl_prims.culled++;
             return 0;
@@ -1494,8 +1788,10 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         tnl_no[2]++;
         return 0;
     }
-    if (e->key.clip || (e->key.texgen_on[0] & 8u) || (e->key.texgen_on[1] & 8u) ||
-        (e->key.tex_matrix[0] && tex_projective(0)) || (e->key.tex_matrix[1] && tex_projective(1))) {
+    if (e->key.clip || (!dgl_gl.proj_ok && ((e->key.texgen_on[0] & 8u) || (e->key.texgen_on[1] & 8u) ||
+                                            (e->key.tex_matrix[0] && tex_projective(0)) ||
+                                            (e->key.tex_matrix[1] && tex_projective(1))))) {
+        /* (D10: with proj_ok the program's lookups divide by q, TXP, for the projective units) */
         tnl_no[3]++;
         return 0;
     }
@@ -1821,7 +2117,36 @@ static void clear(GLbitfield mask)
     if (!dgl_ctx.active || !rg_radeon.active)
         return;
     flush();
+    target_vars(dgl_fbo_now());                         /* (D10: the target's surfaces, tg_*) */
     scissor(0, c);
+    if (rows_up) {                                      /* (D10: a framebuffer object's surfaces, by the 2D engine) */
+        if ((mask & GL_COLOR_BUFFER_BIT) && tg_cbytes) {
+            const GLfloat *k = dgl_gl.clear_color;
+            const GLboolean *m = dgl_gl.color_mask;
+            uint32_t v, wm;
+            if (tg_cbytes == 4) {
+                v = ub(k[3]) << 24 | ub(k[0]) << 16 | ub(k[1]) << 8 | ub(k[2]);
+                wm = (m[3] ? 0xFF000000u : 0) | (m[0] ? 0xFF0000u : 0) | (m[1] ? 0xFF00u : 0) | (m[2] ? 0xFFu : 0);
+            } else {
+                v = (ub(k[0]) >> 3) << 11 | (ub(k[1]) >> 2) << 5 | (ub(k[2]) >> 3);
+                wm = (m[0] ? 0xF800u : 0) | (m[1] ? 0x07E0u : 0) | (m[2] ? 0x001Fu : 0);
+                wm |= wm << 16;
+            }
+            radeon_set_target(tg_coff, (int)tg_cpitch, tg_cbytes * 8);
+            radeon_set_clip(c[0], c[1], c[2], c[3]);
+            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+        }
+        if ((mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && tg_zbits) {
+            double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
+            uint32_t v = tg_zbits == 24 ? (uint32_t)(d * 16777215.0 + 0.5) << 8 : (uint32_t)(d * 65535.0 + 0.5);
+            if (tg_zbits == 16)
+                v |= v << 16;
+            radeon_set_target(tg_zoff, tg_zpx * (tg_zbits == 16 ? 2 : 4), tg_zbits == 16 ? 16 : 32);
+            radeon_set_clip(c[0], c[1], c[2], c[3]);
+            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, tg_zbits == 24 ? 0xFFFFFF00u : 0xFFFFFFFFu);
+        }
+        return;
+    }
     if (ms_n && (c[0] > 0 || c[1] > 0 || c[2] < dgl_ctx.width || c[3] < dgl_ctx.height)) {
         ms_clear_quad(mask);
         return;
@@ -1889,6 +2214,12 @@ static void caps(dgl_caps *c)
         c->max_lod_bias = 15;                   /* (TX_FILTER1's 10 bits: -16 to +15 31/32; Mesa's 16) */
         c->max_samples = 6;                     /* (D3: 2, 4 or 6, at 32 bits only: GL_SAMPLES says) */
     }
+    if (radeon.flags & (RADEON_R420 | RADEON_R500)) {   /* (D10: the X700 and the X1650 Pro) */
+        c->fbo = 1;
+        c->depth_tex = 1;
+        c->border_clamp = 1;
+        c->proj_tex = 1;
+    }
     c->hw_tnl = tnl_enabled();                  /* (D6: GL_DGL_hw_tnl while the card's transform draws) */
 }
 
@@ -1940,6 +2271,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     dgl_texture *t;
     valid_ok = 0;
     cur_tx[0] = cur_tx[1] = NULL;
+    memset(rbs, 0, sizeof rbs);                 /* (D10: the renderbuffers' surfaces go with the heap) */
     for (i = 0; i < n; i++)
         if ((t = dgl_texture_nth(i)) && t->be) {
             free(t->be);
@@ -1975,6 +2307,11 @@ const dgl_backend dgl_r300_backend = {
     .tex_free = tex_free,
     .tex_info = tex_info,
     .tex_reset = tex_reset,
-    .tex_change = NULL,
+    .tex_change = tex_change,
+    .fbo_check = fbo_check,
+    .fbo_readback = fbo_readback,
+    .fbo_free = fbo_free,
+    .tex_readback = tex_readback,
+    .read_depth = read_depth,
     .stats = stats,
 };

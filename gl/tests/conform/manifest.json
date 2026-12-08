@@ -166,10 +166,16 @@
   "_why": "D10: GL_ARB_depth_texture, GL_ARB_shadow, GL_EXT_shadow_funcs, GL_ARB_texture_border_clamp; skips itself without them. t52_1 compares with LINEAR: the soft renderer filters the comparisons (2x2, as llvmpipe); a card that filters the depths instead gets its own tolerance there."
  },
  "t53": {
-  "only": ["soft", "nv30"],
+  "only": ["soft", "nv30", "r300"],
   "_why": "D10: projective coordinates divided at each pixel (texgen on Q, a projective texture matrix). Only on renderers whose back end does (dgl_caps.proj_tex); the others divide at the vertices, an approximation this test would show."
  },
  "t54": {
   "_why": "D10: a shadow map (a depth-only framebuffer object, eye-linear S/T/R/Q, the compare, GL_BLEND, a GL_EQUAL second pass, the multiply): Fifth Wheel's ULTRA pass. Skips itself without the extensions."
+ },
+ "t52_1": {
+  "r300": {
+   "frac": 0.06,
+   "_why": "LINEAR on a compare texture: the R300 family has no compare in its texture unit, so its fragment program compares the bilinearly filtered depth (Mesa's way); llvmpipe and the 7600 GT compare each of the four texels and filter the results (percentage-closer). The soft edge differs (3.9% of pixels on the X700); NEAREST (t52_0) is exact."
+  }
  }
 }

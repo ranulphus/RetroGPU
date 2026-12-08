@@ -386,6 +386,17 @@
 #define R300_TX_FORMAT_DXT1 0xF                 /* (S3TC: Mesa 20.3.5's r300_texture.c, MIT) */
 #define R300_TX_FORMAT_DXT3 0x10
 #define R300_TX_FORMAT_DXT5 0x11
+#define R300_TX_FORMAT_X16 0x1                  /* (D10: depth textures; Mesa 20.3.5's r300_reg.h) */
+#define R300_TX_FORMAT_Y16X16 0x4
+#define R300_TX_FORMAT_Y8X24 0x6                /* (the R500's, with TX_FORMAT2's MSB) */
+#define R500_TXFORMAT_MSB (1u << 14)
+#define R300_TX_CLAMP_CLAMP_BORDER 6              /* (Mesa's CLAMP_TO_BORDER: 4 is GL_CLAMP; t52 on the X700) */
+#define R300_TEX_INST_PROJ 3
+#define R300_ALU_RGB_OP_CMP 8                   /* (C >= 0 ? A : B) */
+#define R300_ALU_ALPHA_OP_CMP 6
+#define R300_ALU_ALPHA_OP_RCP 10
+#define R300_ALU_ALPHA_SRC0_B 2
+#define R300_ALU_RGB_SRC1_RRR 5
 #define R300_TX_FORMAT_X 0
 #define R300_TX_FORMAT_Y 1
 #define R300_TX_FORMAT_Z 2

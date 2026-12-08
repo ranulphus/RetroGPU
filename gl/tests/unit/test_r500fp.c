@@ -66,7 +66,7 @@ void radeon_out(uint32_t reg, uint32_t v)
 static vec T[128], H0;                  /* the temps; the output */
 static int defined[128];                /* a temp the rasteriser or an instruction wrote */
 static vec texel[8];                    /* what unit u samples (flat textures) */
-static int tex_src[8];                  /* the temp each unit's load read its coordinates from */
+static int tex_src[8], tex_proj[8];                  /* the temp each unit's load read its coordinates from */
 static int bad, max_temp, outs;
 
 static float clampf(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -133,10 +133,11 @@ static int run(void)
             const int unit = (int)(w[1] >> 16 & 15u), op = (int)(w[1] >> 22 & 7u);
             const int src = (int)(w[2] & 127u), dst = (int)(w[2] >> 16 & 127u);
             int c;
-            if (saw_alu || op != 1 || (w[2] >> 8 & 0xFFu) != 0xE4u || (w[2] >> 24) != 0xE4u || unit >= 8 ||
-                !defined[src])
+            if (saw_alu || (op != 1 && op != 3) || (w[2] >> 8 & 0xFFu) != 0xE4u || (w[2] >> 24) != 0xE4u ||
+                unit >= 8 || !defined[src])
                 bad++;
             tex_src[unit] = src;
+            tex_proj[unit] = op == 3;                   /* (D10: PROJ, the coordinates over q) */
             for (c = 0; c < 4; c++)
                 if ((c < 3 ? w[0] >> (11 + c) : w[0] >> 14) & 1u)
                     T[dst].v[c] = texel[unit].v[c];
@@ -175,11 +176,14 @@ static int run(void)
                 dot += al[0] * al[1];
             for (c = 0; c < 3; c++)
                 r.v[c] = rop == R500_ALU_RGBA_OP_MAD ? a[0][c] * a[1][c] + a[2][c]
-                       : rop == R500_ALU_RGBA_OP_DP3 || rop == R500_ALU_RGBA_OP_DP4 ? dot : (bad++, 0.0f);
+                       : rop == R500_ALU_RGBA_OP_DP3 || rop == R500_ALU_RGBA_OP_DP4 ? dot
+                       : rop == R500_ALU_RGBA_OP_CMP ? (a[2][c] >= 0 ? a[0][c] : a[1][c]) : (bad++, 0.0f);
             r.v[3] = aop == R500_ALPHA_OP_MAD ? al[0] * al[1] + al[2]
                    : aop == R500_ALPHA_OP_DP ? (rop == R500_ALU_RGBA_OP_DP3 || rop == R500_ALU_RGBA_OP_DP4 ? dot
                                                                                                   : (bad++, 0.0f))
-                   : aop == R500_ALPHA_OP_EX2 ? powf(2.0f, al[0]) : (bad++, 0.0f);
+                   : aop == R500_ALPHA_OP_EX2 ? powf(2.0f, al[0])
+                   : aop == R500_ALPHA_OP_CMP ? (al[2] >= 0 ? al[0] : al[1])  /* (D10: C >= 0 ? A : B) */
+                   : aop == R500_ALPHA_OP_RCP ? 1.0f / al[0] : (bad++, 0.0f);
             for (c = 0; c < 3; c++) {
                 r.v[c] = omod(r.v[c], (int)(ri >> 26 & 7u));
                 if (w[0] & R500_INST_RGB_CLAMP)
@@ -651,6 +655,44 @@ static void test_words(void)
     CHECK(same(w, c, 12, "program C"));
 }
 
+/* (D10) A depth texture's compare (r300_stage.cmp): every function, every mode, plain and projective, r below, at
+ * and above the texel's depth (and above 1, held to 1), the compare's result through REPLACE */
+static void test_cmp(void)
+{
+    static const float rs[4] = { 0.25f, 0.5f, 0.75f, 1.5f };
+    static const int fam_of_mode[3] = { R300_FAM_RGB, R300_FAM_INT, R300_FAM_ALPHA };
+    const float d = 0.5f;
+    int f, m, p, i;
+    char what[96];
+    for (f = 0; f < 8; f++)
+        for (m = 0; m < 3; m++)
+            for (p = 0; p < 2; p++)
+                for (i = 0; i < 4; i++) {
+                    r300_stage st[2];
+                    const float q = p ? 2.0f : 1.0f, r0 = rs[i] * q;   /* (r as given: over q, rs[i]) */
+                    float rr = rs[i] > 1 ? 1 : rs[i], v;
+                    int pass, u;
+                    vec texv;
+                    pass = f == 0 ? 0 : f == 1 ? rr < d : f == 2 ? rr == d : f == 3 ? rr <= d : f == 4 ? rr > d
+                         : f == 5 ? rr != d : f == 6 ? rr >= d : 1;
+                    v = pass ? 1.0f : 0.0f;
+                    texv = m == 0 ? V(v, v, v, 1) : m == 1 ? V(v, v, v, v) : V(1, 1, 1, v);
+                    memset(st, 0, sizeof st);
+                    st[0].env = R300_ENV_REPLACE, st[0].family = fam_of_mode[m];
+                    st[0].cmp = 1 + f, st[0].dmode = m, st[0].proj = p;
+                    r300_layout_fog(1, 0);
+                    for (u = 0; u < 2; u++)
+                        r300_env_color(u, envc[u]);
+                    r300_fprog(1, st);
+                    rs_temps(1, 0, prim0, 0);
+                    T[1] = V(0.5f * q, 0.5f * q, r0, q);
+                    texel[0] = V(d, d, d, d);       /* (the depth in every channel: r300_unit_z's swizzle) */
+                    snprintf(what, sizeof what, "compare %d mode %d %s r %.2f", f, m, p ? "projective" : "plain", rs[i]);
+                    check(what, 1, gl_env(R300_ENV_REPLACE, fam_of_mode[m], prim0, texv, *(const vec *)envc[0]));
+                    CHECK(tex_proj[0] == p);
+                }
+}
+
 void unit_run(void)
 {
     test_words();
@@ -659,5 +701,6 @@ void unit_run(void)
     test_combine();
     test_fog();
     test_glide();
-    CHECK(cases >= 771);                            /* (every case above ran) */
+    test_cmp();
+    CHECK(cases >= 771 + 192);                      /* (every case above ran; D10's compares) */
 }
