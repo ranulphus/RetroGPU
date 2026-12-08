@@ -249,13 +249,14 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -Ithird_party/classicube -o $@ $<
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
-UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs
+UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c
 UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_nv40vp := $(UNIT_progff) $(MGAHAL)/hal/src/tnt2/nv40vp.c
 UNIT_r500vs := $(UNIT_progff) $(MGAHAL)/hal/src/radeon/r500vs.c
+UNIT_progparse := $(UNIT_progff) src/gl/progparse.c
 UNIT_texstore := src/gl/texstore.c src/gl/texconv.c src/backend/mga/texconv.c
 UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c
 UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c

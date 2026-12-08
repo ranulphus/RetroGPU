@@ -23,9 +23,19 @@
  *   TEXGEN        a: the unit; b: 0 eye, 1 object; c: the coordinate (s, t, r, q)
  *   FOG           a: 0 the colour, 1 (density, start, end, 1 / (end - start))
  *   CLIP          a: the plane (eye coordinates) */
+/* (D7-D9, the ARB programs' bindings:)
+ *   PROG_ENV      a: the target (0 vertex, 1 fragment); b: the index: program.env[b]
+ *   PROG_LOCAL    a: the target; b: the index: the bound program's program.local[b]
+ *   LIGHTHALF     a: the light: state.light[a].half (the infinite viewer's half-angle vector, w 1)
+ *   POINT         a: 0 (size, min, max, fade threshold), 1 (the distance attenuation's a, b, c, 1)
+ *   TEXENV        a: the unit: its environment colour
+ *   DEPTH         (near, far, far - near, 1)
+ *   LIGHT b 5, c 1: state.light[n].spot.direction as GL keeps it (not normalised), cos(cutoff) */
 enum { DGL_PK_LITERAL, DGL_PK_MATRIX, DGL_PK_NORMAL_MATRIX, DGL_PK_LIGHT, DGL_PK_LIGHTPROD, DGL_PK_LIGHTMODEL,
-       DGL_PK_MATERIAL, DGL_PK_TEXGEN, DGL_PK_FOG, DGL_PK_CLIP };
-enum { DGL_PM_MV, DGL_PM_PROJ, DGL_PM_MVP, DGL_PM_TEX0 };   /* (DGL_PM_TEX0 + u: unit u's texture matrix) */
+       DGL_PK_MATERIAL, DGL_PK_TEXGEN, DGL_PK_FOG, DGL_PK_CLIP, DGL_PK_PROG_ENV, DGL_PK_PROG_LOCAL, DGL_PK_LIGHTHALF,
+       DGL_PK_POINT, DGL_PK_TEXENV, DGL_PK_DEPTH };
+/* (DGL_PM_TEX0 + u: unit u's texture matrix, u 0-7; DGL_PM_PROG0 + i: GL_MATRIXi_ARB, i 0-7) */
+enum { DGL_PM_MV, DGL_PM_PROJ, DGL_PM_MVP, DGL_PM_TEX0, DGL_PM_PROG0 = DGL_PM_TEX0 + 8 };
 
 typedef struct { uint8_t kind, a, b, c; } dgl_pconst;
 
@@ -41,6 +51,9 @@ typedef struct {
 /* The constant's index in t (an equal source already there, or a new one; -1 when full) */
 int dgl_ptable_add(dgl_ptable *t, int kind, int a, int b, int c);
 int dgl_ptable_literal(dgl_ptable *t, float x, float y, float z, float w);
+/* Appended without looking for an equal one (an ARB program's parameter arrays must be contiguous); -1 when full */
+int dgl_ptable_append(dgl_ptable *t, int kind, int a, int b, int c);
+int dgl_ptable_append_literal(dgl_ptable *t, const float v[4]);
 /* One constant's value now */
 void dgl_pconst_eval(const dgl_pconst *k, float v[4]);
 unsigned dgl_pconst_groups(const dgl_pconst *k);    /* (bit DGL_CG_*: the groups it reads; 0 a literal) */

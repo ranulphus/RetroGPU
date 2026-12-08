@@ -41,6 +41,26 @@ int dgl_ptable_literal(dgl_ptable *t, float x, float y, float z, float w)
     return t->n++;
 }
 
+int dgl_ptable_append(dgl_ptable *t, int kind, int a, int b, int c)
+{
+    if (t->n >= PIR_MAX_CONSTS)
+        return -1;
+    t->src[t->n].kind = (uint8_t)kind, t->src[t->n].a = (uint8_t)a, t->src[t->n].b = (uint8_t)b;
+    t->src[t->n].c = (uint8_t)c;
+    memset(t->v[t->n], 0, sizeof t->v[t->n]);
+    t->valid = 0;
+    return t->n++;
+}
+
+int dgl_ptable_append_literal(dgl_ptable *t, const float v[4])
+{
+    if (t->n >= PIR_MAX_CONSTS)
+        return -1;
+    memset(&t->src[t->n], 0, sizeof t->src[t->n]);
+    memcpy(t->v[t->n], v, sizeof t->v[t->n]);
+    return t->n++;
+}
+
 static const dgl_mat4 *matrix_of(int which)
 {
     switch (which) {

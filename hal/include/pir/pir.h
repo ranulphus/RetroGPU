@@ -43,8 +43,9 @@ enum {
 /* Fragment program inputs and outputs */
 enum { PIR_FI_WPOS = 0, PIR_FI_COL0 = 1, PIR_FI_COL1 = 2, PIR_FI_FOGC = 3, PIR_FI_TEX0 = 4, PIR_FI_COUNT = 12 };
 enum { PIR_FO_COLOR = 0, PIR_FO_DEPTH = 1, PIR_FO_COUNT = 2 };
-/* Texture targets of TEX, TXB, TXP */
-enum { PIR_TEX_1D, PIR_TEX_2D, PIR_TEX_3D, PIR_TEX_CUBE, PIR_TEX_RECT };
+/* Texture targets of TEX, TXB, TXP (the SHADOW ones: GL_ARB_fragment_program_shadow's, the texture's compare) */
+enum { PIR_TEX_1D, PIR_TEX_2D, PIR_TEX_3D, PIR_TEX_CUBE, PIR_TEX_RECT, PIR_TEX_SHADOW1D, PIR_TEX_SHADOW2D,
+       PIR_TEX_SHADOWRECT };
 
 typedef struct {
     uint8_t file, rel;                  /* rel: constant index + the address register's x */
