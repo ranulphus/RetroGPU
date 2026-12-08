@@ -11,6 +11,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GLOS N6g.5 (2026-12-08, ROSS): every DOS program runs in a native machine by default, but a DOS-GL program keeps
+ * its GLWIN window in the system VM while GLOS's desktop is up. The shell tells one before it starts it by this
+ * mark in the EXE's .data, as GLOS's apps carry "GLOS-APP" (libglos's __glos_app_mark): "GLOS-GLW", NUL, version 1.
+ * In .data (not const: DJGPP puts read-only data in .text), kept by `used`; this file is linked into every program
+ * (dglInit asks dgl_glos_want). */
+__attribute__((used)) char __dgl_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 int dgl_glos_want(void)
 {
     const char *e = getenv("DGL_FULLSCREEN");
