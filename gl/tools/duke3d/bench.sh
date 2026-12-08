@@ -11,6 +11,8 @@
 # WIDTH x HEIGHT (default 640x480). EXTRA: more DUKEDGL.EXE arguments; PRE: one more RUN.BAT line first.
 # VSYNC=1 waits for the retrace in GL modes (default 0: the timedemo measures the drawing, not the refresh).
 # DOSENV="VAR=VALUE ...": the job's environment (e.g. DGL_STATS=1 DGL_TNL=0).
+# GLTEXMODE: Polymost's texture filter (GLTextureMode). LABEL: a variant's name in job names and summaries.
+# Frames that EXTRA="-dkshot TIC:NAME" saves come back in files/.
 #
 # Checked: HX-DONE 0, the demo played to its end, its DUKE-HASH lines the same as the Linux build's playback
 # (build/duke3d/host, headless) and the player's place every 120 tics the original v1.5 game's own
@@ -53,6 +55,8 @@ cfg=$work/DUKE3D.CFG
 # GLVsync 0: a timedemo measures throughput, not the refresh rate (DOS-GL's swap waits for the retrace otherwise)
 printf '[Screen Setup]\r\nScreenWidth = %s\r\nScreenHeight = %s\r\nScreenMode = 1\r\nScreenBPP = %s\r\nGLVsync = %s\r\n' \
   "$w" "$h" "$bpp" "${VSYNC:-0}" > "$cfg"
+# GLTEXMODE: Polymost's texture filter (gltexfiltermode: 5 trilinear, the default; 4 GL_LINEAR_MIPMAP_NEAREST)
+[ -n "${GLTEXMODE:-}" ] && printf 'GLTextureMode = %s\r\n' "$GLTEXMODE" >> "$cfg"
 # no sound device at all (-1), as the original's timings had none: an open stream mixes silence through GLOS
 printf '[Sound Setup]\r\nFXDevice = -1\r\nMusicDevice = -1\r\nSoundToggle = 0\r\nMusicToggle = 0\r\n' >> "$cfg"
 summary=$work/summary-$tag-${w}x$h.txt
@@ -75,7 +79,8 @@ for demo in "${demos[@]}"; do
        --cmd "SET DGK_SERIAL=1" --cmd "SET LFN=n")
   [ -n "${PRE:-}" ] && job+=(--cmd "$PRE")
   for v in ${DOSENV:-}; do job+=(--set "$v"); done
-  job+=(--cmd "DUKEDGL.EXE ${args[*]} -j$games\\DUKE3D ${EXTRA:-}" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL")
+  job+=(--cmd "DUKEDGL.EXE ${args[*]} -j$games\\DUKE3D ${EXTRA:-}" --cmd "COPY DUKE3D.LOG C:\\OUT > NUL"
+       --cmd "IF EXIST *.PNG COPY *.PNG C:\\OUT > NUL")   # (frames from EXTRA=-dkshot TIC:NAME)
   echo "bench.sh: $pc DEMO$demo $tag ${w}x$h"
   (cd "$hal" && python3 tools/bench/run.py "${job[@]}") || true
   jd=$(ls -td "$hal/out/bench/$pc/$name"-* 2>/dev/null | head -1)
