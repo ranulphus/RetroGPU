@@ -193,6 +193,20 @@ later than before (the owner's question was latency at low frame rates: flipping
 have added a whole frame). A program that swaps and stops drawing shows the frame before until its next GL call:
 hence opt-in.
 
+**Swaps that don't wait for the card (2026-12-08).** Every swap used to drain the card first, so that retired
+texture blocks could go back to the heap: no card ever finished one frame while the CPU began the next.
+- **Where a device can hold the finished frame back in the card itself** (`async_swap`, `hal/include/rg/device.h`):
+  the swap skips the drain, runs the wait hook once (SDL's audio), and closes the texture heap's segment
+  (`dgl_vram_close_seg`). Blocks retired in a segment come back once the card has finished it (`dgl_vram_reap`
+  with the device's `frames_done`), not at the next sync.
+- **The Radeons from the R100 to the R420, without vsync, offer it:** their flip waits for the 3D in the command
+  stream already. The X700 on athlon64: TEXCUBE 1,784 → 1,958 fps, SHADOW 328 → 332.
+- **The R500 and the NVIDIA cards don't offer it yet,** nor do the Matrox cards. On the Matrox and the Savage4 the
+  flip is the CPU's, so a deferred one would hide the last frame before a pause (a level load: up to 5 s on bench
+  A); the owner chose against it there. The Savage4 instead shows its new screen at once without waiting for the copy
+  (`docs/savage.md`).
+- `DGL_SWAP_DRAIN=1` drains before every swap, as before (A/B, and the way back).
+
 **Lightmaps.** After any texel write F1 wrote the whole register block again (about 40 writes): GLQuake `-mtex`
 writes a lightmap between surfaces, so most of its validations paid for all of it. The G400's texel cache only
 needs the texture state written again (G4EXP E6: re-emitting it clears the stale texels), so now both maps' state

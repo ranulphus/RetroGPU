@@ -336,6 +336,18 @@ put back. It leaves the register window as the BIOS set it.
 - **The replays** (GLPLAY, against the G450's frames at tolerance 40, 5%): GTA (frames 60, 150, 240, 295) every
   pixel within 40; Screamer Rally (60, 150, 250, 300) at most 0.23% of pixels beyond 40.
 
+## The swap without waiting for its copy (bench E, 2026-12-08)
+
+Without vsync the swap queues the copy of the tiled back into the hidden screen behind an event (which also sends
+what the command DMA holds, so the copy starts at once) and shows that screen straight away. It doesn't wait for
+the copy or the event. The copy overtakes the beam in about 2 ms: at worst a band of the frame before last for a
+moment, as a swap without the retrace tears anyway. The next frame's 3D waits for it in the stream.
+- Duke3D Polymost demos 1-3: 96.5/102.2/108.4 → 113.5/122.6/131.1 fps.
+- Conformance 54/54 at 16 and 32 bits; the owner watched the demos and saw nothing amiss.
+- With vsync, as before (the copy waited for, then the start at the retrace).
+- A deferred flip (the screen shown once the event has passed) measured about the same, but hid the last frame
+  before a pause; the owner chose this instead.
+
 ## S4-7: speed (bench E, 2026-12-06)
 
 - **Command DMA** (`hal/src/savage/bci.c`, the DRM's `savage_dma_flush`): commands collect in a 64 KB DOS-memory
