@@ -266,8 +266,11 @@ put back. It leaves the register window as the BIOS set it.
 - **The back end** (`gl/src/backend/savage/backend.c`) has the TNT2 back end's shape: the shared clipper with a guard
   band, window-space vertices (half a pixel up and left: whole-pixel centres), culling and polygon offset on the CPU,
   polygons whole as fans. On top of S4-3 and S4-4's measurements:
-  - **Textures:** tiled by `tex.c` in RGB565, ARGB1555, ARGB4444 or ARGB8888. TexAddr is sent again after every
-    upload, so a texture made where a freed one was doesn't draw the old texels from the cache. dBias is +10 (the
+  - **Textures:** tiled by `tex.c` in RGB565, ARGB1555, ARGB4444 or ARGB8888. An unsized RGBA texture (`GL_RGBA`,
+    4) on a 16-bit screen is stored in 16 bits by its texels' alpha, as the Matrox back end stores them: RGB565 opaque,
+    ARGB1555 cut-out, ARGB4444 otherwise (2026-12-08; a sized `GL_RGBA8` keeps ARGB8888). The Savage4 is held back by
+    its memory's bandwidth: Duke3D's Polymost demo 1 went from 87.0 to 96.6 fps with it. TexAddr is sent again after
+    every upload, so a texture made where a freed one was doesn't draw the old texels from the cache. dBias is +10 (the
     first level step at GL's lambda 0.5) plus GL's LOD bias. One filter for both directions: GL's magnification
     filter's.
   - **Combiner:** GL's environments and GL_ARB_texture_env_combine (REPLACE, MODULATE, ADD, ADD_SIGNED, SUBTRACT,

@@ -247,6 +247,22 @@ static stex *prepare(dgl_texture *t)
             break;
         }
     }
+    if (!pal && rg_savage.bpp == 16 && l0->ifc == DGL_IF_RGBA && (l0->ifmt == 4 || l0->ifmt == GL_RGBA)) {
+        /* An unsized RGBA texture on a 16-bit screen in a 16-bit format by its texels' alpha, as the Matrox back end
+         * stores them (GL leaves an unsized format's precision to the implementation): RGB565 opaque, ARGB1555
+         * cut-out, ARGB4444 any other. The Savage4 is held back by its memory's bandwidth: half the texels' bytes
+         * took Polymost's demo 1 on bench E from 87.0 to 96.6 fps (2026-12-08). A sized GL_RGBA8 keeps ARGB8888. */
+        int cls = DGL_ALPHA_OPAQUE;
+        for (i = 0; i < n && cls != DGL_ALPHA_GRADIENT; i++) {
+            const dgl_level *l = &t->level[i];
+            const uint8_t *src = dgl_level_rgba(l, i);
+            const int c = src ? dgl_alpha_class(src, (long)l->w * l->h) : DGL_ALPHA_GRADIENT;
+            if (c > cls)
+                cls = c;
+        }
+        tft = cls == DGL_ALPHA_OPAQUE ? SAVAGE_TFT_RGB565 : cls == DGL_ALPHA_BINARY ? SAVAGE_TFT_ARGB1555
+                                                                                     : SAVAGE_TFT_ARGB4444;
+    }
     size = savage_tex_bytes(tft == SAVAGE_TFT_ARGB8888 ? SAVAGE_TEX_32 : SAVAGE_TEX_16, (unsigned)l0->w,
                             (unsigned)l0->h, n);
     {
