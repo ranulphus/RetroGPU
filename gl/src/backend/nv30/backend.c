@@ -1993,8 +1993,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     unsigned long tris;
     if (!tnl_enabled() || !dgl_ctx.active || !rg_tnt2.active)
         return 0;
-    if (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) {  /* (D7-D9: programs, P3b; the NV30's in P4) */
-        if (tnt2.arch != 40 || tnt2_ring_stuck || count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON)
+    if (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) {  /* (D7-D9: programs, P3b; the NV30's from P4) */
+        if (tnt2.arch < 30 || tnt2_ring_stuck || count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON)
             return 0;
         return tnl_prog_draw(mode, count, idx, first);
     }
@@ -2250,7 +2250,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             warn_once(13, tnl_vp.error ? tnl_vp.error : "a vertex program the card can't run: the CPU's path");
             return 0;
         }
-        if (vp_slot_next + tnl_vp.n > NV40VP_MAX_INST) {
+        if (vp_slot_next + tnl_vp.n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
                 vpc[i].ok = 0;
             vp_slot_next = 16;
@@ -2281,7 +2281,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         /* the outputs the fragment program reads enabled too (Mesa's vp->or | fp->vp_or) */
         const uint32_t res = c->result_en | pr_vp_or;
         if (tvp_cur != ci || res != tres_last) {
-            tnt2_curie_vp_start(c->slot, c->attrib_en, res, 0x11u);
+            tnt2_curie_vp_start(c->slot, c->attrib_en, res, tnt2.arch == 30 ? 0x13u : 0x11u);  /* (as tnl_draw's) */
             tvp_cur = ci, tres_last = res;
         }
     }

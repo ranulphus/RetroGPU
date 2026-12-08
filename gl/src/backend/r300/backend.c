@@ -2854,6 +2854,8 @@ static void caps(dgl_caps *c)
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;                      /* (the rasteriser's eight interpolators: colours and sets alike) */
         c->tex_image_units = 16;
+        c->no_fp_shadow = 1;                    /* (r300fp.c: no shadow targets yet; the fixed function's compare is
+                                                 * r300_fprog's) */
         c->point_sprite = 1;
         c->stencil_sides = 1;                   /* (ATI_separate_stencil: the reference and masks shared) */
         c->stencil_wrap = 1;

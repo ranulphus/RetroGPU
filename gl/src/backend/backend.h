@@ -47,6 +47,8 @@ typedef struct {
                                      * GL_ATI_separate_stencil (functions and operations a face); 0: neither */
     int stencil_wrap;               /* GL_EXT_stencil_wrap */
     int occlusion_query;            /* GL_ARB_occlusion_query: the counter's bits */
+    int no_fp_shadow;               /* GL_ARB_fragment_program_shadow's targets not drawn by its fragment programs
+                                     * (else offered with arb_fp and depth_tex) */
 } dgl_caps;
 
 /* D7/D8: what a program costs on the card (GL_PROGRAM_NATIVE_*), from the back end's compile (prog_native) */

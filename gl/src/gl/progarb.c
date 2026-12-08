@@ -179,7 +179,7 @@ void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, cons
         dgl_arb_limits(c.tex_coords ? c.tex_coords : dgl_texture_units(),
                        c.tex_image_units ? c.tex_image_units : dgl_texture_units());
     }
-    if (dgl_arb_parse(kind, (const char *)string, (int)len, c.depth_tex, ap) != 0) {
+    if (dgl_arb_parse(kind, (const char *)string, (int)len, c.depth_tex && !c.no_fp_shadow, ap) != 0) {
         /* (the program as it was: the error's position and text for the queries) */
         err_pos = ap->error_pos;
         memcpy(err_str, ap->error, sizeof err_str);

@@ -316,8 +316,8 @@ static const char *extensions(void)
         if (c.arb_vp)                           /* (D7-D9: where the renderer runs them) */
             strcat(buf, "GL_ARB_vertex_program ");
         if (c.arb_fp)
-            strcat(buf, c.depth_tex ? "GL_ARB_fragment_program GL_ARB_fragment_program_shadow "
-                                    : "GL_ARB_fragment_program ");
+            strcat(buf, c.depth_tex && !c.no_fp_shadow ? "GL_ARB_fragment_program GL_ARB_fragment_program_shadow "
+                                                       : "GL_ARB_fragment_program ");
         if (c.point_sprite)
             strcat(buf, "GL_ARB_point_parameters GL_EXT_point_parameters GL_ARB_point_sprite ");
         if (c.stencil_sides >= 2)
