@@ -20,7 +20,12 @@ typedef struct { uint32_t off, size; int used; } block;
 static block blocks[MAX_BLOCKS];
 static int nblocks;
 static uint32_t heap_used;
-static uint32_t retired[MAX_RETIRED];
+static uint32_t retired[MAX_RETIRED], retired_seg[MAX_RETIRED];
+
+/* Segments (2026-12-08, swaps without a drain): the work queued between two points the card's progress is known at
+ * (a sync, a swap's fence). Drawing and retiring stamp the open one; a block is free once the card has finished its
+ * segment. */
+uint32_t dgl_vram_seg = 1, dgl_vram_seg_done;
 static int nretired;
 
 void dgl_vram_init(uint32_t start, uint32_t end)
@@ -107,14 +112,31 @@ int dgl_vram_retire(uint32_t off)
 {
     if (nretired == MAX_RETIRED)
         return -1;
+    retired_seg[nretired] = dgl_vram_seg;
     retired[nretired++] = off;
     return 0;
+}
+
+uint32_t dgl_vram_close_seg(void) { return dgl_vram_seg++; }
+
+void dgl_vram_reap(uint32_t done)
+{
+    int i, k = 0;
+    if ((int32_t)(done - dgl_vram_seg_done) > 0)
+        dgl_vram_seg_done = done;
+    for (i = 0; i < nretired; i++)              /* (in order: the list keeps the order blocks were retired in) */
+        if ((int32_t)(retired_seg[i] - dgl_vram_seg_done) <= 0)
+            dgl_vram_free(retired[i]);
+        else
+            retired[k] = retired[i], retired_seg[k++] = retired_seg[i];
+    nretired = k;
 }
 
 int dgl_vram_retired(void) { return nretired; }
 
 void dgl_vram_sync_done(void)
 {
+    dgl_vram_seg_done = dgl_vram_seg++;         /* (everything queued has been done, the open segment's too) */
     while (nretired)
         dgl_vram_free(retired[--nretired]);
 }

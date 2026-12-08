@@ -11,6 +11,7 @@
 #include "../gl/gl_draw.h"
 #include "mga/sys.h"
 #include "../backend/backend.h"
+#include "../backend/mga/vram.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,12 @@ unsigned long dgl_frame_no;
  * presents' are the device's (rg_stats), taken as differences. */
 static uint32_t drain_us;
 static uint32_t retrace0_us, present_base_us;
+/* Swaps that don't wait for the card (2026-12-08): where the device can (async_swap), the swap doesn't drain the
+ * card; the device holds the frame back until its fence has passed, at most one frame. Each such swap closes the
+ * texture heap's segment (vram.h), and the segments of the frames the card has finished are reaped after each swap.
+ * DGL_SWAP_DRAIN=1: every swap drains, as before (A/B, and the way back). */
+static int swap_drain;
+static uint32_t async_n, async_done, async_seg[4];
 #ifdef MGA_PROF
 static void prof_start(int level);
 static void prof_report(uint32_t tris);
@@ -408,8 +415,10 @@ static void after_init(const DGLConfig *cp)
     {
         const char *a = getenv("DGL_ABLATE");
         const char *e = getenv("DGL_EXIT_AFTER");
+        const char *sd = getenv("DGL_SWAP_DRAIN");
         dgl_ablate = a ? atoi(a) : 0;
         exit_after = e ? strtoul(e, NULL, 10) : 0;
+        swap_drain = sd && *sd == '1';
         if (e && *e) {                  /* the harness pairs each DGL-START with a DGL-EXIT; 0 = no limit */
             exit_pending = 1;
             DGL_ERR("DGL-START %dx%d exit_after=%lu", c.width, c.height, exit_after);
@@ -651,15 +660,32 @@ void dgl_resolve(void)
     }
 }
 
+/* The frames the card has finished since the last look: their segments' retired blocks go back to the heap. */
+static void async_reap(void)
+{
+    const uint32_t done = dgl_dev->frames_done ? dgl_dev->frames_done() : async_n;
+    if (done == async_done)
+        return;
+    while (async_done != done && async_done != async_n)
+        async_done++;
+    dgl_vram_reap(async_seg[async_done & 3]);
+}
+
 static void swap_buffers(void)
 {
+    int async;
     PROF_SCOPE(PROF_D_SWAP);
 #ifdef __DJGPP__
     __djgpp_nearptr_enable();           /* the consumer may have turned near pointers off */
 #endif
     if (dgl_ctx.samples > 1 && dgl_be->resolve)
         dgl_be->resolve();              /* (multisampled: averaged into the buffer shown next; the drain below waits) */
-    if (stats_on || dgl_ftrace_on) {
+    async = !swap_drain && dgl_ctx.samples <= 1 && dgl_dev->async_swap && dgl_dev->frames_done &&
+            dgl_dev->async_swap(dgl_ctx.vsync);
+    if (async) {
+        if (wait_hook)
+            run_wait_hook();            /* (the drain's turn for the program's audio: once a swap) */
+    } else if (stats_on || dgl_ftrace_on) {
         uint32_t t0 = sys_time_us(), dt;
         drain_with_hook();              /* retired texture blocks go back to the heap */
         dt = sys_time_us() - t0;
@@ -731,7 +757,16 @@ static void swap_buffers(void)
         dglShutdown();
         exit(0);
     }
-    disturbed(dgl_dev->swap(dgl_ctx.vsync));
+    if (async) {
+        uint32_t t0 = sys_time_us(), dt;
+        async_seg[++async_n & 3] = dgl_vram_close_seg();
+        disturbed(dgl_dev->swap(dgl_ctx.vsync));
+        dt = sys_time_us() - t0;        /* (its wait for the frame before: drain_ms, as the drain's was) */
+        drain_us += dt;
+        dgl_ftrace_drain_us += dt;
+        async_reap();
+    } else
+        disturbed(dgl_dev->swap(dgl_ctx.vsync));
     stats_present();
 }
 

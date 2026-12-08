@@ -75,6 +75,9 @@ mkdir -p "$(dirname "$cfg")"
 if [ "${VIDMODE:-}" = gl ]; then bpp=${BPP:-16}; else bpp=8; fi
 printf '[Screen Setup]\r\nScreenWidth = %s\r\nScreenHeight = %s\r\nScreenMode = 1\r\nScreenBPP = %s\r\n' \
   "${WIDTH:-640}" "${HEIGHT:-480}" "$bpp" > "$cfg"
+# VSYNC=0 or 1: the game's GLVsync (unset: the game's default); 0 lets DOS-GL's swaps run without the retrace (and,
+# where the device can, without waiting for the card)
+[ -n "${VSYNC:-}" ] && printf 'GLVsync = %s\r\n' "$VSYNC" >> "$cfg"
 snd=0; case $mode in sound|play) snd=1 ;; esac
 printf '[Sound Setup]\r\nFXDevice = 0\r\nMusicDevice = 0\r\nSoundToggle = %s\r\nMusicToggle = %s\r\n' "$snd" "$snd" >> "$cfg"
 common+=(--file "$cfg=D:/DUKE3D/DUKE3D.CFG")

@@ -13,5 +13,11 @@ uint32_t dgl_vram_largest_free(void);
 int      dgl_vram_retire(uint32_t off);   /* free after the next sync; -1 = list full, sync first */
 int      dgl_vram_retired(void);           /* blocks waiting for a sync */
 void     dgl_vram_sync_done(void);         /* the engine is idle: free the retired blocks */
+/* Segments: the work queued between two points the card's progress is known at. Drawing and retiring stamp
+ * dgl_vram_seg (the open one); a swap closes it (dgl_vram_close_seg: its number) and, once the card has finished it,
+ * dgl_vram_reap frees the blocks retired in it and before. dgl_vram_sync_done finishes them all. */
+extern uint32_t dgl_vram_seg, dgl_vram_seg_done;
+uint32_t dgl_vram_close_seg(void);
+void     dgl_vram_reap(uint32_t done);
 
 #endif

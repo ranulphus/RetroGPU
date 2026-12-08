@@ -25,6 +25,31 @@ void unit_run(void)
     dgl_vram_sync_done();
     CHECK(dgl_vram_retired() == 0 && dgl_vram_alloc(4000, &b) == 0 && b == a);
     dgl_vram_free(b);
+    /* Segments (swaps that don't wait for the card): a block retired in a segment comes back once the card has
+     * finished that segment, not before; later segments' blocks stay. */
+    {
+        uint32_t s1, s2, x, y;
+        dgl_vram_init(0, 3 * 4096);
+        CHECK(dgl_vram_alloc(4096, &x) == 0 && dgl_vram_alloc(4096, &y) == 0);
+        CHECK(dgl_vram_retire(x) == 0);
+        s1 = dgl_vram_close_seg();              /* frame 1's swap */
+        CHECK(dgl_vram_retire(y) == 0);
+        s2 = dgl_vram_close_seg();              /* frame 2's swap */
+        CHECK(s2 == s1 + 1 && dgl_vram_retired() == 2);
+        dgl_vram_reap(s1 - 1);                  /* nothing finished yet */
+        CHECK(dgl_vram_retired() == 2);
+        dgl_vram_reap(s1);                      /* frame 1 done: x back, y still held */
+        CHECK(dgl_vram_retired() == 1 && dgl_vram_alloc(4096, &a) == 0 && a == x);
+        dgl_vram_reap(s1);                      /* (no change: the same again) */
+        CHECK(dgl_vram_retired() == 1);
+        dgl_vram_reap(s2);
+        CHECK(dgl_vram_retired() == 0);
+        CHECK(dgl_vram_retire(a) == 0);         /* the open segment's, reaped by a sync */
+        dgl_vram_reap(s2);
+        CHECK(dgl_vram_retired() == 1);
+        dgl_vram_sync_done();
+        CHECK(dgl_vram_retired() == 0 && (int32_t)(dgl_vram_seg - dgl_vram_seg_done) == 1);
+    }
     /* Random churn. */
     srand(7);
     dgl_vram_init(0, 1u << 20);

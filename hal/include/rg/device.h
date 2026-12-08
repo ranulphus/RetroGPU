@@ -155,6 +155,13 @@ typedef struct rg_device {
     int  (*present_front)(void);                    /* scaled modes: show what was drawn into the front now */
     void (*flip_poll)(void);                        /* present_lag: a swap's flip, done if the card has finished
                                                        its upscale (a register read when one is pending); may be NULL */
+    /* Swaps that don't wait for the card (2026-12-08; each may be NULL: the caller drains the card before every
+     * swap, as always). async_swap: 1 when swap(vsync) will hold the finished frame back until the card has done it
+     * (a fence) and let drawing go on elsewhere at once, at most one frame behind; the caller then skips its drain.
+     * frames_done: how many of those swaps the card has finished, counted from the open (a sync finishes them all):
+     * what they drew may be reused from then on. */
+    int      (*async_swap)(int vsync);
+    uint32_t (*frames_done)(void);
     void (*draw_buffer)(int front);                 /* where drawing goes: the shown buffer (1) or the hidden */
 
     /* 2D, on any surface of the device's memory (pixel values in the
