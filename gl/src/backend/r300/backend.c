@@ -669,14 +669,14 @@ static void cpu_mode(void);
 static int prog_mode, valid_prog, pready, p_lay = -1;
 static const void *p_loaded;
 static uint32_t p_tx = ~0u;
-/* (the R300 and R400 families; the R500 by r300fp.c's words translated (r300_fprog_load), host-checked but not yet
- * drawn by an X1650 Pro: DGL_R500_PROGS=1 until it is) */
+/* (the R300 and R400 families; the R500 by r300fp.c's words translated (r300_fprog_load): the X1650 Pro's conformance
+ * 62/62 at 16 and 32 bits, 2026-12-08; DGL_R500_PROGS=0 leaves them out there) */
 static int progs_ok(void)
 {
     static int r500 = -1;
     if (r500 < 0) {
         const char *e = getenv("DGL_R500_PROGS");
-        r500 = e && *e == '1';
+        r500 = !(e && *e == '0');
     }
     return (radeon.flags & RADEON_R300) && (!(radeon.flags & RADEON_R500) || r500);
 }
@@ -2850,7 +2850,7 @@ static void caps(dgl_caps *c)
         c->proj_tex = 1;
     }
     c->hw_tnl = tnl_enabled();                  /* (D6: GL_DGL_hw_tnl while the card's transform draws) */
-    if (progs_ok()) {                           /* (D7-D9 on the R300 and R400 families; the R500 by DGL_R500_PROGS=1) */
+    if (progs_ok()) {                           /* (D7-D9 on the R300, R400 and R500 families) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;                      /* (the rasteriser's eight interpolators: colours and sets alike) */
         c->tex_image_units = 16;

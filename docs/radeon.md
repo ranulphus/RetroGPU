@@ -1198,7 +1198,8 @@ Offered on the R420 and the R500 (the X700, the X1650 Pro); the R300s share the 
   texture semaphore, the constants through the vector port. Found on the X1650 Pro (2026-12-08): a program's loads
   must not set IGNORE_UNCOVERED (X.org's single-texture word has it: the helper pixels' loads then feed no
   derivatives, and a dependent read broke along each quad's diagonal), and TEXKILL needs the write mask xyzw (temp 0,
-  as Mesa's): with the mask 0 the chip skipped it, killing nothing.
+  as Mesa's): with the mask 0 the chip skipped it, killing nothing. The X1650 Pro: conformance 62/62 at 16 and 32
+  bits with its programs (on by default; `DGL_R500_PROGS=0` off).
 - **Found on the X700:** REPL_ALPHA copies only a transcendental's result (EX2, LG2, RCP, RSQ); a program's depth needs
   FG_DEPTH_SRC 1 with US_W_FMT W24; the occlusion counts need the DRM's fence tail (ZC flush, WAIT_UNTIL 3D idle
   clean, HOST_PATH_CNTL bit 27 HDP_READ_BUFFER_INVALIDATE) or a re-read gets the host path's stale line.

@@ -148,7 +148,8 @@ with four local parameters a draw): the 7600 GT 477 fps by its transform against
 104.3 against 69.5 (its engine settles after every draw, D6's rule: about 30 µs a draw).
 
 **Switches:** `DGL_TNL=0` (programs' vertices by the CPU too), `DGL_NV_FFF=1` and `DGL_R300_FFF=1` (the fixed
-function's triangles through progfff.c and the card's fragment compiler, as a check), `DGL_R500_PROGS=1`,
+function's triangles through progfff.c and the card's fragment compiler, as a check), `DGL_R500_PROGS=0` (no programs
+on the R500),
 `DGL_R300_PTRACE=1` (the first program draws' inputs and constants).
 
 ## D10: framebuffer objects, depth textures and shadow comparison: the shadow-map part (2026-12-07)
