@@ -501,9 +501,9 @@ static void fbo_readback(const dgl_image *im)
         }
 }
 
-static void tex_readback(dgl_texture *t, int level)
+static void tex_readback(dgl_texture *t, int face, int level)
 {
-    if (level == 0)
+    if (face == 0 && level == 0)
         readback(t);
 }
 

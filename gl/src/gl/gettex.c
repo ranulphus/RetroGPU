@@ -42,7 +42,7 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
         dt = dgl_unit_texture(dgl_gl.active_unit);
         if (!dt || !dt->level[level].rgba || dt->level[level].ifc != DGL_IF_DEPTH) { dgl_gl_error(GL_INVALID_OPERATION); return; }
         if (dgl_be->tex_readback)
-            dgl_be->tex_readback(dt, level);   /* (drawn into by the card: its texels first) */
+            dgl_be->tex_readback(dt, 0, level);   /* (drawn into by the card: its texels first) */
         L = &dt->level[level];
         stride = (L->w * b + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
         for (y = 0; y < L->h; y++, row += stride)
@@ -76,7 +76,7 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
         if (!t)
             return;
         if (dgl_be->tex_readback)
-            dgl_be->tex_readback((dgl_texture *)t, level);   /* (D10: drawn into by a framebuffer object) */
+            dgl_be->tex_readback((dgl_texture *)t, 0, level);   /* (D10: drawn into by a framebuffer object) */
         L = &t->level[level];
         if (!DGL_LEVEL_DEFINED(L))
             return;

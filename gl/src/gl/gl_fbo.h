@@ -22,11 +22,16 @@ typedef struct dgl_image_s {
     dgl_texture *tex;               /* a texture's level ... */
     int level;
     dgl_renderbuffer *rb;           /* ... or a renderbuffer */
+    /* (D10b) */
+    int face;                       /* a cube texture's face (0-5: +X -X +Y -Y +Z -Z), else 0 */
+    int samples;                    /* a multisample renderbuffer's samples (0: one) */
+    unsigned char *stencil;         /* a packed depth-stencil image's 8-bit plane (GL's copy, rows as mem's), else NULL */
 } dgl_image;
 
 typedef struct dgl_fbo_target_s {
     int width, height;
     dgl_image color, depth;
+    dgl_image stencil;              /* (D10b) the stencil attachment: on the cards only depth's own packed image */
     int draw_color;                 /* colour is drawn: a colour attachment, the draw buffer not GL_NONE */
     unsigned gen;                   /* changes whenever any of the above may have */
 } dgl_fbo_target;

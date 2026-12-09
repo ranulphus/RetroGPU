@@ -49,6 +49,16 @@ typedef struct {
     int occlusion_query;            /* GL_ARB_occlusion_query: the counter's bits */
     int no_fp_shadow;               /* GL_ARB_fragment_program_shadow's targets not drawn by its fragment programs
                                      * (else offered with arb_fp and depth_tex) */
+    /* D10b and the gaps (gl/docs/dx9.md): */
+    int npot;                       /* GL_ARB_texture_non_power_of_two: any size, mipmapped, every wrap */
+    int rect;                       /* GL_ARB_texture_rectangle (GL_EXT/NV_texture_rectangle): level 0, clamped
+                                     * wraps, unnormalised coordinates */
+    int packed_ds;                  /* GL_EXT_packed_depth_stencil: DEPTH24_STENCIL8 renderbuffers and textures, a
+                                     * stencil attached as depth's own image */
+    int fbo_levels;                 /* any level, and a cube texture's faces, as attachments (0: 2D level 0 only) */
+    int fbo_blit;                   /* GL_EXT_framebuffer_blit (the back end's blit; else the front end copies) */
+    int fbo_samples;                /* GL_EXT_framebuffer_multisample: renderbuffers of up to this many samples
+                                     * (GL_MAX_SAMPLES_EXT); 0: not offered */
 } dgl_caps;
 
 /* D7/D8: what a program costs on the card (GL_PROGRAM_NATIVE_*), from the back end's compile (prog_native) */
@@ -106,7 +116,7 @@ typedef struct dgl_backend {
     int  (*fbo_check)(const dgl_fbo_target *t);
     void (*fbo_readback)(const dgl_image *im);
     void (*fbo_free)(const void *mem);
-    void (*tex_readback)(dgl_texture *t, int level);
+    void (*tex_readback)(dgl_texture *t, int face, int level);   /* (D10b: a cube texture's face, else 0) */
     /* The window's depths 0..1 at GL's (x, y) (rows up), for glReadPixels and depth textures' copies (D10); outside
      * the buffer 0. NULL: not read (GL_DEPTH_COMPONENT reads are then GL_INVALID_OPERATION). */
     void (*read_depth)(int x, int y, int w, int h, float *out);
@@ -118,6 +128,18 @@ typedef struct dgl_backend {
     void (*query_begin)(int slot);
     void (*query_end)(int slot);
     int  (*query_poll)(int slot, uint32_t *samples, int wait);
+    /* D10b. blit: glBlitFramebufferEXT from the read target's images to the draw target's (src or dst NULL: the
+     * window's), rectangles x0, y0, x1, y1 in GL's rows-up pixels, mask GL_*_BUFFER_BIT, filter GL_NEAREST/LINEAR;
+     * 1 drawn on the card, 0 the front end copies GL's copies instead (NULL: always). gen_mipmap: levels base+1 to
+     * last of a face made from base on the card, returning the last it made (base: none; the front end makes the
+     * rest). copy_depth: glCopyTex(Sub)Image2D from the read target's depth into a depth texture's existing level
+     * (dx, dy in it; sx, sy rows up in the source): 1 done on the card, 0 not (the front end reads and uploads).
+     * read_stencil: the window's stencil at GL's (x, y), rows up (NULL: not read). */
+    int  (*blit)(const dgl_image *src, const int srect[4], const dgl_image *dst, const int drect[4], GLbitfield mask,
+                 GLenum filter);
+    int  (*gen_mipmap)(dgl_texture *t, int face, int base, int last);
+    int  (*copy_depth)(dgl_texture *t, int face, int level, int dx, int dy, int sx, int sy, int w, int h);
+    void (*read_stencil)(int x, int y, int w, int h, unsigned char *out);
 
     /* Diagnostics */
     void (*stats)(dgl_be_stats *s);

@@ -1001,9 +1001,9 @@ static void tex_reset(uint32_t start, uint32_t end) { (void)start, (void)end; }
 static void tex_change(dgl_texture *t) { unkeep((const stex *)t->be); }
 
 /* (D10) A level a framebuffer object drew into is GL's own copy: only the drawing kept for it is done first. */
-static void tex_readback(dgl_texture *t, int level)
+static void tex_readback(dgl_texture *t, int face, int level)
 {
-    (void)t, (void)level;
+    (void)t, (void)face, (void)level;
     if (soft_pending())
         soft_flush();
 }

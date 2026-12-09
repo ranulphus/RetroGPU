@@ -652,7 +652,7 @@ void APIENTRY glGenerateMipmapEXT(GLenum target)
     if (!(t = dgl_unit_texture_bound())) { dgl_gl_error(GL_INVALID_OPERATION); return; }
     if (!t->level[0].rgba || t->level[0].comp) { dgl_gl_error(GL_INVALID_OPERATION); return; }
     if (dgl_be->tex_readback)
-        dgl_be->tex_readback(t, 0);
+        dgl_be->tex_readback(t, 0, 0);
     for (l = 1; l < DGL_MAX_LEVELS; l++) {
         const dgl_level *P = &t->level[l - 1];
         int w = P->w > 1 ? P->w / 2 : 1, h = P->h > 1 ? P->h / 2 : 1, x, y, k;
