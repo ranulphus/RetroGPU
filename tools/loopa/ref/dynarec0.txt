@@ -75,7 +75,7 @@ SET PATH=C:\HX;A:\FREEDOS\BIN
 C:
 CD \TEST
 SERSAY HX-BOOT loop=A test=cfgcheck
-C:\GLOS\GLOS.EXE /RUN C:\TEST\HELLO.EXE 
+C:\TEST\HELLO.EXE 
 VMODE
 SERSAY HX-EXIT program returned without ending the run
 UTEXIT 124

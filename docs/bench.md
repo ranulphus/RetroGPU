@@ -37,9 +37,8 @@ Statuses: `PASS FAIL CRASH HANG TIMEOUT NOT-PICKED-UP`.
 A bench PC that runs GLOS (the graphical DOS; its agent is an SSH server in the supervisor) is driven
 through it instead, with the poller as the fallback (GLOS PRD D10, H8):
 
-- **On the PC,** AUTOEXEC starts `C:\GLOS\GLOS.EXE` before the packet driver and `BENCH.BAT`. GLOS owns the
-  network card while it runs, so the two never run together. If GLOS can't start, or is told to leave
-  (`glos exit`), the boot goes on to the poller.
+- **On the PC,** GLOS runs natively (since hosted GLOS's end, 2026-12-09: no `GLOS.EXE` under a DOS) and owns
+  the network card. The poller serves the PCs that boot a DOS instead.
 - **On the host,** the PC's entry in `bench.toml` has `ssh = "HOST[:PORT]"` (and `ssh_key`). `run.py` asks
   there for `glos ver`; if GLOS answers, the job goes over SSH, and otherwise through the poller as
   above. `--transport ssh` or `poller` insists on one.

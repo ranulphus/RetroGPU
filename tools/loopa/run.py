@@ -351,17 +351,16 @@ def run_bat_lines(a, exe_name, game):
     else:
         run_lines = ["SET PATH=C:\\HX;A:\\FREEDOS\\BIN"]
     run_lines += ["C:", "CD \\TEST", "SERSAY HX-BOOT loop=A test=%s" % a.name]
-    wrap = (getattr(a, "wrap", "") + " ") if getattr(a, "wrap", "") else ""
     if a.mouse != "none":
         run_lines += ["CTMOUSE"]
     run_lines += a.pre
     if a.cmd:
         run_lines += a.cmd
     elif game:
-        run_lines += ["D:", "CD \\" + game["cwd"]] + [wrap + l + (" " + a.args if a.args else "") for l in game["run"]]
+        run_lines += ["D:", "CD \\" + game["cwd"]] + [l + (" " + a.args if a.args else "") for l in game["run"]]
         run_lines += ["C:", "SERSAY HX-GAME-EXIT"]
     else:
-        run_lines += ["%sC:\\TEST\\%s %s" % (wrap, exe_name, a.args or "")]
+        run_lines += ["C:\\TEST\\%s %s" % (exe_name, a.args or "")]
     run_lines += ["VMODE", "SERSAY HX-EXIT program returned without ending the run",
                   "UTEXIT 124"]
     return run_lines
@@ -904,13 +903,10 @@ def main():
                     "ssh_steps and OUT/ssh.log; a failed step fails the job")
     ap.add_argument("--ssh-key", metavar="FILE", help="the private key for --ssh-steps")
     ap.add_argument("--ssh-user", default="glos", help="the user for --ssh-steps")
-    ap.add_argument("--wrap", default="", help="prefix for the program's command line in RUN.BAT "
-                    "(e.g. C:\\GLOS\\GLOS.EXE /RUN), for --exe and --game jobs")
     ap.add_argument("--dynarec", type=int, choices=(0, 1), default=1, help="86Box's dynamic recompiler")
     ap.add_argument("--boot-cfg", choices=["default"] + sorted(d[4:] for d in os.listdir(HERE) if d.startswith("dos-")),
                     default="default", help="boot floppy variant: default (FreeDOS 1.4, no XMS driver), himemx "
-                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB), glosshell, "
-                    "glosshell-himemx and glosshell-umbpci (GLOS as the shell, from C:\\TEST\\GLOS.EXE); "
+                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB); "
                     "tools/loopa/mkgolden-variant.sh")
     ap.add_argument("--timeout", type=float, default=float(os.environ.get("LOOPA_TIMEOUT", 300)))
     ap.add_argument("--idle", type=float, default=float(os.environ.get("LOOPA_IDLE", 60)))
