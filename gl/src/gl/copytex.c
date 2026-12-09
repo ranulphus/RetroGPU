@@ -8,7 +8,21 @@
 #include "gl_state.h"
 #include "gl_tex.h"
 #include "gl_fbo.h"
+#include "../dgl/dgl.h"
+#include "../backend/backend.h"
 #include <stdlib.h>
+
+/* (D10b) a depth copy on the card: the back end's copy_depth into the level now there; 1 done */
+static int card_depth(GLenum target, GLint level, GLint dx, GLint dy, GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    int f;
+    dgl_texture *t;
+    const dgl_level *L;
+    if (!dgl_be->copy_depth || !(t = dgl_target_texture(target, &f)) || !(L = dgl_target_level(target, level)) ||
+        !L->rgba || L->ifc != DGL_IF_DEPTH)
+        return 0;
+    return dgl_be->copy_depth(t, f, level, dx, dy, x, y, w, h);
+}
 
 /* D10: the rectangle's depths (0..1, rows up), the depth buffer's or a framebuffer object's depth attachment; NULL
  * (the error recorded) when there are none to read. */
@@ -51,7 +65,15 @@ void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat
     if (!dgl_tex_target_ok(target)) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (border != 0 || w < 0 || h < 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
     if (dgl_ifmt_class((GLint)internalformat) == DGL_IF_DEPTH) {    /* (D10: from the depth buffer) */
-        float *d = read_depths(x, y, w, h);
+        float *d;
+        if (dgl_be->copy_depth) {               /* (D10b: the level made, then the card copies into it) */
+            dgl_gl.unpack_align = 1, dgl_gl.unpack_row_length = 0;
+            glTexImage2D(target, level, (GLint)internalformat, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+            dgl_gl.unpack_align = unpack, dgl_gl.unpack_row_length = rowlen;
+            if (card_depth(target, level, 0, 0, x, y, w, h))
+                return;
+        }
+        d = read_depths(x, y, w, h);
         if (!d)
             return;
         dgl_gl.unpack_align = 1, dgl_gl.unpack_row_length = 0;
@@ -82,7 +104,10 @@ void APIENTRY glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLi
     {
         const dgl_level *L = dgl_target_level(target, level);
         if (L && L->rgba && L->ifc == DGL_IF_DEPTH) {   /* (D10: into a depth texture, from the depth buffer) */
-            float *d = read_depths(x, y, w, h);
+            float *d;
+            if (card_depth(target, level, xoffset, yoffset, x, y, w, h))   /* (D10b: on the card) */
+                return;
+            d = read_depths(x, y, w, h);
             if (!d)
                 return;
             dgl_gl.unpack_align = 1, dgl_gl.unpack_row_length = 0;

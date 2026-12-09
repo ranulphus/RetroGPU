@@ -109,6 +109,8 @@ dgl_texture *dgl_texture_named(GLuint name);    /* D10: the 2D texture or cube m
 dgl_texture *dgl_unit_texture_bound(void);      /* the active unit's bound GL_TEXTURE_2D object (NULL: none yet) */
 int dgl_tex_level_alloc(dgl_texture *t, int level, int w, int h, int ifc, GLint ifmt);   /* a 2D level's GL copy made
                                                    anew, RGBA8 or 32-bit depths, contents unset: 0, -1 no memory */
+int dgl_tex_face_level_alloc(dgl_texture *t, int face, int level, int w, int h, int ifc, GLint ifmt);   /* (D10b) */
+dgl_texture *dgl_target_texture(GLenum target, int *face);     /* (D10b) a glTexImage target's texture and face */
 /* A texture unit's environment (glTexEnv): the mode, its colour, and
  * GL_ARB_texture_env_combine's parameters for mode GL_COMBINE_ARB. */
 typedef struct {

@@ -11,6 +11,7 @@
 #include "gl_draw.h"
 #include "../dgl/dgl.h"
 #include "../backend/backend.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -642,41 +643,91 @@ int dgl_fbo_query(GLenum p, double *v)
 
 /* ---- Mipmaps ---------------------------------------------------------------- */
 
-/* glGenerateMipmapEXT: level 0 (read back from the card where it drew it) box-filtered down to 1x1 in GL's copy, the
- * back end's copy made again. RGBA8 colour, or depths (averaged). */
+/* Level L from level P (GL's copies; RGBA8 or 32-bit depths): each new texel a bilinear sample of P at its centre, as
+ * Mesa's blit-based generation makes them (a 2x2 average where a size halves exactly; odd sizes, which
+ * GL_ARB_texture_non_power_of_two allows, as its LINEAR blit samples them), edges clamped. */
+static void downsample(const dgl_level *P, const unsigned char *src, dgl_level *L)
+{
+    int x, y, k;
+    for (y = 0; y < L->h; y++) {
+        const double v = (y + 0.5) * P->h / L->h - 0.5;
+        int y0 = (int)floor(v), y1;
+        const double fy = v - y0;
+        y1 = y0 + 1 < P->h ? y0 + 1 : P->h - 1;
+        y0 = y0 < 0 ? 0 : y0 >= P->h ? P->h - 1 : y0;
+        for (x = 0; x < L->w; x++) {
+            const double u = (x + 0.5) * P->w / L->w - 0.5;
+            int x0 = (int)floor(u), x1;
+            const double fx = u - x0;
+            const double w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+            const size_t a = (size_t)y0 * P->w, b = (size_t)y1 * P->w;
+            x1 = x0 + 1 < P->w ? x0 + 1 : P->w - 1;
+            x0 = x0 < 0 ? 0 : x0 >= P->w ? P->w - 1 : x0;
+            if (P->ifc == DGL_IF_DEPTH) {
+                const uint32_t *s = (const uint32_t *)src;
+                const double d = w00 * s[a + x0] + w10 * s[a + x1] + w01 * s[b + x0] + w11 * s[b + x1];
+                ((uint32_t *)L->rgba)[(size_t)y * L->w + x] = d >= 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)(d + 0.5);
+            } else
+                for (k = 0; k < 4; k++) {
+                    const double c = w00 * src[(a + x0) * 4 + k] + w10 * src[(a + x1) * 4 + k] +
+                                     w01 * src[(b + x0) * 4 + k] + w11 * src[(b + x1) * 4 + k];
+                    L->rgba[((size_t)y * L->w + x) * 4 + k] = (unsigned char)(c + 0.5);
+                }
+        }
+    }
+}
+
+/* One face's levels 1 to the last (1x1, or max_level) from its level 0; 0, or the GL error */
+static GLenum gen_face(dgl_texture *t, int face)
+{
+    const dgl_level *L0 = DGL_FACE_LEVEL(t, face, 0);
+    int last = 0, made = 0, l, w, h;
+    if (!DGL_LEVEL_DEFINED(L0) || L0->comp)
+        return GL_INVALID_OPERATION;
+    for (w = L0->w, h = L0->h; (w > 1 || h > 1) && last < t->max_level && last < DGL_MAX_LEVELS - 1; last++)
+        w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+    if (!last)
+        return 0;
+    if (dgl_be->tex_readback)
+        dgl_be->tex_readback(t, face, 0);       /* (drawn into by the card: its texels first) */
+    for (l = 1, w = L0->w, h = L0->h; l <= last; l++) {
+        const dgl_level *P = DGL_FACE_LEVEL(t, face, l - 1);
+        w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1;
+        if (dgl_tex_face_level_alloc(t, face, l, w, h, P->ifc, P->ifmt) != 0)
+            return GL_OUT_OF_MEMORY;
+    }
+    if (dgl_be->gen_mipmap)                     /* (the card's own: the levels it made stay drawn there) */
+        made = dgl_be->gen_mipmap(t, face, 0, last);
+    if (made > 0 && made < last && dgl_be->tex_readback)
+        dgl_be->tex_readback(t, face, made);
+    for (l = made + 1; l <= last; l++) {
+        const dgl_level *P = DGL_FACE_LEVEL(t, face, l - 1);
+        const unsigned char *src = dgl_level_rgba(P, 0);
+        if (!src)
+            return GL_OUT_OF_MEMORY;
+        downsample(P, src, DGL_FACE_LEVEL(t, face, l));
+    }
+    return 0;
+}
+
+/* glGenerateMipmapEXT (D10b): a 2D texture's levels, or each of a cube map's six faces', made from level 0, on the
+ * card where the back end can, the rest here; the back end's copy made again. */
 void APIENTRY glGenerateMipmapEXT(GLenum target)
 {
     dgl_texture *t;
-    int l;
-    if (target != GL_TEXTURE_2D) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!(t = dgl_unit_texture_bound())) { dgl_gl_error(GL_INVALID_OPERATION); return; }
-    if (!t->level[0].rgba || t->level[0].comp) { dgl_gl_error(GL_INVALID_OPERATION); return; }
-    if (dgl_be->tex_readback)
-        dgl_be->tex_readback(t, 0, 0);
-    for (l = 1; l < DGL_MAX_LEVELS; l++) {
-        const dgl_level *P = &t->level[l - 1];
-        int w = P->w > 1 ? P->w / 2 : 1, h = P->h > 1 ? P->h / 2 : 1, x, y, k;
-        unsigned char *m;
-        if (P->w == 1 && P->h == 1)
-            break;
-        if (dgl_tex_level_alloc(t, l, w, h, P->ifc, P->ifmt) != 0) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
-        m = t->level[l].rgba;
-        for (y = 0; y < h; y++)
-            for (x = 0; x < w; x++) {
-                int x0 = P->w > 1 ? 2 * x : x, y0 = P->h > 1 ? 2 * y : y;
-                int x1 = P->w > 1 ? x0 + 1 : x0, y1 = P->h > 1 ? y0 + 1 : y0;
-                if (P->ifc == DGL_IF_DEPTH) {
-                    const uint32_t *s = (const uint32_t *)P->rgba;
-                    uint64_t sum = (uint64_t)s[y0 * P->w + x0] + s[y0 * P->w + x1] + s[y1 * P->w + x0] + s[y1 * P->w + x1];
-                    ((uint32_t *)m)[y * w + x] = (uint32_t)((sum + 2) / 4);
-                } else
-                    for (k = 0; k < 4; k++)
-                        m[(y * w + x) * 4 + k] = (unsigned char)((P->rgba[(y0 * P->w + x0) * 4 + k] +
-                                                                  P->rgba[(y0 * P->w + x1) * 4 + k] +
-                                                                  P->rgba[(y1 * P->w + x0) * 4 + k] +
-                                                                  P->rgba[(y1 * P->w + x1) * 4 + k] + 2) / 4);
-            }
-    }
+    int f, nf = 1;
+    GLenum e = 0;
+    if (target == GL_TEXTURE_2D)
+        t = dgl_unit_texture_bound();
+    else if (target == GL_TEXTURE_CUBE_MAP_ARB && dgl_tex_target_ok(GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB)) {
+        if (!(t = dgl_unit_cube(dgl_gl.active_unit))) { dgl_gl_error(GL_INVALID_OPERATION); return; }   /* (faces) */
+        nf = 6;
+    } else { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (!t) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+    for (f = 0; f < nf && !e; f++)
+        e = gen_face(t, f);
+    if (e)
+        dgl_gl_error(e);
     t->dirty = 1;
     dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
 }

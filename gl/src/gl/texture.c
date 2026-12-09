@@ -301,7 +301,16 @@ dgl_texture *dgl_unit_texture_bound(void) { return get(bound, 0); }
 
 int dgl_tex_level_alloc(dgl_texture *t, int level, int w, int h, int ifc, GLint ifmt)
 {
-    dgl_level *L = &t->level[level];
+    return dgl_tex_face_level_alloc(t, 0, level, w, h, ifc, ifmt);
+}
+
+/* (D10b) a cube face's level too (face 0: a 2D texture's, or +X) */
+int dgl_tex_face_level_alloc(dgl_texture *t, int face, int level, int w, int h, int ifc, GLint ifmt)
+{
+    dgl_level *L;
+    if (face && !t->faces)
+        return -1;
+    L = DGL_FACE_LEVEL(t, face, level);
     if (dgl_be->tex_change)
         dgl_be->tex_change(t);
     shadow_sub(L);
@@ -406,6 +415,11 @@ int dgl_tex_target_ok(GLenum target)
     return target == GL_TEXTURE_2D || (face_of(target) >= 0 && cube_caps()) ||
            (target == GL_TEXTURE_RECTANGLE_ARB && rect_caps());
 }
+
+static dgl_texture *target_texture(GLenum target, int create, int *face);
+
+/* (D10b) the texture and face a glTexImage target names for the active unit (NULL: none) */
+dgl_texture *dgl_target_texture(GLenum target, int *face) { return target_texture(target, 0, face); }
 
 /* The texture a target names for the active unit, and its face (0 for GL_TEXTURE_2D); NULL when none. */
 static dgl_texture *target_texture(GLenum target, int create, int *face)
