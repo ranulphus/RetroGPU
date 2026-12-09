@@ -118,8 +118,8 @@ The owner, 2026-12-09: "All known gaps", cube maps on the DX9 cards added, one m
 | Card | NPOT | Rectangles | Cube maps | Packed DS, levels/faces as targets, blits | Multisampled renderbuffers | Other |
 |---|---|---|---|---|---|---|
 | Soft | yes | yes | yes | yes | no | the reference |
-| 7600 GT, 6200 (NV40) | yes (pitch-linear) | RECT | yes | yes (swizzled targets, or linear at any size) | 2x, 4x (the window's layout) | units 8-15 proven (16); ARL on the CPU |
-| FX 5200 (NV30) | no | the _RECT codes | yes | yes | no | all behind `DGL_NV30_D10B=1` until bench G proves them |
+| 7600 GT, 6200 (NV40) | yes (pitch-linear) | RECT | yes | yes (swizzled targets, or linear at any size) | 2x, 4x (the window's layout) | 16 units (t57); ARL on the CPU |
+| FX 5200 (NV30) | no | the _RECT codes | yes | yes, with D10's framebuffer objects and depth textures | no | 16 units; all proven on bench G, `DGL_NV30_D10B=0` turns D10/D10b off there |
 | X1650 Pro (R500) | no | coordinates scaled in the program | yes (programs, the route) | yes | no (not yet) | occlusion queries by the RV530's Z pipes |
 | X700, X550 (R420, R300) | no | as the R500 | as the R500 | as the R500 | no | by review |
 
@@ -145,7 +145,9 @@ counted from RV530_GB_PIPE_SELECT2; `DGL_R500_QUERY=0` turns them off.
 - Mipmap generation and depth copies run on the CPU (correct; a card's quad copy would be faster).
 - Multisampled renderbuffers on the R500 (its buffers are tiled: a resolve by AARESOLVE first).
 
-**Found on the way:** t70-t72 used surfaces not a power of two where that wasn't their subject (the R300 family
+**Found on the way:** the NV cards' unit count was set in `install()`, but the front end caches the caps it reads at
+a context's first query, which can come earlier: GL_MAX_TEXTURE_IMAGE_UNITS_ARB said 8 whatever DGL_NV_UNITS said
+(now set at the first need; 16 by default, `DGL_NV_UNITS=8` the old count). t70-t72 used surfaces not a power of two where that wasn't their subject (the R300 family
 refused them); t68 and t69's panels sat within 0.01 of NEAREST_MIPMAP's rounding point (the R500 picked the other
 level); the NV blit took format code 0 for "none", which is 565's.
 
@@ -156,7 +158,8 @@ with the table at 0 read garbage (t73): a program's constants now start above it
 
 **Results** (2026-12-09): the 7600 GT t01-t74 at 16 and 32 bits all PASS; the X1650 Pro t01-t74 at 16 and 32 bits all
 PASS (t74 skips there; t42 and t67 cube maps, t60's queries 5,000 and 10,000 samples exact). Speed against the base on
-the 7600 GT (clean builds, alternating, vsync off): GLQuake 361.5/369.4 → 371.3/371.5 fps, Duke Polymost demo 1
+the 7600 GT (clean builds, alternating, vsync off; the FX 5200 74/74 at 16 and 32 bits on bench G, then t55-t58,
+t61-t63, t42 and t51 again with 16 units really given): GLQuake 361.5/369.4 → 371.3/371.5 fps, Duke Polymost demo 1
 472.7/473.0 → 471.2/470.2, Fifth Wheel FW1 361.5/361.5 → 360.0/360.1 (-0.4%), FW1H 672.4/672.4 → 674.8/674.7.
 
 ## D7-D9: ARB programs, more units, sprites, two-sided stencil, occlusion queries (2026-12-08)
