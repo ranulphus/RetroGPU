@@ -149,9 +149,15 @@ counted from RV530_GB_PIPE_SELECT2; `DGL_R500_QUERY=0` turns them off.
 refused them); t68 and t69's panels sat within 0.01 of NEAREST_MIPMAP's rounding point (the R500 picked the other
 level); the NV blit took format code 0 for "none", which is 565's.
 
-**Results** (2026-12-09): the 7600 GT t01-t74 at 16 and 32 bits all PASS; GLQuake (640x480 timedemo, vsync off)
-base 361.5/369.4 fps, d10b 371.3/371.5. The X1650 Pro at 32 bits: t42, t60 (5,000 and 10,000 samples exact), t66-t72
-PASS (t74 skips).
+**Also found on the X1650 Pro:** a program's draw from arrays (`fd_draw`) read sets 0 and 1 as the fixed function's 2
+or 3 components, so a size-4 array's q was lost (t64); and the PVS's constant index is unsigned, so `pal[A0.x - 3]`
+with the table at 0 read garbage (t73): a program's constants now start above its most negative relative offset
+(`tnl_vpc.kbase`; Mesa moves the offset into the ARL instead).
+
+**Results** (2026-12-09): the 7600 GT t01-t74 at 16 and 32 bits all PASS; the X1650 Pro t01-t74 at 16 and 32 bits all
+PASS (t74 skips there; t42 and t67 cube maps, t60's queries 5,000 and 10,000 samples exact). Speed against the base on
+the 7600 GT (clean builds, alternating, vsync off): GLQuake 361.5/369.4 → 371.3/371.5 fps, Duke Polymost demo 1
+472.7/473.0 → 471.2/470.2, Fifth Wheel FW1 361.5/361.5 → 360.0/360.1 (-0.4%), FW1H 672.4/672.4 → 674.8/674.7.
 
 ## D7-D9: ARB programs, more units, sprites, two-sided stencil, occlusion queries (2026-12-08)
 
