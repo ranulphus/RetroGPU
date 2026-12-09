@@ -34,8 +34,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* (D10b, gap 3) the image units programs get: 8, or 16 with DGL_NV_UNITS=16 (Mesa's contiguous unit methods for 8-15,
- * which rnndb doesn't document: the probe's) */
+/* (D10b, gap 3) the image units programs get: 16 on the NV40 (Mesa's contiguous unit methods for 8-15, which rnndb
+ * doesn't document, proven on the 7600 GT), 8 on the NV30 until proven; DGL_NV_UNITS=8 or 16 to choose */
 static int nv_units = 8;
 
 
@@ -2814,7 +2814,8 @@ static void install(void)
         nv40_vp_arl_variant(a ? (unsigned)strtoul(a, NULL, 0) : 0u);
         {
             const char *u = getenv("DGL_NV_UNITS");
-            nv_units = u && atoi(u) == 16 ? 16 : 8;
+            nv_units = u ? (atoi(u) == 16 ? 16 : 8) : tnt2.arch == 40 ? 16 : 8;   /* (the NV40's 16 proven on the
+                                         * 7600 GT, t57 at 16 units, 2026-12-09; the NV30's after bench G) */
         }
         dgl_sink.ptriangle = nv_ptriangle;
         dgl_sink.pline = nv_pline;

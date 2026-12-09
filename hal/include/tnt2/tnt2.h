@@ -138,6 +138,13 @@ void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels,
 /* (D1, gl/docs/dx9.md) the same with an anisotropy (1: none) and a level-of-detail bias (in 256ths of a level): on the
  * NV40 TEX_ENABLE's ratio, 2x to 16x, and TEX_FILTER's signed 13-bit bias (Mesa's nv30_texture.c); the NV30 as
  * before, neither */
+/* (D10b) a unit's texture in any layout: swizzled (pitch 0, power-of-two sizes), pitch-linear (the NV40: any size,
+ * mipmapped; the NV30 only as a rectangle), a rectangle (texel coordinates), a cube map (its six faces at off, one
+ * after another); w, h the real size, lw, lh their log2 (the NV30's swizzled field) */
+typedef struct { uint32_t off; int fmt, w, h, lw, lh, levels, pitch, rect, cube; } tnt2_rk_layout;
+void tnt2_rankine_unit_any(int u, const tnt2_rk_layout *l, int min, int mip, int mag, int wrap_s, int wrap_t,
+                           int aniso, int bias256);
+int tnt2_rankine_rect_ok(int fmt);      /* (D10b) a format the chip draws as a rectangle (the NV30: not DXT) */
 void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag,
                          int wrap_s, int wrap_t, int aniso, int bias256);
 /* The NV40's TEX_FILTER_OPTIMIZATION word for every unit: the trilinear band at bits 0-4, the anisotropic samples at

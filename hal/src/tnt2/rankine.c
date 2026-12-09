@@ -708,6 +708,49 @@ void tnt2_rankine_unit(int u, uint32_t off, int fmt, int lw, int lh, int levels,
    7600 GT, 1% of its pixels up to 49 levels from Mesa's; off, the same as Mesa's) */
 uint32_t tnt2_rk_filtopt40 = 0x2dc0u;
 
+/* (D10b) the NV30's codes for a rectangle (pitch-linear, texel coordinates: Mesa's nv30-40_3d.xml.h *_RECT; the same
+ * swizzles; 0: none, DXT) */
+static const uint8_t rk_rect30[] = { 0x11, 0x10, 0x1d, 0x12, 0x12, 0x13, 0x13, 0x13, 0x20, 0, 0, 0, 0 };
+
+int tnt2_rankine_rect_ok(int fmt) { return tnt2.arch == 40 || rk_rect30[fmt] != 0; }
+
+void tnt2_rankine_unit_any(int u, const tnt2_rk_layout *l, int min, int mip, int mag, int wrap_s, int wrap_t,
+                           int aniso, int bias256)
+{
+    uint32_t v[8];
+    const uint32_t minc = mip == 0 ? (min ? 2u : 1u) : mip == 1 ? (min ? 4u : 3u) : (min ? 6u : 5u);
+    const uint32_t max_lod = mip ? (uint32_t)(l->levels - 1) * 256u : 0u;
+    const int fmt = l->fmt;
+    v[0] = l->off;
+    if (tnt2.arch == 40) {                      /* (as unit_q's, with Mesa's CUBIC 0x4, LINEAR 0x2000, RECT 0x4000) */
+        v[1] = 0x1u | 0x8u | 0x20u | (l->cube ? 0x4u : 0u) | (l->pitch ? 0x2000u : 0u) | (l->rect ? 0x4000u : 0u) |
+               (uint32_t)rk_fmt40[fmt] << 8 | 0x8000u | (uint32_t)l->levels << 16;
+        v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16;
+        v[3] = 0x80000000u | max_lod << 7 |
+               (aniso >= 16 ? 0x70u : aniso >= 12 ? 0x60u : aniso >= 10 ? 0x50u : aniso >= 8 ? 0x40u
+                : aniso >= 6 ? 0x30u : aniso >= 4 ? 0x20u : aniso >= 2 ? 0x10u : 0u);
+        v[4] = rk_fmt[fmt].swz;
+        v[5] = minc << 16 | (mag ? 2u : 1u) << 24 | 0x2000u |
+               ((uint32_t)(bias256 > 4095 ? 4095 : bias256 < -4096 ? -4096 : bias256) & 0x1fffu);
+        v[6] = (uint32_t)l->w << 16 | (uint32_t)l->h;
+        v[7] = 0;
+        tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+        m1(0x1840 + 4u * (uint32_t)u, 0x00100000u | (uint32_t)(l->pitch & 0xffff));   /* TEX_SIZE1: depth 1, pitch */
+        m1(0x0b00 + 4u * (uint32_t)u, tnt2_rk_filtopt40);
+        return;
+    }
+    v[1] = 0x1u | 0x8u | 0x20u | (l->cube ? 0x4u : 0u) | (uint32_t)(l->rect ? rk_rect30[fmt] : rk_fmt[fmt].code) << 8 |
+           (l->levels > 1 ? 0x80000u : 0u) | 0x10000u | (uint32_t)l->lw << 20 | (uint32_t)l->lh << 24;
+    v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16;
+    v[3] = 0x40000000u | max_lod << 6;
+    v[4] = rk_fmt[fmt].swz | (l->rect ? (uint32_t)l->pitch << 16 : 0u);    /* (a rectangle's pitch: TEX_SWIZZLE 16-31) */
+    v[5] = minc << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
+    v[6] = (uint32_t)l->w << 16 | (uint32_t)l->h;
+    v[7] = 0;
+    tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+    m1(0x0b00 + 4u * (uint32_t)u, 4);
+}
+
 void tnt2_rankine_unit_q(int u, uint32_t off, int fmt, int lw, int lh, int levels, int min, int mip, int mag,
                          int wrap_s, int wrap_t, int aniso, int bias256)
 {
