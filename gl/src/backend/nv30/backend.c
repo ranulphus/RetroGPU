@@ -2425,7 +2425,9 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         }
     }
     memset(comps, 0, sizeof comps);
-    if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu)) {
+    if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu) &&
+        !dgl_gl.tq_used && !(dgl_gl.ta.enabled && dgl_gl.ta.size > 3) && !(dgl_gl.ta1.enabled && dgl_gl.ta1.size > 3)) {
+        /* (D10b: not once a q other than 1 was given, or a set's array has four: the general path's four floats) */
         /* (only the attributes the fixed function's engine draws: its slots, kept buffers and streams, Echoes'
          * plants: many small draws from one buffer, local parameters between them) */
         comps[0] = dgl_draw_from_arrays() && dgl_pl_v.size <= 3 ? 3 : 4;     /* (immediate mode's w: tnl_draw's) */
