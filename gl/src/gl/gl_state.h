@@ -248,6 +248,7 @@ typedef struct {
 extern dgl_gl_state dgl_gl;
 extern int dgl_prog_attr_used;          /* (D10b, vertex.c) a program attribute was given: lists keep them */
 void dgl_prog_route_update(void);        /* (D10b, vertex.c) after a cube map or rectangle enable changes */
+extern int dgl_ff_targets;              /* (D10b, vertex.c) a cube map or rectangle enabled on unit 0 or 1 */
 void dgl_imm_keep_now(void);            /* (D10b, vertex.c) after dgl_progs_on or a list's compiling changes */
 enum { DGL_X_VP = 1, DGL_X_FP = 2, DGL_X_SPRITE = 4, DGL_X_TWOSIDE = 8, DGL_X_SEPSTENCIL = 16, DGL_X_WRAP = 32,
        DGL_X_QUERY = 64 };

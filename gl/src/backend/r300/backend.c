@@ -1344,7 +1344,19 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * never. */
 #define TNL_VPC 8
 #define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */
-typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, ok; int imap[PIR_VI_COUNT]; } tnl_vpc;
+typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, ok, kbase; int imap[PIR_VI_COUNT]; } tnl_vpc;
+/* (kbase, D10b: the slot the program's constants start at, above 0 by its most negative relative offset: the PVS's
+ * constant index is unsigned, so pal[A0.x - 3] with pal at 0 can't be encoded; Mesa's rc_emulate_negative_addressing
+ * moves the offset into the ARL instead) */
+static int rel_shift(const pir_prog *p)
+{
+    int i, k, m = 0;
+    for (i = 0; i < p->n; i++)
+        for (k = 0; k < 3; k++)
+            if (p->ins[i].s[k].file == PIR_CONST && p->ins[i].s[k].rel && p->ins[i].s[k].index < m)
+                m = p->ins[i].s[k].index;
+    return -m;
+}
 static tnl_vpc vpc[TNL_VPC];
 static int vpc_next, vp_slot_next = 16, tcl_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace;
 static unsigned tcl_valid_n;
@@ -1568,6 +1580,20 @@ static void fd_con(r3lay *L, int k, float x, float y, float z, float w)
 
 static float fd_clamp(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
+static int fd_prog;                     /* (D10b) fd_plan for a program's draw: sets 0 and 1 with their q (a size-4 array's
+                                         * w, the current q given), not the fixed function's 2 or 3 components */
+
+/* (D10b) set g's (0 or 1) component count from its array, and its current coordinates, for fd_plan */
+static int fd_tsize(const dgl_array *a) { return fd_prog && a->size > 3 ? 4 : dgl_gl.texr_used ? 3 : 2; }
+static void fd_tcur(r3lay *L, int k, int g)
+{
+    if (fd_prog && (dgl_gl.tq_live >> g & 1u))
+        fd_con(L, k, dgl_gl.cur_tq[g][0], dgl_gl.cur_tq[g][1], dgl_gl.cur_tq[g][2], dgl_gl.cur_tq[g][3]);
+    else
+        fd_con(L, k, g ? dgl_gl.cur_tex1[0] : dgl_gl.cur_tex[0], g ? dgl_gl.cur_tex1[1] : dgl_gl.cur_tex[1],
+               dgl_gl.texr_used ? dgl_gl.cur_texr[g] : 0.0f, 1.0f);
+}
+
 /* The program's inputs in c->imap's order (tnl_pack's) from the arrays; srcb: bytes a vertex each copies (0 constant) */
 static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
 {
@@ -1606,19 +1632,19 @@ static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
     }
     if (c->imap[PIR_VI_TEX0] >= 0) {
         if (dgl_gl.ta.enabled) {
-            if (!(b = fd_arr(L, k, &dgl_gl.ta, dgl_gl.texr_used ? 3 : 2, 0)))
+            if (!(b = fd_arr(L, k, &dgl_gl.ta, fd_tsize(&dgl_gl.ta), 0)))
                 return 0;
             srcb[k++] = (uint32_t)b;
         } else
-            fd_con(L, k++, dgl_gl.cur_tex[0], dgl_gl.cur_tex[1], dgl_gl.texr_used ? dgl_gl.cur_texr[0] : 0.0f, 1.0f);
+            fd_tcur(L, k++, 0);
     }
     if (c->imap[PIR_VI_TEX0 + 1] >= 0) {
         if (dgl_gl.ta1.enabled) {
-            if (!(b = fd_arr(L, k, &dgl_gl.ta1, dgl_gl.texr_used ? 3 : 2, 0)))
+            if (!(b = fd_arr(L, k, &dgl_gl.ta1, fd_tsize(&dgl_gl.ta1), 0)))
                 return 0;
             srcb[k++] = (uint32_t)b;
         } else
-            fd_con(L, k++, dgl_gl.cur_tex1[0], dgl_gl.cur_tex1[1], dgl_gl.texr_used ? dgl_gl.cur_texr[1] : 0.0f, 1.0f);
+            fd_tcur(L, k++, 1);
     }
     L->n = k;
     return k == c->ni;
@@ -2013,6 +2039,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
         c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
+        c->kbase = 0;
         c->nconst = e->table.n, c->ni = ni, c->ok = 1;
         memcpy(c->imap, imap, sizeof imap);
         if (!tnl_now)
@@ -2286,7 +2313,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     const pir_prog *src;
     const r300_fp *f;
     const float (*tab)[4];
-    int ntab, lo = 0, hi = -1, i, ci, k, nf, nb, t, v3[3], out_map[PIR_VO_COUNT];
+    int ntab, lo = 0, hi = -1, i, ci, k, nf, nb, t, v3[3], out_map[PIR_VO_COUNT], kb;
     unsigned serial;
     int sig;
     uint32_t cull;
@@ -2341,7 +2368,8 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         for (k = 0; k < 8; k++)
             if (f->in_temp[PIR_FI_TEX0 + k] >= 0)
                 out_map[PIR_VO_TEX0 + k] = 1 + f->in_temp[PIR_FI_TEX0 + k];
-        if (ni == 0 || ni > 9 || r500_vs_compile_family(src, imap, out_map, 0, fam, &tnl_vs) != 0) {
+        kb = rel_shift(src);
+        if (ni == 0 || ni > 9 || kb + ntab + 1 > 256 || r500_vs_compile_family(src, imap, out_map, kb, fam, &tnl_vs) != 0) {
             tnl_no[4]++;
             if (!warned[9]) {
                 warned[9] = 1;
@@ -2367,7 +2395,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
         c->serial = serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
-        c->nconst = ntab, c->ni = ni, c->ok = 1;
+        c->nconst = ntab, c->ni = ni, c->ok = 1, c->kbase = kb;
         memcpy(c->imap, imap, sizeof imap);
         r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
         vp_slot_next += tnl_vs.n;
@@ -2396,22 +2424,26 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     cur[0] = vx_s, cur[1] = vy_s, cur[2] = vz_s, cur[3] = vx_o, cur[4] = vy_o, cur[5] = vz_o, cur[6] = (float)cull;
     if (tcl_cur != ci || tcl_valid_n != valid_n || p_lay != -2 || memcmp(cur, tcl_last, sizeof cur)) {
         const float sc[3] = { vx_s, vy_s, vz_s }, of[3] = { vx_o, vy_o, vz_o };
-        r300_tcl_on(c->slot, c->n, c->nconst + (c->kconst >= 0), c->ni, f->nin, sc, of, cull);
+        r300_tcl_on(c->slot, c->n, c->kbase + c->nconst + (c->kconst >= 0), c->ni, f->nin, sc, of, cull);
         fd_fmt_ok = 0;                          /* (its streams four floats each) */
         tcl_cur = ci, tcl_valid_n = valid_n;
         memcpy(tcl_last, cur, sizeof cur);
         p_lay = -2;                             /* (the routes are this program's: the CPU path's layout again later) */
     }
     if (tconst_of != ci) {
-        r300_tcl_const(0, tab, ntab);
+        r300_tcl_const(c->kbase, tab, ntab);
         if (c->kconst >= 0) {                   /* (r500vs's own: (1 / 2pi, 0.5, 2pi, -pi)) */
             static const float kc[1][4] = { { 0.159154943f, 0.5f, 6.28318531f, -3.14159265f } };
             r300_tcl_const(c->kconst, kc, 1);
         }
         tconst_of = ci;
     } else if (lo <= hi)
-        r300_tcl_const(lo, tab + lo, hi - lo + 1);
-    if (fd_draw(mode, count, idx, first, c)) { /* (the fixed function's attributes only: from memory, kept copies) */
+        r300_tcl_const(c->kbase + lo, tab + lo, hi - lo + 1);
+    fd_prog = 1;
+    k = fd_draw(mode, count, idx, first, c);    /* (the fixed function's attributes only: from memory, kept copies;
+                                                 * D10b: sets 0 and 1 with their q) */
+    fd_prog = 0;
+    if (k) {
         tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
                mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
         goto drawn;

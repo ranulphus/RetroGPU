@@ -1076,10 +1076,12 @@ D79 static void stencil_back(void)
 static dgl_texture *ff_tex(int u)
 {
     dgl_texture *t;
-    if (dgl_gl.texture_cube[u] && (t = dgl_unit_cube(u)) != NULL)
-        return t;
-    if (dgl_gl.texture_rect[u] && (t = dgl_unit_rect(u)) != NULL)
-        return t;
+    if (__builtin_expect(dgl_ff_targets, 0)) {  /* (one load in the common case: texture_rect is in dgl_gl's tail) */
+        if (dgl_gl.texture_cube[u] && (t = dgl_unit_cube(u)) != NULL)
+            return t;
+        if (dgl_gl.texture_rect[u] && (t = dgl_unit_rect(u)) != NULL)
+            return t;
+    }
     return (u ? dgl_gl.texture_2d1 : dgl_gl.texture_2d) ? dgl_unit_texture(u) : NULL;
 }
 
