@@ -97,7 +97,8 @@ build/build_id: FORCE
 # (D7-D9's own code in sections of their own: the linker puts every .text.* after the whole .text, so the fixed
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
-build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o: DJ_CFLAGS += -ffunction-sections
+build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
+build/djgpp/src/dgl/cpurate.o: DJ_CFLAGS += -ffunction-sections
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -135,6 +136,14 @@ build/exe/TEXEXP.EXE: $(wildcard examples/texexp/*.c)
 build/exe/RESGL.EXE: $(wildcard examples/resgl/*.c)
 build/exe/SHADOW.EXE: $(wildcard examples/shadow/*.c)
 examples: $(foreach e,$(EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
+# CPURATE.EXE (the rating plan): the CPU measure alone, no card, no library; one line on stdout. GLOS ships it and runs it at
+# its first start.
+cpurate: build/exe/CPURATE.EXE
+build/exe/CPURATE.EXE: tools/perf/cpurate_main.c src/dgl/cpurate.c src/dgl/cpurate.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJLD    $@"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -o $@ tools/perf/cpurate_main.c src/dgl/cpurate.c -lm
+	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 
 # SDL3 (third_party/sdl, pinned upstream, with tools/sdl/patches) as a static
 # library for DOS, and for Linux from the same source (docs/sdl.md). SDL
@@ -253,7 +262,9 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -Ithird_party/classicube -o $@ $<
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
-UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp
+UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
+              cpurate
+UNIT_cpurate := src/dgl/cpurate.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
