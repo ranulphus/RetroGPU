@@ -242,13 +242,15 @@ static const dgl_fbo_target *read_now(int *ok)
 
 int dgl_fbo_read_bound(void) { return read_fb != NULL; }
 
+static int blit_reading;                /* (D10b) a blit reads its source: a multisampled one allowed */
+
 int dgl_fbo_read_ok(void)
 {
     int ok;
     const dgl_fbo_target *t = read_now(&ok);
     if (!ok)
         dgl_gl_error(GL_INVALID_FRAMEBUFFER_OPERATION_EXT);
-    else if (t && (t->color.kind ? t->color.samples : t->depth.samples) > 0) {
+    else if (t && !blit_reading && (t->color.kind ? t->color.samples : t->depth.samples) > 0) {
         dgl_gl_error(GL_INVALID_OPERATION);     /* (D10b: a multisampled one is read only by a blit) */
         ok = 0;
     }
@@ -831,6 +833,7 @@ GLenum dgl_blit_resample(const int s[4], const int d[4], GLbitfield mask, GLenum
     }
     n = (r[2] - r[0]) * (r[3] - r[1]);
     dgl_sync();
+    blit_reading = 1;                           /* (the source's reads below: a multisampled one resolved by them) */
     if (mask & GL_COLOR_BUFFER_BIT) {           /* (the source through glReadPixels: the read binding's, resolved) */
         if (!(src = malloc((size_t)sw * sh * 4)) || !(*rgba = malloc((size_t)n * 4))) goto oom;
         dgl_gl.pack_align = 1;
@@ -847,6 +850,7 @@ GLenum dgl_blit_resample(const int s[4], const int d[4], GLbitfield mask, GLenum
         if (!dgl_read_stencil(sx0, sy0, sw, sh, srcs))
             memset(srcs, 0, (size_t)sw * sh);
     }
+    blit_reading = 0;
     for (y = r[1]; y < r[3]; y++)
         for (x = r[0]; x < r[2]; x++) {
             /* (the destination pixel's centre in the source, mirrored where a rectangle's ends are swapped) */
@@ -878,6 +882,7 @@ GLenum dgl_blit_resample(const int s[4], const int d[4], GLbitfield mask, GLenum
     free(src), free(srcd), free(srcs);
     return 0;
 oom:
+    blit_reading = 0;
     free(src), free(srcd), free(srcs), free(*rgba), free(*depth), free(*stencil);
     *rgba = NULL, *depth = NULL, *stencil = NULL;
     return GL_OUT_OF_MEMORY;
@@ -907,8 +912,9 @@ void APIENTRY glBlitFramebufferEXT(GLint srcX0, GLint srcY0, GLint srcX1, GLint 
     if (!rok || !dgl_fbo_complete()) { dgl_gl_error(GL_INVALID_FRAMEBUFFER_OPERATION_EXT); return; }
     rs = rt ? (rt->color.kind ? rt->color.samples : rt->depth.samples) : 0;
     ds_ = dt ? (dt->color.kind ? dt->color.samples : dt->depth.samples) : 0;
-    if (ds_ > 0 || (rs > 0 && (s[0] != d[0] || s[1] != d[1] || s[2] != d[2] || s[3] != d[3]))) {
-        dgl_gl_error(GL_INVALID_OPERATION);     /* (into a multisampled one never; out of one only as it is) */
+    if (ds_ > 0 || (rs > 0 && (abs(s[2] - s[0]) != abs(d[2] - d[0]) || abs(s[3] - s[1]) != abs(d[3] - d[1])))) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (into a multisampled one never; out of one only at its size: the
+                                                 * EXT's "dimensions", as Mesa checks) */
         return;
     }
     if ((mask & GL_DEPTH_BUFFER_BIT) && rt && dt && rt->depth.kind && dt->depth.kind &&
