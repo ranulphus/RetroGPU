@@ -54,6 +54,9 @@ typedef struct {
     unsigned palgen;                    /* colour-index levels: the palette's generation expanded through */
     const dgl_palette *pal;
     int      drawn;                     /* (D10) level 0 drawn into by the card (a framebuffer object's): GL's copy older */
+    int      pitch;                     /* (D10b) bytes a row where pitch-linear (NPOT on the NV40, rectangles), else 0 */
+    int      rect, cube;                /* (D10b) a rectangle texture (texel coordinates); a cube map (six faces) */
+    uint32_t layer;                     /* (D10b) a cube face's bytes (its levels; 128-aligned, Mesa's) */
 } xtex;
 
 static unsigned stamp;
@@ -205,7 +208,9 @@ static int dxt_format(const dgl_texture *t, int n)
 }
 
 /* A level into VRAM at off, swizzled in the chip's format (DXT's blocks as they are, linear). */
-static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal, int fmt, int lw, int lh)
+/* (D10b) a texel's index in a level: swizzled, or pitch-linear by pt texels a row */
+#define WL_AT(x, y) (pt ? (uint32_t)(y) * (uint32_t)pt + (uint32_t)(x) : swz(x, y, lw, lh))
+static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal, int fmt, int lw, int lh, int pt)
 {
     const uint8_t *src = l->rgba;
     uint8_t *expanded = NULL;
@@ -228,7 +233,7 @@ static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal
         const uint32_t *s = (const uint32_t *)(const void *)src;
         for (y = 0; y < l->h; y++)
             for (x = 0; x < l->w; x++)
-                d[swz(x, y, lw, lh)] = s[y * l->w + x] & 0xffffff00u;
+                d[WL_AT(x, y)] = s[y * l->w + x] & 0xffffff00u;
         break;
     }
     case TNT2_RK_Z16: {
@@ -236,7 +241,7 @@ static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal
         const uint32_t *s = (const uint32_t *)(const void *)src;
         for (y = 0; y < l->h; y++)
             for (x = 0; x < l->w; x++)
-                d[swz(x, y, lw, lh)] = (uint16_t)(s[y * l->w + x] >> 16);
+                d[WL_AT(x, y)] = (uint16_t)(s[y * l->w + x] >> 16);
         break;
     }
     case TNT2_RK_L8: case TNT2_RK_I8: case TNT2_RK_A8: {
@@ -244,7 +249,7 @@ static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal
         const int c = fmt == TNT2_RK_A8 ? 3 : 0;
         for (y = 0; y < l->h; y++)
             for (x = 0; x < l->w; x++)
-                d[swz(x, y, lw, lh)] = src[4 * (y * l->w + x) + c];
+                d[WL_AT(x, y)] = src[4 * (y * l->w + x) + c];
         break;
     }
     case TNT2_RK_L8A8: {
@@ -252,12 +257,34 @@ static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal
         for (y = 0; y < l->h; y++)
             for (x = 0; x < l->w; x++) {
                 const uint8_t *q = src + 4 * (y * l->w + x);
-                d[swz(x, y, lw, lh)] = (uint16_t)(q[0] | q[3] << 8);
+                d[WL_AT(x, y)] = (uint16_t)(q[0] | q[3] << 8);
             }
         break;
     }
     default: {
         const uint8_t *lv[1];
+        if (pt) {                                       /* (D10b: pitch-linear, rounded as the HAL's q_tables) */
+            for (y = 0; y < l->h; y++)
+                for (x = 0; x < l->w; x++) {
+                    const uint8_t *q = src + 4 * (y * l->w + x);
+                    const unsigned r5 = (q[0] * 31u + 127u) / 255u, g5 = (q[1] * 31u + 127u) / 255u,
+                                   b5 = (q[2] * 31u + 127u) / 255u;
+                    if (fmt == TNT2_RK_565)
+                        ((volatile uint16_t *)(tnt2_fb + off))[WL_AT(x, y)] =
+                            (uint16_t)(r5 << 11 | ((q[1] * 63u + 127u) / 255u) << 5 | b5);
+                    else if (fmt == TNT2_RK_1555)
+                        ((volatile uint16_t *)(tnt2_fb + off))[WL_AT(x, y)] =
+                            (uint16_t)((q[3] >> 7) << 15 | r5 << 10 | g5 << 5 | b5);
+                    else if (fmt == TNT2_RK_4444)
+                        ((volatile uint16_t *)(tnt2_fb + off))[WL_AT(x, y)] =
+                            (uint16_t)(((q[3] * 15u + 127u) / 255u) << 12 | ((q[0] * 15u + 127u) / 255u) << 8 |
+                                       ((q[1] * 15u + 127u) / 255u) << 4 | ((q[2] * 15u + 127u) / 255u));
+                    else
+                        ((volatile uint32_t *)(tnt2_fb + off))[WL_AT(x, y)] =
+                            (uint32_t)q[3] << 24 | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2];
+                }
+            break;
+        }
         lv[0] = src;
         tnt2_tex_load_rgba8(off, fmt == TNT2_RK_565 ? TNT2_TEX_R5G6B5 : fmt == TNT2_RK_1555 ? TNT2_TEX_A1R5G5B5
                             : fmt == TNT2_RK_4444 ? TNT2_TEX_A4R4G4B4 : TNT2_TEX_A8R8G8B8, lw, lh, 1, lv);
@@ -325,6 +352,8 @@ static xtex *prepare(dgl_texture *t)
     uint32_t size, o;
     int family, fmt, cpp, n, i, lw, lh;
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
+    int rect, cube, pot, linear, pitch = 0, f;
+    uint32_t layer = 0;
     if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen))) {
         x->stamp = ++stamp;
         return x;
@@ -334,10 +363,13 @@ static xtex *prepare(dgl_texture *t)
     if (x && x->drawn)
         readback(t);                            /* (D10: drawn into, then made again: the card's texels kept) */
     lw = log2_of(l0->w), lh = log2_of(l0->h);
-    if ((1 << lw) != l0->w || (1 << lh) != l0->h || lw > 11 || lh > 11) {
-        warn_once(2, "a texture larger than 2048 or not a power of two: drawn untextured");
+    rect = t->target == GL_TEXTURE_RECTANGLE_ARB, cube = t->target == GL_TEXTURE_CUBE_MAP_ARB;
+    pot = (1 << lw) == l0->w && (1 << lh) == l0->h;
+    if (l0->w > 2048 || l0->h > 2048 || (!pot && !rect && tnt2.arch != 40) || (cube && (!pot || !t->faces))) {
+        warn_once(2, "a texture larger than 2048, or not a power of two on the NV30 (but a rectangle): drawn untextured");
         return NULL;
     }
+    linear = rect || !pot;                      /* (D10b: pitch-linear, Mesa's nv30_miptree.c; else swizzled) */
     family = pal ? (pal->opaque ? TNT2_FAM_RGB : TNT2_FAM_RGBA) : family_of(l0);
     /* The levels after the base, as long as they halve. */
     for (n = 1; n < DGL_MAX_LEVELS && n <= t->max_level; n++) {
@@ -352,6 +384,16 @@ static xtex *prepare(dgl_texture *t)
     }
     if (n > 12)
         n = 12;
+    if (rect)
+        n = 1;                                  /* (a rectangle: level 0 only) */
+    for (f = 1; cube && f < 6; f++) {           /* (a cube map: as many levels as every face has) */
+        int k;
+        for (k = 0; k < n && DGL_LEVEL_DEFINED(DGL_FACE_LEVEL(t, f, k)); k++)
+            ;
+        n = k;
+    }
+    if (!n)
+        return NULL;
     fmt = pal ? -1 : dxt_format(t, n);
     if (fmt < 0)
         fmt = chip_format(l0, pal != NULL);
@@ -362,8 +404,20 @@ static xtex *prepare(dgl_texture *t)
                      fmt <= TNT2_RK_DXT1A ? 1 : fmt == TNT2_RK_DXT3 ? 3 : 5, l0->w, l0->h, n);
     }
     cpp = cpp_of(fmt);
-    for (size = 0, i = 0; i < n; i++)
-        size += level_bytes(fmt, t->level[i].w, t->level[i].h);
+    if (linear && (is_dxt(fmt) || fmt == TNT2_RK_Z16 || fmt == TNT2_RK_Z24 || (rect && !tnt2_rankine_rect_ok(fmt)))) {
+        warn_once(3, "a compressed or depth texture of any size or as a rectangle: drawn untextured");
+        return NULL;
+    }
+    if (linear) {                               /* (one pitch for every level, 64-byte aligned: Mesa's) */
+        pitch = (l0->w * cpp + 63) & ~63;
+        for (size = 0, i = 0; i < n; i++)
+            size += (uint32_t)pitch * (uint32_t)t->level[i].h;
+    } else {
+        for (size = 0, i = 0; i < n; i++)
+            size += level_bytes(fmt, t->level[i].w, t->level[i].h);
+        if (cube)
+            layer = (size + 127u) & ~127u, size = 6u * layer;
+    }
     {
         /* Made again (its levels or palette changed): into a new block, the old one retired until the next sync. */
         xtex *old = (xtex *)t->be;
@@ -395,13 +449,18 @@ static xtex *prepare(dgl_texture *t)
     flush();
     tnt2_sync(1000000);
     x->base = o;
-    for (i = 0; i < n; i++) {
-        write_level(o, &t->level[i], pal, fmt, lw > i ? lw - i : 0, lh > i ? lh - i : 0);
-        o += level_bytes(fmt, t->level[i].w, t->level[i].h);
+    for (f = 0; f < (cube ? 6 : 1); f++) {
+        o = x->base + (uint32_t)f * layer;
+        for (i = 0; i < n; i++) {
+            const dgl_level *L = DGL_FACE_LEVEL(t, f, i);
+            write_level(o, L, pal, fmt, lw > i ? lw - i : 0, lh > i ? lh - i : 0, linear ? pitch / cpp : 0);
+            o += linear ? (uint32_t)pitch * (uint32_t)L->h : level_bytes(fmt, L->w, L->h);
+        }
     }
     (void)tnt2_fb[x->base];
     x->levels = n;
     x->w = l0->w, x->h = l0->h, x->lw = lw, x->lh = lh, x->family = family, x->fmt = fmt, x->cpp = cpp;
+    x->pitch = linear ? pitch : 0, x->rect = rect, x->cube = cube, x->layer = layer;
     x->stamp = ++stamp;
     x->pal = pal;
     x->palgen = pal ? pal->gen : 0;
@@ -704,9 +763,12 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
         return x;
     }
     /* (the anisotropy and bias as drawn: 1 and 0 where the caps offer none, the NV30) */
-    tnt2_rankine_unit_q(hw, x->base, x->fmt, x->lw, x->lh, mip ? x->levels : 1, min, mipf,
-                        t->mag_filter == GL_LINEAR, wrap_of(t->wrap_s), wrap_of(t->wrap_t),
-                        dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit));
+    {
+        const tnt2_rk_layout L = { x->base, x->fmt, x->w, x->h, x->lw, x->lh, mip ? x->levels : 1, x->pitch, x->rect,
+                                   x->cube };
+        tnt2_rankine_unit_any(hw, &L, min, mipf, t->mag_filter == GL_LINEAR, wrap_of(t->wrap_s), wrap_of(t->wrap_t),
+                              dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit));
+    }
     if (t->wrap_s == GL_CLAMP_TO_BORDER_ARB || t->wrap_t == GL_CLAMP_TO_BORDER_ARB)
         tnt2_rankine_unit_border(hw, border_of(t));
     return x;
@@ -820,10 +882,31 @@ D79 static void stencil_back(void)
     }
 }
 
+/* (D10b) a fixed-function unit's texture: a cube map over a rectangle over GL_TEXTURE_2D, as the front end orders them */
+static dgl_texture *ff_tex(int u)
+{
+    dgl_texture *t;
+    if (dgl_gl.texture_cube[u] && (t = dgl_unit_cube(u)) != NULL)
+        return t;
+    if (dgl_gl.texture_rect[u] && (t = dgl_unit_rect(u)) != NULL)
+        return t;
+    return (u ? dgl_gl.texture_2d1 : dgl_gl.texture_2d) ? dgl_unit_texture(u) : NULL;
+}
+
+/* (D10b) the target a program samples unit u by (its first texture instruction there; one target a unit) */
+static int prog_target(const pir_prog *p, unsigned u)
+{
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXP || p->ins[i].op == PIR_TXB) && p->ins[i].unit == u)
+            return p->ins[i].target;
+    return PIR_TEX_2D;
+}
+
 static void validate(void)
 {
-    dgl_texture *t0 = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
-    dgl_texture *t1 = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
+    dgl_texture *t0 = ff_tex(0);
+    dgl_texture *t1 = ff_tex(1);
     xtex *x[2] = { NULL, NULL };
     tnt2_stage st[2];
     float env[2][4];
@@ -1260,6 +1343,17 @@ static void resolve(void);
 #define TNL_VPC 8                       /* (programs resident) */
 #define TNL_ATTRS 0x30du                /* (the inputs sent: position 0, normal 2, colour 3, the sets 8 and 9) */
 typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok, kbase; uint32_t attrib_en, result_en; } tnl_vpc;
+
+/* (D10b) cube maps, rectangles (and on the NV40 any size): on the NV40; the NV30 with DGL_NV30_D10B=1 until bench G */
+static int nv_d10b(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("DGL_NV30_D10B");
+        on = tnt2.arch == 40 || (e && e[0] == '1');
+    }
+    return on;
+}
 
 /* (D10b's ARL probe, bit 0) a program's constants from slot 6, where Mesa puts them (0-5 its clip planes) */
 static int kbase_of(const pir_prog *p)
@@ -2019,7 +2113,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         return 0;
     }
     if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || (dgl_gl.lighting && dgl_gl.light_two_side) ||
-        dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) {
+        ((dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) && !nv_d10b())) {   /* (D10b: cube maps by texgen too) */
         tnl_no[1]++;
         return 0;                               /* (the CPU's path: its offsets and faces) */
     }
@@ -2545,7 +2639,7 @@ D79 static int pstate_frag(void)
     }
     for (u = 0; u < (unsigned)nv_units; u++)    /* (the units it reads: GL's image unit u on the chip's u) */
         if (e->f.tex_units >> u & 1u) {
-            dgl_texture *t = dgl_unit_texture((int)u);
+            dgl_texture *t = dgl_unit_target_texture((int)u, prog_target(prog, u));   /* (D10b: by the target) */
             if (!unit_tex((int)u, (int)u, t))
                 tnt2_rankine_unit_off((int)u);
             p_units |= 1u << u;
@@ -2930,6 +3024,7 @@ static void caps(dgl_caps *c)
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TEX_FILTER's 13 bits: -16 to +15.996; Mesa's 15) */
         c->max_samples = 4;                     /* (D3: 2 or 4: GL_SAMPLES says) */
+        c->cube = c->rect = c->npot = 1;        /* (D10b: Mesa's layouts; the 7600 GT's B1 session decides) */
         c->fbo = 1;                             /* (D10: swizzled framebuffer objects, depth textures, the compare) */
         c->depth_tex = 1;
         c->border_clamp = 1;
@@ -2955,6 +3050,8 @@ static void caps(dgl_caps *c)
         c->stencil_sides = 2;
         c->stencil_wrap = 1;
         c->occlusion_query = 32;
+        if (nv_d10b())                          /* (D10b: DGL_NV30_D10B=1 until bench G proves them) */
+            c->cube = c->rect = 1;
     }
     c->hw_tnl = tnl_enabled();                  /* (D4, D6: GL_DGL_hw_tnl while the card's transform draws) */
 }
