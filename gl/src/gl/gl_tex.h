@@ -38,6 +38,8 @@ typedef struct {
     unsigned char *idx;            /* DGL_IF_INDEX instead: the colour indices */
     unsigned char *comp;           /* glCompressedTexImage2DARB's blocks as given (texcomp.c), or NULL */
     int      comp_size;
+    unsigned char *stc;            /* (D10b) a packed depth-stencil level's stencil, a byte a texel beside rgba's
+                                    * depths (GL_EXT_packed_depth_stencil), else NULL */
 } dgl_level;
 #define DGL_LEVEL_TEXELS(L)  ((L)->rgba || (L)->px)          /* (colour texels, as opposed to indices) */
 #define DGL_LEVEL_DEFINED(L) ((L)->rgba || (L)->px || (L)->idx)

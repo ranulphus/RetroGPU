@@ -34,13 +34,20 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
     const dgl_palette *pal;
     unsigned char *row = (unsigned char *)pixels;
     int bpp, stride, x, y;
-    if (format == GL_DEPTH_COMPONENT && target == GL_TEXTURE_2D) {     /* (D10: a depth texture's level) */
-        int b = type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;
+    if ((format == GL_DEPTH_COMPONENT || format == GL_DEPTH_STENCIL_EXT) &&
+        (target == GL_TEXTURE_2D || target == GL_TEXTURE_RECTANGLE_ARB)) {     /* (D10: a depth texture's level) */
+        const int ds = format == GL_DEPTH_STENCIL_EXT;     /* (D10b: packed, GL_UNSIGNED_INT_24_8_EXT) */
+        int b = ds ? (type == GL_UNSIGNED_INT_24_8_EXT ? 4 : 0)
+              : type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;
+        int face;
         dgl_texture *dt;
         if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
         if (level < 0 || level >= DGL_MAX_LEVELS) { dgl_gl_error(GL_INVALID_VALUE); return; }
-        dt = dgl_unit_texture(dgl_gl.active_unit);
-        if (!dt || !dt->level[level].rgba || dt->level[level].ifc != DGL_IF_DEPTH) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+        dt = target == GL_TEXTURE_2D ? dgl_unit_texture(dgl_gl.active_unit) : dgl_target_texture(target, &face);
+        if (!dt || !dt->level[level].rgba || dt->level[level].ifc != DGL_IF_DEPTH || (ds && !dt->level[level].stc)) {
+            dgl_gl_error(GL_INVALID_OPERATION);
+            return;
+        }
         if (dgl_be->tex_readback)
             dgl_be->tex_readback(dt, 0, level);   /* (drawn into by the card: its texels first) */
         L = &dt->level[level];
@@ -48,6 +55,10 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
         for (y = 0; y < L->h; y++, row += stride)
             for (x = 0; x < L->w; x++) {
                 uint32_t v = ((const uint32_t *)L->rgba)[(size_t)y * L->w + x];
+                if (ds) {
+                    ((uint32_t *)row)[x] = (v >> 8) << 8 | L->stc[(size_t)y * L->w + x];
+                    continue;
+                }
                 switch (type) {
                 case GL_FLOAT: ((float *)row)[x] = (float)(v / 4294967295.0); break;
                 case GL_UNSIGNED_INT: ((uint32_t *)row)[x] = v; break;

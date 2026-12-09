@@ -10,7 +10,7 @@
 #define DGL_GL_FBO_H
 #include "gl_tex.h"
 
-enum { DGL_IMG_COLOR = 1, DGL_IMG_DEPTH = 2 };
+enum { DGL_IMG_COLOR = 1, DGL_IMG_DEPTH = 2, DGL_IMG_STENCIL = 3 };   /* (STENCIL, D10b: a packed image's plane) */
 
 typedef struct dgl_renderbuffer dgl_renderbuffer;
 
@@ -50,6 +50,9 @@ int  dgl_fbo_read(int x, int y, int w, int h, unsigned char *rgba, int stride);
 /* Depths 0..1 (rows up) from the bound framebuffer's depth attachment, or the window's (the back end's read_depth):
  * 1, or 0 with nothing to read (no depth attachment or buffer, or a back end that can't read it) */
 int  dgl_read_depth(int x, int y, int w, int h, float *out);
+/* (D10b) stencil values (rows up) from the bound framebuffer's stencil attachment, or the window's (the back end's
+ * read_stencil): 1, or 0 with nothing to read */
+int  dgl_read_stencil(int x, int y, int w, int h, unsigned char *out);
 /* Around a swap with a framebuffer bound: the window drawn to meanwhile (the back ends' resolve, the snapshot) */
 int  dgl_fbo_leave(void);
 void dgl_fbo_return(int was);

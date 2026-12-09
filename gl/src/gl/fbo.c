@@ -18,9 +18,10 @@
 struct dgl_renderbuffer {
     GLuint name;
     GLenum ifmt;
-    int kind;                       /* DGL_IMG_*, or 3 for a stencil format (never drawn here) */
+    int kind;                       /* DGL_IMG_*: STENCIL a stencil-only format (never drawn here: unsupported) */
     int w, h;
     unsigned char *mem;             /* RGBA8 or 32-bit depths, GL's row order */
+    unsigned char *stc;             /* (D10b) a packed depth-stencil one's stencil bytes, else NULL */
 };
 
 typedef struct {
@@ -96,7 +97,7 @@ void dgl_fbo_reset(void)
     for (i = 0; i < MAX_OBJ; i++) {
         free(fbs[i]);
         if (rbs[i])
-            free(rbs[i]->mem);
+            free(rbs[i]->mem), free(rbs[i]->stc);
         free(rbs[i]);
         fbs[i] = NULL, rbs[i] = NULL;
     }
@@ -116,53 +117,64 @@ static int color_class(int ifc) { return ifc == DGL_IF_RGBA || ifc == DGL_IF_RGB
  * one this part doesn't draw (unsupported: 2). */
 static void image_of(const attach *a, int kind, dgl_image *im, int *bad)
 {
+    dgl_caps c;
     memset(im, 0, sizeof *im);
     if (a->type == GL_NONE)
         return;
+    dgl_get_caps(&c);
     if (a->type == GL_TEXTURE) {
         dgl_texture *t = dgl_texture_named(a->name);
+        const int face = a->textarget >= GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB &&
+                         a->textarget <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB ? (int)(a->textarget - GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB)
+                                                                            : 0;
+        const int cube = t && t->target == GL_TEXTURE_CUBE_MAP_ARB;
         dgl_level *L;
-        if (!t) { *bad = 1; return; }
-        if (a->textarget != GL_TEXTURE_2D || a->level != 0) { *bad = 2; return; }
-        L = &t->level[a->level];
+        if (!t || (cube && !t->faces)) { *bad = 1; return; }
+        if (a->textarget == GL_TEXTURE_RECTANGLE_ARB ? a->level != 0 || !c.rect
+            : (a->level != 0 || cube) && !c.fbo_levels) { *bad = 2; return; }   /* (D10b: levels and faces) */
+        L = DGL_FACE_LEVEL(t, face, a->level);
         if (!L->rgba || L->w <= 0 || L->h <= 0 || L->comp) { *bad = 1; return; }
-        if (kind == DGL_IMG_COLOR ? !color_class(L->ifc) : L->ifc != DGL_IF_DEPTH) { *bad = 1; return; }
+        if (kind == DGL_IMG_COLOR ? !color_class(L->ifc)
+            : L->ifc != DGL_IF_DEPTH || (kind == DGL_IMG_STENCIL && !L->stc)) { *bad = 1; return; }
         im->kind = kind, im->w = L->w, im->h = L->h, im->ifmt = L->ifmt, im->mem = L->rgba;
-        im->tex = t, im->level = a->level;
+        im->tex = t, im->level = a->level, im->face = face, im->stencil = L->stc;
     } else {
         dgl_renderbuffer *rb = rb_get(a->name, 0);
         if (!rb || !rb->mem || rb->w <= 0) { *bad = 1; return; }
-        if (rb->kind != kind) { *bad = rb->kind == 3 ? 2 : 1; return; }
+        if (kind == DGL_IMG_STENCIL ? rb->kind == DGL_IMG_COLOR || (rb->kind == DGL_IMG_DEPTH && !rb->stc)
+                                    : rb->kind != kind && !(kind == DGL_IMG_DEPTH && rb->stc)) {
+            *bad = rb->kind == DGL_IMG_STENCIL ? 2 : 1;
+            return;
+        }
+        if (rb->kind == DGL_IMG_STENCIL) { *bad = 2; return; }   /* (stencil-only: not drawn here) */
         im->kind = kind, im->w = rb->w, im->h = rb->h, im->ifmt = (GLint)rb->ifmt, im->mem = rb->mem, im->rb = rb;
+        im->stencil = rb->stc;
     }
 }
 
 /* The bound framebuffer's status (GL_FRAMEBUFFER_COMPLETE_EXT or why not), its images into t. */
 static GLenum status_of(const framebuffer *f, dgl_fbo_target *t)
 {
-    int bc = 0, bd = 0;
+    int bc = 0, bd = 0, bs = 0;
     memset(t, 0, sizeof *t);
     image_of(&f->color, DGL_IMG_COLOR, &t->color, &bc);
     image_of(&f->depth, DGL_IMG_DEPTH, &t->depth, &bd);
-    if (bc == 1 || bd == 1)
+    image_of(&f->stencil, DGL_IMG_STENCIL, &t->stencil, &bs);
+    if (bc == 1 || bd == 1 || bs == 1)
         return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
-    if (f->stencil.type != GL_NONE) {
-        if (f->stencil.type == GL_RENDERBUFFER_EXT) {
-            dgl_renderbuffer *rb = rb_get(f->stencil.name, 0);
-            if (!rb || !rb->w || rb->kind != 3)
-                return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
-        } else
-            return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
-    }
-    if (!t->color.kind && !t->depth.kind && f->stencil.type == GL_NONE && !bc && !bd)
+    if (!t->color.kind && !t->depth.kind && !t->stencil.kind && !bc && !bd && !bs)
         return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT_EXT;
-    if (t->color.kind && t->depth.kind && (t->color.w != t->depth.w || t->color.h != t->depth.h))
+    if ((t->color.kind && t->depth.kind && (t->color.w != t->depth.w || t->color.h != t->depth.h)) ||
+        (t->stencil.kind && t->depth.kind && (t->stencil.w != t->depth.w || t->stencil.h != t->depth.h)) ||
+        (t->stencil.kind && t->color.kind && (t->stencil.w != t->color.w || t->stencil.h != t->color.h)))
         return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS_EXT;
+    if (t->stencil.kind && t->stencil.mem != t->depth.mem)
+        bs = 2;                                 /* (D10b: a stencil only as the depth attachment's own packed image) */
     if (f->draw_buffer != GL_NONE && f->color.type == GL_NONE)
         return GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER_EXT;
     if (f->read_buffer != GL_NONE && f->color.type == GL_NONE)
         return GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER_EXT;
-    if (bc == 2 || bd == 2 || f->stencil.type != GL_NONE)
+    if (bc == 2 || bd == 2 || bs == 2)
         return GL_FRAMEBUFFER_UNSUPPORTED_EXT;
     t->width = t->color.kind ? t->color.w : t->depth.w;
     t->height = t->color.kind ? t->color.h : t->depth.h;
@@ -267,6 +279,29 @@ int dgl_read_depth(int x, int y, int w, int h, float *out)
     return 1;
 }
 
+int dgl_read_stencil(int x, int y, int w, int h, unsigned char *out)
+{
+    const dgl_fbo_target *t = dgl_fbo_now();
+    int r, c;
+    if (!t) {
+        if (!dgl_be->read_stencil || !dgl_ctx.stencil_bits)
+            return 0;
+        dgl_be->read_stencil(x, y, w, h, out);
+        return 1;
+    }
+    if (!t->stencil.kind || !t->stencil.stencil)
+        return 0;
+    if (dgl_be->fbo_readback)
+        dgl_be->fbo_readback(&t->stencil);
+    for (r = 0; r < h; r++)
+        for (c = 0; c < w; c++) {
+            int sx = x + c, sy = y + r;
+            out[(size_t)r * w + c] = sx < 0 || sy < 0 || sx >= t->stencil.w || sy >= t->stencil.h ? 0
+                : t->stencil.stencil[(size_t)sy * t->stencil.w + sx];
+        }
+    return 1;
+}
+
 int dgl_fbo_leave(void)
 {
     if (!dgl_fbo_bound)
@@ -344,7 +379,7 @@ void APIENTRY glDeleteRenderbuffersEXT(GLsizei n, const GLuint *names)
         for (k = 0; k < MAX_OBJ; k++)
             if (rbs[k] == rb)
                 rbs[k] = NULL;
-        free(rb->mem);
+        free(rb->mem), free(rb->stc);
         free(rb);
     }
 }
@@ -367,8 +402,15 @@ void APIENTRY glRenderbufferStorageEXT(GLenum target, GLenum ifmt, GLsizei w, GL
         break;
     case GL_STENCIL_INDEX: case GL_STENCIL_INDEX1_EXT: case GL_STENCIL_INDEX4_EXT: case GL_STENCIL_INDEX8_EXT:
     case GL_STENCIL_INDEX16_EXT:
-        kind = 3;                               /* (kept; a framebuffer with it is unsupported in this part) */
+        kind = DGL_IMG_STENCIL;                 /* (kept; a framebuffer with it is unsupported: stencil only packed) */
         break;
+    case GL_DEPTH_STENCIL_EXT: case GL_DEPTH24_STENCIL8_EXT: {   /* (D10b: GL_EXT_packed_depth_stencil) */
+        dgl_caps pc;
+        dgl_get_caps(&pc);
+        if (!pc.packed_ds) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        kind = DGL_IMG_DEPTH;
+        break;
+    }
     default:
         dgl_gl_error(GL_INVALID_ENUM);
         return;
@@ -378,10 +420,17 @@ void APIENTRY glRenderbufferStorageEXT(GLenum target, GLenum ifmt, GLsizei w, GL
     if (!bound_rb || !(rb = rb_get(bound_rb, 0))) { dgl_gl_error(GL_INVALID_OPERATION); return; }
     if (dgl_be->fbo_free)
         dgl_be->fbo_free(rb->mem);
-    free(rb->mem);
-    rb->mem = NULL;
+    free(rb->mem), free(rb->stc);
+    rb->mem = rb->stc = NULL;
     rb->w = rb->h = 0;
     if (w && h && !(rb->mem = (unsigned char *)calloc((size_t)w * h, 4))) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
+    if (w && h && (ifmt == GL_DEPTH_STENCIL_EXT || ifmt == GL_DEPTH24_STENCIL8_EXT) &&
+        !(rb->stc = (unsigned char *)calloc((size_t)w * h, 1))) {
+        free(rb->mem);
+        rb->mem = NULL;
+        dgl_gl_error(GL_OUT_OF_MEMORY);
+        return;
+    }
     rb->ifmt = ifmt, rb->kind = kind, rb->w = w, rb->h = h;
     if (kind == DGL_IMG_COLOR) {                /* (GL: a new image's contents are undefined; opaque black here) */
         long i;
@@ -405,7 +454,7 @@ void APIENTRY glGetRenderbufferParameterivEXT(GLenum target, GLenum pname, GLint
         v[0] = rb->kind == DGL_IMG_COLOR ? 8 : 0;
         break;
     case GL_RENDERBUFFER_DEPTH_SIZE_EXT: v[0] = rb->kind == DGL_IMG_DEPTH ? dgl_depth_bits((GLint)rb->ifmt) : 0; break;
-    case GL_RENDERBUFFER_STENCIL_SIZE_EXT: v[0] = rb->kind == 3 ? 8 : 0; break;
+    case GL_RENDERBUFFER_STENCIL_SIZE_EXT: v[0] = rb->kind == DGL_IMG_STENCIL || rb->stc ? 8 : 0; break;
     default: dgl_gl_error(GL_INVALID_ENUM); break;
     }
 }
@@ -633,7 +682,7 @@ int dgl_fbo_query(GLenum p, double *v)
         v[0] = t->color.kind ? 8 : 0;
         return 1;
     case GL_DEPTH_BITS: v[0] = t->depth.kind ? dgl_depth_bits(t->depth.ifmt) : 0; return 1;
-    case GL_STENCIL_BITS: v[0] = 0; return 1;
+    case GL_STENCIL_BITS: v[0] = t->stencil.kind ? 8 : 0; return 1;
     case GL_DRAW_BUFFER: v[0] = bound_fb->draw_buffer; return 1;
     case GL_READ_BUFFER: v[0] = bound_fb->read_buffer; return 1;
     case GL_DOUBLEBUFFER: v[0] = 0; return 1;

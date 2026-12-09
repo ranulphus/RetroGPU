@@ -242,6 +242,7 @@ static void free_levels(dgl_level *L)
         free(L[l].px);
         free(L[l].idx);
         free(L[l].comp);
+        free(L[l].stc);
     }
 }
 
@@ -314,8 +315,8 @@ int dgl_tex_face_level_alloc(dgl_texture *t, int face, int level, int w, int h, 
     if (dgl_be->tex_change)
         dgl_be->tex_change(t);
     shadow_sub(L);
-    free(L->rgba), free(L->px), free(L->idx), free(L->comp);
-    L->rgba = L->px = L->idx = L->comp = NULL;
+    free(L->rgba), free(L->px), free(L->idx), free(L->comp), free(L->stc);
+    L->rgba = L->px = L->idx = L->comp = L->stc = NULL;
     L->st = DGL_ST_RGBA8;
     L->comp_size = 0;
     if (!(L->rgba = (unsigned char *)calloc((size_t)w * h, 4))) {
@@ -350,6 +351,15 @@ static int rect_caps(void)                      /* (D10b: GL_ARB_texture_rectang
     dgl_get_caps(&c);
     return c.rect;
 }
+
+static int packed_caps(void)                    /* (D10b: GL_EXT_packed_depth_stencil) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.packed_ds && c.depth_tex;
+}
+
+static int is_packed(GLint f) { return f == GL_DEPTH_STENCIL_EXT || f == GL_DEPTH24_STENCIL8_EXT; }
 
 static int npot_caps(void)                      /* (D10b: GL_ARB_texture_non_power_of_two) */
 {
@@ -985,7 +995,13 @@ static int depth_type_bytes(GLenum type)
 
 static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
 {
-    if (format == GL_DEPTH_COMPONENT && depth_caps()) {     /* (D10: depth textures, 2D only, as the extension) */
+    if (format == GL_DEPTH_STENCIL_EXT && packed_caps()) {  /* (D10b: packed depth-stencil, GL_UNSIGNED_INT_24_8) */
+        if ((target != GL_TEXTURE_2D && !(target == GL_TEXTURE_RECTANGLE_ARB && rect_caps())) ||
+            type != GL_UNSIGNED_INT_24_8_EXT) {
+            dgl_gl_error(GL_INVALID_ENUM);
+            return 0;
+        }
+    } else if (format == GL_DEPTH_COMPONENT && depth_caps()) {  /* (D10: depth textures, 2D only, as the extension) */
         if ((target != GL_TEXTURE_2D && !(target == GL_TEXTURE_RECTANGLE_ARB && rect_caps())) ||
             !depth_type_bytes(type)) {
             dgl_gl_error(GL_INVALID_ENUM);
@@ -1046,6 +1062,21 @@ static void narrow_rect(dgl_level *L, const uint32_t *tmp, GLint *x, GLint *y, G
     *x += x0, *y += y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
 }
 
+/* (D10b) client GL_DEPTH_STENCIL_EXT / GL_UNSIGNED_INT_24_8_EXT texels: 24-bit depths widened to the level's 32-bit
+ * form (as unpack_depth widens 24 bits), the stencil bytes beside */
+static void unpack_ds(const void *pixels, int w, int h, uint32_t *dst, unsigned char *stc, int dst_stride)
+{
+    int stride = (w * 4 + dgl_gl.unpack_align - 1) / dgl_gl.unpack_align * dgl_gl.unpack_align, y, x;
+    for (y = 0; y < h; y++) {
+        const uint32_t *s = (const uint32_t *)((const unsigned char *)pixels + (size_t)y * stride);
+        for (x = 0; x < w; x++) {
+            const uint32_t d = s[x] >> 8;
+            dst[(size_t)y * dst_stride + x] = d << 8 | d >> 16;
+            stc[(size_t)y * dst_stride + x] = (unsigned char)s[x];
+        }
+    }
+}
+
 /* Client depths (GL_DEPTH_COMPONENT of any of GL's integer types or GL_FLOAT; integers normalised as GL converts
  * them) into a depth level's 32-bit form, rounded to bits (dgl_depth_bits) and widened again so that 0 and the most
  * stay 0 and 2^32-1: what OSMesa keeps of a DEPTH_COMPONENT24 texture, to within 2^-24. */
@@ -1104,7 +1135,18 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
         dgl_gl_error(GL_INVALID_VALUE);
         return;
     }
-    if ((ifc == DGL_IF_DEPTH) != (format == GL_DEPTH_COMPONENT)) {
+    if (is_packed(internalformat) && !packed_caps()) {
+        dgl_gl_error(GL_INVALID_VALUE);
+        return;
+    }
+    if (format == GL_DEPTH_STENCIL_EXT && ifc != DGL_IF_DEPTH) {
+        dgl_gl_error(GL_INVALID_OPERATION);          /* (depth-stencil texels only into a packed texture) */
+        return;
+    }
+    if (ifc == DGL_IF_DEPTH && format != GL_DEPTH_COMPONENT && is_packed(internalformat) == (format == GL_DEPTH_STENCIL_EXT))
+        format = GL_DEPTH_COMPONENT;            /* (D10b: DEPTH_STENCIL into a packed one: depths, stencil beside) */
+    if ((ifc == DGL_IF_DEPTH) != (format == GL_DEPTH_COMPONENT) ||
+        (format == GL_DEPTH_COMPONENT && (type == GL_UNSIGNED_INT_24_8_EXT) != is_packed(internalformat))) {
         dgl_gl_error(GL_INVALID_OPERATION);          /* (depths only into depth textures, and back) */
         return;
     }
@@ -1129,13 +1171,18 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
     free(L->px);
     free(L->idx);
     free(L->comp);
-    L->rgba = L->px = L->idx = L->comp = NULL;
+    free(L->stc);
+    L->rgba = L->px = L->idx = L->comp = L->stc = NULL;
     L->st = DGL_ST_RGBA8;
     L->comp_size = 0;
     if (ifc == DGL_IF_INDEX)
         L->idx = (unsigned char *)calloc((size_t)w * h, 1);
     else
         L->rgba = (unsigned char *)calloc((size_t)w * h, 4);
+    if (is_packed(internalformat) && L->rgba && !(L->stc = (unsigned char *)calloc((size_t)(w ? w : 1) * (h ? h : 1), 1))) {
+        free(L->rgba);
+        L->rgba = NULL;
+    }
     if (!DGL_LEVEL_DEFINED(L)) { L->w = L->h = 0; dgl_gl_error(GL_OUT_OF_MEMORY); return; }
     L->w = w; L->h = h;
     L->ifc = ifc;
@@ -1144,7 +1191,9 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
         if (pixels)
             unpack_idx(pixels, w, h, L->idx, w);
     } else if (ifc == DGL_IF_DEPTH) {               /* (D10: 32-bit depths, never held smaller) */
-        if (pixels)
+        if (pixels && L->stc)
+            unpack_ds(pixels, w, h, (uint32_t *)L->rgba, L->stc, w);
+        else if (pixels)
             unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba, w, dgl_depth_bits(internalformat));
     } else {
         if (pixels)
@@ -1171,11 +1220,11 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
     DGL_GPU_QUIET();                            /* (the texels into the shadow copy; the engine only if it loads them) */
     if (!check_upload(target, level, format, type))
         return;
-    if (format == GL_DEPTH_COMPONENT) {         /* (D10: a depth texture's rectangle) */
+    if (format == GL_DEPTH_COMPONENT || format == GL_DEPTH_STENCIL_EXT) {   /* (D10: a depth texture's rectangle) */
         int face;
         t = target_texture(target, 0, &face);
         L = t ? &t->level[level] : NULL;
-        if (!L || !L->rgba || L->ifc != DGL_IF_DEPTH) {
+        if (!L || !L->rgba || L->ifc != DGL_IF_DEPTH || (format == GL_DEPTH_STENCIL_EXT) != (L->stc != NULL)) {
             dgl_gl_error(GL_INVALID_OPERATION);
             return;
         }
@@ -1186,7 +1235,10 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
         if (w && h) {
             if (dgl_be->tex_change)
                 dgl_be->tex_change(t);
-            unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba + (size_t)y * L->w + x, L->w, dgl_depth_bits(L->ifmt));
+            if (L->stc)
+                unpack_ds(pixels, w, h, (uint32_t *)L->rgba + (size_t)y * L->w + x, L->stc + (size_t)y * L->w + x, L->w);
+            else
+                unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba + (size_t)y * L->w + x, L->w, dgl_depth_bits(L->ifmt));
             t->dirty = 1;
             dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
         }

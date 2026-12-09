@@ -326,6 +326,8 @@ static const char *extensions(void)
             strcat(buf, "GL_ARB_texture_border_clamp ");
         if (c.fbo)
             strcat(buf, "GL_EXT_framebuffer_object ");
+        if (c.packed_ds && c.depth_tex)         /* (D10b) */
+            strcat(buf, "GL_EXT_packed_depth_stencil ");
         if (c.arb_vp)                           /* (D7-D9: where the renderer runs them) */
             strcat(buf, "GL_ARB_vertex_program ");
         if (c.arb_fp)

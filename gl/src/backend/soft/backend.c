@@ -357,6 +357,10 @@ static void target_now(void)
             tg.depth_pitch = -4 * f->width;
             tg.depth_bits = 32;
         }
+        if (f->stencil.kind && f->stencil.stencil) {    /* (D10b: a packed image's plane, GL's rows up as the rest) */
+            tg.stencil = f->stencil.stencil + (size_t)(f->height - 1) * f->width;
+            tg.stencil_pitch = -f->width;
+        }
         {
             int bits = f->depth.kind ? dgl_depth_bits(f->depth.ifmt) : 16;
             depth_res = bits >= 32 ? 4294967295.0 : (double)((1u << bits) - 1u);
@@ -940,6 +944,8 @@ static void caps(dgl_caps *c)
     c->cube = 1;
     c->npot = 1;                                /* (D10b: the reference sampler's any size; the fast spans refuse NPOT) */
     c->rect = 1;
+    c->packed_ds = 1;                           /* (its own stencil plane on a packed image) */
+    c->fbo_levels = 1;                          /* (any level and face: GL's copies drawn into) */
     c->proj_tex = 1;                            /* (D10: the reference spans divide by q at each pixel) */
     c->depth_tex = 1;
     c->border_clamp = 1;
@@ -972,6 +978,20 @@ static void read_depth(int x, int y, int w, int h, float *out)
                                            : (float)(((const uint16_t *)row)[sx] / 65535.0);
             }
             out[(size_t)r * w + c] = v;
+        }
+}
+
+/* (D10b) the window's stencil values at GL's (x, y), rows up */
+static void read_stencil(int x, int y, int w, int h, unsigned char *out)
+{
+    int r, c;
+    if (soft_pending())
+        soft_flush();
+    for (r = 0; r < h; r++)
+        for (c = 0; c < w; c++) {
+            int sx = x + c, sy = rg_sb.height - 1 - (y + r);
+            out[(size_t)r * w + c] = rg_sb.stencil && sx >= 0 && sy >= 0 && sx < rg_sb.width && sy < rg_sb.height
+                ? rg_sb.stencil[(size_t)sy * rg_sb.stencil_pitch + sx] : 0;
         }
 }
 
@@ -1035,6 +1055,7 @@ const dgl_backend dgl_soft_backend = {
     .clear = clear,
     .synced = synced,
     .read_depth = read_depth,
+    .read_stencil = read_stencil,
     .query_begin = query_begin,
     .query_end = query_end,
     .query_poll = query_poll,

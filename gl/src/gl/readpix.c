@@ -15,6 +15,46 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
     unsigned char *row = (unsigned char *)pixels;
     int bpp, stride, i, j, n;
     if (w < 0 || h < 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    if (format == GL_STENCIL_INDEX || format == GL_DEPTH_STENCIL_EXT) {     /* (D10b) stencil values, or packed */
+        const int ds = format == GL_DEPTH_STENCIL_EXT;
+        int b = ds ? (type == GL_UNSIGNED_INT_24_8_EXT ? 4 : 0)
+              : type == GL_UNSIGNED_BYTE || type == GL_BYTE ? 1 : type == GL_UNSIGNED_SHORT || type == GL_SHORT ? 2
+              : type == GL_UNSIGNED_INT || type == GL_INT || type == GL_FLOAT ? 4 : 0;
+        unsigned char *sv;
+        float *d = NULL;
+        if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
+        if (!dgl_ctx.active || (dgl_fbo_bound && !dgl_fbo_ok()))
+            return;
+        if (!(sv = (unsigned char *)malloc((size_t)(w ? w : 1) * (h ? h : 1))) ||
+            (ds && !(d = (float *)malloc((size_t)(w ? w : 1) * (h ? h : 1) * sizeof(float))))) {
+            free(sv);
+            dgl_gl_error(GL_OUT_OF_MEMORY);
+            return;
+        }
+        dgl_sync();
+        if (!dgl_read_stencil(x, y, w, h, sv) || (ds && !dgl_read_depth(x, y, w, h, d))) {
+            free(sv), free(d);
+            dgl_gl_error(GL_INVALID_OPERATION);
+            return;
+        }
+        stride = (w * b + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
+        for (j = 0; j < h; j++, row += stride)
+            for (i = 0; i < w; i++) {
+                const size_t k = (size_t)j * w + i;
+                if (ds) {
+                    const double v = d[k] < 0 ? 0 : d[k] > 1 ? 1 : d[k];
+                    ((uint32_t *)row)[i] = (uint32_t)(v * 16777215.0 + 0.5) << 8 | sv[k];
+                } else
+                    switch (type) {
+                    case GL_FLOAT: ((float *)row)[i] = sv[k]; break;
+                    case GL_UNSIGNED_INT: case GL_INT: ((uint32_t *)row)[i] = sv[k]; break;
+                    case GL_UNSIGNED_SHORT: case GL_SHORT: ((uint16_t *)row)[i] = sv[k]; break;
+                    default: row[i] = sv[k]; break;
+                    }
+            }
+        free(sv), free(d);
+        return;
+    }
     if (format == GL_DEPTH_COMPONENT) {     /* (D10: where the back end reads depths, or a framebuffer object's) */
         float *d;
         int b = type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;

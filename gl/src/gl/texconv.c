@@ -78,6 +78,7 @@ int dgl_ifmt_class(GLint f)
     case GL_COLOR_INDEX12_EXT: case GL_COLOR_INDEX16_EXT:
         return DGL_IF_INDEX;                      /* 8-bit indices, masked by the palette's width */
     case GL_DEPTH_COMPONENT: case GL_DEPTH_COMPONENT16_ARB: case GL_DEPTH_COMPONENT24_ARB: case GL_DEPTH_COMPONENT32_ARB:
+    case GL_DEPTH_STENCIL_EXT: case GL_DEPTH24_STENCIL8_EXT:      /* (D10b: packed; glTexImage2D checks the caps) */
         return DGL_IF_DEPTH;                      /* (D10: where the card draws them; glTexImage2D checks) */
     default:
         return -1;
