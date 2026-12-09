@@ -438,6 +438,30 @@ static const char *const conf_fp[] = {
     "LRP c.z, fragment.texcoord[0].y, s.y, 0.0;\nMOV c.w, 1.0;\nMOV result.color, c;\nEND\n",
 };
 
+/* (D10b) a rectangle lookup: the coordinates scaled by a slot the back end fills (R300FP_KRECT(unit)), not shared with
+ * a literal of the same default value; a cube map's lookup as a 2D one's */
+static void rect_cube(void)
+{
+    static const char *const rp = "!!ARBfp1.0\nTEMP t;\nTEX t, fragment.texcoord[0], texture[1], RECT;\n"
+                                  "MAD result.color, t, {1, 1, 1, 1}, {0.5, 1, 1, 1};\nEND\n";
+    static const char *const cp = "!!ARBfp1.0\nTEMP t;\nTEX t, fragment.texcoord[0], texture[2], CUBE;\n"
+                                  "MOV result.color, t;\nEND\n";
+    static dgl_arbprog ap;
+    static r300_fp o;
+    int i, nrect = 0;
+    CHECK(dgl_arb_parse(PIR_FRAGMENT, rp, (int)strlen(rp), 2, &ap) == 0);
+    CHECK(r300_fp_compile(&ap.prog, &o) == 0);
+    for (i = 0; i < o.nconst; i++)
+        nrect += o.kidx[i] == R300FP_KRECT(1);
+    CHECK(nrect == 1);
+    CHECK(o.tex_units == 2u);
+    CHECK(dgl_arb_parse(PIR_FRAGMENT, cp, (int)strlen(cp), 2, &ap) == 0);
+    CHECK(r300_fp_compile(&ap.prog, &o) == 0);
+    for (i = 0; i < o.nconst; i++)
+        CHECK(o.kidx[i] > R300FP_KRECT(0));
+    CHECK(o.tex_units == 4u);
+}
+
 static void conf_programs(void)
 {
     static dgl_arbprog ap;
@@ -518,6 +542,7 @@ void unit_run(void)
     int n, made = 0, compiled = 0, mism = 0, broke = 0, unfit = 0, trig = 0, skipped = 0, j;
     trig_sweep();
     conf_programs();
+    rect_cube();
     for (n = 0; n < 4000; n++) {
         int f;
         if (make(&p, n & 1 ? 6 : 14) != 0)

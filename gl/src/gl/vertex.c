@@ -598,6 +598,15 @@ void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first,
 void (*dgl_prog_imm)(int index);
 int (*dgl_prog_gate)(void);
 int dgl_prog_route;
+int dgl_prog_route_all;                 /* (D10b) the back end's: every fixed-function triangle by progdraw.c (a check) */
+int dgl_prog_route_tgt;                 /* (D10b) the back end's: those with a cube map or rectangle enabled (units the
+                                         * back end's own fixed function doesn't draw) */
+void dgl_prog_route_update(void)
+{
+    dgl_prog_route = dgl_prog_route_all ||
+                     (dgl_prog_route_tgt && (dgl_gl.texture_cube[0] | dgl_gl.texture_cube[1] | dgl_gl.texture_rect[0] |
+                                             dgl_gl.texture_rect[1]));
+}
 int dgl_progs_on;                       /* (D7/D8: bit 0 vertex, bit 1 fragment programs on: dgl_gl's two flags
                                          * mirrored here, beside the vertex path's data, for its per-vertex test) */
 int dgl_imm_keep;                       /* (D10b) dgl_progs_on, or a list being compiled: immediate mode's vertices

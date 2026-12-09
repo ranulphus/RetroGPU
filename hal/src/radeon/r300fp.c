@@ -122,12 +122,29 @@ static int const_slot(cc *c, int k)
     return c->kslot[k];
 }
 
+/* (D10b) a rectangle unit's (1/w, 1/h, 1, 1), which the back end fills at each draw (kidx R300FP_KRECT(unit)) */
+static int rect_slot(cc *c, int unit)
+{
+    r300_fp *o = c->o;
+    int i;
+    for (i = 0; i < o->nconst; i++)
+        if (o->kidx[i] == R300FP_KRECT(unit))
+            return i;
+    if (o->nconst >= R300FP_CONSTS) {
+        fail(c, "more constants than the R300's 32");
+        return 0;
+    }
+    o->kidx[o->nconst] = (int16_t)R300FP_KRECT(unit);
+    o->klit[o->nconst][0] = o->klit[o->nconst][1] = o->klit[o->nconst][2] = o->klit[o->nconst][3] = 1.0f;
+    return o->nconst++;
+}
+
 static int lit_slot(cc *c, float x, float y, float z, float w)
 {
     r300_fp *o = c->o;
     int i;
     for (i = 0; i < o->nconst; i++)
-        if (o->kidx[i] < 0 && o->klit[i][0] == x && o->klit[i][1] == y && o->klit[i][2] == z && o->klit[i][3] == w)
+        if (o->kidx[i] == -1 && o->klit[i][0] == x && o->klit[i][1] == y && o->klit[i][2] == z && o->klit[i][3] == w)
             return i;
     if (o->nconst >= R300FP_CONSTS) {
         fail(c, "more constants than the R300's 32");
@@ -568,9 +585,12 @@ static void inst(cc *c, const pir_inst *in)
             fail(c, "a shadow target (the R300 family compares in its programs: not yet)");
             break;
         }
-        if (in->target == PIR_TEX_RECT) {
-            fail(c, "a rectangle target (not on the R300 family)");
-            break;
+        if (in->target == PIR_TEX_RECT) {       /* (D10b: the chip's coordinates normalized: s, t times 1/w, 1/h) */
+            const int t = scratch(c), ks = rect_slot(c, (int)in->unit);
+            const opd one = ONE(), kk = K(ks);
+            vec(c, RO_MAD, AO_MAD, t, 15u, 0, &a, &one, NULL);
+            vec(c, RO_MAD, AO_MAD, t, 3u, 0, &a, &kk, NULL);
+            a = T(t);
         }
         src = as_temp(c, a);
         dst = in->d.file == PIR_TEMP && m == 15u ? d : scratch(c);

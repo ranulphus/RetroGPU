@@ -380,6 +380,7 @@
 #define R300_TXWIDTH_SHIFT 0
 #define R300_TXHEIGHT_SHIFT 11
 #define R300_TXPITCH_EN (1u << 31)
+#define R300_TX_FORMAT_CUBIC_MAP (2u << 25)      /* (D10b, TX_FORMAT1: Mesa 20.3.5's r300_reg.h) */
 #define R300_TX_FORMAT1_0 0x44c0
 #define R300_TX_FORMAT_W8Z8Y8X8 0xC
 #define R300_TX_FORMAT_X8 0x0                   /* (RX5's further formats, X.org's) */

@@ -50,7 +50,11 @@ typedef struct {
     unsigned stamp;
     unsigned palgen;                    /* colour-index levels: the palette's generation expanded through */
     const dgl_palette *pal;
-    int      drawn;                     /* (D10) level 0 drawn into by the card (a framebuffer object's): GL's copy older */
+    int      drawn;                     /* (D10) drawn into by the card (a framebuffer object's): GL's copy older; D10b:
+                                         * drawnl[face]'s bit l the levels so */
+    uint16_t drawnl[6];
+    int      cube, pitch_px;            /* (D10b) a cube map (each level's six faces after one another: Mesa's
+                                         * calculate_miptree_layout_r300); a rectangle's pitch in texels (0: none) */
 } xtex;
 
 static unsigned stamp;
@@ -163,7 +167,7 @@ static void flush(void);
 
 /* (D10) A linear level the card drew into, read back into GL's copy (RGBA8, or 32-bit depths), rows in GL's order (a
  * framebuffer object's are drawn so): the engine idle first. */
-static void read_level(uint32_t off, int fmt, int w, int h, unsigned char *dst)
+static void read_level(uint32_t off, int fmt, int w, int h, unsigned char *dst, unsigned char *stc)
 {
     const uint32_t pitch = r300_level_pitch(fmt, w);
     int x, y;
@@ -173,6 +177,8 @@ static void read_level(uint32_t off, int fmt, int w, int h, unsigned char *dst)
         const volatile uint8_t *row = radeon.fb + off + (uint32_t)y * pitch;
         for (x = 0; x < w; x++) {
             unsigned char *p = dst + ((size_t)y * w + x) * 4;
+            if (stc && fmt == R300_TEXF_Z24)    /* (D10b: a packed image's stencil, Z24S8's low byte) */
+                stc[(size_t)y * w + x] = row[4 * x];
             switch (fmt) {
             case R300_TEXF_Z24: {
                 uint32_t d = ((const volatile uint32_t *)row)[x] >> 8;
@@ -199,17 +205,49 @@ static void read_level(uint32_t off, int fmt, int w, int h, unsigned char *dst)
     }
 }
 
-/* (D10) A texture the card drew into: its level 0 into GL's copy, which is then the newer again. */
+/* (D10b) one face's level l: its bytes, and its offset (levels after one another, a cube's six faces each) */
+static uint32_t lvl_bytes(const xtex *x, int l)
+{
+    const int w = x->w >> l ? x->w >> l : 1, h = x->h >> l ? x->h >> l : 1;
+    return r300_level_pitch(x->fmt, w) * (uint32_t)r300_level_rows(x->fmt, h);
+}
+
+static uint32_t lvl_off(const xtex *x, int f, int l)
+{
+    uint32_t o = x->base;
+    int k;
+    for (k = 0; k < l; k++)
+        o += lvl_bytes(x, k) * (x->cube ? 6u : 1u);
+    return o + (uint32_t)f * lvl_bytes(x, l);
+}
+
+/* (D10b) one level of one face the card drew into, into GL's copy */
+static void readback_one(dgl_texture *t, int f, int l)
+{
+    xtex *x = (xtex *)t->be;
+    dgl_level *L;
+    int w, h;
+    if (!x || !(x->drawnl[f] >> l & 1u))
+        return;
+    x->drawnl[f] &= (uint16_t)~(1u << l);
+    L = DGL_FACE_LEVEL(t, f, l);
+    w = x->w >> l ? x->w >> l : 1, h = x->h >> l ? x->h >> l : 1;
+    if (!L->rgba || L->w != w || L->h != h)
+        return;
+    read_level(lvl_off(x, f, l), x->fmt, w, h, L->rgba, L->stc);
+}
+
+/* (D10) A texture the card drew into: its levels (D10b: every one drawn, every face) into GL's copy. */
 static void readback(dgl_texture *t)
 {
     xtex *x = (xtex *)t->be;
-    dgl_level *L = &t->level[0];
+    int f, l;
     if (!x || !x->drawn)
         return;
     x->drawn = 0;
-    if (!L->rgba || L->w != x->w || L->h != x->h)
-        return;
-    read_level(x->base, x->fmt, x->w, x->h, L->rgba);
+    for (f = 0; f < 6; f++)
+        for (l = 0; x->drawnl[f] && l < 16; l++)
+            readback_one(t, f, l);
 }
 
 static void tex_drop(dgl_texture *t)
@@ -300,6 +338,11 @@ static void write_level(uint32_t off, const dgl_level *l, const dgl_palette *pal
             put_texels(d, row, l->w, fmt, family);
         } else
             put_texels(d, l->rgba + (size_t)y * (size_t)l->w * 4u, l->w, fmt, family);
+        if (fmt == R300_TEXF_Z24 && l->stc) {   /* (D10b: a packed one's stencil in Z24S8's low byte) */
+            int k;
+            for (k = 0; k < l->w; k++)
+                d[4 * k] = l->stc[(size_t)y * l->w + k];
+        }
     }
 }
 
@@ -310,7 +353,8 @@ static xtex *prepare(dgl_texture *t)
     xtex *x = (xtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     uint32_t size, o;
-    int family, fmt, cpp, n, i, lw, lh;
+    int family, fmt, cpp, n, i, lw, lh, f;
+    const int rect = t->target == GL_TEXTURE_RECTANGLE_ARB, cube = t->target == GL_TEXTURE_CUBE_MAP_ARB;
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
     if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen))) {
         x->stamp = ++stamp;
@@ -321,16 +365,21 @@ static xtex *prepare(dgl_texture *t)
     if (x && x->drawn)
         readback(t);                            /* (D10: drawn into, then made again: the card's texels kept) */
     lw = log2_of(l0->w), lh = log2_of(l0->h);
-    if ((1 << lw) != l0->w || (1 << lh) != l0->h || lw > 11 || lh > 11) {
-        warn_once(2, "a texture larger than 2048 or not a power of two: drawn untextured");
+    if (rect ? l0->w > 2048 || l0->h > 2048 || pal || l0->ifc == DGL_IF_DEPTH || l0->comp
+             : (1 << lw) != l0->w || (1 << lh) != l0->h || lw > 11 || lh > 11 || (cube && pal)) {
+        warn_once(2, "a texture larger than 2048, not a power of two (but a rectangle), or a paletted cube map or "
+                     "compressed, paletted or depth rectangle: drawn untextured");
         return NULL;
     }
     family = pal ? (pal->opaque ? R300_FAM_RGB : R300_FAM_RGBA) : family_of(l0);
-    /* The levels after the base, as long as they halve. */
-    for (n = 1; n < DGL_MAX_LEVELS && n <= t->max_level; n++) {
-        const dgl_level *l = &t->level[n];
-        int w = l0->w >> n ? l0->w >> n : 1, h = l0->h >> n ? l0->h >> n : 1;
-        if (!(pal ? l->idx != NULL : l->rgba != NULL) || l->w != w || l->h != h)
+    /* The levels after the base, as long as they halve (D10b: a rectangle one; a cube map's on every face). */
+    for (n = 1; !rect && n < DGL_MAX_LEVELS && n <= t->max_level; n++) {
+        int w = l0->w >> n ? l0->w >> n : 1, h = l0->h >> n ? l0->h >> n : 1, ok = 1;
+        for (f = 0; f < (cube ? 6 : 1) && ok; f++) {
+            const dgl_level *l = DGL_FACE_LEVEL(t, f, n);
+            ok = (pal ? l->idx != NULL : l->rgba != NULL) && l->w == w && l->h == h;
+        }
+        if (!ok)
             break;
         if (w == 1 && h == 1) {
             n++;
@@ -339,7 +388,7 @@ static xtex *prepare(dgl_texture *t)
     }
     if (n > 12)
         n = 12;
-    fmt = pal ? -1 : dxt_format(t, n);
+    fmt = pal || cube ? -1 : dxt_format(t, n);
     if (fmt < 0)
         fmt = chip_format(l0, pal != NULL);
     else {
@@ -349,7 +398,7 @@ static xtex *prepare(dgl_texture *t)
                      fmt <= R300_TEXF_DXT1A ? 1 : fmt == R300_TEXF_DXT3 ? 3 : 5, l0->w, l0->h, n);
     }
     cpp = r300_tex_cpp(fmt);
-    size = r300_mip_offset_fmt(fmt, l0->w, l0->h, n);
+    size = r300_mip_offset_fmt(fmt, l0->w, l0->h, n) * (cube ? 6u : 1u);
     {
         /* Made again (its levels or palette changed): into a new block, the old one retired until the next sync. */
         xtex *old = (xtex *)t->be;
@@ -380,11 +429,13 @@ static xtex *prepare(dgl_texture *t)
     /* (the engine idle before the CPU writes its memory, as on the Rage 128: a clear's fill still queued) */
     flush();
     radeon_sync(1000000);
-    for (i = 0; i < n; i++)
-        write_level(o + r300_mip_offset_fmt(fmt, l0->w, l0->h, i), &t->level[i], pal, fmt, family);
     x->base = o;
     x->levels = n;
     x->w = l0->w, x->h = l0->h, x->family = family, x->fmt = fmt, x->cpp = cpp;
+    x->cube = cube, x->pitch_px = rect ? (int)(r300_level_pitch(fmt, l0->w) / (uint32_t)cpp) : 0;
+    for (i = 0; i < n; i++)
+        for (f = 0; f < (cube ? 6 : 1); f++)
+            write_level(lvl_off(x, f, i), DGL_FACE_LEVEL(t, f, i), pal, fmt, family);
     x->stamp = ++stamp;
     x->pal = pal;
     x->palgen = pal ? pal->gen : 0;
@@ -428,6 +479,10 @@ static int fbo_check(const dgl_fbo_target *t)
         return 0;                               /* (the X700 and the X1650 Pro are where it was proved) */
     if ((t->color.kind && image_format(&t->color) < 0) || (t->depth.kind && image_format(&t->depth) < 0))
         return 0;
+    if (t->stencil.kind && (!t->depth.kind || image_format(&t->depth) != R300_TEXF_Z24))
+        return 0;                               /* (D10b: a stencil only as depth's own Z24S8) */
+    if (t->color.samples || t->depth.samples)
+        return 0;                               /* (no multisampled framebuffer objects here yet) */
     return 1;
 }
 
@@ -471,11 +526,13 @@ static int image_surface(const dgl_image *im, uint32_t *off, int *fmt, uint32_t 
 {
     if (im->tex) {
         xtex *x = prepare(im->tex);
+        uint32_t o;
         if (!x || (x->fmt != R300_TEXF_ARGB8888 && x->fmt != R300_TEXF_RGB565 && x->fmt != R300_TEXF_Z16 &&
-                   x->fmt != R300_TEXF_Z24))
-            return -1;
+                   x->fmt != R300_TEXF_Z24) || im->level >= x->levels || ((o = lvl_off(x, im->face, im->level)) & 31u))
+            return -1;                          /* (D10b: any level and face, its rows 32-byte aligned as targets') */
         x->drawn = 1;                           /* (from now its texels are the card's: readback before GL reads) */
-        *off = x->base, *fmt = x->fmt, *pitch = r300_level_pitch(x->fmt, x->w);
+        x->drawnl[im->face] |= (uint16_t)(1u << im->level);
+        *off = o, *fmt = x->fmt, *pitch = r300_level_pitch(x->fmt, x->w >> im->level ? x->w >> im->level : 1);
         return 0;
     } else {
         rbsurf *s = rb_surface(im);
@@ -496,18 +553,92 @@ static void fbo_readback(const dgl_image *im)
     }
     for (i = 0; i < RBS; i++)
         if (rbs[i].mem && rbs[i].mem == im->mem && rbs[i].drawn) {
-            read_level(rbs[i].base, rbs[i].fmt, rbs[i].w, rbs[i].h, (unsigned char *)im->mem);
+            read_level(rbs[i].base, rbs[i].fmt, rbs[i].w, rbs[i].h, (unsigned char *)im->mem, im->stencil);
             rbs[i].drawn = 0;
         }
 }
 
 static void tex_readback(dgl_texture *t, int face, int level)
 {
-    if (face == 0 && level == 0)
-        readback(t);
+    xtex *x = (xtex *)t->be;
+    int f;
+    readback_one(t, face, level);
+    if (x) {                                    /* (none drawn left: the whole texture's flag down) */
+        for (f = 0; f < 6 && !x->drawnl[f]; f++)
+            ;
+        if (f == 6)
+            x->drawn = 0;
+    }
 }
 
 static void tex_change(dgl_texture *t) { readback(t); }   /* (GL's copy about to change: the card's texels first) */
+
+static int ms_n;
+static void target_vars(const dgl_fbo_target *fbt);
+
+/* (D10b) glBlitFramebufferEXT: the front end's resampled pixels written by the CPU straight into the card's memory, the
+ * window's buffers (rows from the top, linear: 565 or ARGB8888, Z16 or Z24S8 with its stencil byte) or the draw
+ * framebuffer's surfaces (linear, GL's rows), then the card's (drawn). Not into a multisampled window (its buffers
+ * tiled): refused. */
+static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target *dst, const int d[4], GLbitfield mask,
+                GLenum filter)
+{
+    int r[4], x, y, w, h, cfmt = 0, zfmt = 0, has_c = 0, has_z = 0;
+    uint32_t coff = 0, zoff = 0, cp = 0, zp = 0;
+    unsigned char *rgba, *stc;
+    float *dep;
+    GLenum e;
+    (void)src;
+    if (!dst && ms_n)
+        return 0;
+    w = dst ? dst->width : rg_radeon.width, h = dst ? dst->height : rg_radeon.height;
+    if ((e = dgl_blit_resample(s, d, mask, filter, w, h, r, &rgba, &dep, &stc)) != 0) {
+        dgl_gl_error(e);
+        return 1;
+    }
+    if (dst) {
+        has_c = dst->draw_color && image_surface(&dst->color, &coff, &cfmt, &cp) == 0;
+        has_z = dst->depth.kind && image_surface(&dst->depth, &zoff, &zfmt, &zp) == 0;
+    } else {
+        coff = rg_radeon_color_off(dgl_ctx.draw_front), cp = (uint32_t)rg_radeon.pitch_bytes, has_c = 1;
+        cfmt = rg_radeon.bpp == 32 ? R300_TEXF_ARGB8888 : R300_TEXF_RGB565;
+        if (rg_radeon.z_off)
+            zoff = rg_radeon.z_off, zp = (uint32_t)rg_radeon.z_pitch_bytes, has_z = 1,
+            zfmt = rg_radeon.depth_bits == 24 ? R300_TEXF_Z24 : R300_TEXF_Z16;
+    }
+    flush();
+    radeon_sync(1000000);
+    for (y = r[1]; y < r[3]; y++)
+        for (x = r[0]; x < r[2]; x++) {
+            const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]);
+            const uint32_t row = (uint32_t)(dst ? y : h - 1 - y);
+            if (rgba && has_c) {
+                const unsigned char *c = rgba + o * 4;
+                volatile uint8_t *q = radeon.fb + coff + row * cp;
+                if (cfmt == R300_TEXF_RGB565)
+                    ((volatile uint16_t *)q)[x] = (uint16_t)(((c[0] * 31u + 127u) / 255u) << 11 |
+                                                             ((c[1] * 63u + 127u) / 255u) << 5 | ((c[2] * 31u + 127u) / 255u));
+                else
+                    ((volatile uint32_t *)q)[x] = (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+            }
+            if ((dep || stc) && has_z) {
+                volatile uint8_t *q = radeon.fb + zoff + row * zp;
+                if (zfmt == R300_TEXF_Z16) {
+                    if (dep)
+                        ((volatile uint16_t *)q)[x] = (uint16_t)((dep[o] < 0 ? 0 : dep[o] > 1 ? 1 : dep[o]) * 65535.0 + 0.5);
+                } else {
+                    uint32_t v = ((volatile uint32_t *)q)[x];
+                    if (dep)
+                        v = (uint32_t)((dep[o] < 0 ? 0 : dep[o] > 1 ? 1 : dep[o]) * 16777215.0 + 0.5) << 8 | (v & 255u);
+                    if (stc)
+                        v = (v & 0xffffff00u) | stc[o];
+                    ((volatile uint32_t *)q)[x] = v;
+                }
+            }
+        }
+    free(rgba), free(dep), free(stc);
+    return 1;
+}
 
 /* (D10) The window's depths (linear, Z16 or Z24S8 with the depth in bits 8-31), GL's rows up: depth copies and
  * glReadPixels. */
@@ -654,6 +785,7 @@ static int valid_ok;                    /* the chip's state is GL's now (until a
  * pixels, colour offset and pitch in bytes; rows_up while it is a framebuffer object's, drawn in GL's row order (no
  * flip: the viewport, the scissor and culling's sign follow); valid_proj the projective units validated for */
 static int tg_w, tg_h, tg_cbytes, tg_zbits, tg_zpx, rows_up;
+static int tg_stencil;                  /* (D10b) the target has a stencil: the window's Z24S8, or a packed attachment's */
 static uint32_t tg_zoff, tg_coff, tg_cpitch;
 static unsigned valid_proj;
 static const dgl_texture *valid_tex[2];
@@ -745,16 +877,16 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
         return x;
     }
     /* (the anisotropy and bias as drawn: 1 and 0 where the caps offer none, every chip but the R500) */
-    r300_unit_tex_q(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
+    r300_unit_tex_x(hw, x->base, x->w, x->h, mip ? x->levels : 1, min, mipf, t->mag_filter == GL_LINEAR,
                     wrap_of(t->wrap_s), wrap_of(t->wrap_t), x->fmt,
-                    dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit));
+                    dgl_tex_aniso_on(t) ? (int)(dgl_tex_aniso(t) + 0.5f) : 1, bias256(gl_unit), x->pitch_px, x->cube);
     if (t->wrap_s == GL_CLAMP_TO_BORDER_ARB || t->wrap_t == GL_CLAMP_TO_BORDER_ARB)
         r300_unit_border(hw, border_of(t));
     return x;
 }
 
 /* (D10) The target's tg_* and rows_up: the window's, or the framebuffer object's surfaces (made where needed) */
-static int ms_n, ms_pitch, ms_rows;
+static int ms_pitch, ms_rows;
 static uint32_t ms_col, ms_z, ms_col_blk, ms_z_blk;
 static void target_vars(const dgl_fbo_target *fbt)
 {
@@ -771,8 +903,10 @@ static void target_vars(const dgl_fbo_target *fbt)
         tg_zbits = zf < 0 ? 0 : zf == R300_TEXF_Z16 ? 16 : 24;
         tg_zoff = zo, tg_zpx = zf < 0 ? 0 : (int)(zp / (zf == R300_TEXF_Z16 ? 2u : 4u));
         tg_coff = co, tg_cpitch = cp;
+        tg_stencil = tg_zbits == 24 && fbt->stencil.kind;
         return;
     }
+    tg_stencil = rg_radeon.z_off && rg_radeon.depth_bits == 24;
     tg_w = rg_radeon.width, tg_h = rg_radeon.height;
     tg_cbytes = rg_radeon.bpp == 32 ? 4 : 2;
     tg_zbits = rg_radeon.z_off ? rg_radeon.depth_bits : 0;
@@ -877,13 +1011,13 @@ static void validate(void)
     if (tg_zbits) {
         if (dgl_gl.depth_test)
             r300_depth(tg_zoff, tg_zpx, tg_zbits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
-        else if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up)
+        else if (dgl_gl.stencil_test && tg_zbits == 24 && tg_stencil)
             r300_depth(tg_zoff, tg_zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
         else
             r300_depth(0, 0, tg_zbits, -1, 0);
     } else
         r300_depth(0, 0, 16, -1, 0);            /* (D10: a framebuffer object without depth: the test off) */
-    if (dgl_gl.stencil_test && tg_zbits == 24 && !rows_up) {    /* (no stencil in a framebuffer object yet: D10) */
+    if (dgl_gl.stencil_test && tg_zbits == 24 && tg_stencil) {  /* (D10b: a framebuffer object's packed one too) */
         r300_stencil(1, zs_of(dgl_gl.stencil_func), dgl_gl.stencil_ref < 0 ? 0 : dgl_gl.stencil_ref > 255 ? 255 : dgl_gl.stencil_ref,
                      (int)(dgl_gl.stencil_mask & 255u), (int)(dgl_gl.stencil_writemask & 255u), sop(dgl_gl.stencil_fail),
                      sop(dgl_gl.stencil_zfail), sop(dgl_gl.stencil_zpass));
@@ -947,7 +1081,8 @@ static int rb_begin(void)
         return 0;
     if (radeon_cp_stuck || radeon_stalled)
         stuck_end();
-    prog_mode = (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route) && progs_ok();     /* (D7-D9) */
+    prog_mode = (dgl_gl.vp_enabled | dgl_gl.fp_enabled | dgl_prog_route_all) && progs_ok();     /* (D7-D9; D10b: a
+                                                 * cube map's or rectangle's route sets it at its own draws) */
     pready = 0;
     validate();
     return 1;
@@ -1814,7 +1949,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     if (radeon_cp_stuck || radeon_stalled)
         return 0;                               /* (rb_begin's stop says it) */
     if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || dgl_gl.shade_model == GL_FLAT ||
-        (dgl_gl.lighting && dgl_gl.light_two_side) || dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) {
+        (dgl_gl.lighting && dgl_gl.light_two_side) || dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1] ||
+        dgl_gl.texture_rect[0] || dgl_gl.texture_rect[1]) {    /* (D10b: those by progdraw.c's route) */
         tnl_no[1]++;
         return 0;
     }
@@ -1997,15 +2133,26 @@ static int p_kn = -1;
 static int p_src[8], p_nvec;                    /* each vector's input (PIR_FI_*), how many */
 static unsigned long pdraws, pskipped;
 
-/* A program's lookups the chip draws: 1D and 2D textures (no cube maps, 3D or rectangles on this back end) */
+/* A program's lookups the chip draws: 1D and 2D textures, D10b cube maps and rectangles (no 3D) */
 D79 static int targets_ok(const pir_prog *p)
 {
     int i;
     for (i = 0; i < p->n; i++)
         if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXB || p->ins[i].op == PIR_TXP) &&
-            p->ins[i].target != PIR_TEX_1D && p->ins[i].target != PIR_TEX_2D)
+            p->ins[i].target != PIR_TEX_1D && p->ins[i].target != PIR_TEX_2D && p->ins[i].target != PIR_TEX_CUBE &&
+            p->ins[i].target != PIR_TEX_RECT)
             return 0;
     return 1;
+}
+
+/* (D10b) the target a program's lookups on unit u take (2D where none: one per unit, the parser's rule) */
+D79 static int prog_target(const pir_prog *p, unsigned u)
+{
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXP || p->ins[i].op == PIR_TXB) && p->ins[i].unit == u)
+            return p->ins[i].target;
+    return PIR_TEX_2D;
 }
 
 D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
@@ -2070,7 +2217,7 @@ D79 static const r300_fp *pstate_frag(void)
     }
     for (u = 0; u < 16; u++)                    /* (GL's image unit u on the chip's u) */
         if (e->f.tex_units >> u & 1u) {
-            dgl_texture *t = dgl_unit_texture(u);
+            dgl_texture *t = dgl_unit_target_texture(u, prog_target(prog, (unsigned)u));   /* (D10b: by the target) */
             if (t && unit_tex(u, u, t))
                 tx |= 1u << u;
         }
@@ -2084,6 +2231,13 @@ D79 static const r300_fp *pstate_frag(void)
         p_kn = -1;
     }
     r300_fp_consts(&e->f, k, kv);
+    for (u = 0; u < e->f.nconst; u++)           /* (D10b: rectangles' 1/w, 1/h, the compiler's R300FP_KRECT slots) */
+        if (e->f.kidx[u] <= R300FP_KRECT(0)) {
+            const dgl_texture *t = dgl_unit_target_texture(R300FP_KRECT(0) - e->f.kidx[u], PIR_TEX_RECT);
+            kv[u][0] = t && t->level[0].w ? 1.0f / (float)t->level[0].w : 1.0f;
+            kv[u][1] = t && t->level[0].h ? 1.0f / (float)t->level[0].h : 1.0f;
+            kv[u][2] = kv[u][3] = 1.0f;
+        }
     if (p_kn != e->f.nconst || memcmp(kv, p_kv, (size_t)e->f.nconst * sizeof kv[0])) {
         r300_fprog_consts((const float (*)[4])kv, e->f.nconst);
         memcpy(p_kv, kv, (size_t)e->f.nconst * sizeof kv[0]);
@@ -2591,9 +2745,13 @@ static void install(void)
     dgl_sink.end = rb_end;
     dgl_sink.tnl = tnl_enabled() ? rb_tnl : NULL;      /* (D6) */
     dgl_sink.tnl_imm = tnl_enabled();
+    dgl_prog_route_all = dgl_prog_route_tgt = 0;
+    dgl_prog_route_update();
     if (progs_ok()) {                           /* (D7-D9: programs' wide vertices on the R300 and R400 families) */
         const char *f = getenv("DGL_R300_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
-        dgl_prog_route = f && f[0] == '1';
+        dgl_prog_route_all = f && f[0] == '1';
+        dgl_prog_route_tgt = (radeon.flags & (RADEON_R420 | RADEON_R500)) != 0;   /* (D10b: cube maps, rectangles) */
+        dgl_prog_route_update();
         dgl_sink.ptriangle = rb_ptriangle;
         dgl_sink.pline = rb_pline;
         dgl_sink.ppoint = rb_ppoint;
@@ -2772,14 +2930,21 @@ static void clear(GLbitfield mask)
             radeon_set_clip(c[0], c[1], c[2], c[3]);
             radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
         }
-        if ((mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && tg_zbits) {
-            double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
-            uint32_t v = tg_zbits == 24 ? (uint32_t)(d * 16777215.0 + 0.5) << 8 : (uint32_t)(d * 65535.0 + 0.5);
-            if (tg_zbits == 16)
-                v |= v << 16;
-            radeon_set_target(tg_zoff, tg_zpx * (tg_zbits == 16 ? 2 : 4), tg_zbits == 16 ? 16 : 32);
-            radeon_set_clip(c[0], c[1], c[2], c[3]);
-            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, tg_zbits == 24 ? 0xFFFFFF00u : 0xFFFFFFFFu);
+        {
+            const int dz = (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && tg_zbits;
+            const int ds = (mask & GL_STENCIL_BUFFER_BIT) && tg_stencil;   /* (D10b: a packed stencil) */
+            if (dz || ds) {
+                double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
+                uint32_t v = tg_zbits == 24 ? (uint32_t)(d * 16777215.0 + 0.5) << 8 | ((uint32_t)dgl_gl.clear_stencil & 255u)
+                                            : (uint32_t)(d * 65535.0 + 0.5);
+                const uint32_t wm = tg_zbits == 24 ? (dz ? 0xFFFFFF00u : 0u) | (ds ? dgl_gl.stencil_writemask & 255u : 0u)
+                                                   : 0xFFFFFFFFu;
+                if (tg_zbits == 16)
+                    v |= v << 16;
+                radeon_set_target(tg_zoff, tg_zpx * (tg_zbits == 16 ? 2 : 4), tg_zbits == 16 ? 16 : 32);
+                radeon_set_clip(c[0], c[1], c[2], c[3]);
+                radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+            }
         }
         return;
     }
@@ -2855,6 +3020,12 @@ static void caps(dgl_caps *c)
         c->depth_tex = 1;
         c->border_clamp = 1;
         c->proj_tex = 1;
+        c->packed_ds = 1;                       /* (D10b: Z24S8's low byte the stencil) */
+        c->fbo_levels = 1;                      /* (linear levels and cube faces, their rows 32-byte aligned) */
+        c->fbo_blit = 1;                        /* (the CPU's, into the card's linear memory: blit) */
+        if (progs_ok())
+            c->cube = c->rect = 1;              /* (D10b: drawn by programs, the fixed function's through progdraw.c's
+                                                 * route; rectangles' coordinates scaled in r300fp.c) */
     }
     c->hw_tnl = tnl_enabled();                  /* (D6: GL_DGL_hw_tnl while the card's transform draws) */
     if (progs_ok()) {                           /* (D7-D9 on the R300, R400 and R500 families) */
@@ -2968,6 +3139,7 @@ const dgl_backend dgl_r300_backend = {
     .fbo_readback = fbo_readback,
     .fbo_free = fbo_free,
     .tex_readback = tex_readback,
+    .blit = blit,
     .read_depth = read_depth,
     .prog_native = r3_prog_native,
     .query_begin = r3_query_begin,

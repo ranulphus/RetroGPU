@@ -906,6 +906,14 @@ void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int m
 void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
                      int fmt, int aniso, int bias256)
 {
+    r300_unit_tex_x(u, off, w, h, levels, min, mip, mag, wrap_s, wrap_t, fmt, aniso, bias256, 0, 0);
+}
+
+/* (D10b) as r300_unit_tex_q, and: pitch_px non-zero, a rectangle's single level at that pitch (TXPITCH_EN, TX_FORMAT2:
+ * Mesa's stride addressing); cube, a cube map (TX_FORMAT1's CUBIC_MAP, the faces of each level after one another) */
+void r300_unit_tex_x(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                     int fmt, int aniso, int bias256, int pitch_px, int cube)
+{
     const uint32_t o = 4u * (uint32_t)u;
     int bias;
     uint32_t hq;
@@ -928,9 +936,9 @@ void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int
     out(R300_TX_FILTER1_0 + o, ((radeon.flags & RADEON_R500) && r300_aniso_hq && aniso > 1 ? hq << 23 | 1u << 30 : 0u) |
                                ((uint32_t)bias << R300_LOD_BIAS_SHIFT & R300_LOD_BIAS_MASK));
     out(R300_TX_FORMAT0_0 + o, ((uint32_t)(w - 1) << R300_TXWIDTH_SHIFT) | ((uint32_t)(h - 1) << R300_TXHEIGHT_SHIFT) |
-                               ((uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
-    out(R300_TX_FORMAT1_0 + o, r300_tex_format(fmt));
-    out(R300_TX_FORMAT2_0 + o, 0);
+                               (pitch_px ? R300_TXPITCH_EN : (uint32_t)(levels - 1) << R300_TX_MAX_MIP_LEVEL_SHIFT));
+    out(R300_TX_FORMAT1_0 + o, r300_tex_format(fmt) | (cube ? R300_TX_FORMAT_CUBIC_MAP : 0u));
+    out(R300_TX_FORMAT2_0 + o, pitch_px ? (uint32_t)(pitch_px - 1) & 0x1fffu : 0u);
     out(R300_TX_OFFSET_0 + o, radeon.fb_location + off);
     out(R300_TX_BORDER_COLOR_0 + o, 0);
 }

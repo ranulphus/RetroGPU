@@ -8,6 +8,7 @@
 #define R300FP_TEX 32
 #define R300FP_TEMPS 32
 #define R300FP_CONSTS 32
+#define R300FP_KRECT(u) (-2 - (u))              /* (D10b) a slot's kidx: rectangle unit u's (1/w, 1/h, 1, 1), the back end's */
 #define R300FP_NODES 4
 
 typedef struct r300_fp_s {

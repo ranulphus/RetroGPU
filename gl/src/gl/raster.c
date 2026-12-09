@@ -113,6 +113,8 @@ static void set_cap(GLenum cap, int on)
             dgl_color_material_apply();         /* (the current colour is the tracked parameters' from now) */
         if (cap == GL_TEXTURE_CUBE_MAP_ARB && on)
             dgl_gl.texr_used = 1;               /* (vertices carry r from now on) */
+        if (cap == GL_TEXTURE_CUBE_MAP_ARB || cap == GL_TEXTURE_RECTANGLE_ARB)
+            dgl_prog_route_update();            /* (D10b: the back end may draw them by progdraw.c) */
         if (cap == GL_VERTEX_PROGRAM_ARB || cap == GL_FRAGMENT_PROGRAM_ARB) {
             dgl_progs_on = (dgl_gl.vp_enabled ? 1 : 0) | (dgl_gl.fp_enabled ? 2 : 0);
             dgl_imm_keep_now();

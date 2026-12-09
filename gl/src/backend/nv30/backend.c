@@ -3108,7 +3108,9 @@ static void install(void)
     if (tnt2.arch >= 30) {                      /* (D7-D9: programs' wide vertices; the NV30's from P4) */
         const char *f = getenv("DGL_NV_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
         const char *a = getenv("DGL_NV_ARL");  /* (D10b, gap 1: ARL on the card, nv40vp.h's probe variants) */
-        dgl_prog_route = f && f[0] == '1';
+        dgl_prog_route_all = f && f[0] == '1';
+        dgl_prog_route_tgt = 0;
+        dgl_prog_route_update();
         nv40_vp_arl_variant(a ? (unsigned)strtoul(a, NULL, 0) : 0u);
         {
             const char *u = getenv("DGL_NV_UNITS");

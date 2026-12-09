@@ -910,7 +910,9 @@ static void install(void)
     dgl_sink.ptriangle = sb_ptriangle;          /* (D7-D9: programs' wide vertices) */
     {
         const char *f = getenv("DGL_FFF");      /* (D8: the fixed function's fragments by progfff.c, its check) */
-        dgl_prog_route = f && f[0] == '1';
+        dgl_prog_route_all = f && f[0] == '1';
+        dgl_prog_route_tgt = 0;
+        dgl_prog_route_update();
     }
     dgl_sink.pline = sb_pline;
     dgl_sink.ppoint = sb_ppoint;

@@ -446,6 +446,8 @@ void r300_unit_tex(int u, uint32_t off, int w, int h, int levels, int min, int m
  * above 1 the linear filters become anisotropic and TX_FILTER0's MAX_ANISO the ratio (Mesa's r300_anisotropy); with
  * r300_aniso_hq on an R500 also TX_FILTER1's own ratio and HIGH_QUALITY (Mesa's r500_anisotropy, which it keeps for a
  * debug flag: "a performance killer"); the bias in TX_FILTER1's LOD_BIAS, a 32nd of a level (Mesa's r300_state.c) */
+void r300_unit_tex_x(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
+                     int fmt, int aniso, int bias256, int pitch_px, int cube);   /* (D10b) rectangles, cube maps */
 void r300_unit_tex_q(int u, uint32_t off, int w, int h, int levels, int min, int mip, int mag, int wrap_s, int wrap_t,
                      int fmt, int aniso, int bias256);
 extern int r300_aniso_hq;
