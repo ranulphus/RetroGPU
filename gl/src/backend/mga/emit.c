@@ -1400,11 +1400,28 @@ static void wrap_dw(float *f, int dw, int idx)
     }
 }
 
+/* Two vertices of one triangle in one slot of fv[] (indices FAST_SLOTS apart: a 17x17 grid's 16 and 272, or a long
+ * fan's 0 and 256): the later fast_get refills the slot, so the earlier's pointer would show the later vertex and the
+ * triangle come out zero in area, lost (Pilot Islands' terrain, 2026-12-09). */
+#define FAST_CLASH(i, j) ((((unsigned)(i) ^ (unsigned)(j)) & (FAST_SLOTS - 1)) == 0 && (i) != (j))
+static __attribute__((noinline, cold)) const fast_vtx *fast_keep(const fast_vtx *f, fast_vtx *copy)
+{
+    *copy = *f;
+    return copy;
+}
+
 static void fast_tri(GLint ia, GLint ib, GLint ic, GLint ip)
 {
     const uint32_t flat = dgl_gl.shade_model == GL_FLAT ? fast_get(ip)->w.bgra : 0;    /* (first: its slot may be a's) */
-    const fast_vtx *a = fast_get(ia), *b = fast_get(ib), *c = fast_get(ic);
+    const fast_vtx *a = fast_get(ia), *b, *c;
+    fast_vtx ka, kb;
     mga_wvtx w[3];
+    if (FAST_CLASH(ia, ib) || FAST_CLASH(ia, ic))
+        a = fast_keep(a, &ka);
+    b = fast_get(ib);
+    if (FAST_CLASH(ib, ic))
+        b = fast_keep(b, &kb);
+    c = fast_get(ic);
     int64_t area2;
     DGL_FINE_SCOPE(PROF_D_FTRI);
     if ((a->oc | b->oc | c->oc) || !warp_now) {
