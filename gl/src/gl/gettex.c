@@ -77,8 +77,12 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
     case GL_RED: case GL_GREEN: case GL_BLUE: case GL_ALPHA: case GL_LUMINANCE: bpp = 1; break;
     default: dgl_gl_error(GL_INVALID_ENUM); return;
     }
-    if (target != GL_TEXTURE_2D) {             /* (a cube face) */
+    if (target != GL_TEXTURE_2D) {             /* (a cube face; D10b: a rectangle) */
+        int face;
+        dgl_texture *ft = dgl_target_texture(target, &face);
         t = NULL;
+        if (ft && dgl_be->tex_readback)
+            dgl_be->tex_readback(ft, face, level);     /* (D10b: drawn into by a framebuffer object) */
         L = dgl_target_level(target, level);
         if (!L || !DGL_LEVEL_DEFINED(L))
             return;

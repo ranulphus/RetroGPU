@@ -796,19 +796,26 @@ void tnt2_rankine_unit_border(int u, uint32_t border) { m1(0x1a1c + 0x20u * (uin
 void tnt2_rankine_unit_z(int u, uint32_t off, int fmt, int lw, int lh, int min, int mag, int wrap_s, int wrap_t,
                          int rcomp, uint32_t swz, uint32_t border)
 {
+    tnt2_rankine_unit_z2(u, off, fmt, 1 << lw, 1 << lh, 0, 0, min, mag, wrap_s, wrap_t, rcomp, swz, border);
+}
+
+/* (D10b) as unit_z, any size: pitch-linear (pitch bytes a row, the NV40's LINEAR), a rectangle (RECT) */
+void tnt2_rankine_unit_z2(int u, uint32_t off, int fmt, int w, int h, int pitch, int rect, int min, int mag,
+                          int wrap_s, int wrap_t, int rcomp, uint32_t swz, uint32_t border)
+{
     uint32_t v[8];
     /* (Mesa's NV40 codes: Z24 0x10, Z16 0x12; without the compare A16L16 0x15 / A8L8 (L8A8's) 0x0b) */
     const uint32_t code = rcomp >= 0 ? (fmt == TNT2_RK_Z16 ? 0x12u : 0x10u) : (fmt == TNT2_RK_Z16 ? 0x0bu : 0x15u);
     v[0] = off;
-    v[1] = 0x1u | 0x8u | 0x20u | code << 8 | 0x8000u | 1u << 16;
+    v[1] = 0x1u | 0x8u | 0x20u | code << 8 | 0x8000u | 1u << 16 | (pitch ? 0x2000u : 0u) | (rect ? 0x4000u : 0u);
     v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16 | (rcomp >= 0 ? (uint32_t)rcomp << 28 : 0u);
     v[3] = 0x80000000u;
     v[4] = swz;
     v[5] = (min ? 2u : 1u) << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
-    v[6] = (1u << lw) << 16 | (1u << lh);
+    v[6] = (uint32_t)w << 16 | (uint32_t)h;
     v[7] = border;
     tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
-    m1(0x1840 + 4u * (uint32_t)u, 0x00100000u);
+    m1(0x1840 + 4u * (uint32_t)u, 0x00100000u | (uint32_t)(pitch & 0xffff));
     m1(0x0b00 + 4u * (uint32_t)u, tnt2_rk_filtopt40);
 }
 
