@@ -5,6 +5,12 @@
 #include "../../src/gl/gl_draw.h"
 #include <string.h>
 
+/* (progdraw.c isn't linked here: its display-list snapshots, D10b, as when no program attribute was ever given) */
+void *dgl_prog_snapshot_imm(int count) { (void)count; return NULL; }
+void *dgl_prog_snapshot_arrays(GLint lo, GLint hi) { (void)lo, (void)hi; return NULL; }
+void dgl_prog_imm_use(const void *snap, int n) { (void)snap, (void)n; }
+void dgl_prog_imm_done(void) {}
+
 static int ntri;
 static float xs[16];
 static void on_tri(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *p)

@@ -326,6 +326,7 @@ void dgl_ffv_key_make(dgl_ffv_key *k)
         k->tex_matrix[u] = (uint8_t)!(u ? dgl_gl.tex1_identity : dgl_gl.tex_identity);
     }
     k->texr_used = (uint8_t)(dgl_gl.texr_used != 0);
+    k->texq = (uint8_t)(dgl_gl.fp_enabled && dgl_gl.tq_used);
     k->fog = (uint8_t)(dgl_gl.fog != 0);
     k->clip = (uint8_t)dgl_gl.clip_enabled;
 }
@@ -549,7 +550,7 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
     for (u = 0; u < k->units && u < 2; u++) {
         /* vertex.c's: (s, t, r if given else 0, 1), the enabled coordinates generated, then the texture matrix */
         const pir_src in = pir_sw(pir_s(PIR_INPUT, PIR_VI_TEX0 + u), PIR_X, PIR_Y, k->texr_used ? PIR_Z : PIR_ZERO,
-                                  PIR_ONE);
+                                  k->texq ? PIR_W : PIR_ONE);
         pir_src tc = in;
         if (k->texgen_on[u]) {
             const int g = pir_temp(p);

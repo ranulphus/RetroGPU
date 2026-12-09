@@ -600,6 +600,16 @@ int (*dgl_prog_gate)(void);
 int dgl_prog_route;
 int dgl_progs_on;                       /* (D7/D8: bit 0 vertex, bit 1 fragment programs on: dgl_gl's two flags
                                          * mirrored here, beside the vertex path's data, for its per-vertex test) */
+int dgl_imm_keep;                       /* (D10b) dgl_progs_on, or a list being compiled: immediate mode's vertices
+                                         * keep a program's attributes */
+int dgl_prog_attr_used;                 /* (D10b) a program was enabled, or a generic attribute, a set 2-7 or a q
+                                         * other than 1 was given: lists keep a program's attributes */
+int dgl_list_compiling;
+void dgl_imm_keep_now(void)
+{
+    dgl_prog_attr_used |= dgl_progs_on != 0;
+    dgl_imm_keep = dgl_progs_on != 0 || dgl_list_compiling;
+}
 
 /* D9: whether points need more than the plain square: a sprite, or ARB_point_parameters' size by distance and its
  * clamps away from their defaults */
@@ -825,8 +835,8 @@ MGA_HOT static void imm_vertex(float x, float y, float z, float w)
     memcpy(v->tex1, dgl_gl.cur_tex1, sizeof v->tex1);
     if (__builtin_expect(dgl_gl.nrm_used | dgl_gl.texr_used, 0))
         imm_extra(v);
-    if (__builtin_expect(dgl_progs_on & 1, 0) && dgl_prog_imm)
-        dgl_prog_imm((int)(imm.n - 1));         /* (D7: the generic attributes with it) */
+    if (__builtin_expect(dgl_imm_keep, 0) && dgl_prog_imm)
+        dgl_prog_imm((int)(imm.n - 1));         /* (D7: the generic attributes with it; D10b: and q) */
 }
 
 MGA_HOT void APIENTRY glEnd(void)
@@ -842,6 +852,25 @@ MGA_HOT void APIENTRY glEnd(void)
 
 MGA_HOT void dgl_imm_vertex(float x, float y, float z, float w) { imm_vertex(x, y, z, w); }
 
+/* glArrayElement's coordinates of set u from its array: as glTexCoord with the array's size (q divided for the fixed
+ * function, kept as given for programs: D10b, gap 4) */
+static void array_coords(const dgl_array *a, GLint i, int u)
+{
+    float c[4] = { 0, 0, 0, 1 };
+    float *d = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
+    read_comps(a, i, c, a->size >= 4 ? 4 : 3, 0);
+    if (a->size >= 4 || dgl_gl.texr_used) {
+        memcpy(dgl_gl.cur_tq[u], c, sizeof c);
+        dgl_gl.tq_live |= 1u << u;
+        dgl_gl.tq_used |= c[3] != 1.0f;
+        dgl_prog_attr_used |= c[3] != 1.0f;
+        dgl_gl.texr_used = 1;
+    }
+    if (c[3] != 1.0f && c[3] != 0.0f)
+        c[0] /= c[3], c[1] /= c[3], c[2] /= c[3];
+    d[0] = c[0], d[1] = c[1], dgl_gl.cur_texr[u] = c[2];
+}
+
 /* glArrayElement: the attribute commands for element i of each enabled array,
  * then (with the vertex array enabled) the vertex itself, as GL 1.1 defines. */
 void APIENTRY glArrayElement(GLint i)
@@ -854,16 +883,10 @@ void APIENTRY glArrayElement(GLint i)
         read_comps(&dgl_gl.ca, i, v.col, 4, 1);
         memcpy(dgl_gl.cur_color, v.col, sizeof v.col);
     }
-    if (dgl_gl.ta.enabled) {
-        float c[3] = { 0, 0, 0 };
-        read_comps(&dgl_gl.ta, i, c, 3, 0);
-        dgl_gl.cur_tex[0] = c[0], dgl_gl.cur_tex[1] = c[1], dgl_gl.cur_texr[0] = c[2];
-    }
-    if (dgl_gl.ta1.enabled) {
-        float c[3] = { 0, 0, 0 };
-        read_comps(&dgl_gl.ta1, i, c, 3, 0);
-        dgl_gl.cur_tex1[0] = c[0], dgl_gl.cur_tex1[1] = c[1], dgl_gl.cur_texr[1] = c[2];
-    }
+    if (dgl_gl.ta.enabled)
+        array_coords(&dgl_gl.ta, i, 0);
+    if (dgl_gl.ta1.enabled)
+        array_coords(&dgl_gl.ta1, i, 1);
     if (dgl_gl.na.enabled)
         read_normal(&dgl_gl.na, i, dgl_gl.cur_normal);
     if (dgl_gl.va.enabled) {
@@ -879,8 +902,10 @@ MGA_HOT void APIENTRY glTexCoord2f(GLfloat s, GLfloat t)
 {
     dgl_gl.cur_tex[0] = s;
     dgl_gl.cur_tex[1] = t;
-    if (dgl_gl.texr_used)
+    if (dgl_gl.texr_used) {             /* (tq_live is only ever set with texr_used: nothing more on GLQuake's path) */
         dgl_gl.cur_texr[0] = 0;
+        dgl_gl.tq_live &= ~1u;
+    }
 }
 
 MGA_HOT void APIENTRY glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a)

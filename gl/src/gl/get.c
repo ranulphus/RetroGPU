@@ -173,8 +173,14 @@ static int query(GLenum p, double *v)
             const GLfloat *c = dgl_gl.cur_tcx[dgl_gl.active_unit - 2];
             v[0] = c[0]; v[1] = c[1]; v[2] = c[2]; v[3] = c[3];
         } else {
-            const GLfloat *c = dgl_gl.active_unit ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
-            v[0] = c[0]; v[1] = c[1]; v[2] = 0; v[3] = 1;
+            const int u = dgl_gl.active_unit ? 1 : 0;
+            const GLfloat *c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
+            if (dgl_gl.tq_live >> u & 1u) {     /* (D10b: as given, q too) */
+                c = dgl_gl.cur_tq[u];
+                v[0] = c[0]; v[1] = c[1]; v[2] = c[2]; v[3] = c[3];
+            } else {
+                v[0] = c[0]; v[1] = c[1]; v[2] = dgl_gl.texr_used ? dgl_gl.cur_texr[u] : 0; v[3] = 1;
+            }
         }
         return 4;
     }

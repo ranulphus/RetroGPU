@@ -235,9 +235,18 @@ typedef struct {
     GLfloat texenv_color[16][4];        /* (texture.c's environment colours, mirrored for the programs' bindings) */
     unsigned ext_d79;                   /* the D7-D9 extensions this context offers (DGL_X_*: context.c from the caps):
                                          * their enables and calls are GL_INVALID_ENUM without */
+    /* (D10b, gap 4) sets 0 and 1's coordinates as glTexCoord4 / glMultiTexCoord4 / a size-4 array's glArrayElement
+     * gave them, q undivided, for programs (cur_tex, cur_tex1 and cur_texr keep them divided, for the fixed
+     * function): bit u of tq_live while cur_tq[u] holds the coordinates now; tq_used, a q other than 1 was given (the
+     * fixed function's vertex program then hands q on to a fragment program) */
+    GLfloat cur_tq[2][4];
+    unsigned tq_live;
+    int     tq_used;
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;
+extern int dgl_prog_attr_used;          /* (D10b, vertex.c) a program attribute was given: lists keep them */
+void dgl_imm_keep_now(void);            /* (D10b, vertex.c) after dgl_progs_on or a list's compiling changes */
 enum { DGL_X_VP = 1, DGL_X_FP = 2, DGL_X_SPRITE = 4, DGL_X_TWOSIDE = 8, DGL_X_SEPSTENCIL = 16, DGL_X_WRAP = 32,
        DGL_X_QUERY = 64 };
 

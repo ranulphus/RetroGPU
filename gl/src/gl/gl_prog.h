@@ -81,6 +81,8 @@ typedef struct {
     uint8_t texr_used;                  /* r carried */
     uint8_t fog;
     uint8_t clip;                       /* GL_CLIP_PLANEi: bit i */
+    uint8_t texq;                       /* (D10b, gap 4) sets 0-1's q handed on as given (a fragment program on, and a
+                                         * q other than 1 given): else 1, as the fixed function divided it out */
 } dgl_ffv_key;
 
 void dgl_ffv_key_make(dgl_ffv_key *k);

@@ -129,8 +129,14 @@ static void coords4(GLenum target, float s, float t, float r, float q)
     if (u >= 2) {                               /* (D8: a program's set, as given) */
         c = dgl_gl.cur_tcx[u - 2];
         c[0] = s, c[1] = t, c[2] = r, c[3] = q;
+        dgl_prog_attr_used = 1;
         return;
     }
+    c = dgl_gl.cur_tq[u];                       /* (programs read them as given: D10b, gap 4) */
+    c[0] = s, c[1] = t, c[2] = r, c[3] = q;
+    dgl_gl.tq_live |= 1u << u;
+    dgl_gl.tq_used |= q != 1.0f;
+    dgl_prog_attr_used |= q != 1.0f;
     c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
     if (q != 0 && q != 1) {
         s /= q;
@@ -153,6 +159,7 @@ MGA_HOT static void coords(GLenum target, float s, float t, float q)
     if (__builtin_expect(u >= 2, 0)) {          /* (D8: a program's set) */
         c = dgl_gl.cur_tcx[u - 2];
         c[0] = s, c[1] = t, c[2] = 0.0f, c[3] = q;
+        dgl_prog_attr_used = 1;
         return;
     }
     c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
@@ -162,8 +169,10 @@ MGA_HOT static void coords(GLenum target, float s, float t, float q)
     }
     c[0] = s;
     c[1] = t;
-    if (dgl_gl.texr_used)
+    if (dgl_gl.texr_used) {             /* (tq_live is only ever set with texr_used: nothing more on GLQuake's path) */
         dgl_gl.cur_texr[u] = 0;
+        dgl_gl.tq_live &= ~(1u << u);
+    }
 }
 
 /* glMultiTexCoord{1,2,3,4}{d,f,i,s}[v]ARB, written out so dglGetProcAddress's

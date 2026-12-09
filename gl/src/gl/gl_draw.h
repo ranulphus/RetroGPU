@@ -19,6 +19,15 @@ typedef struct {
 extern void (*dgl_prog_draw)(GLenum mode, GLsizei count, const GLint *idx, GLint first, const void *imm);
 extern void (*dgl_prog_imm)(int index);
 extern int (*dgl_prog_gate)(void);
+/* (D10b, gap 4) immediate mode's vertices keep a program's attributes (dgl_prog_imm) while a program is on or a list
+ * is being compiled (dgl_imm_keep_now after either changes); a list's primitives keep them (progdraw.c's snapshots,
+ * NULL when no program attribute was ever given: dgl_prog_attr_used) and install them while they play */
+extern int dgl_imm_keep, dgl_prog_attr_used, dgl_list_compiling;
+void dgl_imm_keep_now(void);
+void *dgl_prog_snapshot_imm(int count);
+void *dgl_prog_snapshot_arrays(GLint lo, GLint hi);
+void dgl_prog_imm_use(const void *snap, int n);
+void dgl_prog_imm_done(void);
 
 /* An input vertex: object position (x, y, z, w), colour 0..1, texcoord. */
 typedef struct { float pos[4], col[4], tex[2], tex1[2], nrm[3], texr[2]; } dgl_vin;   /* tex1: unit 1; texr: r */

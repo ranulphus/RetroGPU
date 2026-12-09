@@ -55,6 +55,8 @@ void dgl_prog_reset(void)
     memset(dgl_gl.prog_env, 0, sizeof dgl_gl.prog_env);
     dgl_gl.vp_enabled = dgl_gl.fp_enabled = dgl_gl.vp_point_size = dgl_gl.vp_two_side = 0;
     dgl_progs_on = 0;
+    dgl_prog_attr_used = 0;
+    dgl_imm_keep_now();
     err_pos = -1;
     err_str[0] = 0;
 }
@@ -396,6 +398,7 @@ static void attr4(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
         return;
     }
     dgl_gl.vattr[index][0] = x, dgl_gl.vattr[index][1] = y, dgl_gl.vattr[index][2] = z, dgl_gl.vattr[index][3] = w;
+    dgl_prog_attr_used = 1;
 }
 
 void APIENTRY glVertexAttrib4fARB(GLuint i, GLfloat x, GLfloat y, GLfloat z, GLfloat w) { attr4(i, x, y, z, w); }

@@ -11,14 +11,30 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- Immediate mode's generic attributes (kept with each vertex while a vertex program is on) ---------------- */
+/* ---- Immediate mode's program attributes (kept with each vertex while a program is on, or a list compiles) ----- */
 
-typedef struct { float g[15][4], tc[DGL_COORD_SETS - 2][4]; } imm_extra;   /* generics 1-15, sets 2-7 (D8) */
+/* generics 1-15, sets 2-7 (D8), and sets 0-1 as given, q too (D10b, gap 4) */
+typedef struct { float g[15][4], tc[DGL_COORD_SETS - 2][4], tq[2][4]; } imm_extra;
 static imm_extra *imm_attr;             /* [vertex] */
-static int imm_cap;
+static int imm_cap, imm_n;              /* (imm_n: the vertices kept since the primitive's first) */
+static const imm_extra *imm_over;       /* while a list's primitive plays: its snapshot (NULL: none) in their place */
+static int imm_over_n, imm_over_on;
+
+/* Set u's coordinates now as a program reads them: as given (q too), or the fixed function's (r 0 until given) */
+static void raw_coords(int u, float d[4])
+{
+    if (dgl_gl.tq_live >> u & 1u)
+        memcpy(d, dgl_gl.cur_tq[u], 4 * sizeof *d);
+    else {
+        const float *c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
+        d[0] = c[0], d[1] = c[1], d[2] = dgl_gl.texr_used ? dgl_gl.cur_texr[u] : 0.0f, d[3] = 1.0f;
+    }
+}
 
 static void keep_imm(int index)
 {
+    if (index == 0)
+        imm_n = 0;
     if (index >= imm_cap) {
         int nc = imm_cap ? imm_cap * 2 : 1024;
         void *n;
@@ -31,6 +47,9 @@ static void keep_imm(int index)
     }
     memcpy(imm_attr[index].g, dgl_gl.vattr[1], sizeof imm_attr[index].g);
     memcpy(imm_attr[index].tc, dgl_gl.cur_tcx, sizeof imm_attr[index].tc);
+    raw_coords(0, imm_attr[index].tq[0]);
+    raw_coords(1, imm_attr[index].tq[1]);
+    imm_n = index + 1;
 }
 
 /* ---- Inputs --------------------------------------------------------------------------------------------------- */
@@ -76,11 +95,20 @@ static void read_generic(const dgl_array *a, int norm, GLint i, float out[4])
         }
 }
 
+/* The program attributes kept with an immediate (or a list's) vertex i, or NULL */
+static const imm_extra *extra_of(GLint i)
+{
+    if (imm_over_on)
+        return i < imm_over_n && imm_over ? &imm_over[i] : NULL;
+    return dgl_progs_on && imm_attr && i < imm_n ? &imm_attr[i] : NULL;
+}
+
 /* The vertex program's inputs for vertex i (from the arrays, or immediate mode's vertex i) */
 static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
 {
     dgl_vin v;
     int g;
+    const imm_extra *ex = imm ? extra_of(i) : NULL;
     memset(in, 0, sizeof(float) * PIR_VI_COUNT * 4);
     if (imm)
         v = imm[i];
@@ -102,10 +130,13 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
         float *d = in[PIR_VI_TEX0 + g];
         if (!imm && a->enabled)
             read_generic(a, 0, i, d);
-        else if (g < 2)
-            continue;
-        else if (imm && imm_attr && i < imm_cap && dgl_gl.vp_enabled)
-            memcpy(d, imm_attr[i].tc[g - 2], sizeof in[0]);
+        else if (g < 2) {                       /* (D10b: as given, q too: kept with the vertex, or GL's now) */
+            if (ex)
+                memcpy(d, ex->tq[g], sizeof in[0]);
+            else if (!imm)
+                raw_coords(g, d);
+        } else if (ex)
+            memcpy(d, ex->tc[g - 2], sizeof in[0]);
         else
             memcpy(d, dgl_gl.cur_tcx[g - 2], sizeof in[0]);
     }
@@ -114,13 +145,61 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
         float *d = in[PIR_VI_GENERIC0 + g];
         if (!imm && dgl_gl.vattr_arr[g].enabled)
             read_generic(&dgl_gl.vattr_arr[g], (int)(dgl_gl.vattr_norm >> g & 1u), i, d);
-        else if (imm && imm_attr && i < imm_cap && dgl_gl.vp_enabled)
-            memcpy(d, imm_attr[i].g[g - 1], sizeof in[0]);
+        else if (ex)
+            memcpy(d, ex->g[g - 1], sizeof in[0]);
         else
             memcpy(d, dgl_gl.vattr[g], sizeof in[0]);
     }
     memcpy(in[PIR_VI_GENERIC0], in[PIR_VI_POS], sizeof in[0]);  /* (generic 0 is the position) */
 }
+
+/* ---- Display lists' snapshots (D10b): a program's attributes of each vertex recorded, installed while it plays -- */
+
+void *dgl_prog_snapshot_imm(int count)
+{
+    imm_extra *s;
+    if (!dgl_prog_attr_used || count <= 0 || imm_n < count || !imm_attr || !(s = malloc((size_t)count * sizeof *s)))
+        return NULL;
+    memcpy(s, imm_attr, (size_t)count * sizeof *s);
+    return s;
+}
+
+void *dgl_prog_snapshot_arrays(GLint lo, GLint hi)
+{
+    imm_extra *s;
+    GLint k;
+    int g;
+    if (!dgl_prog_attr_used || hi < lo || !(s = malloc((size_t)(hi - lo + 1) * sizeof *s)))
+        return NULL;
+    for (k = lo; k <= hi; k++) {
+        imm_extra *e = &s[k - lo];
+        for (g = 0; g < DGL_COORD_SETS; g++) {
+            const dgl_array *a = dgl_tc_array(g);
+            float *d = g < 2 ? e->tq[g] : e->tc[g - 2];
+            if (a->enabled)
+                read_generic(a, 0, k, d);
+            else if (g < 2)
+                raw_coords(g, d);
+            else
+                memcpy(d, dgl_gl.cur_tcx[g - 2], 4 * sizeof *d);
+        }
+        for (g = 1; g < 16; g++)
+            if (dgl_gl.vattr_arr[g].enabled)
+                read_generic(&dgl_gl.vattr_arr[g], (int)(dgl_gl.vattr_norm >> g & 1u), k, e->g[g - 1]);
+            else
+                memcpy(e->g[g - 1], dgl_gl.vattr[g], 4 * sizeof(float));
+    }
+    return s;
+}
+
+void dgl_prog_imm_use(const void *snap, int n)
+{
+    imm_over = (const imm_extra *)snap;
+    imm_over_n = snap ? n : 0;
+    imm_over_on = 1;
+}
+
+void dgl_prog_imm_done(void) { imm_over = NULL, imm_over_n = 0, imm_over_on = 0; }
 
 /* The draw's vertex i as a vertex program reads it (D7: a card's own transform packs its slots from these) */
 void dgl_prog_fetch(GLint i, float in[PIR_VI_COUNT][4])

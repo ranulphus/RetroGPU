@@ -77,12 +77,18 @@ void APIENTRY glVertex4sv(const GLshort *v) { dgl_imm_vertex(v[0], v[1], v[2], v
 /* ---- Texture coordinates ----------------------------------------------------------- */
 static void tc4(float s, float t, float r, float q)
 {
+    float *k = dgl_gl.cur_tq[0];
+    k[0] = s, k[1] = t, k[2] = r, k[3] = q;     /* (programs read them as given: D10b, gap 4) */
+    dgl_gl.tq_live |= 1u;
+    dgl_gl.tq_used |= q != 1.0f;
+    dgl_prog_attr_used |= q != 1.0f;
     if (q != 1.0f && q != 0.0f) {
         s /= q;
         t /= q;
         r /= q;
     }
-    glTexCoord2f(s, t);
+    dgl_gl.cur_tex[0] = s;
+    dgl_gl.cur_tex[1] = t;
     dgl_gl.cur_texr[0] = r;
     dgl_gl.texr_used = 1;               /* (a third coordinate given: vertices carry r from now on) */
 }
