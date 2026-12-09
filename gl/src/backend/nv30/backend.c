@@ -552,7 +552,7 @@ static int fbo_check(const dgl_fbo_target *t)
     uint32_t o;
     int f, cp = -1, zp = -1;
     if ((tnt2.arch != 40 && !nv_d10b()) || cf == -1 || zf == -1)
-        return 0;                               /* (D10b: the NV30's behind DGL_NV30_D10B until bench G) */
+        return 0;                               /* (D10b: the NV30's with nv_d10b, DGL_NV30_D10B=0 off) */
     if (tnt2.arch != 40 && (t->color.samples || t->depth.samples))
         return 0;
     if ((t->color.kind && image_surface(&t->color, &o, &f, 0, &cp) != 0) ||
@@ -1551,13 +1551,15 @@ static void resolve(void);
 #define TNL_ATTRS 0x30du                /* (the inputs sent: position 0, normal 2, colour 3, the sets 8 and 9) */
 typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok, kbase; uint32_t attrib_en, result_en; } tnl_vpc;
 
-/* (D10b) cube maps, rectangles (and on the NV40 any size): on the NV40; the NV30 with DGL_NV30_D10B=1 until bench G */
+/* (D10b) cube maps, rectangles (and on the NV40 any size), and on the NV30 D10's framebuffer objects and depth textures:
+ * on both since bench G's session (2026-12-09: the FX 5200 74/74 at 16 and 32 bits); DGL_NV30_D10B=0 turns the NV30's
+ * off */
 static int nv_d10b(void)
 {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("DGL_NV30_D10B");
-        on = tnt2.arch == 40 || (e && e[0] == '1');
+        on = tnt2.arch == 40 || !(e && e[0] == '0');
     }
     return on;
 }
@@ -3119,8 +3121,8 @@ static void install(void)
         nv40_vp_arl_variant(a ? (unsigned)strtoul(a, NULL, 0) : 0u);
         {
             const char *u = getenv("DGL_NV_UNITS");
-            nv_units = u ? (atoi(u) == 16 ? 16 : 8) : tnt2.arch == 40 ? 16 : 8;   /* (the NV40's 16 proven on the
-                                         * 7600 GT, t57 at 16 units, 2026-12-09; the NV30's after bench G) */
+            nv_units = u ? (atoi(u) == 16 ? 16 : 8) : 16;   /* (16 proven on the 7600 GT and the FX 5200 by t57,
+                                                 * 2026-12-09; DGL_NV_UNITS=8 the old count) */
         }
         dgl_sink.ptriangle = nv_ptriangle;
         dgl_sink.pline = nv_pline;
@@ -3257,7 +3259,7 @@ static void caps(dgl_caps *c)
             tnt2_rk_filtopt40 = (uint32_t)strtoul(e, NULL, 0);
     }
     if (tnt2.arch == 30) {                      /* (D7-D9, P4: the FX 5200: as the NV40's, nvfp.c's NV30 words and
-                                                 * nv30_vp_compile; units 8-15 unproven: 8) */
+                                                 * nv30_vp_compile; D10b: 16 units, t57 on bench G) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;
         c->tex_image_units = nv_units;
@@ -3265,7 +3267,7 @@ static void caps(dgl_caps *c)
         c->stencil_sides = 2;
         c->stencil_wrap = 1;
         c->occlusion_query = 32;
-        if (nv_d10b()) {                        /* (D10b: DGL_NV30_D10B=1 until bench G proves them) */
+        if (nv_d10b()) {                        /* (D10b: proven on bench G's FX 5200; DGL_NV30_D10B=0 off) */
             c->cube = c->rect = 1;
             c->fbo = c->depth_tex = c->border_clamp = c->proj_tex = 1;   /* (D10's, on the NV30) */
             c->packed_ds = c->fbo_levels = c->fbo_blit = 1;
