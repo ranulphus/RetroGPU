@@ -170,11 +170,9 @@ The container needs the host's network so SLiRP's `10.0.2.2` reaches
 `HX-CAPTURE` path, FTP upload, reboot, hang detection and the reset hook;
 frames from it match Loop A pixel for pixel.
 
-With GLOS: `vpc.py start g200 --glos DIR`, where DIR holds `GLOS.EXE`, `GLOSK.BIN`, `keys/HOSTKEY` and
-`keys/AUTHKEYS` (GLOS's `make glos-cache` fills `~/.cache/mga-glide/glos/bin` so, with its public test
-keys). GLOS's SSH port is forwarded to the host's loopback at the port `bench.toml` gives the PC.
-
-Dry run of the SSH transport (2026-10-11, vbench-g200, GLOS at its M5 A8):
+`vpc.py start --glos` (hosted GLOS.EXE before the poller, its SSH port forwarded to the host's loopback) was
+retired with hosted GLOS (2026-12-09); GLOS's native cases boot GLOS's own disks in Loop A instead. The SSH
+transport's dry run it gave, kept as history (2026-10-11, vbench-g200, GLOS at its M5 A8):
 
 | Job | Way | Result |
 |---|---|---|
