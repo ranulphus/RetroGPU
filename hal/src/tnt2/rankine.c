@@ -389,8 +389,11 @@ void tnt2_rankine_target_fbo(uint32_t colour, int cfmt, uint32_t zeta, int zfmt,
     tnt2_methods(RK, 0x0200, v, 3);
     v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
     tnt2_methods(RK, 0x02b8, v, 4);
-    m1(0x022c, (uint32_t)pitch_bytes);                  /* (ZETA_PITCH) */
-    v[0] = (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    if (tnt2.arch == 40) {
+        m1(0x022c, (uint32_t)pitch_bytes);              /* (ZETA_PITCH) */
+        v[0] = (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
+    } else                                              /* (D10b, the NV30: zeta's pitch high, Mesa's nv30_validate_fb) */
+        v[0] = (uint32_t)pitch_bytes << 16 | (uint32_t)pitch_bytes, v[1] = colour, v[2] = zeta;
     tnt2_methods(RK, 0x020c, v, 3);
     v[0] = 0x10000000, v[1] = 0x10000000;
     tnt2_methods(RK, 0x08c0, v, 2);
@@ -807,6 +810,26 @@ void tnt2_rankine_unit_z2(int u, uint32_t off, int fmt, int w, int h, int pitch,
     uint32_t v[8];
     /* (Mesa's NV40 codes: Z24 0x10, Z16 0x12; without the compare A16L16 0x15 / A8L8 (L8A8's) 0x0b) */
     const uint32_t code = rcomp >= 0 ? (fmt == TNT2_RK_Z16 ? 0x12u : 0x10u) : (fmt == TNT2_RK_Z16 ? 0x0bu : 0x15u);
+    if (tnt2.arch != 40) {                      /* (D10b, the NV30 behind DGL_NV30_D10B: nv30-40_3d.xml.h's Z24 0x2a, Z16
+                                                 * 0x2c; without the compare HILO16 0x33 / A8L8 0x1a, as the NV40's
+                                                 * A16L16 / A8L8; swizzled, a power of two: unit_q's NV30 words) */
+        const uint32_t c30 = rcomp >= 0 ? (fmt == TNT2_RK_Z16 ? 0x2cu : 0x2au) : (fmt == TNT2_RK_Z16 ? 0x1au : 0x33u);
+        int lw = 0, lh = 0;
+        while ((1 << lw) < w) lw++;
+        while ((1 << lh) < h) lh++;
+        (void)pitch, (void)rect;
+        v[0] = off;
+        v[1] = 0x1u | 0x8u | 0x20u | c30 << 8 | 0x10000u | (uint32_t)lw << 20 | (uint32_t)lh << 24;
+        v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16 | (rcomp >= 0 ? (uint32_t)rcomp << 28 : 0u);
+        v[3] = 0x40000000u;
+        v[4] = swz;
+        v[5] = (min ? 2u : 1u) << 16 | (mag ? 2u : 1u) << 24 | 0x2000u;
+        v[6] = (uint32_t)w << 16 | (uint32_t)h;
+        v[7] = border;
+        tnt2_methods(RK, 0x1a00 + 0x20u * (uint32_t)u, v, 8);
+        m1(0x0b00 + 4u * (uint32_t)u, 4);
+        return;
+    }
     v[0] = off;
     v[1] = 0x1u | 0x8u | 0x20u | code << 8 | 0x8000u | 1u << 16 | (pitch ? 0x2000u : 0u) | (rect ? 0x4000u : 0u);
     v[2] = (uint32_t)wrap_s | (uint32_t)wrap_t << 8 | 1u << 16 | (rcomp >= 0 ? (uint32_t)rcomp << 28 : 0u);

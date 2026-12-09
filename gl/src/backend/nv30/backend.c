@@ -544,13 +544,16 @@ static int image_format(const dgl_image *im)
 }
 
 static int image_surface(const dgl_image *im, uint32_t *off, int *fmt, int mark, int *pitch);
+static int nv_d10b(void);
 
 static int fbo_check(const dgl_fbo_target *t)
 {
     int cf = t->color.kind ? image_format(&t->color) : -2, zf = t->depth.kind ? image_format(&t->depth) : -2;
     uint32_t o;
     int f, cp = -1, zp = -1;
-    if (tnt2.arch != 40 || cf == -1 || zf == -1)
+    if ((tnt2.arch != 40 && !nv_d10b()) || cf == -1 || zf == -1)
+        return 0;                               /* (D10b: the NV30's behind DGL_NV30_D10B until bench G) */
+    if (tnt2.arch != 40 && (t->color.samples || t->depth.samples))
         return 0;
     if ((t->color.kind && image_surface(&t->color, &o, &f, 0, &cp) != 0) ||
         (t->depth.kind && image_surface(&t->depth, &o, &f, 0, &zp) != 0))
@@ -3260,8 +3263,11 @@ static void caps(dgl_caps *c)
         c->stencil_sides = 2;
         c->stencil_wrap = 1;
         c->occlusion_query = 32;
-        if (nv_d10b())                          /* (D10b: DGL_NV30_D10B=1 until bench G proves them) */
+        if (nv_d10b()) {                        /* (D10b: DGL_NV30_D10B=1 until bench G proves them) */
             c->cube = c->rect = 1;
+            c->fbo = c->depth_tex = c->border_clamp = c->proj_tex = 1;   /* (D10's, on the NV30) */
+            c->packed_ds = c->fbo_levels = c->fbo_blit = 1;
+        }
     }
     c->hw_tnl = tnl_enabled();                  /* (D4, D6: GL_DGL_hw_tnl while the card's transform draws) */
 }
