@@ -110,7 +110,7 @@ void ct_run(void)
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
     glBindTexture(GL_TEXTURE_2D, tex[0]);
     for (l = 0; l < 6; l++)
-        quad(20 + 100.0f * l, 300, 90, 160, (float)(1 << l), (float)(1 << l));
+        quad(20 + 100.0f * l, 300, 64, 160, (float)(1 << l), (float)(1 << l));   /* (64 wide: lambda a whole level) */
     glBindTexture(GL_TEXTURE_2D, tex[1]);
     quad(20, 20, 256, 256, 1, 1);
     glBindTexture(GL_TEXTURE_2D, tex[2]);

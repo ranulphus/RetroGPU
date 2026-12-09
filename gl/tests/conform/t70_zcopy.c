@@ -1,7 +1,7 @@
 /* t70: depth copies into depth textures (glCopyTexImage2D / glCopyTexSubImage2D from the depth buffer; D10b: on the
  * card where the back end can), shown as luminance (GL_DEPTH_TEXTURE_MODE_ARB, no compare).
  * 1. scenes of overlapping depth-tested triangles at many depths drawn into the window, a 128x96 rectangle round one
- *    of them copied (glCopyTexImage2D, GL_DEPTH_COMPONENT24), drawn on a quad;
+ *    of them copied (glCopyTexImage2D, GL_DEPTH_COMPONENT24; 128x128: no NPOT needed), drawn on a quad;
  * 2. the same texture with a 48x32 part replaced from elsewhere in the window (glCopyTexSubImage2D at 40, 30);
  * 3. a depth renderbuffer of a framebuffer object drawn into (its own scene), its depths copied while it is bound.
  * Frame t70_0. The test's own checks: the copy read back (glGetTexImage of GL_DEPTH_COMPONENT) against the window's
@@ -78,7 +78,7 @@ void ct_run(void)
     glColor3f(0.5f, 0.5f, 0.5f);
     glPushMatrix();                             /* (inside the rectangle copied, and where the part comes from) */
     glTranslatef(200, 150, 0);
-    scene(128, 96, 0);
+    scene(128, 128, 0);
     glPopMatrix();
     glPushMatrix();
     glTranslatef(400, 290, 0);
@@ -86,20 +86,20 @@ void ct_run(void)
     glPopMatrix();
 
     glBindTexture(GL_TEXTURE_2D, tex[0]);       /* 1 */
-    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 200, 150, 128, 96, 0);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 200, 150, 128, 128, 0);
     params();
     glBindTexture(GL_TEXTURE_2D, tex[1]);       /* 2 */
-    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 200, 150, 128, 96, 0);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 200, 150, 128, 128, 0);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 40, 30, 420, 300, 48, 32);
     params();
     {                                           /* (the whole copy against the window's depths read back) */
-        float *want = (float *)malloc(128 * 96 * sizeof(float)), worst = 0;
+        float *want = (float *)malloc(128 * 128 * sizeof(float)), worst = 0;
         int i, near = 0;
-        got = (float *)malloc(128 * 96 * sizeof(float));
-        glReadPixels(200, 150, 128, 96, GL_DEPTH_COMPONENT, GL_FLOAT, want);
+        got = (float *)malloc(128 * 128 * sizeof(float));
+        glReadPixels(200, 150, 128, 128, GL_DEPTH_COMPONENT, GL_FLOAT, want);
         glBindTexture(GL_TEXTURE_2D, tex[0]);
         glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, got);
-        for (i = 0; i < 128 * 96; i++) {
+        for (i = 0; i < 128 * 128; i++) {
             const float d = fabsf(got[i] - want[i]);
             worst = d > worst ? d : worst;
             near += want[i] < 0.99f;
@@ -114,16 +114,16 @@ void ct_run(void)
         glGenRenderbuffersEXT(1, &rb);
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
         glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, rb);
-        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT24_ARB, 128, 96);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT24_ARB, 128, 128);
         glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, rb);
         glDrawBuffer(GL_NONE);
         glReadBuffer(GL_NONE);
         if (glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT) {
-            ortho(128, 96);
+            ortho(128, 128);
             glClear(GL_DEPTH_BUFFER_BIT);
-            scene(128, 96, 1.3f);
+            scene(128, 128, 1.3f);
             glBindTexture(GL_TEXTURE_2D, tex[2]);
-            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 0, 0, 128, 96, 0);
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24_ARB, 0, 0, 128, 128, 0);
             params();
         } else
             ct_log("depth-only framebuffer not complete: panel 3 empty");

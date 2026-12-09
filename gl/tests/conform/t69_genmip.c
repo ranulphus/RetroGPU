@@ -3,8 +3,8 @@
  * 1. a 64x64 texture uploaded, its levels generated;
  * 2. a 128x128 texture drawn into through a framebuffer object (a few coloured triangles), then generated (on a card:
  *    the levels from the card's own level 0);
- * 3. a 45x27 texture generated (odd sizes: GL_ARB_texture_non_power_of_two; skipped without it);
- * Frame t69_0. The test's own checks: GL_TEXTURE_MAX_LEVEL 2 stops it at level 2 (level 3 stays undefined); a cube
+ * 3. a 45x27 texture generated (odd sizes: GL_ARB_texture_non_power_of_two): frame t69_1 (skipped without it);
+ * Frames t69_0 (1 and 2) and t69_1. The test's own checks: GL_TEXTURE_MAX_LEVEL 2 stops it at level 2 (level 3 stays undefined); a cube
  * map's six faces get their levels (sizes read back). Skipped without GL_EXT_framebuffer_object. */
 #define GL_GLEXT_PROTOTYPES 1
 #include "ct.h"
@@ -45,7 +45,7 @@ static void row(GLuint t, float y)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     for (l = 0; l < 6; l++)
-        quad(20 + 100.0f * l, y, 90, 130, (float)(1 << l), (float)(1 << l));
+        quad(20 + 100.0f * l, y, 64, 130, (float)(1 << l), (float)(1 << l));   /* (64 wide: lambda a whole level, no card at a rounding point) */
 }
 
 static void ortho(int w, int h)
@@ -132,14 +132,19 @@ void ct_run(void)
     glEnable(GL_TEXTURE_2D);
     row(tex[0], 330);
     row(tex[1], 175);
-    if (ct_has("GL_ARB_texture_non_power_of_two")) {   /* 3 */
+    glDisable(GL_TEXTURE_2D);
+    ct_frame("t69_0");
+    if (ct_has("GL_ARB_texture_non_power_of_two")) {   /* 3: a frame of its own */
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, tex[2]);
         p = pattern(45, 27);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 45, 27, 0, GL_RGBA, GL_UNSIGNED_BYTE, p);
         free(p);
         glGenerateMipmapEXT(GL_TEXTURE_2D);
         row(tex[2], 20);
-    }
-    glDisable(GL_TEXTURE_2D);
-    ct_frame("t69_0");
+        glDisable(GL_TEXTURE_2D);
+        ct_frame("t69_1");
+    } else
+        ct_log("CT-SKIP-FRAME t69_1 no GL_ARB_texture_non_power_of_two");
 }

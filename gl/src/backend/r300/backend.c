@@ -2763,6 +2763,29 @@ static void install(void)
     pfp_next = 0;
 }
 
+/* (D10b) A framebuffer object's surface filled in the clip c: by the 2D engine where its pitch is a whole number of
+ * 64-byte units (the engine's), else (a small level's 32-byte rows) by the CPU, the engine idle first */
+static void fbo_fill(uint32_t off, int pitch, int bytes, const int c[4], uint32_t v, uint32_t wm)
+{
+    int x, y;
+    if (!(pitch & 63)) {
+        radeon_set_target(off, pitch, bytes * 8);
+        radeon_set_clip(c[0], c[1], c[2], c[3]);
+        radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+        return;
+    }
+    flush();
+    radeon_sync(1000000);
+    for (y = c[1]; y < c[3]; y++)
+        for (x = c[0]; x < c[2]; x++) {
+            volatile uint8_t *q = radeon.fb + off + (uint32_t)y * (uint32_t)pitch;
+            if (bytes == 2)
+                ((volatile uint16_t *)q)[x] = (uint16_t)((((volatile uint16_t *)q)[x] & ~wm) | (v & wm));
+            else
+                ((volatile uint32_t *)q)[x] = (((volatile uint32_t *)q)[x] & ~wm) | (v & wm);
+        }
+}
+
 static uint32_t ub(float v)
 {
     float f = v * 255.0f + 0.5f;
@@ -2926,9 +2949,7 @@ static void clear(GLbitfield mask)
                 wm = (m[0] ? 0xF800u : 0) | (m[1] ? 0x07E0u : 0) | (m[2] ? 0x001Fu : 0);
                 wm |= wm << 16;
             }
-            radeon_set_target(tg_coff, (int)tg_cpitch, tg_cbytes * 8);
-            radeon_set_clip(c[0], c[1], c[2], c[3]);
-            radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+            fbo_fill(tg_coff, (int)tg_cpitch, tg_cbytes, c, v, wm);
         }
         {
             const int dz = (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask && tg_zbits;
@@ -2941,9 +2962,7 @@ static void clear(GLbitfield mask)
                                                    : 0xFFFFFFFFu;
                 if (tg_zbits == 16)
                     v |= v << 16;
-                radeon_set_target(tg_zoff, tg_zpx * (tg_zbits == 16 ? 2 : 4), tg_zbits == 16 ? 16 : 32);
-                radeon_set_clip(c[0], c[1], c[2], c[3]);
-                radeon_fill_masked(c[0], c[1], c[2] - c[0], c[3] - c[1], v, wm);
+                fbo_fill(tg_zoff, tg_zpx * (tg_zbits == 16 ? 2 : 4), tg_zbits == 16 ? 2 : 4, c, v, wm);
             }
         }
         return;
