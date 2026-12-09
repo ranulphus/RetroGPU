@@ -37,6 +37,18 @@
 /* (D10b, gap 3) the image units programs get: 16 on the NV40 (Mesa's contiguous unit methods for 8-15, which rnndb
  * doesn't document, proven on the 7600 GT), 8 on the NV30 until proven; DGL_NV_UNITS=8 or 16 to choose */
 static int nv_units = 8;
+static int nv_units_set;
+/* (D10b) the image units programs get: 16, or DGL_NV_UNITS=8; set at the first need, caps() or install() whichever
+ * comes first (the front end caches the caps it reads at a context's start, which may be before install) */
+static void nv_units_init(void)
+{
+    const char *u;
+    if (nv_units_set)
+        return;
+    u = getenv("DGL_NV_UNITS");
+    nv_units = u ? (atoi(u) == 16 ? 16 : 8) : 16;
+    nv_units_set = 1;
+}
 
 
 #define GUARD 2.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
@@ -3119,11 +3131,7 @@ static void install(void)
         dgl_prog_route_tgt = 0;
         dgl_prog_route_update();
         nv40_vp_arl_variant(a ? (unsigned)strtoul(a, NULL, 0) : 0u);
-        {
-            const char *u = getenv("DGL_NV_UNITS");
-            nv_units = u ? (atoi(u) == 16 ? 16 : 8) : 16;   /* (16 proven on the 7600 GT and the FX 5200 by t57,
-                                                 * 2026-12-09; DGL_NV_UNITS=8 the old count) */
-        }
+        nv_units_init();
         dgl_sink.ptriangle = nv_ptriangle;
         dgl_sink.pline = nv_pline;
         dgl_sink.ppoint = nv_ppoint;
@@ -3250,6 +3258,7 @@ static void caps(dgl_caps *c)
          * 8 units until DRK4 proves units 8-15; sprites as quads) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;
+        nv_units_init();
         c->tex_image_units = nv_units;
         c->point_sprite = 1;
         c->stencil_sides = 2;                   /* (D9: STENCIL(1), the back faces'; GL's wrap operations as they are) */
@@ -3262,6 +3271,7 @@ static void caps(dgl_caps *c)
                                                  * nv30_vp_compile; D10b: 16 units, t57 on bench G) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;
+        nv_units_init();
         c->tex_image_units = nv_units;
         c->point_sprite = 1;
         c->stencil_sides = 2;
