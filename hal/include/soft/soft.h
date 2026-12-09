@@ -148,6 +148,9 @@ typedef struct {
 
 /* D9: the primitives that follow face back (1) or front (0), for two-sided stencil */
 void soft_face(int back);
+void soft_put_rgba(int x, int y, const uint8_t c[4]);   /* (D10b: glBlitFramebufferEXT's pixels, as they are) */
+void soft_put_depth(int x, int y, double z);
+void soft_put_stencil(int x, int y, unsigned v);
 
 /* D8: a fragment program's triangle: window vertices (x, y down, z 0..1, 1/w) with n varyings (perspective-correct),
  * rasterised in 2x2 quads; shade gives the four fragments' colours and depths (cover: bit p, pixel p inside: 0 top

@@ -946,6 +946,7 @@ static void caps(dgl_caps *c)
     c->rect = 1;
     c->packed_ds = 1;                           /* (its own stencil plane on a packed image) */
     c->fbo_levels = 1;                          /* (any level and face: GL's copies drawn into) */
+    c->fbo_blit = 1;                            /* (glBlitFramebufferEXT: the front end's resampling; no multisample) */
     c->proj_tex = 1;                            /* (D10: the reference spans divide by q at each pixel) */
     c->depth_tex = 1;
     c->border_clamp = 1;
@@ -979,6 +980,39 @@ static void read_depth(int x, int y, int w, int h, float *out)
             }
             out[(size_t)r * w + c] = v;
         }
+}
+
+/* (D10b) glBlitFramebufferEXT into the window (the front end writes GL's copies of a framebuffer object itself) */
+static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target *dst, const int d[4], GLbitfield mask,
+                GLenum filter)
+{
+    int r[4], x, y;
+    unsigned char *rgba, *stc;
+    float *dep;
+    GLenum e;
+    (void)src;
+    if (dst)
+        return 0;
+    if ((e = dgl_blit_resample(s, d, mask, filter, dgl_ctx.width, dgl_ctx.height, r, &rgba, &dep, &stc)) != 0) {
+        dgl_gl_error(e);
+        return 1;
+    }
+    if (soft_pending())
+        soft_flush();
+    target_now();                               /* (the window's buffers, the one drawn to) */
+    for (y = r[1]; y < r[3]; y++)
+        for (x = r[0]; x < r[2]; x++) {
+            const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]);
+            const int cy = tg.height - 1 - y;   /* (the core's rows from the top) */
+            if (rgba)
+                soft_put_rgba(x, cy, rgba + o * 4);
+            if (dep)
+                soft_put_depth(x, cy, dep[o]);
+            if (stc)
+                soft_put_stencil(x, cy, stc[o]);
+        }
+    free(rgba), free(dep), free(stc);
+    return 1;
 }
 
 /* (D10b) the window's stencil values at GL's (x, y), rows up */
@@ -1056,6 +1090,7 @@ const dgl_backend dgl_soft_backend = {
     .synced = synced,
     .read_depth = read_depth,
     .read_stencil = read_stencil,
+    .blit = blit,
     .query_begin = query_begin,
     .query_end = query_end,
     .query_poll = query_poll,

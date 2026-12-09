@@ -128,15 +128,16 @@ typedef struct dgl_backend {
     void (*query_begin)(int slot);
     void (*query_end)(int slot);
     int  (*query_poll)(int slot, uint32_t *samples, int wait);
-    /* D10b. blit: glBlitFramebufferEXT from the read target's images to the draw target's (src or dst NULL: the
-     * window's), rectangles x0, y0, x1, y1 in GL's rows-up pixels, mask GL_*_BUFFER_BIT, filter GL_NEAREST/LINEAR;
-     * 1 drawn on the card, 0 the front end copies GL's copies instead (NULL: always). gen_mipmap: levels base+1 to
+    /* D10b. blit: glBlitFramebufferEXT from the read target to the draw target (src or dst NULL: the window), its
+     * rectangles x0, y0, x1, y1 in GL's rows-up pixels, mask GL_*_BUFFER_BIT, filter GL_NEAREST/LINEAR, the scissor
+     * as dgl_gl has it; 1 done, 0 the front end writes GL's copies of the draw target's images instead (a window
+     * destination must be the back end's: fbo.c's dgl_blit_resample makes its pixels). gen_mipmap: levels base+1 to
      * last of a face made from base on the card, returning the last it made (base: none; the front end makes the
      * rest). copy_depth: glCopyTex(Sub)Image2D from the read target's depth into a depth texture's existing level
      * (dx, dy in it; sx, sy rows up in the source): 1 done on the card, 0 not (the front end reads and uploads).
      * read_stencil: the window's stencil at GL's (x, y), rows up (NULL: not read). */
-    int  (*blit)(const dgl_image *src, const int srect[4], const dgl_image *dst, const int drect[4], GLbitfield mask,
-                 GLenum filter);
+    int  (*blit)(const dgl_fbo_target *src, const int srect[4], const dgl_fbo_target *dst, const int drect[4],
+                 GLbitfield mask, GLenum filter);
     int  (*gen_mipmap)(dgl_texture *t, int face, int base, int last);
     int  (*copy_depth)(dgl_texture *t, int face, int level, int dx, int dy, int sx, int sy, int w, int h);
     void (*read_stencil)(int x, int y, int w, int h, unsigned char *out);

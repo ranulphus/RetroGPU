@@ -2112,6 +2112,34 @@ void soft_flush(void)
 
 /* ---- D9: the face; D8: fragment programs' triangles -------------------------------------------------------------- */
 
+/* (D10b) a blit's pixel, depth or stencil value into the target as it is: no dither, no masks (GL's blits ignore
+ * them), outside it nothing; the target's own rows (row 0 its first) */
+void soft_put_rgba(int x, int y, const uint8_t c[4])
+{
+    const int d = S.dither;
+    const unsigned m = S.color_mask;
+    if (x < 0 || y < 0 || x >= T.width || y >= T.height || !T.color)
+        return;
+    S.dither = 0, S.color_mask = 15u;
+    color_put(x, y, c[0], c[1], c[2], c[3]);
+    S.dither = d, S.color_mask = m;
+}
+
+void soft_put_depth(int x, int y, double z)
+{
+    if (x < 0 || y < 0 || x >= T.width || y >= T.height || !T.depth)
+        return;
+    z = z < 0 ? 0 : z > 1 ? 1 : z;
+    depth_put(x, y, (uint32_t)(z * (T.depth_bits == 32 ? 4294967295.0 : 65535.0) + 0.5));
+}
+
+void soft_put_stencil(int x, int y, unsigned v)
+{
+    if (x < 0 || y < 0 || x >= T.width || y >= T.height || !T.stencil)
+        return;
+    T.stencil[(ptrdiff_t)y * T.stencil_pitch + x] = (uint8_t)v;
+}
+
 void soft_face(int back)
 {
     back = !!back;

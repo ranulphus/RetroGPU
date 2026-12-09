@@ -57,6 +57,13 @@ int  dgl_read_stencil(int x, int y, int w, int h, unsigned char *out);
 int  dgl_fbo_leave(void);
 void dgl_fbo_return(int was);
 int  dgl_fbo_buffer(int draw, GLenum mode); /* glDrawBuffer/glReadBuffer with one bound (1: handled) */
+int  dgl_fbo_read_bound(void);      /* (D10b) the read binding is a framebuffer object (reads, copies: not the window) */
+int  dgl_fbo_read_ok(void);         /* (D10b) ... complete (else GL_INVALID_FRAMEBUFFER_OPERATION_EXT recorded) */
+/* (D10b) glBlitFramebufferEXT's destination pixels, resampled from the read target: the destination rectangle d
+ * clipped to the draw target's w x h and the scissor into *r (x0, y0, x1, y1; empty: 0), and for it, rows up, RGBA8
+ * colour, 0..1 depths and stencil values for what mask asks (malloc'd, freed by the caller). 0, or the GL error. */
+GLenum dgl_blit_resample(const int s[4], const int d[4], GLbitfield mask, GLenum filter, int w, int h, int r[4],
+                         unsigned char **rgba, float **depth, unsigned char **stencil);
 int  dgl_fbo_query(GLenum p, double *v);    /* glGet's values it answers: the count, 0 none */
 
 #endif

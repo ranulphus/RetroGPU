@@ -22,6 +22,7 @@ struct dgl_renderbuffer {
     int w, h;
     unsigned char *mem;             /* RGBA8 or 32-bit depths, GL's row order */
     unsigned char *stc;             /* (D10b) a packed depth-stencil one's stencil bytes, else NULL */
+    int samples;                    /* (D10b) GL_EXT_framebuffer_multisample's (0: one) */
 };
 
 typedef struct {
@@ -41,9 +42,10 @@ typedef struct {
 static framebuffer *fbs[MAX_OBJ];
 static dgl_renderbuffer *rbs[MAX_OBJ];
 static GLuint fb_next = 1, rb_next = 1;
-static framebuffer *bound_fb;
+static framebuffer *bound_fb;          /* the draw binding (D10b: GL_DRAW_FRAMEBUFFER_EXT) */
+static framebuffer *read_fb;           /* (D10b) the read binding (GL_READ_FRAMEBUFFER_EXT): reads and copies */
 static GLuint bound_rb;
-static dgl_fbo_target cur;
+static dgl_fbo_target cur, rcur;
 static unsigned cur_gen;
 int dgl_fbo_bound;
 
@@ -102,7 +104,7 @@ void dgl_fbo_reset(void)
         fbs[i] = NULL, rbs[i] = NULL;
     }
     fb_next = rb_next = 1;
-    bound_fb = NULL, bound_rb = 0;
+    bound_fb = read_fb = NULL, bound_rb = 0;
     dgl_fbo_bound = 0;
     dgl_draw_gate = NULL;
     memset(&cur, 0, sizeof cur);
@@ -148,7 +150,7 @@ static void image_of(const attach *a, int kind, dgl_image *im, int *bad)
         }
         if (rb->kind == DGL_IMG_STENCIL) { *bad = 2; return; }   /* (stencil-only: not drawn here) */
         im->kind = kind, im->w = rb->w, im->h = rb->h, im->ifmt = (GLint)rb->ifmt, im->mem = rb->mem, im->rb = rb;
-        im->stencil = rb->stc;
+        im->stencil = rb->stc, im->samples = rb->samples;
     }
 }
 
@@ -170,6 +172,9 @@ static GLenum status_of(const framebuffer *f, dgl_fbo_target *t)
         return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS_EXT;
     if (t->stencil.kind && t->stencil.mem != t->depth.mem)
         bs = 2;                                 /* (D10b: a stencil only as the depth attachment's own packed image) */
+    if ((t->color.kind && t->depth.kind && t->color.samples != t->depth.samples) ||
+        (t->stencil.kind && t->depth.kind && t->stencil.samples != t->depth.samples))
+        return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_EXT;
     if (f->draw_buffer != GL_NONE && f->color.type == GL_NONE)
         return GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER_EXT;
     if (f->read_buffer != GL_NONE && f->color.type == GL_NONE)
@@ -221,6 +226,31 @@ int dgl_fbo_complete(void)
     return cur_status == GL_FRAMEBUFFER_COMPLETE_EXT;
 }
 
+/* (D10b) the read binding's target: NULL the window's; *ok its completeness */
+static const dgl_fbo_target *read_now(int *ok)
+{
+    *ok = 1;
+    if (!read_fb)
+        return NULL;
+    if (read_fb == bound_fb) {
+        *ok = dgl_fbo_complete();
+        return &cur;
+    }
+    *ok = status_of(read_fb, &rcur) == GL_FRAMEBUFFER_COMPLETE_EXT;
+    return &rcur;
+}
+
+int dgl_fbo_read_bound(void) { return read_fb != NULL; }
+
+int dgl_fbo_read_ok(void)
+{
+    int ok;
+    read_now(&ok);
+    if (!ok)
+        dgl_gl_error(GL_INVALID_FRAMEBUFFER_OPERATION_EXT);
+    return ok;
+}
+
 int dgl_fbo_ok(void)
 {
     if (dgl_fbo_complete())
@@ -238,9 +268,9 @@ void dgl_fbo_tex_changed(dgl_texture *t)
 
 int dgl_fbo_read(int x, int y, int w, int h, unsigned char *rgba, int stride)
 {
-    const dgl_fbo_target *t = dgl_fbo_now();
-    int r, c;
-    if (!t || !t->color.kind || bound_fb->read_buffer == GL_NONE)
+    int ok, r, c;
+    const dgl_fbo_target *t = read_now(&ok);
+    if (!t || !ok || !t->color.kind || read_fb->read_buffer == GL_NONE)
         return 0;
     if (dgl_be->fbo_readback)
         dgl_be->fbo_readback(&t->color);        /* (a card's surface into GL's copy first) */
@@ -258,8 +288,8 @@ int dgl_fbo_read(int x, int y, int w, int h, unsigned char *rgba, int stride)
 
 int dgl_read_depth(int x, int y, int w, int h, float *out)
 {
-    const dgl_fbo_target *t = dgl_fbo_now();
-    int r, c;
+    int ok, r, c;
+    const dgl_fbo_target *t = read_now(&ok);
     if (!t) {
         if (!dgl_be->read_depth || !dgl_ctx.depth_bits)
             return 0;
@@ -281,8 +311,8 @@ int dgl_read_depth(int x, int y, int w, int h, float *out)
 
 int dgl_read_stencil(int x, int y, int w, int h, unsigned char *out)
 {
-    const dgl_fbo_target *t = dgl_fbo_now();
-    int r, c;
+    int ok, r, c;
+    const dgl_fbo_target *t = read_now(&ok);
     if (!t) {
         if (!dgl_be->read_stencil || !dgl_ctx.stencil_bits)
             return 0;
@@ -384,7 +414,24 @@ void APIENTRY glDeleteRenderbuffersEXT(GLsizei n, const GLuint *names)
     }
 }
 
+static void storage(GLenum target, GLsizei samples, GLenum ifmt, GLsizei w, GLsizei h);
+
 void APIENTRY glRenderbufferStorageEXT(GLenum target, GLenum ifmt, GLsizei w, GLsizei h)
+{
+    storage(target, 0, ifmt, w, h);
+}
+
+/* (D10b) GL_EXT_framebuffer_multisample's: samples up to the back end's fbo_samples (GL's copy stays one sample) */
+void APIENTRY glRenderbufferStorageMultisampleEXT(GLenum target, GLsizei samples, GLenum ifmt, GLsizei w, GLsizei h)
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    if (!c.fbo_samples) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+    if (samples < 0 || samples > c.fbo_samples) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    storage(target, samples, ifmt, w, h);
+}
+
+static void storage(GLenum target, GLsizei samples, GLenum ifmt, GLsizei w, GLsizei h)
 {
     dgl_renderbuffer *rb;
     dgl_caps c;
@@ -432,6 +479,7 @@ void APIENTRY glRenderbufferStorageEXT(GLenum target, GLenum ifmt, GLsizei w, GL
         return;
     }
     rb->ifmt = ifmt, rb->kind = kind, rb->w = w, rb->h = h;
+    rb->samples = samples > 1 ? samples : 0;
     if (kind == DGL_IMG_COLOR) {                /* (GL: a new image's contents are undefined; opaque black here) */
         long i;
         for (i = 0; i < (long)w * h; i++)
@@ -455,6 +503,7 @@ void APIENTRY glGetRenderbufferParameterivEXT(GLenum target, GLenum pname, GLint
         break;
     case GL_RENDERBUFFER_DEPTH_SIZE_EXT: v[0] = rb->kind == DGL_IMG_DEPTH ? dgl_depth_bits((GLint)rb->ifmt) : 0; break;
     case GL_RENDERBUFFER_STENCIL_SIZE_EXT: v[0] = rb->kind == DGL_IMG_STENCIL || rb->stc ? 8 : 0; break;
+    case GL_RENDERBUFFER_SAMPLES_EXT: v[0] = rb->samples; break;
     default: dgl_gl_error(GL_INVALID_ENUM); break;
     }
 }
@@ -498,12 +547,39 @@ static void bind(framebuffer *f)
         dgl_be->fbo(f ? &cur : NULL);
 }
 
+static int blit_caps(void)              /* (D10b: GL_EXT_framebuffer_blit's read and draw bindings) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.fbo && c.fbo_blit;
+}
+
+/* (D10b) the framebuffer a target names: GL_FRAMEBUFFER_EXT and GL_DRAW_FRAMEBUFFER_EXT the draw binding,
+ * GL_READ_FRAMEBUFFER_EXT the read one; NULL with *ok 0 when the target isn't one (GL_INVALID_ENUM recorded) */
+static framebuffer *of_target(GLenum target, int *ok)
+{
+    *ok = 1;
+    if (target == GL_FRAMEBUFFER_EXT || (target == GL_DRAW_FRAMEBUFFER_EXT && blit_caps()))
+        return bound_fb;
+    if (target == GL_READ_FRAMEBUFFER_EXT && blit_caps())
+        return read_fb;
+    *ok = 0;
+    dgl_gl_error(GL_INVALID_ENUM);
+    return NULL;
+}
+
 void APIENTRY glBindFramebufferEXT(GLenum target, GLuint name)
 {
     framebuffer *f = NULL;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    int ok;
+    of_target(target, &ok);
+    if (!ok)
+        return;
     if (name && !(f = fb_get(name, 1))) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
-    bind(f);
+    if (target != GL_DRAW_FRAMEBUFFER_EXT)
+        read_fb = f;
+    if (target != GL_READ_FRAMEBUFFER_EXT)
+        bind(f);
 }
 
 void APIENTRY glDeleteFramebuffersEXT(GLsizei n, const GLuint *names)
@@ -517,6 +593,8 @@ void APIENTRY glDeleteFramebuffersEXT(GLsizei n, const GLuint *names)
             continue;
         if (f == bound_fb)
             bind(NULL);                         /* (deleting the bound one binds the window) */
+        if (f == read_fb)
+            read_fb = NULL;
         for (k = 0; k < MAX_OBJ; k++)
             if (fbs[k] == f)
                 fbs[k] = NULL;
@@ -527,19 +605,22 @@ void APIENTRY glDeleteFramebuffersEXT(GLsizei n, const GLuint *names)
 GLenum APIENTRY glCheckFramebufferStatusEXT(GLenum target)
 {
     dgl_fbo_target t;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return 0; }
-    if (!bound_fb)
+    int ok;
+    framebuffer *f = of_target(target, &ok);
+    if (!ok)
+        return 0;
+    if (!f)
         return GL_FRAMEBUFFER_COMPLETE_EXT;
-    return status_of(bound_fb, &t);
+    return status_of(f, &t);
 }
 
-static attach *attachment(GLenum a)
+static attach *attachment_of(framebuffer *f, GLenum a)
 {
-    if (!bound_fb) { dgl_gl_error(GL_INVALID_OPERATION); return NULL; }
+    if (!f) { dgl_gl_error(GL_INVALID_OPERATION); return NULL; }
     switch (a) {
-    case GL_COLOR_ATTACHMENT0_EXT: return &bound_fb->color;
-    case GL_DEPTH_ATTACHMENT_EXT: return &bound_fb->depth;
-    case GL_STENCIL_ATTACHMENT_EXT: return &bound_fb->stencil;
+    case GL_COLOR_ATTACHMENT0_EXT: return &f->color;
+    case GL_DEPTH_ATTACHMENT_EXT: return &f->depth;
+    case GL_STENCIL_ATTACHMENT_EXT: return &f->stencil;
     default: dgl_gl_error(GL_INVALID_ENUM); return NULL;      /* (GL_MAX_COLOR_ATTACHMENTS_EXT is 1) */
     }
 }
@@ -547,9 +628,12 @@ static attach *attachment(GLenum a)
 void APIENTRY glFramebufferTexture2DEXT(GLenum target, GLenum a, GLenum textarget, GLuint texture, GLint level)
 {
     attach *p;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!(p = attachment(a)))
-        return;
+    {
+        int ok;
+        framebuffer *f = of_target(target, &ok);
+        if (!ok || !(p = attachment_of(f, a)))
+            return;
+    }
     if (texture) {
         dgl_texture *t = dgl_texture_named(texture);
         int cube = textarget >= GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB && textarget <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB;
@@ -567,9 +651,12 @@ void APIENTRY glFramebufferTexture2DEXT(GLenum target, GLenum a, GLenum textarge
 void APIENTRY glFramebufferTexture1DEXT(GLenum target, GLenum a, GLenum textarget, GLuint texture, GLint level)
 {
     (void)textarget, (void)level;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!attachment(a))
-        return;
+    {
+        int ok;
+        framebuffer *f = of_target(target, &ok);
+        if (!ok || !attachment_of(f, a))
+            return;
+    }
     if (texture)
         dgl_gl_error(GL_INVALID_OPERATION);     /* (no 1D textures here) */
     else
@@ -580,9 +667,12 @@ void APIENTRY glFramebufferTexture3DEXT(GLenum target, GLenum a, GLenum textarge
                                         GLint zoffset)
 {
     (void)textarget, (void)level, (void)zoffset;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!attachment(a))
-        return;
+    {
+        int ok;
+        framebuffer *f = of_target(target, &ok);
+        if (!ok || !attachment_of(f, a))
+            return;
+    }
     if (texture)
         dgl_gl_error(GL_INVALID_OPERATION);     /* (no 3D textures here) */
     else
@@ -592,9 +682,13 @@ void APIENTRY glFramebufferTexture3DEXT(GLenum target, GLenum a, GLenum textarge
 void APIENTRY glFramebufferRenderbufferEXT(GLenum target, GLenum a, GLenum rbtarget, GLuint rb)
 {
     attach *p;
-    if (target != GL_FRAMEBUFFER_EXT || (rb && rbtarget != GL_RENDERBUFFER_EXT)) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!(p = attachment(a)))
-        return;
+    if (rb && rbtarget != GL_RENDERBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    {
+        int ok;
+        framebuffer *f = of_target(target, &ok);
+        if (!ok || !(p = attachment_of(f, a)))
+            return;
+    }
     if (rb) {
         if (!rb_get(rb, 0)) { dgl_gl_error(GL_INVALID_OPERATION); return; }
         p->type = GL_RENDERBUFFER_EXT, p->name = rb, p->level = 0, p->textarget = 0;
@@ -608,9 +702,12 @@ void APIENTRY glFramebufferRenderbufferEXT(GLenum target, GLenum a, GLenum rbtar
 void APIENTRY glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum a, GLenum pname, GLint *v)
 {
     attach *p;
-    if (target != GL_FRAMEBUFFER_EXT) { dgl_gl_error(GL_INVALID_ENUM); return; }
-    if (!(p = attachment(a)))
-        return;
+    {
+        int ok;
+        framebuffer *f = of_target(target, &ok);
+        if (!ok || !(p = attachment_of(f, a)))
+            return;
+    }
     switch (pname) {
     case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE_EXT: v[0] = (GLint)p->type; break;
     case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME_EXT:
@@ -640,7 +737,8 @@ void APIENTRY glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum a, 
 /* glDrawBuffer/glReadBuffer while a framebuffer is bound (readpix.c asks): 1 handled here. */
 int dgl_fbo_buffer(int draw, GLenum mode)
 {
-    if (!bound_fb)
+    framebuffer *f = draw ? bound_fb : read_fb;
+    if (!f)
         return 0;
     if (mode != GL_NONE && mode != GL_COLOR_ATTACHMENT0_EXT) {
         dgl_gl_error(mode >= GL_COLOR_ATTACHMENT0_EXT && mode <= GL_COLOR_ATTACHMENT3_EXT ? GL_INVALID_OPERATION
@@ -649,9 +747,9 @@ int dgl_fbo_buffer(int draw, GLenum mode)
         return 1;
     }
     if (draw)
-        bound_fb->draw_buffer = mode;
+        f->draw_buffer = mode;
     else
-        bound_fb->read_buffer = mode;
+        f->read_buffer = mode;
     changed();
     if (dgl_be->fbo)
         dgl_be->fbo(dgl_fbo_now());
@@ -664,6 +762,15 @@ int dgl_fbo_query(GLenum p, double *v)
     const dgl_fbo_target *t;
     switch (p) {
     case GL_FRAMEBUFFER_BINDING_EXT: v[0] = bound_fb ? bound_fb->name : 0; return 1;
+    case GL_READ_FRAMEBUFFER_BINDING_EXT: if (!blit_caps()) return 0; v[0] = read_fb ? read_fb->name : 0; return 1;
+    case GL_MAX_SAMPLES_EXT: {
+        dgl_caps c;
+        dgl_get_caps(&c);
+        if (!c.fbo_samples) return 0;
+        v[0] = c.fbo_samples;
+        return 1;
+    }
+    case GL_READ_BUFFER: if (!read_fb) break; v[0] = read_fb->read_buffer; return 1;
     case GL_RENDERBUFFER_BINDING_EXT: v[0] = bound_rb; return 1;
     case GL_MAX_COLOR_ATTACHMENTS_EXT: v[0] = 1; return 1;
     case GL_MAX_RENDERBUFFER_SIZE_EXT: {
@@ -684,10 +791,152 @@ int dgl_fbo_query(GLenum p, double *v)
     case GL_DEPTH_BITS: v[0] = t->depth.kind ? dgl_depth_bits(t->depth.ifmt) : 0; return 1;
     case GL_STENCIL_BITS: v[0] = t->stencil.kind ? 8 : 0; return 1;
     case GL_DRAW_BUFFER: v[0] = bound_fb->draw_buffer; return 1;
-    case GL_READ_BUFFER: v[0] = bound_fb->read_buffer; return 1;
+    case GL_SAMPLES_ARB: v[0] = t->color.kind ? t->color.samples : t->depth.samples; return 1;   /* (D10b) */
+    case GL_SAMPLE_BUFFERS_ARB: v[0] = (t->color.kind ? t->color.samples : t->depth.samples) > 0; return 1;
     case GL_DOUBLEBUFFER: v[0] = 0; return 1;
     default: return 0;
     }
+}
+
+/* ---- Blits (D10b: GL_EXT_framebuffer_blit) ------------------------------------------------------------------ */
+
+GLenum dgl_blit_resample(const int s[4], const int d[4], GLbitfield mask, GLenum filter, int w, int h, int r[4],
+                         unsigned char **rgba, float **depth, unsigned char **stencil)
+{
+    const int dx0 = d[0] < d[2] ? d[0] : d[2], dx1 = d[0] < d[2] ? d[2] : d[0];
+    const int dy0 = d[1] < d[3] ? d[1] : d[3], dy1 = d[1] < d[3] ? d[3] : d[1];
+    const int sx0 = s[0] < s[2] ? s[0] : s[2], sx1 = s[0] < s[2] ? s[2] : s[0];
+    const int sy0 = s[1] < s[3] ? s[1] : s[3], sy1 = s[1] < s[3] ? s[3] : s[1];
+    const int sw = sx1 - sx0, sh = sy1 - sy0;
+    unsigned char *src = NULL, *srcs = NULL;
+    float *srcd = NULL;
+    GLint pack = dgl_gl.pack_align;
+    int x, y, n;
+    *rgba = NULL, *depth = NULL, *stencil = NULL;
+    r[0] = dx0 > 0 ? dx0 : 0, r[1] = dy0 > 0 ? dy0 : 0, r[2] = dx1 < w ? dx1 : w, r[3] = dy1 < h ? dy1 : h;
+    if (dgl_gl.scissor_test) {
+        const int *b = dgl_gl.scissor;
+        if (r[0] < b[0]) r[0] = b[0];
+        if (r[1] < b[1]) r[1] = b[1];
+        if (r[2] > b[0] + b[2]) r[2] = b[0] + b[2];
+        if (r[3] > b[1] + b[3]) r[3] = b[1] + b[3];
+    }
+    if (r[2] <= r[0] || r[3] <= r[1] || sw <= 0 || sh <= 0 || dx1 <= dx0 || dy1 <= dy0) {
+        r[0] = r[1] = r[2] = r[3] = 0;
+        return 0;
+    }
+    n = (r[2] - r[0]) * (r[3] - r[1]);
+    dgl_sync();
+    if (mask & GL_COLOR_BUFFER_BIT) {           /* (the source through glReadPixels: the read binding's, resolved) */
+        if (!(src = malloc((size_t)sw * sh * 4)) || !(*rgba = malloc((size_t)n * 4))) goto oom;
+        dgl_gl.pack_align = 1;
+        glReadPixels(sx0, sy0, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, src);
+        dgl_gl.pack_align = pack;
+    }
+    if (mask & GL_DEPTH_BUFFER_BIT) {
+        if (!(srcd = malloc((size_t)sw * sh * sizeof(float))) || !(*depth = malloc((size_t)n * sizeof(float)))) goto oom;
+        if (!dgl_read_depth(sx0, sy0, sw, sh, srcd))
+            memset(srcd, 0, (size_t)sw * sh * sizeof(float));
+    }
+    if (mask & GL_STENCIL_BUFFER_BIT) {
+        if (!(srcs = malloc((size_t)sw * sh)) || !(*stencil = malloc((size_t)n))) goto oom;
+        if (!dgl_read_stencil(sx0, sy0, sw, sh, srcs))
+            memset(srcs, 0, (size_t)sw * sh);
+    }
+    for (y = r[1]; y < r[3]; y++)
+        for (x = r[0]; x < r[2]; x++) {
+            /* (the destination pixel's centre in the source, mirrored where a rectangle's ends are swapped) */
+            double u = (x + 0.5 - d[0]) * (s[2] - s[0]) / (double)(d[2] - d[0]) + s[0] - sx0;
+            double v = (y + 0.5 - d[1]) * (s[3] - s[1]) / (double)(d[3] - d[1]) + s[1] - sy0;
+            const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]);
+            int ix = (int)floor(u), iy = (int)floor(v), k;
+            ix = ix < 0 ? 0 : ix >= sw ? sw - 1 : ix, iy = iy < 0 ? 0 : iy >= sh ? sh - 1 : iy;
+            if (src && filter == GL_LINEAR) {
+                double fu = u - 0.5, fv = v - 0.5;
+                int x0 = (int)floor(fu), y0 = (int)floor(fv), x1, y1;
+                double ax = fu - x0, ay = fv - y0;
+                x1 = x0 + 1 >= sw ? sw - 1 : x0 + 1, y1 = y0 + 1 >= sh ? sh - 1 : y0 + 1;
+                x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+                for (k = 0; k < 4; k++) {
+                    const double c = (1 - ax) * (1 - ay) * src[((size_t)y0 * sw + x0) * 4 + k] +
+                                     ax * (1 - ay) * src[((size_t)y0 * sw + x1) * 4 + k] +
+                                     (1 - ax) * ay * src[((size_t)y1 * sw + x0) * 4 + k] +
+                                     ax * ay * src[((size_t)y1 * sw + x1) * 4 + k];
+                    (*rgba)[o * 4 + k] = (unsigned char)(c + 0.5);
+                }
+            } else if (src)
+                memcpy(*rgba + o * 4, src + ((size_t)iy * sw + ix) * 4, 4);
+            if (srcd)
+                (*depth)[o] = srcd[(size_t)iy * sw + ix];
+            if (srcs)
+                (*stencil)[o] = srcs[(size_t)iy * sw + ix];
+        }
+    free(src), free(srcd), free(srcs);
+    return 0;
+oom:
+    free(src), free(srcd), free(srcs), free(*rgba), free(*depth), free(*stencil);
+    *rgba = NULL, *depth = NULL, *stencil = NULL;
+    return GL_OUT_OF_MEMORY;
+}
+
+void APIENTRY glBlitFramebufferEXT(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0,
+                                   GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)
+{
+    const int s[4] = { srcX0, srcY0, srcX1, srcY1 }, d[4] = { dstX0, dstY0, dstX1, dstY1 };
+    const dgl_fbo_target *rt, *dt;
+    int rok, rs, ds_, r[4], x, y;
+    unsigned char *rgba, *stc;
+    float *dep;
+    GLenum e;
+    if (!blit_caps()) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+    if (mask & ~(GLbitfield)(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) {
+        dgl_gl_error(GL_INVALID_VALUE);
+        return;
+    }
+    if (filter != GL_NEAREST && filter != GL_LINEAR) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (filter == GL_LINEAR && (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT))) {
+        dgl_gl_error(GL_INVALID_OPERATION);
+        return;
+    }
+    rt = read_now(&rok);
+    dt = dgl_fbo_now();
+    if (!rok || !dgl_fbo_complete()) { dgl_gl_error(GL_INVALID_FRAMEBUFFER_OPERATION_EXT); return; }
+    rs = rt ? (rt->color.kind ? rt->color.samples : rt->depth.samples) : 0;
+    ds_ = dt ? (dt->color.kind ? dt->color.samples : dt->depth.samples) : 0;
+    if (ds_ > 0 || (rs > 0 && (s[0] != d[0] || s[1] != d[1] || s[2] != d[2] || s[3] != d[3]))) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (into a multisampled one never; out of one only as it is) */
+        return;
+    }
+    if ((mask & GL_DEPTH_BUFFER_BIT) && rt && dt && rt->depth.kind && dt->depth.kind &&
+        dgl_depth_bits(rt->depth.ifmt) != dgl_depth_bits(dt->depth.ifmt)) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (depth formats must match) */
+        return;
+    }
+    if (!mask || !dgl_ctx.active)
+        return;
+    if (dgl_be->blit && dgl_be->blit(rt, s, dt, d, mask, filter))
+        return;
+    if (!dt) { dgl_gl_error(GL_INVALID_OPERATION); return; }   /* (the window: only the back end's own) */
+    if ((e = dgl_blit_resample(s, d, mask, filter, dt->width, dt->height, r, &rgba, &dep, &stc)) != 0) {
+        dgl_gl_error(e);
+        return;
+    }
+    for (y = r[1]; y < r[3]; y++)                /* (into GL's copies of the draw target's images) */
+        for (x = r[0]; x < r[2]; x++) {
+            const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]), p = (size_t)y * dt->width + x;
+            if (rgba && dt->color.kind && dt->draw_color)
+                memcpy(dt->color.mem + p * 4, rgba + o * 4, 4);
+            if (dep && dt->depth.kind) {
+                const double z = dep[o] < 0 ? 0 : dep[o] > 1 ? 1 : dep[o];
+                ((uint32_t *)dt->depth.mem)[p] = (uint32_t)(z * 4294967295.0 + 0.5);
+            }
+            if (stc && dt->stencil.kind && dt->stencil.stencil)
+                dt->stencil.stencil[p] = stc[o];
+        }
+    free(rgba), free(dep), free(stc);
+    if (dt->color.tex) dt->color.tex->dirty = 1;
+    if (dt->depth.tex) dt->depth.tex->dirty = 1;
+    dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
 }
 
 /* ---- Mipmaps ---------------------------------------------------------------- */

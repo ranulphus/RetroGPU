@@ -369,6 +369,15 @@ void APIENTRY glGetCompressedTexImageARB(GLenum target, GLint level, GLvoid *img
 #define GL_MAX_COLOR_ATTACHMENTS_EXT 0x8CDF
 #define GL_MAX_RENDERBUFFER_SIZE_EXT 0x84E8
 #endif
+#ifndef GL_READ_FRAMEBUFFER_EXT                  /* (D10b: GL_EXT_framebuffer_blit, GL_EXT_framebuffer_multisample) */
+#define GL_READ_FRAMEBUFFER_EXT 0x8CA8
+#define GL_DRAW_FRAMEBUFFER_EXT 0x8CA9
+#define GL_DRAW_FRAMEBUFFER_BINDING_EXT 0x8CA6
+#define GL_READ_FRAMEBUFFER_BINDING_EXT 0x8CAA
+#define GL_RENDERBUFFER_SAMPLES_EXT 0x8CAB
+#define GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_EXT 0x8D56
+#define GL_MAX_SAMPLES_EXT 0x8D57
+#endif
 #ifndef GL_INVALID_FRAMEBUFFER_OPERATION_EXT
 #define GL_INVALID_FRAMEBUFFER_OPERATION_EXT 0x0506
 #endif
@@ -667,6 +676,11 @@ void APIENTRY glFramebufferRenderbufferEXT(GLenum target, GLenum attachment, GLe
 void APIENTRY glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum attachment, GLenum pname,
                                                        GLint *params);
 void APIENTRY glGenerateMipmapEXT(GLenum target);
+/* D10b */
+void APIENTRY glBlitFramebufferEXT(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0,
+                                   GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter);
+void APIENTRY glRenderbufferStorageMultisampleEXT(GLenum target, GLsizei samples, GLenum internalformat,
+                                                  GLsizei width, GLsizei height);
 /* D7-D9 */
 void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void *string);
 void APIENTRY glBindProgramARB(GLenum target, GLuint program);

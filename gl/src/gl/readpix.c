@@ -23,7 +23,7 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         unsigned char *sv;
         float *d = NULL;
         if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
-        if (!dgl_ctx.active || (dgl_fbo_bound && !dgl_fbo_ok()))
+        if (!dgl_ctx.active || (dgl_fbo_read_bound() && !dgl_fbo_read_ok()))
             return;
         if (!(sv = (unsigned char *)malloc((size_t)(w ? w : 1) * (h ? h : 1))) ||
             (ds && !(d = (float *)malloc((size_t)(w ? w : 1) * (h ? h : 1) * sizeof(float))))) {
@@ -59,7 +59,7 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         float *d;
         int b = type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : 0;
         if (!b) { dgl_gl_error(GL_INVALID_ENUM); return; }
-        if (!dgl_ctx.active || (dgl_fbo_bound && !dgl_fbo_ok()))
+        if (!dgl_ctx.active || (dgl_fbo_read_bound() && !dgl_fbo_read_ok()))
             return;
         if (!(d = (float *)malloc((size_t)(w ? w : 1) * (h ? h : 1) * sizeof(float)))) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
         dgl_sync();
@@ -92,8 +92,9 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         return;
     stride = w * bpp;
     stride = (stride + dgl_gl.pack_align - 1) / dgl_gl.pack_align * dgl_gl.pack_align;
-    if (dgl_fbo_bound) {                    /* (D10: the bound framebuffer's colour, GL's rows already) */
-        if (!dgl_fbo_ok())
+    if (dgl_fbo_read_bound()) {             /* (D10: the bound framebuffer's colour, GL's rows already; D10b: the read
+                                             * binding's) */
+        if (!dgl_fbo_read_ok())
             return;
         dgl_sync();
         for (j = 0; j < h; j++, row += stride) {
@@ -122,7 +123,7 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
     dgl_regcrc("read");
     DGL_GPU_QUIET();                        /* (the CPU's work from here) */
     for (j = 0; j < h; j++, row += stride) {
-        int sy = dgl_ctx.height - 1 - (y + j);     /* GL row -> screen row */
+        int sy = dgl_ctx.win_h - 1 - (y + j);     /* GL row -> screen row (D10b: the window's, a framebuffer may be drawn) */
         unsigned char *p = row;
         if ((j & 15) == 15)
             dgl_yield_maybe(0);                    /* (a whole frame read back takes a while: the sound's turn) */
