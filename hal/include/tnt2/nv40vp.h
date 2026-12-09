@@ -33,6 +33,12 @@ typedef struct {
 } nv40_vp;
 
 /* p compiled with its constant i at slot const_base + i (the compiler's own after them); 0, or -1 (v->error says) */
+/* (D10b, gap 1) ARL and relative constants on the card, a probe: mask 0 (the default) refuses them (the CPU runs
+ * them); bit 7 tries them with the variants of the low bits: 1 constants from slot 6 (the back end's base, Mesa's),
+ * 2 a true "none" destination for ARL (0x1F on the NV30, 0x3F on the NV40), 4 the NV40's SCA_RESULT (word 3 bit 12)
+ * on ARL and on indexed reads (Mesa's commented line), 8 a NOP after each ARL */
+void nv40_vp_arl_variant(unsigned mask);
+unsigned nv40_vp_arl_variant_now(void);
 int nv40_vp_compile(const pir_prog *p, int const_base, nv40_vp *v);
 /* The same in the NV30 family's words */
 int nv30_vp_compile(const pir_prog *p, int const_base, nv40_vp *v);

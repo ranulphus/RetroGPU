@@ -10,6 +10,7 @@
 #define VEC_RESULT (1u << 30)
 #define SATURATE (1u << 26)
 #define INDEX_CONST (1u << 1)
+static unsigned arl_var;                /* (D10b: nv40_vp_arl_variant's probe; 0 the default) */
 
 enum { HS_NONE, HS_TEMP, HS_INPUT, HS_CONST };
 
@@ -57,8 +58,11 @@ static uint32_t src_word(cc *c, const hsrc *s, uint32_t w[4], int pos)
         if (s->index < 0 || s->index >= 468)
             fail(c, "a constant out of range");
         w[1] |= (uint32_t)(s->index & 0x1FF) << 12;
-        if (s->rel)
+        if (s->rel) {
             w[3] |= INDEX_CONST;        /* (relative to A0.x: ADDR_SWZ 0, ADDR_REG_SELECT 0) */
+            if (arl_var & 4u)
+                w[3] |= 1u << 12;       /* (D10b's probe: Mesa's commented SCA_RESULT) */
+        }
         break;
     }
     if (s->abs)
@@ -115,8 +119,9 @@ static void emit30(cc *c, uint32_t *w, int slot, int op, int dst_kind, int dst_i
             fail(c, "a temp out of range");
         w[0] |= (uint32_t)(dst_index & 15) << 16;
         w[3] |= hwmask(mask) << (slot ? 24 : 20);
-    } else if (dst_kind == HS_NONE) {   /* (ARL, A0 its own result: the temp field's "none") */
-        w[0] |= 15u << 16;
+    } else if (dst_kind == HS_NONE) {   /* (ARL, A0 its own result: the temp field's "none"; D10b's probe, bit 1: envytools'
+                                         * 5-bit field's true none, 0x1F: 15 is a real temp on the NV30) */
+        w[0] |= ((arl_var & 2u) ? 0x1Fu : 15u) << 16;
         w[3] |= hwmask(mask) << (slot ? 24 : 20);
     } else                              /* (an output: VEC_RESULT and the temp field's "none", Mesa's 0x800) */
         w[0] |= 0x1Fu << 16, w[3] |= (uint32_t)dst_index << 2 | 0x800u | hwmask(mask) << (slot ? 16 : 12);
@@ -373,6 +378,12 @@ static void body(cc *c, const pir_inst *in, hsrc *s, int dk, int di, unsigned ma
     case PIR_MOV: case PIR_FRC: case PIR_FLR: case PIR_ARL:
         legal_set(c, s, 1);
         emit(c, 0, vec_op(in->op), sat, dk, di, in->op == PIR_ARL ? 1u : mask, &s[0], NULL, NULL);
+        if (in->op == PIR_ARL && !c->err) {     /* (D10b's probe) */
+            if ((arl_var & 4u) && !c->nv30)
+                c->v->w[4 * (c->v->n - 1) + 3] |= 1u << 12;
+            if (arl_var & 8u)
+                emit(c, 0, NV40VP_VEC_NOP, 0, HS_NONE, 0, 0, NULL, NULL, NULL);
+        }
         return;
     case PIR_ADD: case PIR_SUB:         /* (ADD takes its operands in sources 0 and 2) */
         if (in->op == PIR_SUB)
@@ -465,7 +476,7 @@ static void one(cc *c, const pir_inst *in)
     else if (in->d.file == PIR_ADDR)        /* (ARL: A0 the opcode's, the destination temp 0 with the mask, as Mesa's
                                              * r_address (NVFXSR_TEMP 0); with the temp field's "none" the 7600 GT and
                                              * the FX 5200 left A0 unset: t55's palette black, 2026-12-08) */
-        dk = HS_TEMP, di = 0;
+        dk = (arl_var & 2u) ? HS_NONE : HS_TEMP, di = 0;
     else if (c->nv30) {                 /* (the NV30's numbers: Mesa's NV30_VP_INST_DEST_*) */
         const int o = in->d.index;
         dk = -1;
@@ -531,6 +542,9 @@ static void one(cc *c, const pir_inst *in)
     body(c, in, s, dk, di, mask, in->sat);
 }
 
+void nv40_vp_arl_variant(unsigned mask) { arl_var = mask; }
+unsigned nv40_vp_arl_variant_now(void) { return arl_var; }
+
 static int compile(const pir_prog *p, int const_base, int nv30, nv40_vp *v)
 {
     cc c;
@@ -542,9 +556,10 @@ static int compile(const pir_prog *p, int const_base, int nv30, nv40_vp *v)
     c.nv30 = nv30;
     if (p->kind != PIR_VERTEX)
         fail(&c, "not a vertex program");
-    if (p->uses_addr)                   /* (relative addressing: every constant read through A0 came out 0 on the 7600
-                                         * GT and the FX 5200, from ARL of a literal too, with Mesa's encoding,
-                                         * 2026-12-08: the CPU runs these, GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB 0) */
+    if (p->uses_addr && !(arl_var & 0x80u))   /* (relative addressing: every constant read through A0 came out 0 on the
+                                         * 7600 GT and the FX 5200, from ARL of a literal too, with Mesa's encoding,
+                                         * 2026-12-08: the CPU runs these, GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB 0;
+                                         * D10b: nv40_vp_arl_variant's probe) */
         fail(&c, "relative addressing (ARL): not on the NV cards yet");
     for (i = 0; i < p->n && !c.err; i++)
         one(&c, &p->ins[i]);

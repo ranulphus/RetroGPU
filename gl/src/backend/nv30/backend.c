@@ -34,6 +34,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* (D10b, gap 3) the image units programs get: 8, or 16 with DGL_NV_UNITS=16 (Mesa's contiguous unit methods for 8-15,
+ * which rnndb doesn't document: the probe's) */
+static int nv_units = 8;
+
+
 #define GUARD 2.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
 /* (D7-D9's paths after the fixed function's hot code: .text.unlikely, which the linker places after all .text) */
 #define D79 __attribute__((cold))
@@ -901,7 +906,7 @@ static void validate(void)
     for (u = n; u < 2; u++)
         tnt2_rankine_unit_off(u);
     if (!prog_mode && p_units) {                /* (D8: the units a program had past the fixed function's) */
-        for (u = 2; u < 8; u++)
+        for (u = 2; u < nv_units; u++)
             if (p_units >> u & 1u)
                 tnt2_rankine_unit_off(u);
         p_units = 0;
@@ -1254,7 +1259,13 @@ static void resolve(void);
 #define TNL_STAGE 2000                  /* (floats staged a packet) */
 #define TNL_VPC 8                       /* (programs resident) */
 #define TNL_ATTRS 0x30du                /* (the inputs sent: position 0, normal 2, colour 3, the sets 8 and 9) */
-typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok; uint32_t attrib_en, result_en; } tnl_vpc;
+typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok, kbase; uint32_t attrib_en, result_en; } tnl_vpc;
+
+/* (D10b's ARL probe, bit 0) a program's constants from slot 6, where Mesa puts them (0-5 its clip planes) */
+static int kbase_of(const pir_prog *p)
+{
+    return p->uses_addr && (nv40_vp_arl_variant_now() & 0x81u) == 0x81u ? 6 : 0;
+}
 static tnl_vpc vpc[TNL_VPC];
 static int vpc_next, vp_slot_next = 16, tvp_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace = -1;
 static float tnl_buf[TNL_STAGE], tvp_last[6];
@@ -2193,7 +2204,7 @@ D79 static void nv_prog_native(const pir_prog *p, dgl_prog_native *n)
         return;
     }
     n->under_limits = vp_generics(q, p) == 0 &&
-                      (tnt2.arch == 30 ? nv30_vp_compile(q, 0, v) : nv40_vp_compile(q, 0, v)) == 0;
+                      (tnt2.arch == 30 ? nv30_vp_compile(q, kbase_of(q), v) : nv40_vp_compile(q, kbase_of(q), v)) == 0;
     n->instructions = v->n, n->temps = v->temps;
     n->alu = n->instructions;
 }
@@ -2249,7 +2260,8 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
                           "CPU's path");
             return 0;
         }
-        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, 0, &tnl_vp) : nv40_vp_compile(&tnl_prog, 0, &tnl_vp)) != 0) {
+        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, kbase_of(&tnl_prog), &tnl_vp)
+                             : nv40_vp_compile(&tnl_prog, kbase_of(&tnl_prog), &tnl_vp)) != 0) {
             warn_once(13, tnl_vp.error ? tnl_vp.error : "a vertex program the card can't run: the CPU's path");
             return 0;
         }
@@ -2267,6 +2279,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         vpc_next = (vpc_next + 1) % TNL_VPC;
         c->serial = serial, c->sig = (int)sig, c->slot = vp_slot_next, c->n = tnl_vp.n, c->kconst = tnl_vp.kconst;
         c->nconst = ntab, c->attrib_en = tnl_vp.attrib_en, c->result_en = tnl_vp.result_en, c->ok = 1;
+        c->kbase = kbase_of(&tnl_prog);
         tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
         vp_slot_next += tnl_vp.n;
     }
@@ -2289,12 +2302,12 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         }
     }
     if (tconst_of != ci) {
-        tnt2_curie_vp_const(0, tab, ntab);
+        tnt2_curie_vp_const(c->kbase, tab, ntab);
         if (c->kconst >= 0)
             tnt2_curie_vp_const(c->kconst, kc, 1);
         tconst_of = ci;
     } else if (lo <= hi)
-        tnt2_curie_vp_const(lo, tab + lo, hi - lo + 1);
+        tnt2_curie_vp_const(c->kbase + lo, tab + lo, hi - lo + 1);
     {
         const float t[6] = { vx_o, vy_o, vz_o, vx_s, vy_s, vz_s };
         const int r[4] = { dgl_gl.viewport[0], rows_up ? dgl_gl.viewport[1]
@@ -2530,7 +2543,7 @@ D79 static int pstate_frag(void)
         pskipped++;
         return 0;
     }
-    for (u = 0; u < 8; u++)                     /* (the units it reads: GL's image unit u on the chip's u) */
+    for (u = 0; u < (unsigned)nv_units; u++)    /* (the units it reads: GL's image unit u on the chip's u) */
         if (e->f.tex_units >> u & 1u) {
             dgl_texture *t = dgl_unit_texture((int)u);
             if (!unit_tex((int)u, (int)u, t))
@@ -2573,7 +2586,7 @@ D79 static int pstate(void)
         out[na++] = 0, out[na++] = 1;
         if (p_col1) out[na++] = 2, res |= 2u;
         if (p_fog) out[na++] = 5, res |= 0x10u;
-        for (u = 0; u < 8; u++)
+        for (u = 0; u < (unsigned)nv_units; u++)
             if (sets >> u & 1u)
                 out[na++] = 7 + (int)u, res |= 0x4000u << u;
         tnt2_curie_layout_prog(na, out, res);
@@ -2599,7 +2612,7 @@ D79 static void pvert(const dgl_pvtx *p, const float *c0, const float *c1, float
         memcpy(v + k, c1, 4 * sizeof(float)), k += 4;
     if (p_fog)
         v[k] = p->fog, v[k + 1] = 0.0f, v[k + 2] = 0.0f, v[k + 3] = 1.0f, k += 4;
-    for (u = 0; u < 8; u++)
+    for (u = 0; u < nv_units; u++)
         if (p_sets >> u & 1u)
             memcpy(v + k, p->tex[u], 4 * sizeof(float)), k += 4;
 }
@@ -2668,7 +2681,7 @@ D79 static void nv_ppoint(const dgl_pvtx *a)
         int at = 4 + 4 * (1 + p_col1 + p_fog);
         memcpy(v[k], base, sizeof base);
         v[k][0] = base[0] + (cs[k][0] ? h : -h), v[k][1] = base[1] + (cs[k][1] ? h : -h);
-        for (u = 0; u < 8; u++)
+        for (u = 0; u < nv_units; u++)
             if (p_sets >> u & 1u) {
                 if (dgl_gl.point_sprite && (dgl_gl.coord_replace >> u & 1u)) {
                     v[k][at] = cs[k][0], v[k][at + 1] = rows_up ? 1.0f - cs[k][1] : cs[k][1];
@@ -2796,7 +2809,13 @@ static void install(void)
     dgl_sink.tnl = rb_tnl;                      /* (D4: DGL_TNL=1 on the NV40; else it says no at once) */
     if (tnt2.arch >= 30) {                      /* (D7-D9: programs' wide vertices; the NV30's from P4) */
         const char *f = getenv("DGL_NV_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
+        const char *a = getenv("DGL_NV_ARL");  /* (D10b, gap 1: ARL on the card, nv40vp.h's probe variants) */
         dgl_prog_route = f && f[0] == '1';
+        nv40_vp_arl_variant(a ? (unsigned)strtoul(a, NULL, 0) : 0u);
+        {
+            const char *u = getenv("DGL_NV_UNITS");
+            nv_units = u && atoi(u) == 16 ? 16 : 8;
+        }
         dgl_sink.ptriangle = nv_ptriangle;
         dgl_sink.pline = nv_pline;
         dgl_sink.ppoint = nv_ppoint;
@@ -2918,7 +2937,7 @@ static void caps(dgl_caps *c)
          * 8 units until DRK4 proves units 8-15; sprites as quads) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;
-        c->tex_image_units = 8;
+        c->tex_image_units = nv_units;
         c->point_sprite = 1;
         c->stencil_sides = 2;                   /* (D9: STENCIL(1), the back faces'; GL's wrap operations as they are) */
         c->stencil_wrap = 1;
@@ -2930,7 +2949,7 @@ static void caps(dgl_caps *c)
                                                  * nv30_vp_compile; units 8-15 unproven: 8) */
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;
-        c->tex_image_units = 8;
+        c->tex_image_units = nv_units;
         c->point_sprite = 1;
         c->stencil_sides = 2;
         c->stencil_wrap = 1;
