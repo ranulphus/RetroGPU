@@ -663,7 +663,7 @@ static void tex_change(dgl_texture *t) { readback(t); }   /* (GL's copy about to
 static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target *dst, const int d[4], GLbitfield mask,
                 GLenum filter)
 {
-    int r[4], x, y, w, h, cfmt = 0, zfmt = 0, cp = 0, zp = 0, lw = 0, lh = 0;
+    int r[4], x, y, w, h, cfmt = 0, zfmt = 0, cp = 0, zp = 0, lw = 0, lh = 0, has_c = 0, has_z = 0;   /* (has_*: 565 is 0) */
     uint32_t coff = 0, zoff = 0;
     unsigned char *rgba, *stc;
     float *dep;
@@ -675,16 +675,15 @@ static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target 
         return 1;
     }
     if (dst) {
-        if (!dst->draw_color || image_surface(&dst->color, &coff, &cfmt, 1, &cp) != 0)
-            cfmt = 0;
-        if (!dst->depth.kind || image_surface(&dst->depth, &zoff, &zfmt, 1, &zp) != 0)
-            zfmt = 0;
+        has_c = dst->draw_color && image_surface(&dst->color, &coff, &cfmt, 1, &cp) == 0;
+        has_z = dst->depth.kind && image_surface(&dst->depth, &zoff, &zfmt, 1, &zp) == 0;
         lw = log2_of(w), lh = log2_of(h);
     } else {
         coff = rg_tnt2_color_off(dgl_ctx.draw_front), cfmt = rg_tnt2.bpp == 16 ? TNT2_RK_565 : TNT2_RK_X888;
-        cp = rg_tnt2.pitch_bytes;
+        cp = rg_tnt2.pitch_bytes, has_c = 1;
         if (rg_tnt2.z_off)
-            zoff = rg_tnt2.z_off, zfmt = rg_tnt2.depth_bits == 16 ? TNT2_RK_Z16 : TNT2_RK_Z24, zp = rg_tnt2.pitch_bytes;
+            zoff = rg_tnt2.z_off, zfmt = rg_tnt2.depth_bits == 16 ? TNT2_RK_Z16 : TNT2_RK_Z24, zp = rg_tnt2.pitch_bytes,
+            has_z = 1;
     }
     flush();
     tnt2_sync(1000000);
@@ -692,7 +691,7 @@ static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target 
         for (x = r[0]; x < r[2]; x++) {
             const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]);
             const int row = dst ? y : h - 1 - y;
-            if (rgba && cfmt) {
+            if (rgba && has_c) {
                 const unsigned char *c = rgba + o * 4;
                 const uint32_t i = cp ? (uint32_t)row * (uint32_t)(cp / cpp_of(cfmt)) + (uint32_t)x : swz(x, row, lw, lh);
                 if (cfmt == TNT2_RK_565)
@@ -703,7 +702,7 @@ static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target 
                     ((volatile uint32_t *)(tnt2_fb + coff))[i] =
                         (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
             }
-            if ((dep || stc) && zfmt) {
+            if ((dep || stc) && has_z) {
                 const uint32_t i = zp ? (uint32_t)row * (uint32_t)(zp / cpp_of(zfmt)) + (uint32_t)x : swz(x, row, lw, lh);
                 if (zfmt == TNT2_RK_Z16) {
                     if (dep)
