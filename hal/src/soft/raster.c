@@ -1198,7 +1198,7 @@ static void select_span(void)
             int c, w = tx->level[0].w, h = tx->level[0].h;
             if (w > 1024 || h > 1024 || (w & (w - 1)) || (h & (h - 1)) || tx->levels < 1 || S.stage[k].aniso > 1 ||
                 S.stage[k].cube[0] || S.stage[k].proj || tx->depth || tx->wrap_s == SOFT_CLAMP_TO_BORDER ||
-                tx->wrap_t == SOFT_CLAMP_TO_BORDER)
+                tx->wrap_t == SOFT_CLAMP_TO_BORDER || tx->unnorm)
                 return;                         /* (anisotropic filtering, D10's projective coordinates, depth
                                                  * textures and border clamp: the reference span's soft_sample) */
             for (c = 0; c < 4; c++)

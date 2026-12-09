@@ -139,6 +139,8 @@ dgl_level *dgl_bound_level(int level);          /* the active unit's bound textu
 dgl_level *dgl_target_level(GLenum target, int level);  /* ... of GL_TEXTURE_2D or a cube face (NULL: none) */
 int dgl_tex_target_ok(GLenum target);           /* GL_TEXTURE_2D, or a cube face where the card has cube maps */
 dgl_texture *dgl_unit_cube(int unit);           /* a unit's cube map, NULL when none or its faces incomplete */
+dgl_texture *dgl_unit_rect(int unit);           /* (D10b) a unit's rectangle texture, NULL when none or no level 0 */
+dgl_texture *dgl_unit_target_texture(int unit, int pir_target);  /* (D10b) what a program's PIR_TEX_* target samples */
 
 /* texcomp.c: S3TC (DXT1, 3, 5) blocks */
 int  dgl_s3tc_format(GLenum f);

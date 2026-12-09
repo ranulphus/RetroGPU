@@ -33,7 +33,8 @@ typedef struct dgl_arbprog_s {
 /* Parses len bytes of src as a program of kind (PIR_VERTEX or PIR_FRAGMENT). The fragment programs' shadow targets
  * are accepted when shadow_ok (the context offers GL_ARB_fragment_program_shadow). 0, or -1 with error_pos and
  * error set. */
-int dgl_arb_parse(int kind, const char *src, int len, int shadow_ok, dgl_arbprog *out);
+int dgl_arb_parse(int kind, const char *src, int len, int shadow_ok, dgl_arbprog *out);   /* (shadow_ok: bit 0
+                                     * shadow targets; D10b, bit 1: RECT and SHADOWRECT, GL_ARB_texture_rectangle) */
 /* The renderer's coordinate sets and image units (GL_MAX_TEXTURE_COORDS/IMAGE_UNITS_ARB): indices at or past them are
  * errors. The parser's own maxima until called. */
 void dgl_arb_limits(int coords, int units);

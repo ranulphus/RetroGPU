@@ -166,6 +166,11 @@ static void sample_one(const soft_texture *tx, double bias, double s, double t, 
 void soft_sample(const soft_texture *tx, double bias, double aniso, double s, double t, double dsdx, double dsdy,
                  double dtdx, double dtdy, float out[4])
 {
+    if (tx->unnorm) {                   /* (D10b: a rectangle texture's texel coordinates, as 0..1 from here on) */
+        const double iw = 1.0 / tx->level[0].w, ih = 1.0 / tx->level[0].h;
+        s *= iw, dsdx *= iw, dsdy *= iw;
+        t *= ih, dtdx *= ih, dtdy *= ih;
+    }
     if (aniso > 1 && (tx->min_filter != tx->mag_filter || tx->levels > 1)) {
         double w = tx->level[0].w, h = tx->level[0].h;
         double lx = sqrt(dsdx * w * dsdx * w + dtdx * h * dtdx * h), ly = sqrt(dsdy * w * dsdy * w + dtdy * h * dtdy * h);

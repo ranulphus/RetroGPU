@@ -13,6 +13,7 @@
 #include "mga/sys.h"                   /* sys_time_us */
 #include <stdlib.h>
 #include <string.h>
+#include "pir/pir.h"
 
 #define MAX_TEXTURES 4096
 
@@ -25,6 +26,8 @@ static int nfar, capfar;
 static GLuint bound_u[DGL_IMAGE_UNITS];  /* names bound to GL_TEXTURE_2D, per texture unit (D8: 16, programs') */
 #define bound (bound_u[dgl_gl.active_unit])   /* the active unit's */
 static GLuint cube_u[DGL_IMAGE_UNITS];   /* ... to GL_TEXTURE_CUBE_MAP_ARB (0: the default cube map, cube0) */
+static GLuint rect_u[DGL_IMAGE_UNITS];   /* ... to GL_TEXTURE_RECTANGLE_ARB (D10b; 0: none drawn) */
+#define bound_rect (rect_u[dgl_gl.active_unit])
 #define bound_cube (cube_u[dgl_gl.active_unit])
 static dgl_texture *cube0;              /* the default cube map (GL_ARB_texture_cube_map's object 0) */
 static dgl_texenv env_u[2];             /* per fixed-function unit (env_defaults; D8: none on programs' units) */
@@ -332,6 +335,33 @@ static int depth_caps(void)                     /* (D10: GL_ARB_depth_texture an
     return c.depth_tex;
 }
 
+static int rect_caps(void)                      /* (D10b: GL_ARB_texture_rectangle) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.rect;
+}
+
+static int npot_caps(void)                      /* (D10b: GL_ARB_texture_non_power_of_two) */
+{
+    dgl_caps c;
+    dgl_get_caps(&c);
+    return c.npot;
+}
+
+/* A rectangle texture by name (D10b), its parameters the extension's (edges clamped, no mipmaps) when it is new */
+static dgl_texture *get_rect(GLuint name, int create)
+{
+    dgl_texture *t = name ? get(name, create) : NULL;
+    if (t && create && !t->target) {
+        t->target = GL_TEXTURE_RECTANGLE_ARB;
+        t->wrap_s = t->wrap_t = GL_CLAMP_TO_EDGE;
+        t->gl_min_filter = GL_LINEAR;
+        t->min_filter = drawn_min_filter(GL_LINEAR);
+    }
+    return t && t->target == GL_TEXTURE_RECTANGLE_ARB ? t : NULL;
+}
+
 static int border_caps(void)                    /* (GL_ARB_texture_border_clamp) */
 {
     dgl_caps c;
@@ -373,7 +403,8 @@ static int face_of(GLenum target)
 
 int dgl_tex_target_ok(GLenum target)
 {
-    return target == GL_TEXTURE_2D || (face_of(target) >= 0 && cube_caps());
+    return target == GL_TEXTURE_2D || (face_of(target) >= 0 && cube_caps()) ||
+           (target == GL_TEXTURE_RECTANGLE_ARB && rect_caps());
 }
 
 /* The texture a target names for the active unit, and its face (0 for GL_TEXTURE_2D); NULL when none. */
@@ -382,6 +413,8 @@ static dgl_texture *target_texture(GLenum target, int create, int *face)
     *face = 0;
     if (target == GL_TEXTURE_2D)
         return get(bound, create);
+    if (target == GL_TEXTURE_RECTANGLE_ARB)
+        return rect_caps() ? get_rect(bound_rect, create) : NULL;
     if (face_of(target) < 0 || !cube_caps())
         return NULL;
     *face = face_of(target);
@@ -410,6 +443,23 @@ dgl_texture *dgl_unit_cube(int unit)
 }
 
 GLuint dgl_bound_cube_name(void) { return bound_cube; }
+GLuint dgl_bound_rect_name(void) { return bound_rect; }
+
+dgl_texture *dgl_unit_rect(int unit)
+{
+    dgl_texture *t = get_rect(rect_u[unit], 0);
+    return t && DGL_LEVEL_DEFINED(&t->level[0]) ? t : NULL;
+}
+
+/* The texture a program's instruction samples on a unit by its target (pir.h's PIR_TEX_*: D10b; NULL: none) */
+dgl_texture *dgl_unit_target_texture(int unit, int pir_target)
+{
+    switch (pir_target) {
+    case PIR_TEX_CUBE: return dgl_unit_cube(unit);
+    case PIR_TEX_RECT: case PIR_TEX_SHADOWRECT: return dgl_unit_rect(unit);
+    default: return dgl_unit_texture(unit);
+    }
+}
 
 dgl_palette *dgl_bound_palette(void)
 {
@@ -437,6 +487,18 @@ void APIENTRY glGenTextures(GLsizei n, GLuint *names)
     }
 }
 
+/* (D10b) */
+static __attribute__((noinline, cold)) void bind_rect(GLuint name)
+{
+    dgl_texture *t = name ? get(name, 1) : NULL;
+    if (name && !t) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
+    if (t && t->target && t->target != GL_TEXTURE_RECTANGLE_ARB) { dgl_gl_error(GL_INVALID_OPERATION); return; }
+    if (name)
+        get_rect(name, 1);
+    bound_rect = name;
+    dgl_gl.dirty |= DGL_DIRTY_TEXTURE;
+}
+
 /* (out of line: glBindTexture is called for every surface in GLQuake) */
 static __attribute__((noinline)) void bind_cube(GLenum target, GLuint name)
 {
@@ -454,6 +516,8 @@ MGA_HOT void APIENTRY glBindTexture(GLenum target, GLuint name)
     if (__builtin_expect(target != GL_TEXTURE_2D, 0)) {
         if (target == GL_TEXTURE_CUBE_MAP_ARB && cube_caps())
             bind_cube(target, name);
+        else if (target == GL_TEXTURE_RECTANGLE_ARB && rect_caps())
+            bind_rect(name);
         else
             dgl_gl_error(GL_INVALID_ENUM);
         return;
@@ -501,7 +565,15 @@ static void param(GLenum target, GLenum pname, GLfloat f)
     GLint v = (GLint)f;
     if (target == GL_TEXTURE_CUBE_MAP_ARB && cube_caps())
         t = get_cube(bound_cube, 1);
-    else if (target != GL_TEXTURE_2D) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    else if (target == GL_TEXTURE_RECTANGLE_ARB && rect_caps()) {
+        if (!bound_rect) { dgl_gl_error(GL_INVALID_OPERATION); return; }   /* (no default rectangle texture here) */
+        t = get_rect(bound_rect, 1);
+        if (((pname == GL_TEXTURE_WRAP_S || pname == GL_TEXTURE_WRAP_T) && v == GL_REPEAT) ||
+            (pname == GL_TEXTURE_MIN_FILTER && v != GL_NEAREST && v != GL_LINEAR)) {
+            dgl_gl_error(GL_INVALID_ENUM);      /* (the extension's: edges clamped, no mipmaps) */
+            return;
+        }
+    } else if (target != GL_TEXTURE_2D) { dgl_gl_error(GL_INVALID_ENUM); return; }
     else
         t = get(bound, 1);
     if (!t) { dgl_gl_error(GL_OUT_OF_MEMORY); return; }
@@ -568,6 +640,8 @@ static void set_border(GLenum target, const GLfloat *c)
     int i;
     if (target == GL_TEXTURE_CUBE_MAP_ARB && cube_caps())
         t = get_cube(bound_cube, 1);
+    else if (target == GL_TEXTURE_RECTANGLE_ARB && rect_caps() && bound_rect)
+        t = get_rect(bound_rect, 1);
     else if (target != GL_TEXTURE_2D) { dgl_gl_error(GL_INVALID_ENUM); return; }
     else
         t = get(bound, 1);
@@ -606,6 +680,7 @@ void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLint *v)
 static int get_param(GLenum target, GLenum pname, GLfloat *v)
 {
     dgl_texture *t = target == GL_TEXTURE_CUBE_MAP_ARB && cube_caps() ? get_cube(bound_cube, 1)
+                   : target == GL_TEXTURE_RECTANGLE_ARB && rect_caps() ? get_rect(bound_rect, 1)
                    : target == GL_TEXTURE_2D ? get(bound, 1) : NULL;
     if (!t) { dgl_gl_error(GL_INVALID_ENUM); return 0; }
     switch (pname) {
@@ -897,7 +972,8 @@ static int depth_type_bytes(GLenum type)
 static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
 {
     if (format == GL_DEPTH_COMPONENT && depth_caps()) {     /* (D10: depth textures, 2D only, as the extension) */
-        if (target != GL_TEXTURE_2D || !depth_type_bytes(type)) {
+        if ((target != GL_TEXTURE_2D && !(target == GL_TEXTURE_RECTANGLE_ARB && rect_caps())) ||
+            !depth_type_bytes(type)) {
             dgl_gl_error(GL_INVALID_ENUM);
             return 0;
         }
@@ -905,7 +981,7 @@ static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
         dgl_gl_error(GL_INVALID_ENUM);
         return 0;
     }
-    if (level < 0 || level >= DGL_MAX_LEVELS) {
+    if (level < 0 || level >= DGL_MAX_LEVELS || (target == GL_TEXTURE_RECTANGLE_ARB && level != 0)) {
         dgl_gl_error(GL_INVALID_VALUE);
         return 0;
     }
@@ -1008,7 +1084,8 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
     max = caps.max_texture_size;
     if (!check_upload(target, level, format, type))
         return;
-    if (ifc < 0 || border != 0 || !is_pow2(w) || !is_pow2(h) || w > max || h > max ||
+    if (ifc < 0 || border != 0 || w < 0 || h < 0 ||
+        ((!is_pow2(w) || !is_pow2(h)) && target != GL_TEXTURE_RECTANGLE_ARB && !npot_caps()) || w > max || h > max ||
         (ifc == DGL_IF_DEPTH && !depth_caps())) {
         dgl_gl_error(GL_INVALID_VALUE);
         return;
@@ -1021,7 +1098,7 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
         dgl_gl_error(GL_INVALID_OPERATION);          /* indices only into COLOR_INDEX textures (no pixel maps) */
         return;
     }
-    if (target != GL_TEXTURE_2D && (w != h || ifc == DGL_IF_INDEX)) {
+    if (face_of(target) >= 0 && (w != h || ifc == DGL_IF_INDEX)) {
         dgl_gl_error(GL_INVALID_VALUE);              /* (a cube map's faces are square; no paletted cube maps) */
         return;
     }

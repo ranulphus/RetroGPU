@@ -34,6 +34,8 @@ void dgl_fff_key_make(dgl_fff_key *k)
         int i;
         if (dgl_gl.texture_cube[u] && (t = dgl_unit_cube(u)) != NULL)
             k->target[u] = 2;
+        else if (dgl_gl.texture_rect[u] && (t = dgl_unit_rect(u)) != NULL)     /* (D10b) */
+            k->target[u] = t->level[0].ifc == DGL_IF_DEPTH && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB ? 5 : 4;
         else if ((u ? dgl_gl.texture_2d1 : dgl_gl.texture_2d) && (t = dgl_unit_texture(u)) != NULL)
             k->target[u] = t->level[0].ifc == DGL_IF_DEPTH && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB ? 3 : 1;
         else
@@ -209,7 +211,9 @@ int dgl_fff_build(const dgl_fff_key *k, pir_prog *p, dgl_ptable *t)
                      pir_s(PIR_INPUT, PIR_FI_TEX0 + u), NONE(), NONE());
         if (n < 0) { b.bad = 1; break; }
         p->ins[n].unit = (uint8_t)u;
-        p->ins[n].target = (uint8_t)(k->target[u] == 2 ? PIR_TEX_CUBE : k->target[u] == 3 ? PIR_TEX_SHADOW2D : PIR_TEX_2D);
+        p->ins[n].target = (uint8_t)(k->target[u] == 2 ? PIR_TEX_CUBE : k->target[u] == 3 ? PIR_TEX_SHADOW2D
+                                     : k->target[u] == 4 ? PIR_TEX_RECT : k->target[u] == 5 ? PIR_TEX_SHADOWRECT
+                                     : PIR_TEX_2D);
         p->inputs |= 1u << (PIR_FI_TEX0 + u);
         tex = TS(tx);
         if (k->mode[u] == GL_COMBINE_ARB) {

@@ -86,6 +86,7 @@ typedef struct {
     int depth;                      /* the levels' texels are 32-bit depths (uint32_t), not RGBA8 */
     int depth_mode;                 /* SOFT_DM_* */
     int compare;                    /* 0: none; else 1 + SOFT_NEVER .. SOFT_ALWAYS (r against the texel's depth) */
+    int unnorm;                     /* (D10b) a rectangle texture: s and t in texels (0..w, 0..h), not 0..1 */
 } soft_texture;
 
 /* A texture stage's colour and alpha: GL_ARB_texture_env_combine's

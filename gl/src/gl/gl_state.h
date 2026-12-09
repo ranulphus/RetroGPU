@@ -242,6 +242,7 @@ typedef struct {
     GLfloat cur_tq[2][4];
     unsigned tq_live;
     int     tq_used;
+    int     texture_rect[2];            /* (D10b) GL_TEXTURE_RECTANGLE_ARB per unit (below cube maps, above 2D) */
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;

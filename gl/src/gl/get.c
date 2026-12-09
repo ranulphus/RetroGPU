@@ -73,6 +73,9 @@ static int query(GLenum p, double *v)
     case GL_TEXTURE_BINDING_CUBE_MAP_ARB: { extern GLuint dgl_bound_cube_name(void); v[0] = dgl_bound_cube_name(); return 1; }
     case GL_TEXTURE_CUBE_MAP_ARB: v[0] = dgl_gl.active_unit >= 2 ? 0 : dgl_gl.texture_cube[dgl_gl.active_unit]; return 1;
     case GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB: { dgl_caps c; dgl_get_caps(&c); v[0] = c.cube ? c.max_texture_size : 0; return 1; }
+    case GL_TEXTURE_BINDING_RECTANGLE_ARB: { extern GLuint dgl_bound_rect_name(void); v[0] = dgl_bound_rect_name(); return 1; }
+    case GL_TEXTURE_RECTANGLE_ARB: v[0] = dgl_gl.active_unit >= 2 ? 0 : dgl_gl.texture_rect[dgl_gl.active_unit]; return 1;
+    case GL_MAX_RECTANGLE_TEXTURE_SIZE_ARB: { dgl_caps c; dgl_get_caps(&c); v[0] = c.rect ? c.max_texture_size : 0; return 1; }
     case GL_DITHER: v[0] = dgl_gl.dither; return 1;
     case GL_MULTISAMPLE_ARB: v[0] = dgl_gl.multisample; return 1;
     case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB: v[0] = dgl_gl.sample_a2c; return 1;
@@ -287,7 +290,7 @@ void APIENTRY glGetBooleanv(GLenum p, GLboolean *out)
  * the rest as the card's caps say (dgl_get_caps). Built again when the back end or device changes. */
 static const char *extensions(void)
 {
-    static char buf[1536];
+    static char buf[2048];
     static const void *be, *dev;
     if (be != (const void *)dgl_be || dev != (const void *)dgl_dev || !buf[0]) {
         dgl_caps c;
@@ -304,6 +307,10 @@ static const char *extensions(void)
             strcat(buf, "GL_ARB_texture_env_dot3 ");
         if (c.cube)
             strcat(buf, "GL_ARB_texture_cube_map GL_EXT_texture_cube_map ");
+        if (c.npot)                             /* (D10b) */
+            strcat(buf, "GL_ARB_texture_non_power_of_two ");
+        if (c.rect)
+            strcat(buf, "GL_ARB_texture_rectangle GL_EXT_texture_rectangle GL_NV_texture_rectangle ");
         if (c.hw_tnl)
             strcat(buf, "GL_DGL_hw_tnl ");
         if (c.max_anisotropy > 1.0f)

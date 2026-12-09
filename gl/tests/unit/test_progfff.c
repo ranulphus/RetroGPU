@@ -15,6 +15,7 @@ int dgl_texture_units(void) { return 2; }
 const dgl_texenv *dgl_tex_env(int unit) { static dgl_texenv e; (void)unit; return &e; }
 dgl_texture *dgl_unit_texture(int unit) { (void)unit; return NULL; }
 dgl_texture *dgl_unit_cube(int unit) { (void)unit; return NULL; }
+dgl_texture *dgl_unit_rect(int unit) { (void)unit; return NULL; }   /* (D10b) */
 
 static unsigned rng = 12345;
 static unsigned rnd(unsigned n) { rng = rng * 1103515245u + 12345u; return (rng >> 16) % n; }

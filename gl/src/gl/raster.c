@@ -14,6 +14,7 @@ static int *cap_flag(GLenum cap)
     case GL_SCISSOR_TEST: return &dgl_gl.scissor_test;
     case GL_TEXTURE_2D:   return dgl_gl.active_unit ? &dgl_gl.texture_2d1 : &dgl_gl.texture_2d;
     case GL_TEXTURE_CUBE_MAP_ARB: return &dgl_gl.texture_cube[dgl_gl.active_unit];
+    case GL_TEXTURE_RECTANGLE_ARB: return &dgl_gl.texture_rect[dgl_gl.active_unit];   /* (D10b) */
     case GL_DITHER:       return &dgl_gl.dither;
     case GL_MULTISAMPLE_ARB: return &dgl_gl.multisample;
     case GL_SAMPLE_ALPHA_TO_COVERAGE_ARB: return &dgl_gl.sample_a2c;

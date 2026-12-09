@@ -28,7 +28,8 @@ typedef struct { int literal; dgl_pconst k; float v[4]; } bind;
 
 typedef struct {
     const char *src;
-    int len, pos, kind, shadow_ok;
+    int len, pos, kind, shadow_ok, rect_ok;
+    int unit_target[16];                /* (D10b) each image unit's one target (0: none yet; PIR_TEX_* + 1) */
     dgl_arbprog *o;
     sym syms[256];
     int nsyms, ntemps, naddr;
@@ -1024,11 +1025,18 @@ static void instruction(P *p)
         else if (is_id(p, "2D")) target = PIR_TEX_2D;
         else if (is_id(p, "3D")) target = PIR_TEX_3D;
         else if (is_id(p, "CUBE")) target = PIR_TEX_CUBE;
-        else if (is_id(p, "RECT")) target = PIR_TEX_RECT;
+        else if (p->rect_ok && is_id(p, "RECT")) target = PIR_TEX_RECT;
         else if (p->o->shadow && is_id(p, "SHADOW1D")) target = PIR_TEX_SHADOW1D;
         else if (p->o->shadow && is_id(p, "SHADOW2D")) target = PIR_TEX_SHADOW2D;
-        else if (p->o->shadow && is_id(p, "SHADOWRECT")) target = PIR_TEX_SHADOWRECT;
+        else if (p->o->shadow && p->rect_ok && is_id(p, "SHADOWRECT")) target = PIR_TEX_SHADOWRECT;
         else { err(p, "a texture target expected"); return; }
+        if (unit >= 0 && unit < 16) {           /* (the extension: one target an image unit, a program through) */
+            if (p->unit_target[unit] && p->unit_target[unit] != target + 1) {
+                err(p, "two texture targets on one texture image unit");
+                return;
+            }
+            p->unit_target[unit] = target + 1;
+        }
         next(p);
         p->o->units_used |= 1u << unit;
         emit(p, ops[k].op, sat, d, a, none, none, unit, target);
@@ -1123,7 +1131,8 @@ int dgl_arb_parse(int kind, const char *src, int len, int shadow_ok, dgl_arbprog
     p = ps;
     memset(p, 0, sizeof *p);
     memset(out, 0, sizeof *out);
-    p->src = src, p->len = len, p->kind = kind, p->shadow_ok = shadow_ok, p->o = out;
+    p->src = src, p->len = len, p->kind = kind, p->shadow_ok = shadow_ok & 1, p->rect_ok = shadow_ok >> 1 & 1;
+    p->o = out;
     p->fog_temp = -1;
     out->error_pos = -1;
     pir_init(&out->prog, kind);

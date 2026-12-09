@@ -65,7 +65,7 @@ static int wrap_of(GLenum w)
          : w == GL_CLAMP_TO_BORDER_ARB ? SOFT_CLAMP_TO_BORDER : SOFT_REPEAT;
 }
 
-static int log2_of(int v) { int l = 0; while ((1 << l) < v) l++; return l; }
+static int log2_floor(int v) { int l = 0; while ((2 << l) <= v) l++; return l; }   /* (D10b: GL's level count, NPOT) */
 
 /* Levels (a 2D texture's, or a cube face's) as the core samples them, into x: NULL when they are not complete
  * (GL: texturing is then as if disabled for its unit). dirty: GL's levels changed since x was made. */
@@ -106,7 +106,7 @@ static const soft_texture *prepare_levels(stex *x, dgl_texture *t, const dgl_lev
         }
         x->st.levels = n;
         {
-            int want = log2_of(lv[0].w > lv[0].h ? lv[0].w : lv[0].h);
+            int want = log2_floor(lv[0].w > lv[0].h ? lv[0].w : lv[0].h);
             if (want > t->max_level)
                 want = t->max_level;
             x->complete = n > 0 && (!is_mip(t->min_filter) || n - 1 >= want);
@@ -124,6 +124,7 @@ static const soft_texture *prepare_levels(stex *x, dgl_texture *t, const dgl_lev
                      : SOFT_DM_LUMINANCE;
     x->st.compare = x->st.depth && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB ? 1 + (int)(t->compare_func - GL_NEVER)
                   : 0;
+    x->st.unnorm = t->target == GL_TEXTURE_RECTANGLE_ARB;   /* (D10b: level 0 only, texel coordinates) */
     if (!is_mip(t->min_filter) && x->st.levels > 1)
         x->st.levels = 1;                       /* (re-made from the levels when the filter goes back to a mipmap one) */
     x->used = 1;
@@ -301,6 +302,9 @@ static void stage_for(soft_stage *st, int unit, int on)
             return;
         memcpy(st->cube, faces, sizeof faces);
         tx = faces[0];
+    } else if (dgl_gl.texture_rect[unit] && (t = dgl_unit_rect(unit)) != NULL) {   /* (D10b: over GL_TEXTURE_2D) */
+        tx = prepare(t);
+        memset(st, 0, sizeof *st);
     } else {
         t = on ? dgl_unit_texture(unit) : NULL;
         tx = t ? prepare(t) : NULL;
@@ -644,7 +648,7 @@ static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][
     {
         const soft_texture *tx;
         float bias;
-        if (!(t = dgl_unit_texture(unit)) || !(tx = prepare(t)))
+        if (!(t = dgl_unit_target_texture(unit, target)) || !(tx = prepare(t)))   /* (D10b: by the target) */
             return;
         bias = dgl_tex_lod_bias_on(unit) ? dgl_tex_lod_bias(unit) : 0.0f;
         for (p = 0; p < 4; p++) {
@@ -934,6 +938,8 @@ static void caps(dgl_caps *c)
     c->max_lod_bias = 15;
     c->dot3 = 1;
     c->cube = 1;
+    c->npot = 1;                                /* (D10b: the reference sampler's any size; the fast spans refuse NPOT) */
+    c->rect = 1;
     c->proj_tex = 1;                            /* (D10: the reference spans divide by q at each pixel) */
     c->depth_tex = 1;
     c->border_clamp = 1;
