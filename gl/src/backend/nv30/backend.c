@@ -657,6 +657,73 @@ static void tex_readback(dgl_texture *t, int face, int level)
 
 static void tex_change(dgl_texture *t) { readback(t); }   /* (GL's copy about to change: the card's texels first) */
 
+/* (D10b) glBlitFramebufferEXT: the front end's resampled pixels written by the CPU straight into the card's memory, the
+ * window's buffers (rows from the top) or the draw framebuffer's surfaces (GL's rows, swizzled or pitch-linear), in
+ * their formats; the surfaces then the card's (drawn). */
+static int blit(const dgl_fbo_target *src, const int s[4], const dgl_fbo_target *dst, const int d[4], GLbitfield mask,
+                GLenum filter)
+{
+    int r[4], x, y, w, h, cfmt = 0, zfmt = 0, cp = 0, zp = 0, lw = 0, lh = 0;
+    uint32_t coff = 0, zoff = 0;
+    unsigned char *rgba, *stc;
+    float *dep;
+    GLenum e;
+    (void)src;
+    w = dst ? dst->width : rg_tnt2.width, h = dst ? dst->height : rg_tnt2.height;
+    if ((e = dgl_blit_resample(s, d, mask, filter, w, h, r, &rgba, &dep, &stc)) != 0) {
+        dgl_gl_error(e);
+        return 1;
+    }
+    if (dst) {
+        if (!dst->draw_color || image_surface(&dst->color, &coff, &cfmt, 1, &cp) != 0)
+            cfmt = 0;
+        if (!dst->depth.kind || image_surface(&dst->depth, &zoff, &zfmt, 1, &zp) != 0)
+            zfmt = 0;
+        lw = log2_of(w), lh = log2_of(h);
+    } else {
+        coff = rg_tnt2_color_off(dgl_ctx.draw_front), cfmt = rg_tnt2.bpp == 16 ? TNT2_RK_565 : TNT2_RK_X888;
+        cp = rg_tnt2.pitch_bytes;
+        if (rg_tnt2.z_off)
+            zoff = rg_tnt2.z_off, zfmt = rg_tnt2.depth_bits == 16 ? TNT2_RK_Z16 : TNT2_RK_Z24, zp = rg_tnt2.pitch_bytes;
+    }
+    flush();
+    tnt2_sync(1000000);
+    for (y = r[1]; y < r[3]; y++)
+        for (x = r[0]; x < r[2]; x++) {
+            const size_t o = (size_t)(y - r[1]) * (r[2] - r[0]) + (x - r[0]);
+            const int row = dst ? y : h - 1 - y;
+            if (rgba && cfmt) {
+                const unsigned char *c = rgba + o * 4;
+                const uint32_t i = cp ? (uint32_t)row * (uint32_t)(cp / cpp_of(cfmt)) + (uint32_t)x : swz(x, row, lw, lh);
+                if (cfmt == TNT2_RK_565)
+                    ((volatile uint16_t *)(tnt2_fb + coff))[i] =
+                        (uint16_t)(((c[0] * 31u + 127u) / 255u) << 11 | ((c[1] * 63u + 127u) / 255u) << 5 |
+                                   ((c[2] * 31u + 127u) / 255u));
+                else
+                    ((volatile uint32_t *)(tnt2_fb + coff))[i] =
+                        (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+            }
+            if ((dep || stc) && zfmt) {
+                const uint32_t i = zp ? (uint32_t)row * (uint32_t)(zp / cpp_of(zfmt)) + (uint32_t)x : swz(x, row, lw, lh);
+                if (zfmt == TNT2_RK_Z16) {
+                    if (dep)
+                        ((volatile uint16_t *)(tnt2_fb + zoff))[i] =
+                            (uint16_t)((dep[o] < 0 ? 0 : dep[o] > 1 ? 1 : dep[o]) * 65535.0 + 0.5);
+                } else {
+                    volatile uint32_t *p = (volatile uint32_t *)(tnt2_fb + zoff) + i;
+                    uint32_t v = *p;
+                    if (dep)
+                        v = (uint32_t)((dep[o] < 0 ? 0 : dep[o] > 1 ? 1 : dep[o]) * 16777215.0 + 0.5) << 8 | (v & 255u);
+                    if (stc)
+                        v = (v & 0xffffff00u) | stc[o];
+                    *p = v;
+                }
+            }
+        }
+    free(rgba), free(dep), free(stc);
+    return 1;
+}
+
 /* (D10) The window's depths (linear, Z16 or Z24S8 with the depth in bits 8-31), GL's rows up: depth copies and
  * glReadPixels. */
 static void read_depth(int x, int y, int w, int h, float *out)
@@ -3100,6 +3167,7 @@ static void caps(dgl_caps *c)
         c->cube = c->rect = c->npot = 1;        /* (D10b: Mesa's layouts; the 7600 GT's B1 session decides) */
         c->packed_ds = 1;                       /* (Z24S8: the stencil its low byte) */
         c->fbo_levels = 1;                      /* (swizzled levels and cube faces whose offsets are 64-byte aligned) */
+        c->fbo_blit = 1;                        /* (the CPU's, into the card's memory: blit) */
         c->fbo = 1;                             /* (D10: swizzled framebuffer objects, depth textures, the compare) */
         c->depth_tex = 1;
         c->border_clamp = 1;
@@ -3358,6 +3426,7 @@ const dgl_backend dgl_nv30_backend = {
     .fbo_readback = fbo_readback,
     .fbo_free = fbo_free,
     .tex_readback = tex_readback,
+    .blit = blit,
     .read_depth = read_depth,
     .prog_native = nv_prog_native,
     .query_begin = nv_query_begin,
