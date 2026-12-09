@@ -2490,6 +2490,13 @@ D79 static int q_area(void)
     return 1;
 }
 
+/* (D10b) the RV530's queries: on unless DGL_R500_QUERY=0 (the other R500s: none) */
+D79 static int r500_query_on(void)
+{
+    const char *e = getenv("DGL_R500_QUERY");
+    return (radeon.flags & RADEON_RV530) && !(e && *e == '0');
+}
+
 D79 static void r3_query_begin(int slot)
 {
     (void)slot;
@@ -2515,7 +2522,7 @@ D79 static void r3_query_end(int slot)
 D79 static int r3_query_poll(int slot, uint32_t *samples, int wait)
 {
     const uint32_t o = q_off + (uint32_t)(slot % QSLOTS) * 16u;
-    const int pipes = radeon_r300_pipes();
+    const int pipes = r300_query_words();
     int p, tries;
     if (!q_off) {
         *samples = 0;
@@ -2859,8 +2866,9 @@ static void caps(dgl_caps *c)
         c->point_sprite = 1;
         c->stencil_sides = 1;                   /* (ATI_separate_stencil: the reference and masks shared) */
         c->stencil_wrap = 1;
-        if (!(radeon.flags & RADEON_R500))      /* (the RV530 counts by FG_ZBREG_DEST's Z pipes: not yet) */
-            c->occlusion_query = 32;            /* (ZB_ZPASS's counts, a pipe each, summed) */
+        if (!(radeon.flags & RADEON_R500) || r500_query_on())
+            c->occlusion_query = 32;            /* (ZB_ZPASS's counts, a pipe each, summed; D10b: the RV530's by its Z
+                                                 * pipes, DGL_R500_QUERY=0 off) */
     }
 }
 

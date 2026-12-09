@@ -22,6 +22,7 @@ int radeon_cp_running(void) { return 0; }
 uint32_t *radeon_cp_reserve(int n) { (void)n; return NULL; }
 void radeon_cp_advance(int n) { (void)n; }
 int radeon_r300_pipes(void) { return 1; }
+int radeon_rv530_zpipes(void) { return 1; }      /* (D10b: r300tri.c's RV530 queries) */
 uint32_t radeon_rd(uint32_t reg) { (void)reg; return 0; }
 uint32_t radeon_r300_tile_config(void) { return 0; }
 

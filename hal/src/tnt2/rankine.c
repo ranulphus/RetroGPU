@@ -384,7 +384,8 @@ void tnt2_rankine_target_fbo(uint32_t colour, int cfmt, uint32_t zeta, int zfmt,
         pitch_bytes = 64;                               /* (a swizzled surface's pitch unused: Mesa's blit gives 64) */
     m1(0x1da4, 0);
     v[0] = (uint32_t)w << 16, v[1] = (uint32_t)h << 16;
-    v[2] = (sw ? 0x200u | (uint32_t)lw << 16 | (uint32_t)lh << 24 : 0x100u) | (uint32_t)zfmt | (uint32_t)cfmt;
+    v[2] = (sw ? 0x200u | (uint32_t)lw << 16 | (uint32_t)lh << 24 : 0x100u) | (uint32_t)zfmt | (uint32_t)cfmt |
+           (tnt2_rk_ms == 4 ? 0x4000u : tnt2_rk_ms == 2 ? 0x3000u : 0u);   /* (D10b: multisampled, linear) */
     tnt2_methods(RK, 0x0200, v, 3);
     v[0] = 0, v[1] = 0, v[2] = (uint32_t)(w - 1) << 16, v[3] = (uint32_t)(h - 1) << 16;
     tnt2_methods(RK, 0x02b8, v, 4);

@@ -67,6 +67,8 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
 #define RADEON_FORCE_VAP        2048u   /* the RV350 and RV380 families (the nc6000's Mobility 9600, the X550): the VAP's
                                          * clock forced on with the CP's when the CP starts (Linux's r300_clock_startup,
                                          * r300.c:1357-1366); D6 */
+#define RADEON_RV530            4096u   /* (D10b) with RADEON_R500: the RV530s (the X1650 Pro), whose occlusion counts come
+                                         * from their Z pipes by FG_ZBREG_DEST (Mesa's rv530_emit_query_end_*_z) */
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
@@ -283,6 +285,7 @@ extern const uint32_t radeon_cp_microcode_r520[256 * 2];   /* (the R500 family's
 /* GB_TILE_CONFIG for the chip (16-pixel tiles; the pipe count: one on the RV3xx, the R400 family's from
  * R400_GB_PIPE_SELECT, the DRM's radeon_init_pipes) */
 int radeon_r300_pipes(void);
+int radeon_rv530_zpipes(void);              /* (D10b) the RV530's Z pipes: 1 or 2 (RV530_GB_PIPE_SELECT2) */
 uint32_t radeon_r300_tile_config(void);
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);
@@ -395,6 +398,7 @@ void r300_stencil_back(int on, int func, int fail, int zfail, int zpass);
 void r300_front_face(int cw);
 void r300_query_begin(void);
 void r300_query_end(uint32_t off);
+int  r300_query_words(void);                 /* (D10b) the words an end writes: pipes, or the RV530's Z pipes */
 void r300_hdp_invalidate(void);             /* (the host path's read buffer emptied: the CPU reads the chip's writes) */
 void r300_color_mask(int on);
 /* RX5, for DOS-GL's back end: the colour buffer (ARGB8888 at 32 bits, RGB565 at 16) and the scissor [x0, x1) x

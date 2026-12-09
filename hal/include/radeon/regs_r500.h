@@ -7,6 +7,9 @@
 
 /* Set-up (r300_3d_init): the pipes the state goes to, the VAP's extra registers, the PS3 controls left 0 */
 #define R500_SU_REG_DEST 0x42c8                 /* (every pipe's bit: (1 << pipes) - 1) */
+#define RV530_FG_ZBREG_DEST 0x4be8              /* (D10b) the Z pipes ZB_ZPASS_DATA/ADDR go to: 1, 2, or 3 both */
+#define RV530_FG_ZBREG_DEST_ALL 3u
+#define RV530_GB_PIPE_SELECT2 0x4124            /* (D10b) low bits 3: two Z pipes (Linux's rv515.c) */
 #define R500_VAP_INDEX_OFFSET 0x208c
 #define R500_VAP_TEX_TO_COLOR_CNTL 0x2218
 #define R500_GA_COLOR_CONTROL_PS3 0x4258

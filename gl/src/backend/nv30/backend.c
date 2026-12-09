@@ -511,8 +511,13 @@ static xtex *prepare(dgl_texture *t)
 /* ---- Framebuffer objects (D10, gl/docs/dx9.md) ------------------------------------------------------------- */
 
 /* A renderbuffer's surface on the card (swizzled, power-of-two sizes), found by GL's copy of it (dgl_image.mem). */
-typedef struct { const void *mem; uint32_t block, base; int w, h, lw, lh, fmt, drawn, pitch; } rbsurf;   /* (D10b:
-                                         * pitch-linear where its size isn't a power of two, else swizzled, 0) */
+typedef struct { const void *mem; uint32_t block, base; int w, h, lw, lh, fmt, drawn, pitch, ms; } rbsurf;   /* (D10b:
+                                         * pitch-linear where its size isn't a power of two or multisampled (ms 2 or 4:
+                                         * the window's layout, twice as wide, 4x twice as high too), else swizzled, 0) */
+static int ms_fbo_ctl;                  /* (D10b) the multisample control left on by a multisampled framebuffer */
+
+/* (D10b) an attachment's samples on the card: 0, 2 or 4 */
+static int image_ms(const dgl_image *im) { return im->tex || im->samples <= 0 ? 0 : im->samples > 2 ? 4 : 2; }
 #define RBS 16
 static rbsurf rbs[RBS];
 
@@ -564,7 +569,8 @@ static rbsurf *rb_surface(const dgl_image *im)
     int i, free_at = -1, fmt = rb_format(im);
     rbsurf *s;
     for (i = 0; i < RBS; i++) {
-        if (rbs[i].mem == im->mem && rbs[i].w == im->w && rbs[i].h == im->h && rbs[i].fmt == fmt)
+        if (rbs[i].mem == im->mem && rbs[i].w == im->w && rbs[i].h == im->h && rbs[i].fmt == fmt &&
+            rbs[i].ms == image_ms(im))
             return &rbs[i];
         if (!rbs[i].mem && free_at < 0)
             free_at = i;
@@ -572,9 +578,10 @@ static rbsurf *rb_surface(const dgl_image *im)
     if (free_at < 0)
         return NULL;
     s = &rbs[free_at];
-    s->pitch = pot(im->w) && pot(im->h) ? 0 : (im->w * cpp_of(fmt) + 63) & ~63;
-    if (room((s->pitch ? (uint32_t)s->pitch * (uint32_t)im->h : level_bytes(fmt, im->w, im->h)) + 256u, &s->block,
-             NULL) != 0)
+    s->ms = image_ms(im);
+    s->pitch = pot(im->w) && pot(im->h) && !s->ms ? 0 : (im->w * (s->ms ? 2 : 1) * cpp_of(fmt) + 63) & ~63;
+    if (room((s->pitch ? (uint32_t)s->pitch * (uint32_t)(im->h * (s->ms == 4 ? 2 : 1)) : level_bytes(fmt, im->w, im->h))
+             + 256u, &s->block, NULL) != 0)
         return NULL;
     s->mem = im->mem, s->w = im->w, s->h = im->h, s->fmt = fmt, s->drawn = 0;
     s->lw = log2_of(im->w), s->lh = log2_of(im->h);
@@ -625,6 +632,48 @@ static int image_surface(const dgl_image *im, uint32_t *off, int *fmt, int mark,
     }
 }
 
+/* (D10b) a multisampled renderbuffer into GL's copy: colour the samples' average (2x: the pair across; 4x: the 2x2
+ * block), depth and stencil the first sample's */
+static void read_ms(const rbsurf *r, unsigned char *dst, unsigned char *stc)
+{
+    const int sy = r->ms == 4 ? 2 : 1, n = r->ms, cpp = cpp_of(r->fmt);
+    int x, y, k;
+    flush();
+    tnt2_sync(1000000);
+    for (y = 0; y < r->h; y++)
+        for (x = 0; x < r->w; x++) {
+            unsigned char *p = dst + ((size_t)y * r->w + x) * 4;
+            const volatile unsigned char *row = tnt2_fb + r->base + (size_t)(y * sy) * (size_t)r->pitch;
+            if (r->fmt == TNT2_RK_Z24 || r->fmt == TNT2_RK_Z16) {
+                if (r->fmt == TNT2_RK_Z24) {
+                    const uint32_t v = ((const volatile uint32_t *)(const volatile void *)row)[x * 2], d = v >> 8;
+                    *(uint32_t *)(void *)p = d << 8 | d >> 16;
+                    if (stc)
+                        stc[(size_t)y * r->w + x] = (unsigned char)v;
+                } else
+                    *(uint32_t *)(void *)p = ((const volatile uint16_t *)(const volatile void *)row)[x * 2] * 0x10001u;
+                continue;
+            }
+            {
+                unsigned sum[4] = { 0, 0, 0, 0 };
+                for (k = 0; k < n; k++) {
+                    const volatile unsigned char *q = row + (size_t)(k >> 1) * (size_t)r->pitch + (size_t)(x * 2 + (k & 1)) * cpp;
+                    if (r->fmt == TNT2_RK_565) {
+                        const unsigned v = *(const volatile uint16_t *)(const volatile void *)q;
+                        sum[0] += (v >> 11) << 3 | (v >> 13), sum[1] += ((v >> 5) & 63) << 2 | ((v >> 9) & 3);
+                        sum[2] += (v & 31) << 3 | ((v >> 2) & 7), sum[3] += 255;
+                    } else {
+                        const uint32_t v = *(const volatile uint32_t *)(const volatile void *)q;
+                        sum[0] += (v >> 16) & 255, sum[1] += (v >> 8) & 255, sum[2] += v & 255;
+                        sum[3] += r->fmt == TNT2_RK_X888 ? 255u : v >> 24;
+                    }
+                }
+                for (k = 0; k < 4; k++)
+                    p[k] = (unsigned char)((sum[k] + (unsigned)n / 2) / (unsigned)n);
+            }
+        }
+}
+
 static void fbo_readback(const dgl_image *im)
 {
     int i;
@@ -633,7 +682,10 @@ static void fbo_readback(const dgl_image *im)
         return;
     }
     for (i = 0; i < RBS; i++)
-        if (rbs[i].mem && rbs[i].mem == im->mem && rbs[i].drawn) {
+        if (rbs[i].mem && rbs[i].mem == im->mem && rbs[i].drawn && rbs[i].ms) {
+            read_ms(&rbs[i], (unsigned char *)im->mem, im->stencil);
+            rbs[i].drawn = 0;
+        } else if (rbs[i].mem && rbs[i].mem == im->mem && rbs[i].drawn) {
             read_level(rbs[i].base, rbs[i].fmt, rbs[i].lw, rbs[i].lh, rbs[i].w, rbs[i].h, (unsigned char *)im->mem,
                        rbs[i].pitch ? rbs[i].pitch / cpp_of(rbs[i].fmt) : 0, im->stencil);
             rbs[i].drawn = 0;
@@ -828,7 +880,7 @@ static int valid_ok;                    /* the chip's state is GL's now (until a
  * units validated for (dgl_gl.tex_proj: TXP) */
 static int tg_w, tg_h, tg_cbytes, tg_zbits, rows_up;
 static int tg_stencil;                  /* (D10b) the target has a stencil: the window's, or a packed attachment's */
-static uint32_t fbo_sent[6];
+static uint32_t fbo_sent[7];
 static unsigned valid_proj;
 static const dgl_texture *valid_tex[2];
 static int fogging, vfloats;            /* fog, the vertex's floats */
@@ -1065,7 +1117,8 @@ static void validate(void)
     vz_s = (float)((dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     vz_o = (float)(dgl_gl.depth_near + (dgl_gl.depth_far - dgl_gl.depth_near) * 0.5);
     if (fbt) {                                  /* (D10: a framebuffer object's images, swizzled, rows in GL's order) */
-        uint32_t s[6] = { 0, 0, 0, 0, (uint32_t)fbt->width, (uint32_t)fbt->height };
+        const int msn = image_ms(fbt->color.kind ? &fbt->color : &fbt->depth);
+        uint32_t s[7] = { 0, 0, 0, 0, (uint32_t)fbt->width, (uint32_t)fbt->height, (uint32_t)msn };
         int cf = 0, zf = 0, cp = 0, zp = 0;
         if (fbt->draw_color && image_surface(&fbt->color, &s[0], &cf, 1, &cp) == 0)
             s[1] = cf == TNT2_RK_565 ? 3u : cf == TNT2_RK_X888 ? 5u : 8u;
@@ -1076,14 +1129,22 @@ static void validate(void)
         tg_zbits = s[3] ? (s[3] == 0x20u ? 16 : 24) : 0;
         tg_stencil = tg_zbits == 24 && fbt->stencil.kind;
         if (memcmp(s, fbo_sent, sizeof s)) {
+            tnt2_rk_ms = msn;
             tnt2_rankine_target_fbo(s[0], (int)s[1], s[2], (int)s[3], fbt->width, fbt->height, !(cp | zp), cp | zp);
+            tnt2_rk_ms = 0;
             p_cc = 0;
             memcpy(fbo_sent, s, sizeof s);
             target_now = ~0u;                   /* (the window's sent again after) */
             tvp_ok = 0;
         }
-        if (ms_n)
-            tnt2_rankine_ms_control(0xffff0000u);   /* (no multisampling into a framebuffer object) */
+        if (msn) {                              /* (D10b: a multisampled one's, as the window's) */
+            tnt2_rankine_ms_control(0xffff0000u | (dgl_gl.multisample ? 1u : 0u) |
+                                    (dgl_gl.multisample && dgl_gl.sample_a2c ? 0x10u : 0u));
+            ms_fbo_ctl = 1;
+        } else if (ms_n || ms_fbo_ctl) {
+            tnt2_rankine_ms_control(0xffff0000u);   /* (no multisampling into a single-sample framebuffer object) */
+            ms_fbo_ctl = 0;
+        }
     } else {
     tg_w = rg_tnt2.width, tg_h = rg_tnt2.height;
     tg_cbytes = rg_tnt2.bpp == 32 ? 4 : 2;
@@ -1106,6 +1167,10 @@ static void validate(void)
     if (ms_n)                                   /* (all samples; GL_MULTISAMPLE and alpha to coverage) */
         tnt2_rankine_ms_control(0xffff0000u | (dgl_gl.multisample ? 1u : 0u) |
                                 (dgl_gl.multisample && dgl_gl.sample_a2c ? 0x10u : 0u));
+    else if (ms_fbo_ctl) {                      /* (D10b: off again after a multisampled framebuffer object) */
+        tnt2_rankine_ms_control(0xffff0000u);
+        ms_fbo_ctl = 0;
+    }
     }
     scissor(1, k);
     tnt2_rankine_scissor(k[0], k[1], k[2], k[3]);
@@ -3167,6 +3232,7 @@ static void caps(dgl_caps *c)
         c->packed_ds = 1;                       /* (Z24S8: the stencil its low byte) */
         c->fbo_levels = 1;                      /* (swizzled levels and cube faces whose offsets are 64-byte aligned) */
         c->fbo_blit = 1;                        /* (the CPU's, into the card's memory: blit) */
+        c->fbo_samples = 4;                     /* (renderbuffers 2x and 4x in the window's layout, read back averaged) */
         c->fbo = 1;                             /* (D10: swizzled framebuffer objects, depth textures, the compare) */
         c->depth_tex = 1;
         c->border_clamp = 1;

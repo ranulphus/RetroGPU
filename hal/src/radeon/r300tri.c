@@ -489,23 +489,40 @@ void r300_front_face(int cw)
 void r300_query_begin(void)
 {
     TR('Q', 0, 0, 0);
-    if (R500)
+    if (radeon.flags & RADEON_RV530)            /* (D10b: the RV530's Z pipes, Mesa's r300_emit_query_start) */
+        out(RV530_FG_ZBREG_DEST, RV530_FG_ZBREG_DEST_ALL);
+    else if (R500)
         return;
-    out(R300_SU_REG_DEST, 0xFu);
+    else
+        out(R300_SU_REG_DEST, 0xFu);
     out(R300_ZB_ZPASS_DATA, 0);
+}
+
+/* (D10b) the words a query's end writes: the R300/R400's pipes, the RV530's Z pipes */
+int r300_query_words(void)
+{
+    return (radeon.flags & RADEON_RV530) ? radeon_rv530_zpipes() : radeon_r300_pipes();
 }
 
 void r300_query_end(uint32_t off)
 {
     int p;
     TR('q', off, 0, 0);
-    if (R500)
+    if (radeon.flags & RADEON_RV530) {          /* (D10b: Mesa's rv530_emit_query_end_single_z / _double_z) */
+        for (p = 0; p < radeon_rv530_zpipes(); p++) {
+            out(RV530_FG_ZBREG_DEST, 1u << p);
+            out(R300_ZB_ZPASS_ADDR, radeon.fb_location + off + 4u * (uint32_t)p);
+        }
+        out(RV530_FG_ZBREG_DEST, RV530_FG_ZBREG_DEST_ALL);
+    } else if (R500)
         return;
-    for (p = radeon_r300_pipes() - 1; p >= 0; p--) {
-        out(R300_SU_REG_DEST, 1u << p);
-        out(R300_ZB_ZPASS_ADDR, radeon.fb_location + off + 4u * (uint32_t)p);
+    else {
+        for (p = radeon_r300_pipes() - 1; p >= 0; p--) {
+            out(R300_SU_REG_DEST, 1u << p);
+            out(R300_ZB_ZPASS_ADDR, radeon.fb_location + off + 4u * (uint32_t)p);
+        }
+        out(R300_SU_REG_DEST, 0xFu);
     }
-    out(R300_SU_REG_DEST, 0xFu);
     /* (then as the DRM's fences: the caches flushed, the engine idle and clean, the host path's read buffer emptied,
      * so the CPU's reads of the words see what the pipes wrote) */
     out(R300_RB3D_ZCACHE_CTLSTAT, R300_ZC_FLUSH | R300_ZC_FREE);

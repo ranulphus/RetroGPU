@@ -4,6 +4,7 @@
  * Rage 128's chip.c, from which it is made. */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#include "radeon/regs_r500.h"
 #include "mga/sys.h"
 #include <string.h>
 
@@ -136,14 +137,14 @@ static const struct {
     { 0x5E4D, RADEON_R300 | RADEON_R420, "Radeon X700 (RV410)" },
     { 0x5E4F, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
     /* (the RV530s: xf86-video-ati's ati_pciids_gen.h; athlon64's is a 71C6, docs/radeon.md's R500 part) */
-    { 0x71C0, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
-    { 0x71C2, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
-    { 0x71C4, RADEON_R300 | RADEON_R500, "FireGL V5200 (RV530)" },
-    { 0x71C5, RADEON_R300 | RADEON_R500, "Radeon X1600 (RV530)" },
-    { 0x71C6, RADEON_R300 | RADEON_R500, "Radeon X1650 Pro (RV530)" },
-    { 0x71CE, RADEON_R300 | RADEON_R500, "Radeon X1600 Pro / X1300 XT (RV530)" },
-    { 0x71D2, RADEON_R300 | RADEON_R500, "FireGL V3400 (RV530)" },
-    { 0x71D6, RADEON_R300 | RADEON_R500, "Radeon X1700 (RV530)" },
+    { 0x71C0, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
+    { 0x71C2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
+    { 0x71C4, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V5200 (RV530)" },
+    { 0x71C5, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
+    { 0x71C6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1650 Pro (RV530)" },
+    { 0x71CE, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 Pro / X1300 XT (RV530)" },
+    { 0x71D2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V3400 (RV530)" },
+    { 0x71D6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1700 (RV530)" },
 };
 
 int radeon_find(void)
@@ -347,6 +348,15 @@ int radeon_r300_pipes(void)
     if (radeon.flags & (RADEON_R420 | RADEON_R500))
         return (int)((radeon_rd(R400_GB_PIPE_SELECT) >> 12) & 3u) + 1;
     return 1;
+}
+
+/* (D10b) The RV530's Z pipes (Linux's rv515.c: RV530_GB_PIPE_SELECT2's low bits 3 for two), read once */
+int radeon_rv530_zpipes(void)
+{
+    static int n;
+    if (!n)
+        n = (radeon_rd(RV530_GB_PIPE_SELECT2) & 3u) == 3u ? 2 : 1;
+    return n;
 }
 
 uint32_t radeon_r300_tile_config(void)

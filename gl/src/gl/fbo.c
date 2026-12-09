@@ -245,9 +245,13 @@ int dgl_fbo_read_bound(void) { return read_fb != NULL; }
 int dgl_fbo_read_ok(void)
 {
     int ok;
-    read_now(&ok);
+    const dgl_fbo_target *t = read_now(&ok);
     if (!ok)
         dgl_gl_error(GL_INVALID_FRAMEBUFFER_OPERATION_EXT);
+    else if (t && (t->color.kind ? t->color.samples : t->depth.samples) > 0) {
+        dgl_gl_error(GL_INVALID_OPERATION);     /* (D10b: a multisampled one is read only by a blit) */
+        ok = 0;
+    }
     return ok;
 }
 
@@ -479,7 +483,7 @@ static void storage(GLenum target, GLsizei samples, GLenum ifmt, GLsizei w, GLsi
         return;
     }
     rb->ifmt = ifmt, rb->kind = kind, rb->w = w, rb->h = h;
-    rb->samples = samples > 1 ? samples : 0;
+    rb->samples = samples > 0 ? (samples + 1) & ~1 : 0;    /* (at least the count asked: 1 gives 2, 3 gives 4) */
     if (kind == DGL_IMG_COLOR) {                /* (GL: a new image's contents are undefined; opaque black here) */
         long i;
         for (i = 0; i < (long)w * h; i++)
