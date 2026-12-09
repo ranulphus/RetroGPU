@@ -201,5 +201,38 @@
    "frac": 0.06,
    "_why": "LINEAR on a compare texture: the R300 family has no compare in its texture unit, so its fragment program compares the bilinearly filtered depth (Mesa's way); llvmpipe and the 7600 GT compare each of the four texels and filter the results (percentage-closer). The soft edge differs (3.9% of pixels on the X700); NEAREST (t52_0) is exact."
   }
+ },
+ "t64": {
+  "_why": "D10b (gap 4): q of sets 0 and 1 given in immediate mode (glTexCoord4f, glMultiTexCoord4f), by ArrayElement and by size-4 arrays, read by vertex and fragment programs, in and out of display lists; GL_CURRENT_TEXTURE_COORDS as given. Skips itself without the program extensions."
+ },
+ "t65": {
+  "_why": "D10b: GL_ARB_texture_non_power_of_two: sizes not a power of two, mipmapped (floor-log2 levels), each wrap mode. Skips itself without the extension (the R300 family and the NV30 have none)."
+ },
+ "t66": {
+  "_why": "D10b: GL_ARB_texture_rectangle: unnormalized coordinates, the clamp wraps, the fixed function's and a fragment program's RECT lookups (the R300 family scales them by (1/w, 1/h) in r300fp.c). Skips itself without the extension."
+ },
+ "t67": {
+  "_why": "D10b: cube maps on the cards: sampled by the fixed function (reflection texgen) and by a fragment program's CUBE lookup, and a cube map's faces drawn into as framebuffer attachments. Skips itself without GL_ARB_texture_cube_map."
+ },
+ "t68": {
+  "_why": "D10b: mip levels other than 0 as attachments: levels 1 and 2 drawn into, 3 cleared (the R300's 32-byte rows: a CPU fill), then the texture minified (64-pixel panels: lambda a whole level, no card at NEAREST_MIPMAP's rounding point)."
+ },
+ "t69": {
+  "_why": "D10b: glGenerateMipmapEXT: an uploaded texture, one drawn into through a framebuffer object, GL_TEXTURE_MAX_LEVEL, a cube map (t69_0); a 45x27 texture (t69_1, skipped without NPOT). The levels by centre-bilinear filtering, as OSMesa's."
+ },
+ "t70": {
+  "_why": "D10b: depth copies into depth textures (glCopyTexImage2D / glCopyTexSubImage2D, 128x128) from the window's depth buffer and from a framebuffer object's depth renderbuffer; the copy read back against glReadPixels' depths."
+ },
+ "t71": {
+  "_why": "D10b: GL_EXT_packed_depth_stencil: a DEPTH24_STENCIL8 renderbuffer and texture as depth and stencil attachments, the stencil read back (STENCIL_INDEX, DEPTH_STENCIL) (t71_0); a two-sided stencil pass in a framebuffer object (t71_1, skipped without GL_EXT_stencil_two_side)."
+ },
+ "t72": {
+  "_why": "D10b: glBlitFramebufferEXT: window to texture scaled (GL_LINEAR), back mirrored, with the scissor, depth and stencil between framebuffers; GL_LINEAR with depth refused. Skips itself without the extension."
+ },
+ "t73": {
+  "_why": "D10b (gap 1): ARB_vertex_program's ARL and relative constants (literal, attribute, computed and negative indices). On the NV cards they run on the CPU (every on-card variant read 0, 2026-12-09)."
+ },
+ "t74": {
+  "_why": "D10b: GL_EXT_framebuffer_multisample: counts given at least those asked, INCOMPLETE_MULTISAMPLE, a 4-sample scene blitted 1:1 into the window and a texture, the refusals (a scaled blit out, a blit in, glReadPixels), the edge's mixed pixels. Skips itself without the extension (the 7600 GT's only, for now)."
  }
 }

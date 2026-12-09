@@ -27,6 +27,7 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 | D8 | GL_ARB_fragment_program, 8 coordinate sets and 16 image units | with D7 |
 | D9 | Point sprites, two-sided stencil, occlusion queries | with D7 |
 | D10 | Framebuffer objects, depth textures, shadow comparison, NPOT / rectangle textures | Brought ahead of D7-D9 (the owner, 2026-12-07: both games' Ultra presets wait on it alone); the shadow-map part first: the soft renderer (D10-1) and the 7600 GT (D10-2) done, the X700/X1650 next |
+| D10b | The known gaps (the owner, 2026-12-09): immediate-mode q, NV units 8-15, ARL on the NV cards, the RV530's queries, cube maps on the cards; NPOT and rectangles, packed depth-stencil, levels and faces as targets, blits, multisampled renderbuffers, the FX 5200's framebuffer objects | branch d10b, one merge at the end: below |
 
 ## D0: the baselines (athlon64 and p4cuda, 2026-12-03)
 
@@ -88,6 +89,70 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
 
+## D10b: the known gaps closed, and the rest of D10 (2026-12-09)
+
+The owner, 2026-12-09: "All known gaps", cube maps on the DX9 cards added, one merge at the end.
+
+**The front end** (`gl/src/gl`):
+- **q of sets 0 and 1** (gap 4): `glTexCoord4f` and `glMultiTexCoord4f` keep the raw (s, t, r, q) beside the divided
+  values the fixed function uses (`dgl_gl.cur_tq`, `tq_live`); immediate mode captures them while a program is on or a
+  list compiles (`dgl_imm_keep`), lists keep per-vertex snapshots once programs are in use, and `inputs()` gives
+  programs the q given. GL_CURRENT_TEXTURE_COORDS reads the raw values. The fixed function still divides per vertex.
+- **Non-power-of-two and rectangle textures**: sizes past the power-of-two rule where the back end has `caps.npot`;
+  a rectangle binding a unit (GL_TEXTURE_RECTANGLE_ARB: one level, the clamp wraps), the order cube, rectangle, 2D;
+  programs' RECT lookups (one target a unit, the parser's rule).
+- **Packed depth-stencil**: DEPTH24_STENCIL8 renderbuffers and textures (DEPTH_STENCIL / UNSIGNED_INT_24_8 uploads
+  and reads), GL's copy 32-bit depths with an 8-bit plane beside them; a stencil attachment only as the depth's own
+  image (else UNSUPPORTED); glReadPixels of STENCIL_INDEX and DEPTH_STENCIL.
+- **Levels and cube faces as attachments**, read back per level and face (`tex_readback(t, face, level)`).
+- **glGenerateMipmapEXT** by centre-bilinear filtering (OSMesa's exactly; odd sizes, GL_TEXTURE_MAX_LEVEL, cube
+  faces): the CPU's on every card, after the card's level 0 is read back.
+- **Blits and multisampled renderbuffers**: the read and draw bindings apart; glBlitFramebufferEXT resampled by the
+  front end (the scissor, mirroring, GL_LINEAR colour only) and written by the back end's hook (into the window's or a
+  framebuffer's memory); glRenderbufferStorageMultisampleEXT (at least the count asked), INCOMPLETE_MULTISAMPLE,
+  GL_SAMPLES / GL_SAMPLE_BUFFERS from the bound framebuffer; a multisampled read framebuffer read only by a blit, at
+  its own size.
+- **The route** (`dgl_prog_route`): a back end that can't draw a fixed-function cube map or rectangle itself (the R300
+  family) sends those triangles through progdraw.c and progfff.c.
+
+| Card | NPOT | Rectangles | Cube maps | Packed DS, levels/faces as targets, blits | Multisampled renderbuffers | Other |
+|---|---|---|---|---|---|---|
+| Soft | yes | yes | yes | yes | no | the reference |
+| 7600 GT, 6200 (NV40) | yes (pitch-linear) | RECT | yes | yes (swizzled targets, or linear at any size) | 2x, 4x (the window's layout) | units 8-15 proven (16); ARL on the CPU |
+| FX 5200 (NV30) | no | the _RECT codes | yes | yes | no | all behind `DGL_NV30_D10B=1` until bench G proves them |
+| X1650 Pro (R500) | no | coordinates scaled in the program | yes (programs, the route) | yes | no (not yet) | occlusion queries by the RV530's Z pipes |
+| X700, X550 (R420, R300) | no | as the R500 | as the R500 | as the R500 | no | by review |
+
+**The NV cards** (`gl/src/backend/nv30`, `hal/src/tnt2`): textures in three layouts (`prepare()`): swizzled (powers of
+two), pitch-linear (the NV40's NPOT, its LINEAR bit and TEX_SIZE1's pitch) and cube maps (Mesa's: the levels of a face,
+then the next face a layer on); `tnt2_rankine_unit_any`, `tnt2_rankine_unit_z2` for depth at any size. Framebuffer
+targets at any level and face whose offset is 64-byte aligned (`lvl_off`; drawn bits a level and face), linear
+targets at any size (colour and depth one layout, Mesa's rule), Z24S8's low byte the packed stencil. The program path
+packed sets 0 and 1 the fixed function's way (2 or 3 floats) and so lost q: now only while no q other than 1 was given.
+
+**The R300 family** (`gl/src/backend/r300`, `hal/src/radeon`): rectangles with TXPITCH_EN and TX_FORMAT2's pitch;
+cube maps with TX_FORMAT1's CUBIC_MAP, each level's six faces after one another (Mesa's
+calculate_miptree_layout_r300); `r300fp.c` multiplies a RECT lookup's s, t by (1/w, 1/h) from a constant slot the back
+end fills each draw (R300FP_KRECT). Framebuffer clears of surfaces whose pitch isn't a whole number of 64-byte units
+(the 2D engine's: a small level's 32-byte rows) by the CPU. The RV530's occlusion queries (Mesa's
+rv530_emit_query_end_single_z/_double_z): FG_ZBREG_DEST selects each Z pipe, its count written 4 bytes on, the Z pipes
+counted from RV530_GB_PIPE_SELECT2; `DGL_R500_QUERY=0` turns them off.
+
+**The gaps that stay** (2026-12-09):
+- ARL on the NV cards: `DGL_NV_ARL=<mask>` tried every lead (no-temp 0x1F, SCA_RESULT, a NOP after the ARL, constants
+  from slot 6, XFMODE) on the 7600 GT: every relative read came out 0. Programs with ARL run on the CPU (native counts
+  0), as before.
+- Mipmap generation and depth copies run on the CPU (correct; a card's quad copy would be faster).
+- Multisampled renderbuffers on the R500 (its buffers are tiled: a resolve by AARESOLVE first).
+
+**Found on the way:** t70-t72 used surfaces not a power of two where that wasn't their subject (the R300 family
+refused them); t68 and t69's panels sat within 0.01 of NEAREST_MIPMAP's rounding point (the R500 picked the other
+level); the NV blit took format code 0 for "none", which is 565's.
+
+**Results** (2026-12-09): the 7600 GT t01-t74 at 16 and 32 bits all PASS; GLQuake (640x480 timedemo, vsync off)
+base 361.5/369.4 fps, d10b 371.3/371.5. The X1650 Pro at 32 bits: t42, t60 (5,000 and 10,000 samples exact), t66-t72
+PASS (t74 skips).
+
 ## D7-D9: ARB programs, more units, sprites, two-sided stencil, occlusion queries (2026-12-08)
 
 The owner, 2026-12-08: D7, D8 and D9 as one body of work, one merge at the end; GL_ARB_vertex_program only where the
@@ -113,15 +178,14 @@ depth output, 16 units, both stencil faces, a passed-sample counter. Conformance
 | Card | Vertex programs | Fragment programs | Sets / units | Stencil | Queries |
 |---|---|---|---|---|---|
 | Soft | `pir_run` | `pir_run_quad` | 8 / 16 | both faces own (EXT and ATI) | yes |
-| 7600 GT, 6200 (NV40) | the card's (`nv40vp.c`), inline or kept buffers | `nvfp.c`, in a 256 KB ring | 8 / 8 (units 8-15 unproven) | EXT_stencil_two_side, wrap | QUERY_GET reports |
+| 7600 GT, 6200 (NV40) | the card's (`nv40vp.c`), inline or kept buffers | `nvfp.c`, in a 256 KB ring | 8 / 16 (D10b: proven on the 7600 GT) | EXT_stencil_two_side, wrap | QUERY_GET reports |
 | FX 5200 (NV30) | the card's (`nv30_vp_compile`) | `nvfp.c`'s NV30 words | 8 / 8 | as the NV40 | as the NV40 |
 | X700, X550 (R420, R300) | the card's (`r500vs.c`'s R300 family), inline or kept buffers | `r300fp.c` | 8 (the rasteriser's eight, colours included) / 16 | ATI_separate_stencil (shared reference and masks), wrap | ZB_ZPASS a pipe each |
-| X1650 Pro (R500) | the card's | `r300fp.c`'s words translated | 8 / 16 | as the R420 | not yet (the RV530's Z pipes) |
+| X1650 Pro (R500) | the card's | `r300fp.c`'s words translated | 8 / 16 | as the R420 | the RV530's Z pipes (D10b) |
 
 The NV cards' vertex programs with ARL (relative constants) run on the CPU for now (every read through A0 came out 0
-on both chips with Mesa's encoding). Known gap in the front end: on the CPU path, sets 0 and 1 of an immediate-mode
-vertex have q divided out (a program reading fragment.texcoord[0] after glTexCoord4f(s, t, r, q) with q not 1 sees
-s/q ...); from arrays they're as given.
+on both chips with Mesa's encoding; D10b tried the other leads: the same). The gap in immediate mode's q for sets 0
+and 1 is closed by D10b.
 
 A program past a card's limits still loads: GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB says 0; a vertex program then runs on
 the CPU (progdraw.c), a fragment program's draws are skipped with a DGL-WARN line, once.
