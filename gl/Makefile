@@ -263,7 +263,7 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate
+              cpurate alpha0
 UNIT_cpurate := src/dgl/cpurate.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
@@ -286,6 +286,7 @@ UNIT_matrix := src/gl/matrix.c src/gl/state.c src/gl/light.c src/gl/texgen.c src
 UNIT_clip := src/gl/clip.c
 UNIT_assembly := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                  src/gl/clip.c
+UNIT_alpha0 := $(UNIT_assembly)
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -o $@ $< tests/unit/unit.c $(UNIT_$*) -lm

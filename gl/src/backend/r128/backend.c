@@ -519,6 +519,8 @@ static void validate(void)
     rtex *x0, *x1;
     uint32_t sp0 = 0, sp1 = 0, cntl, tc, misc, zs;
     int k[4], bytes = rg_r128.bpp == 32 ? 4 : 2;
+    GLenum at_func;
+    GLfloat at_ref;
     /* Nothing GL draws with changed since: the words still hold (the layer sends them again itself after 2D). */
     if (valid_ok && t0 == valid_tex[0] && t1 == valid_tex[1] && !(t0 && (t0->dirty || t0->level[0].idx)) &&
         !(t1 && (t1->dirty || t1->level[0].idx)) &&
@@ -586,11 +588,11 @@ static void validate(void)
         misc |= bfactor(dgl_gl.blend_src) << R128_ALPHA_BLEND_SRC_SHIFT | bfactor(dgl_gl.blend_dst) << R128_ALPHA_BLEND_DST_SHIFT;
     } else
         misc |= (uint32_t)R128_BLEND_ONE << R128_ALPHA_BLEND_SRC_SHIFT | (uint32_t)R128_BLEND_ZERO << R128_ALPHA_BLEND_DST_SHIFT;
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
+    if (dgl_alpha_test_eff(&at_func, &at_ref)) {    /* (the application's, or alpha-0 fragments' under blending) */
+        float rf = at_ref * 255.0f + 0.5f;
         int ref = rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf);
         tc |= R128_ALPHA_TEST_ENABLE;
-        misc |= cmp_of(dgl_gl.alpha_func) << R128_ALPHA_TEST_SHIFT | (uint32_t)ref;
+        misc |= cmp_of(at_func) << R128_ALPHA_TEST_SHIFT | (uint32_t)ref;
     } else
         misc |= 7u << R128_ALPHA_TEST_SHIFT;
     zs = c->z_sten_cntl_c & 6u;                 /* (the depth's width) */

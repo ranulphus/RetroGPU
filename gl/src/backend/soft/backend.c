@@ -425,9 +425,13 @@ static void validate(int draw)
     st.fog_per_vertex = 0;                      /* (per pixel: OSMesa's gallium drivers fog each fragment; t10) */
     st.fog_start = dgl_gl.fog_start, st.fog_end = dgl_gl.fog_end, st.fog_density = dgl_gl.fog_density;
     st.fog_color[0] = dgl_gl.fog_color[0], st.fog_color[1] = dgl_gl.fog_color[1], st.fog_color[2] = dgl_gl.fog_color[2];
-    st.alpha_test = dgl_gl.alpha_test;
-    st.alpha_func = (int)(dgl_gl.alpha_func - GL_NEVER);
-    st.alpha_ref = dgl_gl.alpha_ref;
+    {
+        GLenum f;                               /* (the application's test, or alpha-0 fragments' under blending) */
+        GLfloat r;
+        st.alpha_test = dgl_alpha_test_eff(&f, &r);
+        st.alpha_func = (int)(f - GL_NEVER);
+        st.alpha_ref = r;
+    }
     st.stencil_test = dgl_gl.stencil_test && tg.stencil;
     st.stencil_func = (int)(dgl_gl.stencil_func - GL_NEVER);
     st.stencil_ref = (unsigned)dgl_gl.stencil_ref & 255u;

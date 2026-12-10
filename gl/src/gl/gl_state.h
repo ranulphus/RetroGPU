@@ -356,6 +356,13 @@ static inline int dgl_nf4(const float *p)
     return (int)((((u[0] & 0x7F800000u) + 0x00800000u) | ((u[1] & 0x7F800000u) + 0x00800000u) |
                   ((u[2] & 0x7F800000u) + 0x00800000u) | ((u[3] & 0x7F800000u) + 0x00800000u)) >> 31);
 }
+/* raster.c: the alpha test to draw, for a back end whose card has one (docs/backend-interface.md, "Alpha-0
+ * fragments"): 1 on, with its function and reference; 0 off. The application's own, or GL_GREATER 0 where blending
+ * makes a source alpha of 0 leave the colour buffer as it was and nothing else a fragment does would be lost: asked
+ * in the raster group's validation (DGL_DIRTY_RASTER), never each draw. dgl_query_active: query.c's (an occlusion
+ * query counting: its fragments must all reach it). */
+int dgl_alpha_test_eff(GLenum *func, GLfloat *ref);
+extern int dgl_query_active;
 /* Where a primitive was dropped (the note's word for it; no strings in the hot objects' code sections) */
 enum { DGL_NF_CLIP, DGL_NF_CLIP_MADE, DGL_NF_ASSEMBLY, DGL_NF_FAST, DGL_NF_POLY, DGL_NF_PROG, DGL_NF_USER_CLIP };
 int dgl_nf_cvtx(const dgl_cvtx *v, int n, int where);   /* clip.c: the first non-finite position's index + 1 */

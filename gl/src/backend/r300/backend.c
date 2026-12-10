@@ -1003,11 +1003,15 @@ static void validate(void)
     r300_blend(dgl_gl.blend, bfactor(dgl_gl.blend_src), bfactor(dgl_gl.blend_dst));
     r300_a2c = ms_n && !rows_up && dgl_gl.multisample && dgl_gl.sample_a2c;   /* (D3: with r300_ms, through
                                                                                  * r300_alpha_test) */
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
-        r300_alpha_test(1, (int)(dgl_gl.alpha_func - GL_NEVER), rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
-    } else
-        r300_alpha_test(0, 0, 0);
+    {
+        GLenum at_func;                         /* (the application's test, or alpha-0 fragments' under blending) */
+        GLfloat at_ref;
+        if (dgl_alpha_test_eff(&at_func, &at_ref)) {
+            float rf = at_ref * 255.0f + 0.5f;
+            r300_alpha_test(1, (int)(at_func - GL_NEVER), rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
+        } else
+            r300_alpha_test(0, 0, 0);
+    }
     if (tg_zbits) {
         if (dgl_gl.depth_test)
             r300_depth(tg_zoff, tg_zpx, tg_zbits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);

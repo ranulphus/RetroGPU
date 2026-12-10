@@ -988,10 +988,15 @@ static void validate(void)
         mc(M_BLEND_DST, (uint32_t)dgl_gl.blend_dst);
         mc(M_BLEND_EQUATION, 0x8006);           /* GL_FUNC_ADD */
     }
-    mc(M_ALPHA_ENABLE, (uint32_t)!!dgl_gl.alpha_test);
-    if (dgl_gl.alpha_test) {
-        mc(M_ALPHA_FUNC, (uint32_t)dgl_gl.alpha_func);
-        mc(M_ALPHA_REF, ub(dgl_gl.alpha_ref));
+    {
+        GLenum at_func;                         /* (the application's test, or alpha-0 fragments' under blending) */
+        GLfloat at_ref;
+        const int at = dgl_alpha_test_eff(&at_func, &at_ref);
+        mc(M_ALPHA_ENABLE, (uint32_t)at);
+        if (at) {
+            mc(M_ALPHA_FUNC, (uint32_t)at_func);
+            mc(M_ALPHA_REF, ub(at_ref));
+        }
     }
     if (dgl_gl.depth_test && rg_tnt2.z_off) {
         mc(M_DEPTH_ENABLE, 1);

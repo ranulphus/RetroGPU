@@ -25,6 +25,15 @@ static int offered(void)
     return 0;
 }
 
+/* While a query counts, raster.c's implicit alpha test stays off (dgl_alpha_test_eff): the fragments it would discard
+ * pass the depth test, and GL counts them. Only blending makes it apply, so the raster group is dirty only then. */
+static void counting(int on)
+{
+    dgl_query_active = on;
+    if (dgl_gl.blend)
+        dgl_gl.dirty |= DGL_DIRTY_RASTER;
+}
+
 static int slot_of(GLuint name)
 {
     int i;
@@ -68,6 +77,7 @@ void APIENTRY glDeleteQueriesARB(GLsizei n, const GLuint *ids)
             if (dgl_be->query_end)
                 dgl_be->query_end(k);
             active = -1;
+            counting(0);
         }
         q[k].used = 0;
     }
@@ -95,6 +105,7 @@ void APIENTRY glBeginQueryARB(GLenum target, GLuint id)
     q[k].issued = q[k].ready = 0;
     q[k].result = 0;
     active = k;
+    counting(1);
     if (dgl_be->query_begin)
         dgl_be->query_begin(k);
 }
@@ -109,6 +120,7 @@ void APIENTRY glEndQueryARB(GLenum target)
         dgl_be->query_end(active);
     q[active].issued = 1;
     active = -1;
+    counting(0);
 }
 
 void APIENTRY glGetQueryivARB(GLenum target, GLenum pname, GLint *params)

@@ -237,5 +237,14 @@
  },
  "t75": {
   "_why": "Non-finite vertices (gl/docs/backend-interface.md): NaN (sign clear, and 0xFFFFFFFF), +Inf and -Inf in x, y, z and w, through immediate mode, arrays, elements, buffer objects and display lists, in every primitive mode; each frame drawn with them and without the primitives that use them, compared in the test (HX-TEST nonfinite-N), and the frame without them compared with Mesa's."
+ },
+ "t76": {
+  "_why": "Alpha-0 fragments under GL_SRC_ALPHA blending (gl/docs/backend-interface.md): soft clouds whose texels are alpha 0 near their edges, over a sky read back first; every pixel under alpha-0 texels must be the sky's, bit for bit (HX-TEST alpha0: a 16-bit Matrox card's dither shifted them before DOS-GL discarded such fragments), alpha-0 fragments still writing depth with the mask on (HX-TEST zwrite), and an occlusion query's counts the same blended or not (HX-TEST query, where offered)."
+ },
+ "t76_0": {
+  "soft8": {
+   "frac": 0.01,
+   "_why": "8 bits: the additive clouds' saturating rims, blended into a dithered 3-3-2 buffer, as t09_0 (0.57% of pixels, worst 37 levels, before and after the alpha-0 discard: its pixels under alpha-0 texels are the sky's exactly either way)."
+  }
  }
 }

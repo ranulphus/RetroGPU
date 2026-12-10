@@ -798,6 +798,8 @@ MGA_HOT static void validate(void)
     comb rgb, al;
     int k[4], xlat[2] = { 0, 1 }, i;
     uint32_t pp, rb, zs;
+    GLenum at_func;
+    GLfloat at_ref;
     /* Nothing GL draws with changed since: the words still hold. */
     if (valid_ok && t0 == valid_tex[0] && t1 == valid_tex[1] && !(t0 && (t0->dirty || t0->level[0].idx)) &&
         !(t1 && (t1->dirty || t1->level[0].idx)) &&
@@ -869,11 +871,11 @@ MGA_HOT static void validate(void)
     } else
         c->rb3d_blendcntl = RADEON_COMB_FCN_ADD_CLAMP | RADEON_SRC_BLEND_GL_ONE | RADEON_DST_BLEND_GL_ZERO;
     c->pp_misc &= ~(RADEON_ALPHA_TEST_OP_MASK | RADEON_REF_ALPHA_MASK);
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
+    if (dgl_alpha_test_eff(&at_func, &at_ref)) {    /* (the application's, or alpha-0 fragments' under blending) */
+        float rf = at_ref * 255.0f + 0.5f;
         int ref = rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf);
         pp |= RADEON_ALPHA_TEST_ENABLE;
-        c->pp_misc |= cmp_of(dgl_gl.alpha_func) << 8 | (uint32_t)ref;
+        c->pp_misc |= cmp_of(at_func) << 8 | (uint32_t)ref;
     } else
         c->pp_misc |= RADEON_ALPHA_TEST_PASS;
     zs = c->rb3d_zstencilcntl & 0xFu;           /* (the depth's format) */

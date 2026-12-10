@@ -180,6 +180,41 @@ void APIENTRY glAlphaFunc(GLenum func, GLfloat ref)
     dgl_gl.dirty |= DGL_DIRTY_RASTER;
 }
 
+/* The alpha test a back end whose card has one draws (docs/backend-interface.md, "Alpha-0 fragments"). With
+ * GL_SRC_ALPHA blending against GL_ONE_MINUS_SRC_ALPHA or GL_ONE, a fragment of alpha 0 leaves the colour buffer as it
+ * was by GL's rules; a card that dithers every blended pixel at 16 bits re-quantises the destination there instead (a
+ * G400: about +4 in red and green over a transparent quad's whole rectangle). Where discarding such a fragment loses
+ * nothing else it does (no depth written, no stencil written, no query counting), GL_GREATER 0 discards it: the same
+ * pixels by GL's rules, without the shift. The application's own test, while it is on, as it is. Every input marks
+ * the raster group (DGL_DIRTY_RASTER: the setters, query.c), so a back end asks in that group's validation, not each
+ * draw. (Cold: placed after all code, moving no hot function.) */
+int dgl_query_active;
+
+static inline int stencil_keeps(GLenum fail, GLenum zfail, GLenum zpass, GLuint writemask)
+{
+    return !(writemask & 255u) || (fail == GL_KEEP && zfail == GL_KEEP && zpass == GL_KEEP);
+}
+
+DGL_COLD int dgl_alpha_test_eff(GLenum *func, GLfloat *ref)
+{
+    if ((!dgl_gl.alpha_test || dgl_gl.alpha_func == GL_ALWAYS) && dgl_gl.blend &&
+        dgl_gl.blend_src == GL_SRC_ALPHA &&
+        (dgl_gl.blend_dst == GL_ONE_MINUS_SRC_ALPHA || dgl_gl.blend_dst == GL_ONE) &&
+        !(dgl_gl.depth_test && dgl_gl.depth_mask) && !dgl_query_active &&
+        !(dgl_gl.multisample && dgl_gl.sample_a2one) &&
+        (!dgl_gl.stencil_test ||
+         (stencil_keeps(dgl_gl.stencil_fail, dgl_gl.stencil_zfail, dgl_gl.stencil_zpass, dgl_gl.stencil_writemask) &&
+          stencil_keeps(dgl_gl.stencil_bfail, dgl_gl.stencil_bzfail, dgl_gl.stencil_bzpass,
+                        dgl_gl.stencil_bwritemask) &&
+          (!dgl_gl.stencil_two_side || stencil_keeps(dgl_gl.stencil_efail, dgl_gl.stencil_ezfail, dgl_gl.stencil_ezpass,
+                                                     dgl_gl.stencil_ewritemask))))) {
+        *func = GL_GREATER, *ref = 0.0f;
+        return 1;
+    }
+    *func = dgl_gl.alpha_func, *ref = dgl_gl.alpha_ref;
+    return dgl_gl.alpha_test;
+}
+
 void APIENTRY glBlendFunc(GLenum s, GLenum d)
 {
     /* GL 1.1: SRC_COLOR factors are destination-only, DST_COLOR and

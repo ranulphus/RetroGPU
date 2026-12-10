@@ -1236,11 +1236,15 @@ static void validate(void)
 
     /* The tests, the blend, the mask (GL's enums as they are). */
     tnt2_rankine_blend(dgl_gl.blend, dgl_gl.blend_src, dgl_gl.blend_dst);
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
-        tnt2_rankine_alpha_test(1, dgl_gl.alpha_func, rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
-    } else
-        tnt2_rankine_alpha_test(0, GL_ALWAYS, 0);
+    {
+        GLenum at_func;                         /* (the application's test, or alpha-0 fragments' under blending) */
+        GLfloat at_ref;
+        if (dgl_alpha_test_eff(&at_func, &at_ref)) {
+            float rf = at_ref * 255.0f + 0.5f;
+            tnt2_rankine_alpha_test(1, at_func, rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf));
+        } else
+            tnt2_rankine_alpha_test(0, GL_ALWAYS, 0);
+    }
     if (tg_zbits && dgl_gl.depth_test)
         tnt2_rankine_depth(1, dgl_gl.depth_func, dgl_gl.depth_mask);
     else

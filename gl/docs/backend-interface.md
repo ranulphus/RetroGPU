@@ -268,6 +268,48 @@ Known limits (left as they are, 2026-12-10):
 - A finite vertex with w = 0 (the vertex 0, 0, 0, 0 is inside every plane) or a denormal w makes NaN or infinite
   window coordinates or 1/w when projected. It isn't a non-finite input, and guarding it costs a test a vertex.
 
+### Alpha-0 fragments (2026-12-10)
+
+Alpha-0 fragments are discarded under GL_SRC_ALPHA blending. By GL's rules a fragment of alpha 0 blended with
+GL_SRC_ALPHA and GL_ONE_MINUS_SRC_ALPHA, or GL_SRC_ALPHA and GL_ONE, leaves the colour buffer as it was. A card that
+dithers every blended pixel at 16 bits doesn't: it reads the destination, blends it back exactly, and dithers it again
+into RGB565, which shifts it. A G400 (silicon) and 86Box's G200 showed a cloud quad's whole rectangle about 4 levels
+lighter in red and green over the sky, wherever its texels were transparent. The same goes for every game's
+particles, HUD panels and cut-outs.
+
+So DOS-GL discards those fragments by an implicit alpha test, GL_GREATER 0, where that gives the same pixels by GL's
+rules. Every condition is needed:
+- blending on, with source factor GL_SRC_ALPHA and destination GL_ONE_MINUS_SRC_ALPHA or GL_ONE (DOS-GL has no
+  glBlendEquation: the equation is always ADD);
+- the application's alpha test off, or GL_ALWAYS. An application's test that is on stays as it is;
+- no depth written: the depth test off, or glDepthMask false. A discarded fragment mustn't leave the depth GL would
+  have written (t76_1 checks that alpha-0 fragments still write depth with the mask on);
+- no stencil written: the stencil test off, or every operation of each face in use GL_KEEP (or its write mask 0);
+- no occlusion query counting (`dgl_query_active`, query.c): GL counts fragments that pass the depth test, alpha 0 or
+  not;
+- not alpha-to-one while multisampling: that makes the alpha 1 before blending.
+
+The colour mask doesn't matter, since a discarded fragment writes nothing either way. An ARB fragment program's
+output is alpha-tested after the program, as GL 1.x does, so the same rule holds with one bound. The back ends set
+the alpha test in the same validation with or without a program.
+
+Where it is:
+- **The front end decides.** `dgl_alpha_test_eff(&func, &ref)` (`raster.c`) returns the alpha test to draw: the
+  application's, or GL_GREATER 0 when the conditions hold. Every input marks the raster group (`DGL_DIRTY_RASTER`),
+  query.c's begin and end too while blending is on. So a back end asks once, in that group's validation, not each
+  draw. The function is `DGL_COLD`, placed after all code, so it moves no hot function.
+- **Back ends whose cards have an alpha test use it** in place of `dgl_gl.alpha_test`, `alpha_func` and
+  `alpha_ref`: the Matrox G200 and later (ALPHACTRL), the software renderer (including the ViRGE and VBE devices it
+  draws on), the TNT2, NV10 (Celsius), NV30 (Rankine), Rage 128, Radeon R100/R200, R300/R500 and Savage4.
+- **The G100 has no alpha test, so it doesn't get one.** Its alpha key stands in only for the application's own
+  cut-out test, on 1-bit alpha textures, and keeps reading the application's state. Nothing else emulates an alpha
+  test.
+- The back ends' own internal draws (the R300's resolve and multisampled clear quads) switch blending off in
+  `dgl_gl` before validating, so the implicit test never applies to them.
+
+Tested by t76 (frame 0 against the sky read back first, bit for bit; frame 1 with depth writes on; the occlusion
+query's counts where offered) and the unit test `test_alpha0`.
+
 ### What stays the GL layer's
 
 - State and its dirty groups (`dgl_gl`), matrices, lighting, vertex arrays and buffers.

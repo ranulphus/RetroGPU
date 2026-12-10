@@ -612,7 +612,9 @@ static void validate(void)
     const dgl_texenv *e0, *e1;
     stex *x0, *x1;
     uint32_t dlc, zb, d0, d1, desc, tb0, tb1, tc0, tc1;
-    int c[4], blend_two;
+    int c[4], blend_two, at;
+    GLenum at_func;
+    GLfloat at_ref;
     if (valid_ok && t0 == valid_tex && t1 == valid_tex1 && !(t0 && (t0->dirty || t0->level[0].idx)) &&
         !(t1 && (t1->dirty || t1->level[0].idx)) &&
         !(dgl_gl.dirty & (DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP)))
@@ -736,7 +738,8 @@ static void validate(void)
         zb |= SAVAGE_ZB_ENABLE | SAVAGE_CF_ALWAYS;  /* (the stencil test needs the depth unit on: Mesa) */
     else
         zb |= SAVAGE_CF_ALWAYS;
-    if (dgl_gl.alpha_test) {
+    at = dgl_alpha_test_eff(&at_func, &at_ref);    /* (the application's test, or alpha-0 fragments' under blending) */
+    if (at) {
         /* (DrawLocalCtrl bit 25, Mesa's wrZafterAlphaTst: fragments the alpha test rejects then write no depth, as GL
          * wants; but with it the stencil isn't written at all (SDEPTH's sfail cases). With stencil writes it stays
          * off, and rejected fragments write stencil and depth as passing ones do.) */
@@ -766,11 +769,11 @@ static void validate(void)
                                                                                   SAVAGE_DLC_Z_UPDATE);
     d0 = (uint32_t)c[0] | 1u << 11 | (uint32_t)c[1] << 12;
     d1 = (uint32_t)(c[2] - 1) | (uint32_t)(c[3] - 1) << 12 | SAVAGE_CULL_NONE;
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;
+    if (at) {
+        float rf = at_ref * 255.0f + 0.5f;
         int ref = rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf);
         d0 |= (uint32_t)ref << 24;
-        d1 |= 1u << 31 | cf_of(dgl_gl.alpha_func) << 28;
+        d1 |= 1u << 31 | cf_of(at_func) << 28;
     }
     if (dgl_gl.dither && rg_savage.bpp == 16)
         d1 |= 1u << 24;

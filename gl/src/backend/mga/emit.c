@@ -539,14 +539,18 @@ static void validate_state(void)
          * texture's change alone (Polymost's draws, one texture after another) leaves them as written. */
         if (!known || (dirty_in & (DGL_DIRTY_RASTER | DGL_DIRTY_FOG | DGL_DIRTY_TARGET)) || asel != regs.asel) {
             if (mga.has_alpha_blend) {
+                GLenum at_func;
+                GLfloat at_ref;
                 alphactrl = ALPHACTRL_ALPHASEL(asel);
                 if (dgl_gl.blend)
                     alphactrl |= ALPHACTRL_SRC(src_factor(dgl_gl.blend_src)) | ALPHACTRL_DST(dst_factor(dgl_gl.blend_dst));
                 else
                     alphactrl |= ALPHACTRL_SRC(BLEND_ONE) | ALPHACTRL_DST(BLEND_ZERO);
-                if (dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS && mga.has_alpha_test)
-                    alphactrl |= ALPHACTRL_ATEN | ALPHACTRL_ATMODE(atmode_for(dgl_gl.alpha_func)) |
-                                 ALPHACTRL_ATREF((uint32_t)lrintf(dgl_gl.alpha_ref * 255.0f));
+                /* (the application's test, or the implicit one discarding alpha-0 fragments under blending: the
+                 * dither would shift the pixels they leave as they were; the G100 has no test, its key above) */
+                if (mga.has_alpha_test && dgl_alpha_test_eff(&at_func, &at_ref) && at_func != GL_ALWAYS)
+                    alphactrl |= ALPHACTRL_ATEN | ALPHACTRL_ATMODE(atmode_for(at_func)) |
+                                 ALPHACTRL_ATREF((uint32_t)lrintf(at_ref * 255.0f));
             } else {
                 /* G100 (development only): stipple is its only blend (PRD D13). */
                 alphactrl = ALPHACTRL_G100_FIXED | ALPHACTRL_ALPHASEL(asel) |

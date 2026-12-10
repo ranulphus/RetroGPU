@@ -542,6 +542,8 @@ static void validate(void)
     ttex *x;
     uint32_t off, format, filter, blend, control, fogc;
     int c[4];
+    GLenum at_func;
+    GLfloat at_ref;
     /* Nothing GL draws with changed since (GLQuake: a thousand begins a frame, most with the state as it was): the
      * words sent still hold (the layer sends them again itself after 2D). */
     if (valid_ok && t == valid_tex && t1 == valid_tex1 && need_mt == mt_on && !(t && (t->dirty || t->level[0].idx)) &&
@@ -603,10 +605,10 @@ static void validate(void)
     else
         blend |= 2u << 24 | 1u << 28;   /* (ONE, ZERO) */
     control = C_Z_FIXED | C_CORNER | C_CULL_NONE;  /* (culling here, on the window vertices) */
-    if (dgl_gl.alpha_test) {
-        float rf = dgl_gl.alpha_ref * 255.0f + 0.5f;  /* (mga_ifloor: exact, without floorf's FLDCWs) */
+    if (dgl_alpha_test_eff(&at_func, &at_ref)) {  /* (the application's, or alpha-0 fragments' under blending) */
+        float rf = at_ref * 255.0f + 0.5f;  /* (mga_ifloor: exact, without floorf's FLDCWs) */
         int ref = rf < 0.0f ? 0 : rf > 255.0f ? 255 : mga_ifloor(rf);
-        control |= C_ALPHA_ON | cmp_of(dgl_gl.alpha_func) << 8 | (uint32_t)(ref < 0 ? 0 : ref > 255 ? 255 : ref);
+        control |= C_ALPHA_ON | cmp_of(at_func) << 8 | (uint32_t)(ref < 0 ? 0 : ref > 255 ? 255 : ref);
     } else
         control |= 8u << 8;
     if (dgl_gl.depth_test && rg_tnt2.z_off) {
