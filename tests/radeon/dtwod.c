@@ -479,6 +479,7 @@ static void start_case(const char *name, uint32_t at)
     radeon_sync(2000000);
     before = grab(0, 100, SW, 64);              /* rows 100-163, which `at` holds a copy of */
     memcpy((uint8_t *)radeon.fb + at, (const uint8_t *)radeon.fb + 100 * row, 64 * row);
+    radeon_vram_written(at + 64u * row - 4u);
     radeon_vsync_wait(200000);
     radeon_set_start(at);
     after = grab(0, 0, SW, 64);
@@ -528,6 +529,9 @@ static int depth(int b)
     place(&s1, "s1", off, 300, 200, 384);
     place(&s2, "s2", ((off + 384u * bpp_b * 200 + 1023) & ~1023u) + (aligned ? 0u : 64u), 500, 120, 576);
     memset((void *)(radeon.fb + vbase), 0, used);
+    radeon_vram_written(vbase + used - 4u);     /* (the CPU's writes out of a write-combining buffer before the engine
+                                                 * draws over them: GLOS sets the frame buffer write-combining, and
+                                                 * without this every case failed on the P3 under GLOS, 2026-12-10) */
     radeon_set_start(vbase);                    /* (the test's screen shown) */
     memset(shadow, 0, used);
     depth_cases();
