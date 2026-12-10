@@ -219,7 +219,10 @@ triangle, quad or polygon, line or point. Every other primitive draws as before.
   non-convex `GL_POLYGON` could overrun its 16-vertex buffers.
 - **Quads, quad strips, polygons.** These are cut into triangles before the sink, so the triangles without the
   vertex would still draw. Each place checks the primitive's other vertices, so the whole of it goes:
-  - `vertex.c`'s assembly checks the vertices only some of the triangles have (`nf_quad`, `nf_poly`);
+  - `vertex.c`'s assembly checks the positions, as the draw gives them, of the vertices only some of the triangles
+    have (`nf_quad`, `nf_poly`). With a finite matrix a non-finite input makes a non-finite clip position, and a
+    non-finite matrix makes every vertex's so (all the triangles go at the sink). Finite values whose transform
+    overflows (past about 1e38) are the one case left to the sink, which drops only the triangles with them;
   - the back ends' polygon sinks check every vertex when one needs clipping;
   - the Matrox fast path checks its quads' two such vertices (`fast_quad_nf`).
 - **Vertex programs on the CPU** (`progdraw.c`). A result position, or an enabled clip distance, that isn't finite
@@ -239,7 +242,7 @@ The cost on the hot paths:
 - The outcode compares take as many FPU instructions as before, plus an FXCH each in `dgl_outcode`; the Matrox
   fast path's vertex is 9 instructions shorter.
 - The new code is out of line and placed after all other code (`DGL_COLD`).
-- The general path pays one call per quad, quad-strip quad or polygon.
+- The general path pays one call per quad, quad-strip quad or polygon, and a test of each such vertex's position.
 
 Tested by t75 and the unit tests `test_clip` and `test_assembly`.
 

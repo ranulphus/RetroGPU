@@ -560,16 +560,39 @@ void dgl_vertex_of(GLint i, dgl_vin *v)
 /* ---- Non-finite vertices (docs/backend-interface.md): primitives of several triangles dropped whole ---------------
  * A triangle with a NaN or infinite position is dropped at the sink (its outcodes send it to dgl_clip_polygon, which
  * drops it). A quad or polygon is cut into triangles first, so the triangles without the vertex would still draw:
- * the vertices only some of its triangles have are looked at here first (transformed now, then found in the cache by
- * the triangles; the same values), and a non-finite one drops the whole primitive. A vertex every triangle has (a
- * quad's 0 and 2, a polygon's first) drops them all at the sink. */
+ * the positions of the vertices only some of its triangles have are looked at here first, as the draw gives them,
+ * and a non-finite one drops the whole primitive. A vertex every triangle has (a quad's 0 and 2, a polygon's first)
+ * drops them all at the sink. The position as given is enough: with a finite matrix a non-finite input makes a
+ * non-finite clip position (NaN or an infinity times anything), and a non-finite matrix makes every vertex's so (all
+ * the triangles dropped at the sink: whole anyway); only finite values whose transform overflows (past about 1e38)
+ * are left to the sink, which drops the triangles with them. */
 dgl_nf_draw_t dgl_nf_draw;              /* the array draw or list primitive being drawn, for the note (dgl_nf_hook) */
 
-/* The drop's note (once a run, nonfinite.c), with the vertex's index in the draw */
-static DGL_COLD int nf_dropped(GLint i, const dgl_cvtx *v)
+/* Vertex i's position as the draw gives it (dgl_pl_v: glVertex's, a list's or an array's) not finite: floats by
+ * their bits, doubles as floats, integers never */
+static DGL_COLD int nf_in(GLint i)
+{
+    const unsigned char *p = dgl_pl_v.p + (size_t)i * dgl_pl_v.stride;
+    float f[4] = { 0, 0, 0, 1 };
+    const int n = dgl_pl_v.size < 4 ? dgl_pl_v.size : 4;
+    int k;
+    if (dgl_pl_v.type == GL_FLOAT) {
+        if (n == 4)
+            return dgl_nf4((const float *)p);
+        memcpy(f, p, (size_t)n * sizeof *f);
+    } else if (dgl_pl_v.type == GL_DOUBLE)
+        for (k = 0; k < n; k++)
+            f[k] = (float)((const double *)p)[k];
+    else
+        return 0;
+    return dgl_nf4(f);
+}
+
+/* The drop's note (once a run, nonfinite.c), with the vertex's clip position and index in the draw */
+static DGL_COLD int nf_dropped(GLint i, const dgl_vin *imm)
 {
     if (dgl_nf_hook)
-        dgl_nf_hook(&v->x, i, DGL_NF_ASSEMBLY);
+        dgl_nf_hook(&get(i, imm)->x, i, DGL_NF_ASSEMBLY);
     return 1;
 }
 
@@ -578,24 +601,30 @@ static DGL_COLD int nf_dropped(GLint i, const dgl_cvtx *v)
  * GLQuake's.) */
 static DGL_COLD int nf_quad(GLint b, GLint d, const dgl_vin *imm)
 {
-    const dgl_cvtx *v = get(b, imm);
-    if (__builtin_expect(dgl_nf4(&v->x), 0))
-        return nf_dropped(b, v);
-    v = get(d, imm);                    /* (after b's test: d may take b's cache slot) */
-    if (__builtin_expect(dgl_nf4(&v->x), 0))
-        return nf_dropped(d, v);
+    if (__builtin_expect(nf_in(b), 0))
+        return nf_dropped(b, imm);
+    if (__builtin_expect(nf_in(d), 0))
+        return nf_dropped(d, imm);
     return 0;
 }
 
-/* A polygon's vertices after the first (every triangle of its fan has the first) not all finite: it is dropped */
+/* A polygon's vertices after the first (every triangle of its fan has the first) not all finite: it is dropped.
+ * (glBegin's and lists' positions, four floats one after another: a loop of its own.) */
 static DGL_COLD int nf_poly(GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm)
 {
     GLsizei k;
+    if (!idx && dgl_pl_v.type == GL_FLOAT && dgl_pl_v.size == 4) {
+        const size_t stride = dgl_pl_v.stride;
+        const unsigned char *p = dgl_pl_v.p + (size_t)(first + 1) * stride;
+        for (k = 1; k < count; k++, p += stride)
+            if (__builtin_expect(dgl_nf4((const float *)p), 0))
+                return nf_dropped(first + k, imm);
+        return 0;
+    }
     for (k = 1; k < count; k++) {
         const GLint i = idx ? idx[k] : first + k;
-        const dgl_cvtx *v = get(i, imm);
-        if (__builtin_expect(dgl_nf4(&v->x), 0))
-            return nf_dropped(i, v);
+        if (__builtin_expect(nf_in(i), 0))
+            return nf_dropped(i, imm);
     }
     return 0;
 }

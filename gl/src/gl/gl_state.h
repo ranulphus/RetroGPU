@@ -347,11 +347,12 @@ unsigned dgl_outcode(const dgl_cvtx *v, float gx, float gy);
 #else
 #define DGL_COLD
 #endif
-/* Four floats (a position) not all finite, by their bits (an exponent of all ones): no FPU compare. */
+/* Four floats (a position) not all finite, by their bits (an exponent of all ones): no FPU compare, the words read
+ * as they are (no load into the x87; may_alias: no copy through the stack either). */
+typedef unsigned dgl_bits32 __attribute__((may_alias));
 static inline int dgl_nf4(const float *p)
 {
-    unsigned u[4];
-    __builtin_memcpy(u, p, sizeof u);           /* (the bits as they are: no load into the x87) */
+    const dgl_bits32 *u = (const dgl_bits32 *)p;
     return (int)((((u[0] & 0x7F800000u) + 0x00800000u) | ((u[1] & 0x7F800000u) + 0x00800000u) |
                   ((u[2] & 0x7F800000u) + 0x00800000u) | ((u[3] & 0x7F800000u) + 0x00800000u)) >> 31);
 }
