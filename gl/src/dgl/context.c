@@ -385,6 +385,7 @@ int dglInit(const DGLConfig *cfg)
         return -1;
     }
     dgl_be = backend_for(dgl_dev);
+    dgl_nf_hook = dgl_nf_note;                  /* (a primitive dropped for a non-finite vertex: said once) */
     memset(&dgl_ctx, 0, sizeof dgl_ctx);
     memset(&stats, 0, sizeof stats);
     open_args(&o, &c);

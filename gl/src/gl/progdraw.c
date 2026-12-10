@@ -237,6 +237,32 @@ static float point_size_of(const float pos[4], float *fade)
     return s;
 }
 
+/* A result not finite (docs/backend-interface.md, "Non-finite vertices"): the position (a program's arithmetic can
+ * make NaN from finite inputs: RCP of 0, LG2 of a negative), or an enabled clip distance (its cut would interpolate
+ * from NaN). Either drops the vertex's primitives: vtx() gives NULL, and ptri, pline and ppoint draw nothing. A
+ * non-finite point size is put in the range instead (NaN 1, an infinity 64): a sprite's corners would be NaN. */
+static int nf_result(dgl_pvtx *o)
+{
+    unsigned bad = (unsigned)dgl_nf4(&o->x), u;
+    int k;
+    for (k = 0; k < 6; k++)
+        if (dgl_gl.clip_enabled >> k & 1u) {
+            const float d[4] = { o->clipd[k], 0, 0, 0 };
+            bad |= (unsigned)dgl_nf4(d);
+        }
+    memcpy(&u, &o->psize, sizeof u);
+    if ((u & 0x7F800000u) == 0x7F800000u)
+        o->psize = u == 0x7F800000u ? 64.0f : 1.0f;
+    return (int)bad;
+}
+
+static DGL_COLD int nf_drop(GLint i, const dgl_pvtx *o)
+{
+    if (dgl_nf_hook)
+        dgl_nf_hook(&o->x, i, DGL_NF_PROG);
+    return -1;
+}
+
 static int make(GLint i, const dgl_vin *imm, dgl_pvtx *o)
 {
     float in[PIR_VI_COUNT][4], out[PIR_VO_COUNT][4];
@@ -269,6 +295,8 @@ static int make(GLint i, const dgl_vin *imm, dgl_pvtx *o)
         o->psize = point_size_of(in[PIR_VI_POS], &fade);
         o->col[0][3] *= fade, o->bcol[0][3] *= fade;
     }
+    if (__builtin_expect(nf_result(o), 0))
+        return nf_drop(i, o);
     return 0;
 }
 
@@ -286,8 +314,10 @@ static const dgl_pvtx *vtx(GLint i)
     if (!pc && !(pc = (pc_slot *)calloc(PC, sizeof *pc)))
         return NULL;
     if (pc[slot].gen != pc_gen || pc[slot].key != i) {
-        if (make(i, imm_cur, &pc[slot].v) != 0)
+        if (make(i, imm_cur, &pc[slot].v) != 0) {
+            pc[slot].gen = pc_gen - 1;          /* (the slot's vertex is gone: made again when next asked for) */
             return NULL;
+        }
         pc[slot].key = i, pc[slot].gen = pc_gen;
     }
     return &pc[slot].v;
@@ -353,6 +383,10 @@ static int clip_poly(const dgl_pvtx *in, int n, dgl_pvtx *out)
         if (m < 3)
             return 0;
     }
+    if (src != in)
+        for (i = 0; i < m; i++)                 /* (cut: finite vertices past about 1e37 can make NaN ones) */
+            if (dgl_nf4(&src[i].x))
+                return 0;
     memcpy(out, src, (size_t)m * sizeof *out);
     return m;
 }
@@ -390,6 +424,8 @@ static void pline(GLint a, GLint b)
         else if (db < 0)
             lerp(&in[1], &in[0], &in[1], da / (da - db));
     }
+    if (dgl_nf4(&in[0].x) | dgl_nf4(&in[1].x))
+        return;                                 /* (as clip_poly's) */
     dgl_sink.pline(&in[0], &in[1]);
 }
 

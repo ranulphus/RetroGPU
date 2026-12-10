@@ -1052,6 +1052,12 @@ static void tb_end(void)
     flush();
 }
 
+/* Outside, or NaN (docs/backend-interface.md, "Non-finite vertices"): a sign bit alone counted a NaN distance whose
+ * sign was clear inside, and the guard band's trivial accept sent such a vertex to the card. A NaN in x, y, z or w
+ * reaches d[0] (z, w), d[6] (x, w) or d[8] (y, w) unchanged, as an operand's NaN does; one made here (an infinity
+ * less an infinity) is the default NaN, negative, so their partners' signs serve. ((u + 0x7FFFFF) | u: bit 31 for
+ * any negative value and for a positive NaN, above 0x7F800000.) */
+#define OUT_NF(u) ((((u) + 0x007FFFFFu) | (u)) >> 31)
 /* A vertex's two outcodes (bit set: outside that plane): the view volume's (returned: wholly outside one means
  * nothing to draw) and the clipper's (*guard: near, far and the guard band's planes; none set, nothing to clip). From
  * the signs of the distances read as integers (the TNT2 back end's: no x87 compares). */
@@ -1062,8 +1068,8 @@ static unsigned outcodes(const dgl_cvtx *v, unsigned *guard)
     d[0].f = v->z + v->w, d[1].f = v->w - v->z;
     d[2].f = v->x + v->w, d[3].f = v->w - v->x, d[4].f = v->y + v->w, d[5].f = v->w - v->y;
     d[6].f = v->x + gx, d[7].f = gx - v->x, d[8].f = v->y + gy, d[9].f = gy - v->y;
-    *guard = (d[0].u >> 31) | (d[1].u >> 31) << 1 | (d[6].u >> 31) << 2 | (d[7].u >> 31) << 3 |
-             (d[8].u >> 31) << 4 | (d[9].u >> 31) << 5;
+    *guard = OUT_NF(d[0].u) | (d[1].u >> 31) << 1 | OUT_NF(d[6].u) << 2 | (d[7].u >> 31) << 3 |
+             OUT_NF(d[8].u) << 4 | (d[9].u >> 31) << 5;
     return (d[0].u >> 31) | (d[1].u >> 31) << 1 | (d[2].u >> 31) << 2 | (d[3].u >> 31) << 3 |
            (d[4].u >> 31) << 4 | (d[5].u >> 31) << 5;
 }
@@ -1212,6 +1218,8 @@ static void tb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
         return;
     }
     if (any || n > 9) {
+        if (any && dgl_nf_cvtx(v, n, DGL_NF_POLY))
+            return;                     /* (a vertex not finite: the whole polygon dropped, not only its triangles) */
         for (i = 1; i + 1 < n; i++)
             tb_triangle(&v[0], &v[i], &v[i + 1], prov);
         return;
@@ -1231,6 +1239,8 @@ static void tb_line(const dgl_cvtx *a, const dgl_cvtx *b)
     float hw = (dgl_gl.line_width > 1.0f ? dgl_gl.line_width : 1.0f) * 0.5f;
     float sx = dgl_gl.viewport[2] * 0.5f, sy = dgl_gl.viewport[3] * 0.5f, dx, dy;
     int i;
+    if (dgl_gl.viewport[2] <= 0 || dgl_gl.viewport[3] <= 0)
+        return;                                 /* (no pixel to cover; the offsets below divide by its size) */
     in[0] = *a; in[1] = *b; in[2] = *b;
     if (dgl_gl.shade_model == GL_FLAT) {
         in[0].r = b->r; in[0].g = b->g; in[0].b = b->b; in[0].a = b->a;
@@ -1259,8 +1269,8 @@ static void tb_point(const dgl_cvtx *a)
     float h = (dgl_gl.point_size > 1.0f ? dgl_gl.point_size : 1.0f) * 0.5f;
     float ox = h / (dgl_gl.viewport[2] * 0.5f) * a->w, oy = h / (dgl_gl.viewport[3] * 0.5f) * a->w;
     int i;
-    if (dgl_outcode(a, 1.0f, 1.0f))
-        return;
+    if (dgl_outcode(a, 1.0f, 1.0f) || dgl_gl.viewport[2] <= 0 || dgl_gl.viewport[3] <= 0)
+        return;                                 /* (outside; or no pixel to cover, ox and oy infinite) */
     for (i = 0; i < 4; i++)
         q[i] = *a;
     q[0].x -= ox, q[0].y -= oy;
@@ -1342,7 +1352,7 @@ static float get_shine(const float p[], float x)
     const float *y = &p[1];
     float f = (n - 1) * (1 - 1 / (1 + p[0] * x)) / (1 - 1 / (1 + p[0] * 1024));
     int i = (int)f;
-    if (x == 0)
+    if (x == 0 || !(f >= 0))                /* (a NaN exponent: (int)NaN is INT_MIN, no index) */
         return y[0];
     else if (i > n - 2)
         return y[n - 1];
@@ -1837,6 +1847,8 @@ static int tb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
             return 0;
         }
     }
+    if (dgl_mvp_nonfinite())
+        return 0;                               /* (the matrix not finite: the CPU's path drops the primitives) */
     tm0 = generated(0) ? NULL : tex_matrix(0), tm1 = generated(1) ? NULL : tex_matrix(1);
     flush();                                    /* (the CPU path's triangles first) */
     if (vmax < 65536 && vc_key(&key, (valid_tex && !generated(0) ? 1 : 0) | (valid_tex1 && !generated(1) ? 2 : 0),

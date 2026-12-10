@@ -201,6 +201,7 @@ void APIENTRY glCallList(GLuint list)
     l = &lists[list];
     for (i = 0; i < l->n; i++) {
         dgl_prog_imm_use(l->prim[i].extra, l->prim[i].extra ? (int)l->prim[i].count : 0);   /* (D10b) */
+        dgl_nf_draw.mode = l->prim[i].mode, dgl_nf_draw.count = l->prim[i].count, dgl_nf_draw.kind = 2;
         dgl_assemble(l->prim[i].mode, l->prim[i].count, l->prim[i].idx, 0, l->prim[i].v);
     }
     dgl_prog_imm_done();

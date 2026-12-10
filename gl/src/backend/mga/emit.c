@@ -1280,8 +1280,10 @@ static const fast_vtx *fast_get(GLint i)
     y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13] * p3;
     z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14] * p3;
     w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15] * p3;
-    f->oc = (z + w < 0) | ((w - z < 0) << 1) | ((x + guard_x * w < 0) << 2) | ((guard_x * w - x < 0) << 3) |
-            ((y + guard_y * w < 0) << 4) | ((guard_y * w - y < 0) << 5);
+    /* (dgl_outcode's tests, DGL_NGE0: set for a NaN distance too, so a non-finite vertex goes the general way, to be
+     * dropped there) */
+    f->oc = DGL_NGE0(z + w) | DGL_NGE0(w - z) << 1 | DGL_NGE0(x + guard_x * w) << 2 | DGL_NGE0(guard_x * w - x) << 3 |
+            DGL_NGE0(y + guard_y * w) << 4 | DGL_NGE0(guard_y * w - y) << 5;
     if (fcol && dgl_pl_c.type == GL_FLOAT) {
         /* project()'s products, stored as floats, then warp_form's bytes */
         const float *c = (const float *)(dgl_pl_c.p + (size_t)i * dgl_pl_c.stride);
@@ -1658,6 +1660,23 @@ static int fast_seq(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     }
 }
 
+/* A quad's vertex i, which only one of its two triangles has, with an outcode: whether its position isn't finite
+ * (the general path's transform, the same values). Then the whole quad is dropped: the triangle without the vertex
+ * would draw (docs/backend-interface.md, "Non-finite vertices"). A vertex both triangles have drops both on the
+ * general path. */
+static DGL_COLD int fast_quad_nf(GLint i)
+{
+    dgl_vin in;
+    dgl_cvtx c;
+    dgl_vertex_of(i, &in);
+    dgl_transform(&in, &c);
+    if (!dgl_nf4(&c.x))
+        return 0;
+    if (dgl_nf_hook)
+        dgl_nf_hook(&c.x, i, DGL_NF_FAST);
+    return 1;
+}
+
 static int emit_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
     GLsizei i;
@@ -1727,12 +1746,20 @@ static int emit_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         break;
     case GL_QUADS:
         for (i = 0; i + 3 < count; i += 4) {
+            if (__builtin_expect(fast_get(I(i + 1))->oc, 0) && fast_quad_nf(I(i + 1)))
+                continue;                       /* (not finite: the whole quad dropped) */
+            if (__builtin_expect(fast_get(I(i + 3))->oc, 0) && fast_quad_nf(I(i + 3)))
+                continue;
             fast_tri(I(i), I(i + 1), I(i + 2), I(i + 3));
             fast_tri(I(i), I(i + 2), I(i + 3), I(i + 3));
         }
         break;
     case GL_QUAD_STRIP:
         for (i = 0; i + 3 < count; i += 2) {
+            if (__builtin_expect(fast_get(I(i + 1))->oc, 0) && fast_quad_nf(I(i + 1)))
+                continue;
+            if (__builtin_expect(fast_get(I(i + 2))->oc, 0) && fast_quad_nf(I(i + 2)))
+                continue;
             fast_tri(I(i), I(i + 1), I(i + 3), I(i + 3));
             fast_tri(I(i), I(i + 3), I(i + 2), I(i + 3));
         }

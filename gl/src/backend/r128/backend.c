@@ -340,6 +340,12 @@ static uint32_t colour_of(const dgl_cvtx *c)
     return col_val = ub(c->a) << 24 | ub(c->r) << 16 | ub(c->g) << 8 | ub(c->b);
 }
 
+/* Outside, or NaN (docs/backend-interface.md, "Non-finite vertices"): a sign bit alone counted a NaN distance whose
+ * sign was clear inside, and the guard band's trivial accept sent such a vertex to the card. A NaN in x, y, z or w
+ * reaches d[0] (z, w), d[6] (x, w) or d[8] (y, w) unchanged, as an operand's NaN does; one made here (an infinity
+ * less an infinity) is the default NaN, negative, so their partners' signs serve. ((u + 0x7FFFFF) | u: bit 31 for
+ * any negative value and for a positive NaN, above 0x7F800000.) */
+#define OUT_NF(u) ((((u) + 0x007FFFFFu) | (u)) >> 31)
 /* A vertex's two outcodes at once: the view volume's (returned) and the guard band's (*guard), by the signs of the
  * planes' distances read as integers (the TNT2 back end's: no x87 compares). */
 static unsigned outcodes(const dgl_cvtx *v, unsigned *guard)
@@ -349,8 +355,8 @@ static unsigned outcodes(const dgl_cvtx *v, unsigned *guard)
     d[0].f = v->z + v->w, d[1].f = v->w - v->z;
     d[2].f = v->x + v->w, d[3].f = v->w - v->x, d[4].f = v->y + v->w, d[5].f = v->w - v->y;
     d[6].f = v->x + gw, d[7].f = gw - v->x, d[8].f = v->y + gw, d[9].f = gw - v->y;
-    *guard = (d[0].u >> 31) | (d[1].u >> 31) << 1 | (d[6].u >> 31) << 2 | (d[7].u >> 31) << 3 |
-             (d[8].u >> 31) << 4 | (d[9].u >> 31) << 5;
+    *guard = OUT_NF(d[0].u) | (d[1].u >> 31) << 1 | OUT_NF(d[6].u) << 2 | (d[7].u >> 31) << 3 |
+             OUT_NF(d[8].u) << 4 | (d[9].u >> 31) << 5;
     return (d[0].u >> 31) | (d[1].u >> 31) << 1 | (d[2].u >> 31) << 2 | (d[3].u >> 31) << 3 |
            (d[4].u >> 31) << 4 | (d[5].u >> 31) << 5;
 }
@@ -843,6 +849,8 @@ static void rb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
         return;
     }
     if (fogging || n > 16 || oc) {
+        if (oc && dgl_nf_cvtx(v, n, DGL_NF_POLY))
+            return;                     /* (a vertex not finite: the whole polygon dropped, not only its triangles) */
         for (i = 1; i + 1 < n; i++)
             rb_triangle(&v[0], &v[i], &v[i + 1], prov);
         return;

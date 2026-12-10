@@ -557,6 +557,49 @@ void dgl_vertex_of(GLint i, dgl_vin *v)
         fetch(i, v);
 }
 
+/* ---- Non-finite vertices (docs/backend-interface.md): primitives of several triangles dropped whole ---------------
+ * A triangle with a NaN or infinite position is dropped at the sink (its outcodes send it to dgl_clip_polygon, which
+ * drops it). A quad or polygon is cut into triangles first, so the triangles without the vertex would still draw:
+ * the vertices only some of its triangles have are looked at here first (transformed now, then found in the cache by
+ * the triangles; the same values), and a non-finite one drops the whole primitive. A vertex every triangle has (a
+ * quad's 0 and 2, a polygon's first) drops them all at the sink. */
+dgl_nf_draw_t dgl_nf_draw;              /* the array draw or list primitive being drawn, for the note (dgl_nf_hook) */
+
+/* The drop's note (once a run, nonfinite.c), with the vertex's index in the draw */
+static DGL_COLD int nf_dropped(GLint i, const dgl_cvtx *v)
+{
+    if (dgl_nf_hook)
+        dgl_nf_hook(&v->x, i, DGL_NF_ASSEMBLY);
+    return 1;
+}
+
+/* A quad's vertices b and d (those only one of its triangles has) not both finite: the quad is dropped. (Out of line
+ * and after all other code, as nf_poly: the general path's quads and polygons only; a back end's fast path takes
+ * GLQuake's.) */
+static DGL_COLD int nf_quad(GLint b, GLint d, const dgl_vin *imm)
+{
+    const dgl_cvtx *v = get(b, imm);
+    if (__builtin_expect(dgl_nf4(&v->x), 0))
+        return nf_dropped(b, v);
+    v = get(d, imm);                    /* (after b's test: d may take b's cache slot) */
+    if (__builtin_expect(dgl_nf4(&v->x), 0))
+        return nf_dropped(d, v);
+    return 0;
+}
+
+/* A polygon's vertices after the first (every triangle of its fan has the first) not all finite: it is dropped */
+static DGL_COLD int nf_poly(GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm)
+{
+    GLsizei k;
+    for (k = 1; k < count; k++) {
+        const GLint i = idx ? idx[k] : first + k;
+        const dgl_cvtx *v = get(i, imm);
+        if (__builtin_expect(dgl_nf4(&v->x), 0))
+            return nf_dropped(i, v);
+    }
+    return 0;
+}
+
 MGA_HOT int dgl_poly_general(const GLint *ids, int n, GLint provoking)
 {
     dgl_cvtx v[DGL_POLY_MAX], pv;
@@ -717,17 +760,23 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
         break;
     case GL_QUADS:
         for (i = 0; i + 3 < count; i += 4) {
+            if (nf_quad(I(i + 1), I(i + 3), imm))
+                continue;                       /* (not finite: the whole quad dropped) */
             tri(I(i), I(i + 1), I(i + 2), I(i + 3), imm);
             tri(I(i), I(i + 2), I(i + 3), I(i + 3), imm);
         }
         break;
     case GL_QUAD_STRIP:
         for (i = 0; i + 3 < count; i += 2) {
+            if (nf_quad(I(i + 1), I(i + 2), imm))
+                continue;
             tri(I(i), I(i + 1), I(i + 3), I(i + 3), imm);
             tri(I(i), I(i + 3), I(i + 2), I(i + 3), imm);
         }
         break;
     case GL_POLYGON:
+        if (count > 3 && nf_poly(count, idx, first, imm))
+            break;
         for (i = 1; i + 1 < count; i++)
             tri(I(0), I(i), I(i + 1), I(0), imm);
         break;
@@ -770,6 +819,7 @@ void APIENTRY glDrawArrays(GLenum mode, GLint first, GLsizei count)
         return;
     if (dgl_sink.record && dgl_sink.record(mode, count, NULL, first))
         return;                             /* captured into a display list */
+    dgl_nf_draw.mode = mode, dgl_nf_draw.count = count, dgl_nf_draw.kind = 0;
     dgl_assemble(mode, count, NULL, first, NULL);
 }
 
@@ -800,6 +850,7 @@ void APIENTRY glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvo
         return;
     dgl_cur_elems.p = indices, dgl_cur_elems.type = type, dgl_cur_elems.count = count;
     dgl_cur_elems.buf = dgl_element_buffer();
+    dgl_nf_draw.mode = mode, dgl_nf_draw.count = count, dgl_nf_draw.kind = 1;
     dgl_assemble(mode, count, buf, 0, NULL);
     dgl_cur_elems.p = NULL;
 }
@@ -931,3 +982,19 @@ MGA_HOT void APIENTRY glColor4ub(GLubyte r, GLubyte g, GLubyte b, GLubyte a)
     glColor4f(DGL_UB(r), DGL_UB(g), DGL_UB(b), DGL_UB(a));
 }
 MGA_HOT void APIENTRY glColor3ub(GLubyte r, GLubyte g, GLubyte b) { glColor4ub(r, g, b, 255); }
+
+/* (nonfinite.c's note) The draw being assembled: whether it is immediate mode's, its mode and count (glBegin's or
+ * dgl_nf_draw's), and the cache's index of a transformed vertex at clip position c (-1: none there) */
+DGL_COLD int dgl_nf_draw_info(const float *c, GLint *idx, GLenum *mode, GLsizei *count)
+{
+    int s, im = imm.v && dgl_pl_v.p == (const unsigned char *)imm.v->pos;
+    *idx = -1;
+    for (s = 0; c && s < VCACHE; s++)
+        if (vc.gen[s] == vc.cur && !memcmp(&dgl_vslot[s].x, c, 4 * sizeof *c)) {
+            *idx = vc.key[s];
+            break;
+        }
+    *mode = im ? imm.mode : dgl_nf_draw.mode;
+    *count = im ? imm.n : dgl_nf_draw.count;
+    return im;
+}

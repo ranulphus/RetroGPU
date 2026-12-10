@@ -84,6 +84,13 @@ const dgl_vin *dgl_draw_imm(void);          /* (D7) ... and when not, its vertic
  * they're in (NULL: the program's memory, which may change between draws) */
 typedef struct { const void *p; GLenum type; GLsizei count; const dgl_buffer *buf; } dgl_elems;
 extern dgl_elems dgl_cur_elems;
+/* Non-finite vertices' note (nonfinite.c): the array draw or list primitive being drawn (glDrawArrays, glDrawElements,
+ * glCallList; immediate mode's are glBegin's), and the draw's details for a vertex dropped (vertex.c): whether it is
+ * immediate mode's, its mode and count, and the cache's index of the vertex at clip position c (-1: none). */
+typedef struct { GLenum mode; GLsizei count; int kind; } dgl_nf_draw_t;   /* kind: 0 arrays, 1 elements, 2 list */
+extern dgl_nf_draw_t dgl_nf_draw;
+int dgl_nf_draw_info(const float *c, GLint *idx, GLenum *mode, GLsizei *count);
+void dgl_nf_note(const float *clip, GLint idx, int where);
 unsigned dgl_clip_user_planes(float eq[6][4]);  /* (X3b) the enabled clip planes in clip coordinates: their bits */
 /* The arrays resolved for the current draw (vertex.c, once a draw): each
  * one's first element, stride, type and size, and whether it is on. */

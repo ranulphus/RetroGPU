@@ -234,5 +234,8 @@
  },
  "t74": {
   "_why": "D10b: GL_EXT_framebuffer_multisample: counts given at least those asked, INCOMPLETE_MULTISAMPLE, a 4-sample scene blitted 1:1 into the window and a texture, the refusals (a scaled blit out, a blit in, glReadPixels), the edge's mixed pixels. Skips itself without the extension (the 7600 GT's only, for now)."
+ },
+ "t75": {
+  "_why": "Non-finite vertices (gl/docs/backend-interface.md): NaN (sign clear, and 0xFFFFFFFF), +Inf and -Inf in x, y, z and w, through immediate mode, arrays, elements, buffer objects and display lists, in every primitive mode; each frame drawn with them and without the primitives that use them, compared in the test (HX-TEST nonfinite-N), and the frame without them compared with Mesa's."
  }
 }

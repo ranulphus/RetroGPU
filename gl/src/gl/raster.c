@@ -256,12 +256,14 @@ void APIENTRY glClearColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
     dgl_gl.clear_color[2] = clampf(b); dgl_gl.clear_color[3] = clampf(a);
 }
 
-void APIENTRY glClearDepth(GLclampd d) { dgl_gl.clear_depth = d < 0 ? 0 : d > 1 ? 1 : d; }
+/* (The clamps' tests the other way round and quiet (as DGL_NGE0): a NaN is 0 here, not kept. A NaN depth range made
+ * every vertex's window z NaN, on every back end; docs/backend-interface.md, "Non-finite vertices".) */
+void APIENTRY glClearDepth(GLclampd d) { dgl_gl.clear_depth = __builtin_isgreaterequal(d, 0) ? (d <= 1 ? d : 1) : 0; }
 
 void APIENTRY glDepthRange(GLclampd n, GLclampd f)
 {
-    dgl_gl.depth_near = n < 0 ? 0 : n > 1 ? 1 : n;
-    dgl_gl.depth_far = f < 0 ? 0 : f > 1 ? 1 : f;
+    dgl_gl.depth_near = __builtin_isgreaterequal(n, 0) ? (n <= 1 ? n : 1) : 0;
+    dgl_gl.depth_far = __builtin_isgreaterequal(f, 0) ? (f <= 1 ? f : 1) : 0;
 }
 
 void APIENTRY glHint(GLenum target, GLenum mode)
@@ -350,25 +352,30 @@ void APIENTRY glFogiv(GLenum pname, const GLint *params)
 }
 
 /* ---- Points, lines, polygon offset (GL 1.1) --------------------------------- */
+/* (Sizes: NaN refused as a size <= 0 is, an infinity the largest size, 64: either put the corners of a point's or
+ * line's quad at NaN or an infinity, sent to the card; docs/backend-interface.md, "Non-finite vertices") */
+#define SIZE_OF(s) ((s) <= __FLT_MAX__ ? (s) : 64.0f)
+
 void APIENTRY glPointSize(GLfloat size)
 {
-    if (size <= 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
-    dgl_gl.point_size = size;
+    if (!__builtin_isgreater(size, 0)) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    dgl_gl.point_size = SIZE_OF(size);
     DGL_CGEN_BUMP(DGL_CG_PROGRAM);              /* (state.point.size) */
 }
 
 void APIENTRY glLineWidth(GLfloat width)
 {
-    if (width <= 0) { dgl_gl_error(GL_INVALID_VALUE); return; }
-    dgl_gl.line_width = width;
+    if (!__builtin_isgreater(width, 0)) { dgl_gl_error(GL_INVALID_VALUE); return; }
+    dgl_gl.line_width = SIZE_OF(width);
 }
 
 /* Applied to filled polygons at setup (emit.c): factor x the triangle's
  * steepest depth slope plus units, in 16-bit depth-buffer steps. */
 void APIENTRY glPolygonOffset(GLfloat factor, GLfloat units)
 {
-    dgl_gl.offset_factor = factor;
-    dgl_gl.offset_units = units;
+    /* (not finite: none, 0; an infinite factor made a flat triangle's offset infinity x 0, NaN, its window z NaN) */
+    dgl_gl.offset_factor = factor - factor == 0 ? factor : 0.0f;
+    dgl_gl.offset_units = units - units == 0 ? units : 0.0f;
 }
 
 /* ---- Stencil: accepted with no stencil buffer (0 bits) --------------------
@@ -464,9 +471,10 @@ static void point_param(GLenum pname, const GLfloat *v)
 {
     if (!(dgl_gl.ext_d79 & DGL_X_SPRITE)) { dgl_gl_error(GL_INVALID_ENUM); return; }
     switch (pname) {
-    case GL_POINT_SIZE_MIN_ARB: if (v[0] < 0) goto bad; dgl_gl.point_min = v[0]; break;
-    case GL_POINT_SIZE_MAX_ARB: if (v[0] < 0) goto bad; dgl_gl.point_max = v[0]; break;
-    case GL_POINT_FADE_THRESHOLD_SIZE_ARB: if (v[0] < 0) goto bad; dgl_gl.point_fade = v[0]; break;
+    /* (a NaN refused as a negative size is: quiet compares, DGL_NGE0's) */
+    case GL_POINT_SIZE_MIN_ARB: if (DGL_NGE0(v[0])) goto bad; dgl_gl.point_min = v[0]; break;
+    case GL_POINT_SIZE_MAX_ARB: if (DGL_NGE0(v[0])) goto bad; dgl_gl.point_max = v[0]; break;
+    case GL_POINT_FADE_THRESHOLD_SIZE_ARB: if (DGL_NGE0(v[0])) goto bad; dgl_gl.point_fade = v[0]; break;
     case GL_POINT_DISTANCE_ATTENUATION_ARB:
         dgl_gl.point_att[0] = v[0], dgl_gl.point_att[1] = v[1], dgl_gl.point_att[2] = v[2];
         break;

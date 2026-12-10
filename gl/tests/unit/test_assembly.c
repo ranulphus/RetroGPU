@@ -18,6 +18,74 @@ static void on_point(const dgl_cvtx *a) { (void)a; npoint++; }
 
 static void reset(void) { ntri = nline = npoint = 0; }
 
+/* As a back end's sink: a triangle with a non-finite vertex dropped (its clipper's), the others kept by their
+ * vertices' numbers (in their colour's red: i / 255) */
+static int got[32][3], ngot;
+static void on_tri_nf(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *p)
+{
+    (void)p;
+    if (dgl_nf4(&a->x) | dgl_nf4(&b->x) | dgl_nf4(&c->x) || ngot == 32)
+        return;
+    got[ngot][0] = (int)(a->r * 255 + 0.5f), got[ngot][1] = (int)(b->r * 255 + 0.5f);
+    got[ngot][2] = (int)(c->r * 255 + 0.5f), ngot++;
+}
+
+/* Quads, quad strips and polygons with a NaN or an infinity at each vertex, in each component: the primitive with it
+ * dropped whole (vertex.c's assembly for the vertices only some of its triangles have, the sink for the rest), the
+ * others' triangles all there, in order */
+static void nonfinite(void)
+{
+    static const unsigned bad[4] = { 0x7FC00000u, 0xFFFFFFFFu, 0x7F800000u, 0xFF800000u };
+    static const GLenum modes[3] = { GL_QUADS, GL_QUAD_STRIP, GL_POLYGON };
+    float pos[12][4];
+    unsigned char col[12][4];
+    int m, k, b, c, i, t, fails = 0, cases = 0;
+    dgl_sink.triangle = on_tri_nf;
+    glVertexPointer(4, GL_FLOAT, 0, pos);
+    glColorPointer(4, GL_UNSIGNED_BYTE, 0, col);
+    glEnableClientState(GL_COLOR_ARRAY);
+    for (m = 0; m < 3; m++)
+        for (k = 0; k < 12; k++)
+            for (b = 0; b < 4; b++)
+                for (c = 0; c < 4; c++) {
+                    const int n = modes[m] == GL_QUADS ? 12 : modes[m] == GL_QUAD_STRIP ? 8 : 6;
+                    int want[32][3], nwant = 0;
+                    if (k >= n)
+                        continue;
+                    for (i = 0; i < n; i++) {
+                        pos[i][0] = (float)(i % 3), pos[i][1] = (float)(i / 3), pos[i][2] = 0, pos[i][3] = 1;
+                        col[i][0] = (unsigned char)i, col[i][1] = col[i][2] = 0, col[i][3] = 255;
+                    }
+                    memcpy(&pos[k][c], &bad[b], 4);
+                    if (modes[m] == GL_QUADS) {
+                        for (t = 0; t < n; t += 4)
+                            if (k < t || k > t + 3) {
+                                int a1[3] = { t, t + 1, t + 2 }, a2[3] = { t, t + 2, t + 3 };
+                                memcpy(want[nwant++], a1, sizeof a1), memcpy(want[nwant++], a2, sizeof a2);
+                            }
+                    } else if (modes[m] == GL_QUAD_STRIP) {
+                        for (t = 0; t + 3 < n; t += 2)
+                            if (k < t || k > t + 3) {
+                                int a1[3] = { t, t + 1, t + 3 }, a2[3] = { t, t + 3, t + 2 };
+                                memcpy(want[nwant++], a1, sizeof a1), memcpy(want[nwant++], a2, sizeof a2);
+                            }
+                    }                                   /* (a polygon: none) */
+                    ngot = 0;
+                    glDrawArrays(modes[m], 0, n);
+                    cases++;
+                    if (ngot != nwant || memcmp(got, want, (size_t)nwant * sizeof want[0])) {
+                        if (fails++ < 5)
+                            fprintf(stderr, "  mode %04x, %08x in component %d of vertex %d: %d triangles, %d wanted\n",
+                                    modes[m], bad[b], c, k, ngot, nwant);
+                    }
+                }
+    CHECK(fails == 0);
+    printf("assembly: %d quads, quad strips and polygons with a non-finite vertex, %d not dropped whole\n", cases,
+           fails);
+    glDisableClientState(GL_COLOR_ARRAY);
+    dgl_sink.triangle = on_tri;
+}
+
 void unit_run(void)
 {
     /* Vertex i sits at x = i, so triangles are identified by their x values. */
@@ -86,4 +154,5 @@ void unit_run(void)
     CHECK(glGetError() == GL_INVALID_ENUM);
     glVertexPointer(5, GL_FLOAT, 0, pos);
     CHECK(glGetError() == GL_INVALID_VALUE);
+    nonfinite();
 }

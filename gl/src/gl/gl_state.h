@@ -96,6 +96,14 @@ typedef struct dgl_buffer {
     int mapped;
     unsigned serial, gen;              /* (X3b) its number for life, and its contents' generation: a back end's copy
                                         * in video memory is good while both match */
+    struct {                           /* (nonfinite.c) its positions found finite: vertices lo .. nv - 1 of the
+                                        * layout at ptr, for its contents' generation gen (nv 0: none yet) */
+        unsigned gen;
+        const void *ptr;
+        GLsizei stride;
+        GLenum type;
+        GLint size, lo, nv;
+    } nf;
 } dgl_buffer;
 
 /* Client-side array (glVertexPointer etc.). With a buffer object (buf), ptr
@@ -318,8 +326,47 @@ void dgl_matrix_reset(void);
  * far planes and a guard band of +-g in x and y (NDC units); returns the
  * output vertex count (0 = rejected). out must hold n + 6 vertices. */
 int dgl_clip_polygon(const dgl_cvtx *in, int n, dgl_cvtx *out, float gx, float gy);
-/* Outcode of one vertex against the same planes (0 = inside all). */
+/* Outcode of one vertex against the same planes (0 = inside all); a NaN distance sets its plane's bit. */
 unsigned dgl_outcode(const dgl_cvtx *v, float gx, float gy);
+/* !(d >= 0) as a quiet compare: set for a negative d and for NaN (unordered), the same as d < 0 for every number.
+ * GCC makes it FLDZ, FUCOMP and FNSTSW on the x87, the instructions "d < 0" was (FCOMP); written "!(d >= 0)" it
+ * becomes FTST, which 86Box's interpreter (not its recompiler) answers "greater" for a NaN, so Loop A would see NaN
+ * vertices inside where a Pentium sees them outside. */
+#define DGL_NGE0(d) (!__builtin_isgreaterequal((d), 0.0f))
+
+/* Non-finite vertices (docs/backend-interface.md, "Non-finite vertices"): a primitive with a NaN or an infinity in a
+ * vertex's x, y, z or w is dropped whole, on the paths where it would otherwise reach a card. DGL_COLD: their code,
+ * out of line and, under DJGPP, placed after all other code (the linker script's *(.ro*) comes after every .text and
+ * .text.* section), so that it moves no hot function: GLQuake's speed on the Matrox cards moves 1-3% with code
+ * layout alone. Not the cold attribute: GCC would take a call to one for a rare path, and move the caller's code
+ * after it (the clipper's cuts) into .text.unlikely. */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#define DGL_COLD __attribute__((noinline, section(".rodata.dgl_cold")))
+#elif defined(__GNUC__)
+#define DGL_COLD __attribute__((noinline))
+#else
+#define DGL_COLD
+#endif
+/* Four floats (a position) not all finite, by their bits (an exponent of all ones): no FPU compare. */
+static inline int dgl_nf4(const float *p)
+{
+    unsigned u[4];
+    __builtin_memcpy(u, p, sizeof u);           /* (the bits as they are: no load into the x87) */
+    return (int)((((u[0] & 0x7F800000u) + 0x00800000u) | ((u[1] & 0x7F800000u) + 0x00800000u) |
+                  ((u[2] & 0x7F800000u) + 0x00800000u) | ((u[3] & 0x7F800000u) + 0x00800000u)) >> 31);
+}
+/* Where a primitive was dropped (the note's word for it; no strings in the hot objects' code sections) */
+enum { DGL_NF_CLIP, DGL_NF_CLIP_MADE, DGL_NF_ASSEMBLY, DGL_NF_FAST, DGL_NF_POLY, DGL_NF_PROG, DGL_NF_USER_CLIP };
+int dgl_nf_cvtx(const dgl_cvtx *v, int n, int where);   /* clip.c: the first non-finite position's index + 1 */
+/* clip.c: a drop's note (nonfinite.c's dgl_nf_note, from dglInit; NULL in the host unit tests): the vertex's clip
+ * position, its index in the draw (-1: not known) and where it was dropped (DGL_NF_*) */
+extern void (*dgl_nf_hook)(const float *clip, GLint idx, int where);
+/* nonfinite.c: for a transform engine (it reads positions and the matrix itself): the draw's positions, its MVP
+ * matrix and, with planes enabled, the user clip planes all finite; 0: the engine isn't to take the draw (the CPU's
+ * path then drops the primitives with such vertices). A static buffer object's positions are looked at once a
+ * generation. */
+int dgl_tnl_finite(GLsizei count, const GLint *idx, GLint first);
+int dgl_mvp_nonfinite(void);            /* nonfinite.c: the MVP matrix not all finite */
 
 /* i / 255.0f for each byte (vertex.c): the quotients, not their products
  * with 1/255, without a divide. (i / 255 repeats i's eight bits forever, so

@@ -153,6 +153,8 @@ int dgl_clip_user(const dgl_cvtx *in, int n, dgl_cvtx *out)
     dgl_cvtx buf[2][16];
     const dgl_cvtx *src = in;
     int p, i, m, cur = 0, seg = n == 2;
+    if (dgl_nf_cvtx(in, n, DGL_NF_USER_CLIP))
+        return 0;                       /* (a vertex not finite: the primitive dropped whole, before a cut from it) */
     for (p = 0; p < 6; p++) {
         dgl_cvtx *dst = buf[cur];
         if (!(clip_on & (1u << p)))
@@ -183,6 +185,8 @@ int dgl_clip_user(const dgl_cvtx *in, int n, dgl_cvtx *out)
         src = dst;
         cur ^= 1;
     }
+    if (dgl_nf_cvtx(src, n, DGL_NF_CLIP_MADE))
+        return 0;                       /* (finite vertices past about 1e37: a distance overflowed) */
     for (i = 0; i < n; i++)
         out[i] = src[i];
     return n;

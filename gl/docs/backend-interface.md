@@ -197,6 +197,61 @@ typedef struct dgl_backend {
   want them. The Matrox back end keeps its own, in its fixed point, so B1 changes no pixel.
 - The array plans (`dgl_pl_v` and the others) that the optional `fast` reads, as today.
 
+### Non-finite vertices (2026-12-10)
+
+GL leaves what a NaN or an infinite coordinate draws undefined, and a card's setup engine can hang on one: the P3's
+Radeon 9200 stopped its transform engine, then froze the PC, on a draw with x = NaN (2026-12-09). So DOS-GL never
+sends one. A primitive with a vertex whose clip position (x, y, z or w) isn't finite is dropped whole: the
+triangle, quad or polygon, line or point. Every other primitive draws as before. Where it happens:
+
+- **Outcodes.** `dgl_outcode` and the Matrox fast path's own outcode test each plane as `DGL_NGE0(d)`, that is
+  `!(d >= 0)` as a quiet compare. A number gives the same bit as before, and a NaN sets it.
+  - The quiet form matters in Loop A. Plain `!(d >= 0)` compiles to FTST, and 86Box's interpreter answers "greater"
+    for a NaN there, though its recompiler and silicon don't.
+  - The other CPU back ends compute their outcodes from sign bits (`outcodes()`). They take the guard band's bits
+    by `OUT_NF`, which also counts a NaN of clear sign outside.
+  - So a non-finite vertex never takes a trivially accepted path.
+- **The clipper.** `dgl_clip_polygon`, and `dgl_clip_user` for the user planes, drop a polygon:
+  - given with a non-finite vertex, before any cut interpolates from it;
+  - or when their cuts made one (finite vertices past about 1e37 overflow the distances).
+
+  Lines are clipped as degenerate triangles, and points by their outcode. The clipper's copies are now bounded too: a
+  non-convex `GL_POLYGON` could overrun its 16-vertex buffers.
+- **Quads, quad strips, polygons.** These are cut into triangles before the sink, so the triangles without the
+  vertex would still draw. Each place checks the primitive's other vertices, so the whole of it goes:
+  - `vertex.c`'s assembly checks the vertices only some of the triangles have (`nf_quad`, `nf_poly`);
+  - the back ends' polygon sinks check every vertex when one needs clipping;
+  - the Matrox fast path checks its quads' two such vertices (`fast_quad_nf`).
+- **Vertex programs on the CPU** (`progdraw.c`). A result position, or an enabled clip distance, that isn't finite
+  drops the vertex's primitives. A non-finite point size is put in range.
+- **Transform engines.** A draw that fails its check goes to the CPU path, which drops the primitives.
+  - The Radeon's checks its packed positions and the MVP, as before, and now the user clip planes it clips by.
+  - The R300 and NV30 families' (`dgl_tnl_finite`) check the draw's positions, the MVP and the clip planes. A
+    static buffer object's positions are checked once a generation.
+  - The NV10's checks the MVP; its packing already checked the positions.
+- **State.** A NaN depth range or clear depth is 0. A NaN point size or line width is refused, an infinite one is 64.
+  A non-finite polygon offset is 0.
+- **The note.** The first drop of a run prints two DGL-WARN lines (`nonfinite.c`). They give the position's words
+  and, for a draw from memory, the element's address, the array's and its stride, so that a wrong write into a
+  game's array shows where it landed.
+
+The cost on the hot paths:
+- The outcode compares take as many FPU instructions as before, plus an FXCH each in `dgl_outcode`; the Matrox
+  fast path's vertex is 9 instructions shorter.
+- The new code is out of line and placed after all other code (`DGL_COLD`).
+- The general path pays one call per quad, quad-strip quad or polygon.
+
+Tested by t75 and the unit tests `test_clip` and `test_assembly`.
+
+Not covered:
+- A user vertex program running on the card (the R300 and NV30 families) can make a NaN position from finite inputs,
+  which the CPU never sees.
+- A vertex with w = +Inf and finite x, y and z is inside every plane. It projects to the viewport's centre with
+  1/w = 0: finite values, drawn. It arises only from an overflow in w alone or an infinite entry in the matrix's w
+  row; a non-finite object coordinate gives NaN or infinities in x, y and z too.
+- A finite vertex with w = 0 (the vertex 0, 0, 0, 0 is inside every plane) or a denormal w makes NaN or infinite
+  window coordinates or 1/w when projected. It isn't a non-finite input, and guarding it costs a test a vertex.
+
 ### What stays the GL layer's
 
 - State and its dirty groups (`dgl_gl`), matrices, lighting, vertex arrays and buffers.
