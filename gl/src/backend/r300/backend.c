@@ -28,6 +28,7 @@
 #include "radeon/regs_r300.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/sys.h"
 #include "radeon/r500vs.h"
 #include "radeon/r300fp.h"
 #include "pir/pir.h"
@@ -3315,7 +3316,13 @@ static void tex_reset(uint32_t start, uint32_t end)
 static void stats(dgl_be_stats *s)
 {
     static unsigned long pd0 = ~0ul, ps0 = ~0ul;
-    if ((pdraws + tnl_prog_draws != pd0 || pskipped != ps0) && (pdraws || pskipped || tnl_prog_draws)) {
+    static uint32_t said_us;
+    const uint32_t now = sys_time_us();
+    /* (at most once a second: stats runs at every swap, through the front end's triangle count; a line a frame cost
+     * about 12 ms a frame under GLOS, the X1650's program tests -55%, Forest's frame 12 ms longer, 2026-12-10) */
+    if ((pdraws + tnl_prog_draws != pd0 || pskipped != ps0) && (pdraws || pskipped || tnl_prog_draws) &&
+        (pd0 == ~0ul || now - said_us >= 1000000u)) {
+        said_us = now;
         DGL_WARN("DGL-R300 programs (D7-D9): the card's transform draws %lu, the CPU path's %lu, skipped %lu",
                  tnl_prog_draws, pdraws, pskipped);
         DGL_WARN("DGL-R300 to the CPU: fixed function prim=%lu state=%lu ffv=%lu clip=%lu prog=%lu; program route "
