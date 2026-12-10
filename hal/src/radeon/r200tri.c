@@ -46,6 +46,11 @@ static void out(uint32_t reg, uint32_t v)
 {
     if (r200_trace)
         r200_trace(reg, v);
+    if (radeon_tcl_pending)             /* (6: as tri.c's out for the R100: a register really written after an engine
+                                         * draw meets an idle engine. Without it the R200's window-space draws rewrote
+                                         * SE_VTX_FMT_0/VTE/VAP_CNTL straight after an engine draw, and the P3's RV280
+                                         * stopped there, deterministically, in Echoes' on-foot scene, 2026-12-10) */
+        radeon_tcl_settle();
     radeon_out(reg, v);
 }
 
