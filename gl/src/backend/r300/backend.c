@@ -1561,6 +1561,7 @@ static int tri_of(GLenum mode, GLsizei count, int t, int v[3])
  * types the card hasn't, sparse or huge index ranges. DGL_TNL_FEED=0: always inline. */
 #define FD_N 6
 #define R300_INDX_MAX_BE 16000                  /* (r300tri.c's R300_INDX_MAX: indices in one packet) */
+#define R300_INDX_PIECE (R300_INDX_MAX_BE / 3 * 3)  /* (a longer list of triangles: packets of whole triangles) */
 #define FD_SA_SIZE (2u << 20)
 #define FD_SA_PARTS 4u
 #define FD_SA_PART (FD_SA_SIZE / FD_SA_PARTS)
@@ -1979,8 +1980,8 @@ static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, co
     if (!fd_plan(&L, c, srcb) || !fd_prim(mode))
         return 0;
     if (idx) {
-        if (count > R300_INDX_MAX_BE)
-            return 0;
+        if (count > R300_INDX_MAX_BE && mode != GL_TRIANGLES)
+            return 0;                           /* (a list of triangles is cut below; a strip or fan the CPU's) */
         vmin = vmax = idx[0];
         for (i = 1; i < count; i++) {
             if (idx[i] < vmin) vmin = idx[i];
@@ -2040,10 +2041,19 @@ draw:
     }
     r300_vbpntr(L.n, esz, str, addr, idx != NULL);
     if (idx) {                                  /* (rebased: the copy starts at vmin) */
-        for (i = 0; i < count; i++)
-            ibuf[i] = idx[i] - vmin;
-        if (r300_draw_indices(fd_prim(mode), ibuf, count, nv - 1u) != 0)
-            return 0;
+        GLsizei at, n;
+        /* More indices than a packet holds (GF5VP's grid, 43,740; GF2HL1's meshes, 30,000: sent inline, a vertex at a
+         * time, on the X1650 until 2026-12-10): packets of whole triangles over the one set of vertices. */
+        for (at = 0; at < count; at += n) {
+            n = count - at > R300_INDX_PIECE ? R300_INDX_PIECE : count - at;
+            for (i = 0; i < n; i++)
+                ibuf[i] = idx[at + i] - vmin;
+            if (r300_draw_indices(fd_prim(mode), ibuf, n, nv - 1u) != 0) {
+                if (!at)
+                    return 0;
+                break;                          /* (can't be: n is within a packet; what was sent stays drawn) */
+            }
+        }
     } else
         r300_draw_vbuf(fd_prim(mode), (uint32_t)count);
     if (!radeon_cp_varea && bytes)              /* (the streaming area's quarters: fenced after their draws) */
