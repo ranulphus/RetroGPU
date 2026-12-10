@@ -386,7 +386,9 @@ static int fb_write_combining(void)
     q = sys_cache_query(sys_linear(radeon.fb), 1u << 20);
     if (q >= 0)
         return q == 1;
-    return sys_cache_wc_err != -1;
+    /* (GLOS_E_REFUSED, 19: a native machine (GLOS 2.22), which may not ask and gets no write-combining: none, as
+     * without GLOS. Any other refusal: an older GLOS, its automatic list) */
+    return sys_cache_wc_err != -1 && sys_cache_wc_err != 19;
 }
 #endif
 
