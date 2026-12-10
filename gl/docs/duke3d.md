@@ -28,19 +28,17 @@ Demos 1 / 2 / 3.
 | PC | CPU, card | Original v1.5 640x480 | Classic 640x480 | Polymost 640x480 | Original v1.5 320x200 | Classic 320x200 |
 |---|---|---|---|---|---|---|
 | bench-g400 | Pentium II 400, Matrox G400 | 55.3 / 58.1 / 61.2 | 59.3 / 58.7 / 68.1 | 81.5 / 88.3 / 91.3 | 116.4 / 119.0 / 119.3 | 136.7 / 130.6 / 140.6 |
-| p3 | Pentium III 450, Radeon 9200 | 24.1 / 21.4 / 28.6 | owed | owed | 88.1 / owed / owed | owed |
+| p3 | Pentium III 450, Radeon 9200 | 24.1 / 21.4 / 28.6 | 45.0 / 44.4 / 48.6 | 85.3 / 93.4 / 94.3 | 88.1 / 88.1 / 88.7 | 94.4 / 89.6 / 94.3 |
 | bench-e | Pentium III 1.13 GHz, S3 Savage4 | 68.3 / 61.8 / 70.6 | 118.3 / 114.6 / 130.2 | 115.0 / 123.0 / 131.5 | 248.7 / 248.8 / 255.0 | 278.0 / 254.4 / 282.9 |
 | p4cuda | Pentium 4 3.06 GHz, GeForce 7600 GT | 58.1 / 45.9 / 71.6 | 174.6 / 168.1 / 186.4 | 471.8 / 478.5 / 502.6 | 166.9 / 173.5 / 179.1 | 199.5 / 191.0 / 204.6 |
 
-The P3's other runs are owed: its SSH stopped taking connections after the fourth job (GLOS: its SSH thread's stack
-runs short in the post-quantum key exchange; the fix is not yet in the P3's kernel).
-
-- **The classic renderer** is the original's equal or better on the three PCs measured: the same engine and assembly
+- **The classic renderer** is the original's equal or better on every PC: the same engine and assembly
   loops, drawing into system memory, each frame copied to the card's linear frame buffer. The original's speed follows
   the card more than the CPU: at 640x480 the Pentium 4 is no faster than the Pentium II 400, and the P3 (a Pentium III
   450 with a Radeon 9200) reaches less than half the Pentium II's speed.
-- **Polymost** on DOS-GL is the fastest on every PC with a fast enough card: up to 2.7 times the classic renderer on
-  the 7600 GT. On the Savage4 it only matches the classic renderer: there the card's own drawing is the limit.
+- **Polymost** on DOS-GL is the fastest wherever the card keeps up: 1.4 times the classic renderer on the G400, about 2
+  on the Radeon 9200, 2.7 on the 7600 GT. On the Savage4 it only matches the classic renderer: there the card's own
+  drawing is the limit.
 
 ## Polymost's work in the fork
 
@@ -59,6 +57,7 @@ Polymost 640x480 before them and now (demos 1 / 2 / 3; the Savage4's gain includ
 | PC | Before (2026-12-07) | Now |
 |---|---|---|
 | bench-g400 | 57.7 / 63.0 / 65.0 | 81.5 / 88.3 / 91.3 |
+| p3 | 49.8 / - / - | 85.3 / 93.4 / 94.3 |
 | bench-e | 93.0 / 95.9 / 101.8 | 115.0 / 123.0 / 131.5 |
 | p4cuda | 300.8 / 284.2 / 321.9 | 471.8 / 478.5 / 502.6 |
 
