@@ -1389,11 +1389,40 @@ static int tnl_enabled(void)
     return tnl_on;
 }
 
+/* The chip's polygon offset as last written (r300_3d_init leaves it off): on the engine's own triangles only, the CPU
+ * path offsetting its window vertices itself (offset_for). engine_offset(1) at each engine draw sets it from GL's
+ * (r300_poly_offset's scale), engine_offset(0) on leaving the engine turns it off. */
+static int hw_off;
+static float hw_off_s, hw_off_u;
+/* Whether the engine draws polygon-offset triangles (Forest's shadow pass on the X1650: every such draw the CPU's,
+ * 2026-12-10); DGL_R300_HWOFFSET=0: the CPU's path for them, as before. */
+static int hw_offset_ok(void)
+{
+    static int ok = -1;
+    if (ok < 0) {
+        const char *e = getenv("DGL_R300_HWOFFSET");
+        ok = !(e && *e == '0');
+    }
+    return ok;
+}
+static void engine_offset(int engine)
+{
+    const int on = engine && dgl_gl.offset_fill && (dgl_gl.offset_factor != 0.0f || dgl_gl.offset_units != 0.0f);
+    const float sc = on ? dgl_gl.offset_factor * 12.0f : 0.0f;
+    const float un = on ? dgl_gl.offset_units * (tg_zbits == 24 ? 2.0f : 4.0f) : 0.0f;
+    if (on == hw_off && (!on || (sc == hw_off_s && un == hw_off_u)))
+        return;
+    flush();
+    r300_poly_offset(on, sc, un);
+    hw_off = on, hw_off_s = sc, hw_off_u = un;
+}
+
 static void tnl_leave(void)
 {
     if (!tnl_now)
         return;
     tnl_now = 0;
+    engine_offset(0);
     r300_tcl_off();
     valid_ok = 0;                               /* (the layout and the pass-through program at the next validate) */
     p_lay = -1;
@@ -2035,7 +2064,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     }
     if (radeon_cp_stuck || radeon_stalled)
         return 0;                               /* (rb_begin's stop says it) */
-    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || dgl_gl.shade_model == GL_FLAT ||
+    if (dgl_gl.polygon_mode != GL_FILL || (dgl_gl.offset_fill && !hw_offset_ok()) || dgl_gl.shade_model == GL_FLAT ||
         (dgl_gl.lighting && dgl_gl.light_two_side) || dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1] ||
         dgl_gl.texture_rect[0] || dgl_gl.texture_rect[1]) {    /* (D10b: those by progdraw.c's route) */
         tnl_no[1]++;
@@ -2118,6 +2147,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         flush();
         tnl_now = 1;
     }
+    engine_offset(1);                           /* (the polygon offset by the chip: the CPU path's is per window vertex) */
     /* culling: GL's front face as the setup unit sees it after the viewport: turned when the viewport's y scale is
      * positive (the X1650 Pro, t05 2026-12-07: with the turn for a negative scale, as Mesa's st has for a y-0-top
      * framebuffer, every front face was culled instead of the back); DGL_R300_FACE=1 turns it the other way */
@@ -2208,10 +2238,25 @@ drawn:
 }
 
 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first);     /* (D7-D9, below) */
+/* D10b's route (a cube map or rectangle on the fixed function's units, dgl_prog_route) to the card's transform by the
+ * program path: the fixed function's vertex program (progff.c) and fragment program (progfff.c) on the card, where
+ * progdraw.c's route ran the vertex program on the CPU, vertex by vertex (Harbour's reflections on the X1650: 73% of
+ * its frame, about 9,000 cycles a triangle, 2026-12-10). Refused there, the CPU's route as before. DGL_TNL_ROUTE=0:
+ * the CPU's route always. */
+static int route_tnl = -1;
 static int rb_tnl(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
-    int o = PROF_SWITCH(PROF_D_VALID), r = prog_mode ? tnl_prog_draw(mode, count, idx, first)
-                                                    : tnl_draw(mode, count, idx, first);
+    int o = PROF_SWITCH(PROF_D_VALID), r;
+    if (prog_mode)
+        r = tnl_prog_draw(mode, count, idx, first);
+    else if (dgl_prog_route && mode >= GL_TRIANGLES) {
+        if (route_tnl < 0) {
+            const char *e = getenv("DGL_TNL_ROUTE");
+            route_tnl = !(e && *e == '0') && progs_ok();
+        }
+        r = route_tnl ? tnl_prog_draw(mode, count, idx, first) : 0;
+    } else
+        r = tnl_draw(mode, count, idx, first);
     PROF_BACK(o);
     return r;
 }
@@ -2384,6 +2429,11 @@ D79 static int pstate(void)
  * polygon modes and offset, flat shading, two-sided colours, user clip planes, more than nine attributes, programs
  * the family doesn't run (SIN and COS on the R300 and R400 families, past 256 instructions). */
 static unsigned long tnl_prog_draws;
+/* Why a program route's draw went to the CPU's path (DGL_STATS's DGL-R300 line): 0 the engine off, inactive or
+ * stuck; 1 the primitive or the polygon state; 2 a matrix or clip plane not finite; 3 two-sided colours or clip
+ * planes; 4 no fixed-function program for it; 5 its compile refused; 6 no room in the program store; 7 a position
+ * not finite. */
+static unsigned long tnlp_no[8];
 D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
     const dgl_program *vp;
@@ -2397,25 +2447,34 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     float cur[7];
     tnl_vpc *c = NULL;
     unsigned long tris = 0;
-    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active || radeon_cp_stuck || radeon_stalled)
-        return 0;
-    if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON || dgl_gl.polygon_mode != GL_FILL ||
-        dgl_gl.offset_fill || dgl_gl.shade_model == GL_FLAT) {   /* (immediate mode too: as the fixed function's
-                                                                  * engine, so ARB_position_invariant's passes agree) */
-        tnl_no[1]++;
+    if (!tnl_enabled() || !dgl_ctx.active || !rg_radeon.active || radeon_cp_stuck || radeon_stalled) {
+        tnlp_no[0]++;
         return 0;
     }
-    if (!dgl_tnl_nf_state())
+    if (count < 3 || mode < GL_TRIANGLES || mode > GL_POLYGON || dgl_gl.polygon_mode != GL_FILL ||
+        (dgl_gl.offset_fill && !hw_offset_ok()) || dgl_gl.shade_model == GL_FLAT) {   /* (immediate mode too: as the fixed function's
+                                                                  * engine, so ARB_position_invariant's passes agree) */
+        tnl_no[1]++;
+        tnlp_no[1]++;
+        return 0;
+    }
+    if (!dgl_tnl_nf_state()) {
+        tnlp_no[2]++;
         return 0;                               /* (progdraw.c's path drops such a program's primitives) */
+    }
     if ((vp = dgl_prog_current(PIR_VERTEX, &lo, &hi)) != NULL) {
-        if (dgl_gl.vp_two_side || dgl_gl.clip_enabled)
+        if (dgl_gl.vp_two_side || dgl_gl.clip_enabled) {
+            tnlp_no[3]++;
             return 0;                           /* (two-sided colours, user clip planes: the CPU's) */
+        }
         src = &vp->ap->prog, tab = (const float (*)[4])vp->ap->tab.v, ntab = vp->ap->tab.n;
         serial = vp->serial, sig = 0x1000;
     } else {
         const dgl_ffv_entry *e = dgl_ffv_current(&lo, &hi);
-        if (!e || e->key.clip || (dgl_gl.lighting && dgl_gl.light_two_side))
+        if (!e || e->key.clip || (dgl_gl.lighting && dgl_gl.light_two_side)) {
+            tnlp_no[!e ? 4 : 3]++;
             return 0;
+        }
         src = &e->prog, tab = (const float (*)[4])e->table.v, ntab = e->table.n;
         serial = e->serial, sig = 0x2000;
     }
@@ -2450,6 +2509,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         kb = rel_shift(src);
         if (ni == 0 || ni > 9 || kb + ntab + 1 > 256 || r500_vs_compile_family(src, imap, out_map, kb, fam, &tnl_vs) != 0) {
             tnl_no[4]++;
+            tnlp_no[5]++;
             if (!warned[9]) {
                 warned[9] = 1;
                 DGL_WARN("DGL-WARN r300: a vertex program the card's transform doesn't take (%s): the CPU's",
@@ -2460,6 +2520,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         if (vp_slot_next + tnl_vs.n > room) {
             if (16 + tnl_vs.n > room) {
                 tnl_no[4]++;
+                tnlp_no[6]++;
                 return 0;
             }
             for (i = 0; i < TNL_VPC; i++)
@@ -2484,6 +2545,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         flush();
         tnl_now = 1;
     }
+    engine_offset(1);                           /* (the polygon offset by the chip: the CPU path's is per window vertex) */
     {                                           /* (the fixed function's engine draws' culling and face) */
         static int flip = -1;
         int ccw = dgl_gl.front_face == GL_CCW;
@@ -2522,9 +2584,11 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     k = fd_draw(mode, count, idx, first, c);    /* (the fixed function's attributes only: from memory, kept copies;
                                                  * D10b: sets 0 and 1 with their q) */
     fd_prog = 0;
-    if (k < 0 || (!k && !dgl_tnl_nf_pos(count, idx, first)))
+    if (k < 0 || (!k && !dgl_tnl_nf_pos(count, idx, first))) {
+        tnlp_no[7]++;
         return 0;                               /* (a position not finite: progdraw.c's path drops its primitives;
                                                  * inline, dgl_prog_fetch's vertices, looked at first) */
+    }
     if (k) {
         tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
                mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
@@ -2849,6 +2913,7 @@ static void install(void)
             r300_immd = e[0] != '0';
     }
     r300_3d_init();
+    hw_off = 0;                                 /* (r300_3d_init: the chip's polygon offset off) */
     r300_perspective(1);
     dgl_sink.begin = rb_begin;
     dgl_sink.triangle = rb_triangle;
@@ -3244,6 +3309,10 @@ static void stats(dgl_be_stats *s)
     if ((pdraws + tnl_prog_draws != pd0 || pskipped != ps0) && (pdraws || pskipped || tnl_prog_draws)) {
         DGL_WARN("DGL-R300 programs (D7-D9): the card's transform draws %lu, the CPU path's %lu, skipped %lu",
                  tnl_prog_draws, pdraws, pskipped);
+        DGL_WARN("DGL-R300 to the CPU: fixed function prim=%lu state=%lu ffv=%lu clip=%lu prog=%lu; program route "
+                 "off=%lu state=%lu nf=%lu clip=%lu ffv=%lu compile=%lu room=%lu pos=%lu",
+                 tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3], tnl_no[4], tnlp_no[0], tnlp_no[1], tnlp_no[2],
+                 tnlp_no[3], tnlp_no[4], tnlp_no[5], tnlp_no[6], tnlp_no[7]);
         pd0 = pdraws + tnl_prog_draws, ps0 = pskipped;
     }
     memset(s, 0, sizeof *s);

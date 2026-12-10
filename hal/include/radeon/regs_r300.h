@@ -51,7 +51,11 @@
 #define R300_ALPHA3_SHADING_GOURAUD (2 << 14)
 #define R300_GA_OFFSET 0x4290
 #define R300_SU_TEX_WRAP 0x42a0
-#define R300_SU_POLY_OFFSET_ENABLE 0x42b4
+#define R300_SU_POLY_OFFSET_FRONT_SCALE 0x42a4   /* (floats; Mesa's r300_state.c: the slope factor x 12) */
+#define R300_SU_POLY_OFFSET_FRONT_OFFSET 0x42a8  /* (the units x 4 on Z16, x 2 on Z24) */
+#define R300_SU_POLY_OFFSET_BACK_SCALE 0x42ac
+#define R300_SU_POLY_OFFSET_BACK_OFFSET 0x42b0
+#define R300_SU_POLY_OFFSET_ENABLE 0x42b4        /* (bit 0 front faces, bit 1 back) */
 #define R300_SU_CULL_MODE 0x42b8
 #define R300_FACE_NEG (1 << 2)
 #define R300_SU_DEPTH_SCALE 0x42c0

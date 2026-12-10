@@ -734,6 +734,21 @@ void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scal
 
 /* The CPU path's own again: its VTE (homogeneous vertices, W0_FMT: r300_perspective), no clipping, no culling (the
  * CPU culls); its layout and pass-through program follow at the back end's next validation */
+/* (D6) The setup unit's polygon offset for the engine's own triangles, both faces: scale and units as the chip takes
+ * them (r300_state.c's: GL's factor x 12, its units x 4 on Z16 or x 2 on Z24, against SU_DEPTH_SCALE's 2^24 - 1);
+ * on 0: off, as r300_3d_init leaves it (the CPU path offsets its window vertices itself). */
+void r300_poly_offset(int on, float scale, float units)
+{
+    TR('o', (uint32_t)on, 0, 0);
+    if (on) {
+        outf(R300_SU_POLY_OFFSET_FRONT_SCALE, scale);
+        outf(R300_SU_POLY_OFFSET_FRONT_OFFSET, units);
+        outf(R300_SU_POLY_OFFSET_BACK_SCALE, scale);
+        outf(R300_SU_POLY_OFFSET_BACK_OFFSET, units);
+    }
+    out(R300_SU_POLY_OFFSET_ENABLE, on ? 3u : 0u);
+}
+
 void r300_tcl_off(void)
 {
     TR('t', 0, 0, 0);

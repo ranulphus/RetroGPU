@@ -435,6 +435,7 @@ void r300_tcl_const(int index, const float (*v)[4], int n);
 void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scale[3], const float offset[3],
                  uint32_t cull);
 void r300_tcl_off(void);
+void r300_poly_offset(int on, float scale, float units);  /* (the engine's triangles' polygon offset) */
 /* (D6) The engine's inputs from memory in their own types: stream formats (after r300_tcl_on), the streams' pointers,
  * a draw of the vertices in order, and a draw by indices in the packet (-1: too many for one) */
 void r300_tcl_streams(int n, const uint32_t *type, const uint32_t *swz);
