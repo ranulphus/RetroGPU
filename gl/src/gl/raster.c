@@ -352,9 +352,11 @@ void APIENTRY glFogiv(GLenum pname, const GLint *params)
 }
 
 /* ---- Points, lines, polygon offset (GL 1.1) --------------------------------- */
-/* (Sizes: NaN refused as a size <= 0 is, an infinity the largest size, 64: either put the corners of a point's or
- * line's quad at NaN or an infinity, sent to the card; docs/backend-interface.md, "Non-finite vertices") */
-#define SIZE_OF(s) ((s) <= __FLT_MAX__ ? (s) : 64.0f)
+/* (Sizes: NaN refused as a size <= 0 is; past 64, the largest GL_POINT_SIZE_RANGE and GL_LINE_WIDTH_RANGE give, 64:
+ * an infinite one put the corners of a point's or line's quad at an infinity, sent to the card, and a huge finite one
+ * (1e8) made the Matrox CPU setup split its quad in four some fourteen levels deep, a hang; docs/backend-interface.md,
+ * "Non-finite vertices") */
+#define SIZE_OF(s) ((s) <= 64.0f ? (s) : 64.0f)
 
 void APIENTRY glPointSize(GLfloat size)
 {

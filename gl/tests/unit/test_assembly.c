@@ -82,6 +82,16 @@ static void nonfinite(void)
     CHECK(fails == 0);
     printf("assembly: %d quads, quad strips and polygons with a non-finite vertex, %d not dropped whole\n", cases,
            fails);
+    /* Sizes: past 64 (finite too) 64, NaN refused */
+    glPointSize(1e8f);
+    CHECK(dgl_gl.point_size == 64.0f);
+    glLineWidth(__builtin_inff());
+    CHECK(dgl_gl.line_width == 64.0f);
+    glPointSize(3.5f);
+    glPointSize(__builtin_nanf(""));
+    CHECK(glGetError() == GL_INVALID_VALUE && dgl_gl.point_size == 3.5f);
+    glPointSize(1.0f);
+    glLineWidth(1.0f);
     glDisableClientState(GL_COLOR_ARRAY);
     dgl_sink.triangle = on_tri;
 }

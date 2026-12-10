@@ -232,8 +232,10 @@ triangle, quad or polygon, line or point. Every other primitive draws as before.
   - The R300 and NV30 families' (`dgl_tnl_finite`) check the draw's positions, the MVP and the clip planes. A
     static buffer object's positions are checked once a generation.
   - The NV10's checks the MVP; its packing already checked the positions.
-- **State.** A NaN depth range or clear depth is 0. A NaN point size or line width is refused, an infinite one is 64.
-  A non-finite polygon offset is 0.
+- **State.** A NaN depth range or clear depth is 0. A NaN point size or line width is refused, and one past 64 (the
+  largest the ranges give) is 64, infinite or finite: a huge finite one made the Matrox CPU setup split a point's quad
+  some fourteen levels deep. A vertex program's point size, or one by distance, is put in the same range. A
+  non-finite polygon offset is 0.
 - **The note.** The first drop of a run prints two DGL-WARN lines (`nonfinite.c`). They give the position's words
   and, for a draw from memory, the element's address, the array's and its stride, so that a wrong write into a
   game's array shows where it landed.
@@ -246,7 +248,7 @@ The cost on the hot paths:
 
 Tested by t75 and the unit tests `test_clip` and `test_assembly`.
 
-Not covered:
+Known limits (left as they are, 2026-12-10):
 - A user vertex program running on the card (the R300 and NV30 families) can make a NaN position from finite inputs,
   which the CPU never sees.
 - A vertex with w = +Inf and finite x, y and z is inside every plane. It projects to the viewport's centre with

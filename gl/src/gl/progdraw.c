@@ -240,7 +240,8 @@ static float point_size_of(const float pos[4], float *fade)
 /* A result not finite (docs/backend-interface.md, "Non-finite vertices"): the position (a program's arithmetic can
  * make NaN from finite inputs: RCP of 0, LG2 of a negative), or an enabled clip distance (its cut would interpolate
  * from NaN). Either drops the vertex's primitives: vtx() gives NULL, and ptri, pline and ppoint draw nothing. A
- * non-finite point size is put in the range instead (NaN 1, an infinity 64): a sprite's corners would be NaN. */
+ * point size, the program's or by distance, is put in the range instead (NaN to 1, past 64 to 64): a sprite's corners
+ * would be NaN, or far enough out to hang a setup. */
 static int nf_result(dgl_pvtx *o)
 {
     unsigned bad = (unsigned)dgl_nf4(&o->x), u;
@@ -253,6 +254,8 @@ static int nf_result(dgl_pvtx *o)
     memcpy(&u, &o->psize, sizeof u);
     if ((u & 0x7F800000u) == 0x7F800000u)
         o->psize = u == 0x7F800000u ? 64.0f : 1.0f;
+    else if (o->psize > 64.0f)
+        o->psize = 64.0f;                       /* (the largest size, as glPointSize's: raster.c) */
     return (int)bad;
 }
 

@@ -3177,7 +3177,10 @@ static void stats(dgl_be_stats *s)
         pd0 = pdraws + tnl_prog_draws, ps0 = pskipped;
     }
     memset(s, 0, sizeof *s);
-    s->tris_offloaded = tris;                   /* (every triangle: the chip sets them up) */
+    s->tris_offloaded = tris + (uint32_t)tnl_tris_n;   /* (every triangle: the chip sets them up; DGL-STAT's tris/s) */
+    s->tris_tnl = (uint32_t)tnl_tris_n;         /* (D6: and transforms these: tnl/s; both read 0 on the X1650 and X700
+                                                 * while the engine drew Echoes, 2026-12-10) */
+    s->tnl_draws = (uint32_t)(tnl_draws_n + tnl_prog_draws);
     s->mem_used = dgl_vram_used();
 }
 
