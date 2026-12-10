@@ -3,10 +3,8 @@
 #   make                  libGL.a and the examples (DJGPP)
 #   make tests-host       host unit tests (Linux gcc)
 #   make loopa TEST=hello [CARD=g450] [ARGS=--fail]    run an example in 86Box
-#   make quake / loopa-quake GAME=quake2   the Quake ports (tools/quake)
-#   make halflife / loopa-halflife MODE=play   Half-Life on Xash3D FWGS (tools/halflife)
-#   make doom / loopa-doom MODE=timedemo   PrBoom-plus on SDL3 and DOS-GL (tools/doom)
-#   make duke3d / loopa-duke3d MODE=hash   JFDuke3D on SDL3, dgk and DOS-GL (tools/duke3d)
+#   (the game ports: Quake, Quake II, Half-Life, PrBoom-plus, Duke3D, ClassiCube: the DOS-Ports repository,
+#    ~/DOS-Ports, which builds against this tree: make -C ~/DOS-Ports all)
 #   make sdl / sdl-examples / loopa-sdl   SDL3 on DOS with DOS-GL (tools/sdl, docs/sdl.md)
 #   make conform-bench PC=bench-g400 [TESTS=...]   the conformance suite on a bench PC
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
@@ -76,7 +74,7 @@ DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backen
             $(wildcard src/backend/savage/*.c)
 LIB := build/lib/libGL.a
 
-.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom duke3d loopa-duke3d setup-djgpp setup-ow setup-nasm dostools 86box clean help
+.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help
 all: lib examples
 
 build/djgpp/%.o: %.c build/prof_mode
@@ -203,58 +201,6 @@ conform-bench: conform-dos
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --refs $(TESTS)'
 	python3 tools/conform/run.py --bench $(PC) $(if $(PRE),--pre "$(PRE)") $(TESTS)
 
-# ClassiCube (M5): build against libGL.a, and run it in 86Box with the
-# procedural test texture pack (tools/classicube/mkpack.py): singleplayer,
-# DGL_EXIT_AFTER frames, DGL_STATS lines, console screenshots.
-CC_FRAMES ?= 300
-classicube: lib
-	tools/classicube/build.sh
-build/cc/default.zip: tools/classicube/mkpack.py
-	@mkdir -p $(dir $@)
-	python3 tools/classicube/mkpack.py $@
-loopa-classicube: classicube build/cc/default.zip dostools
-	$(MGAHAL)/tools/dev python3 $(MGAHAL)/tools/loopa/run.py --name classicube --exe build/cc/CCDOS.EXE \
-	  --card $(CARD) --out $(CURDIR)/out/classicube-$(CARD) --args="--singleplayer" \
-	  --file "build/cc/default.zip=/TEST/TEXPACKS/DEFAULT.ZIP" \
-	  --pre "SET DGL_EXIT_AFTER=$(CC_FRAMES)" --pre "SET DGL_STATS=1" \
-	  --timeout 1500 --idle 300 --shots 60,120,180
-
-# The Quake ports (tools/quake): the pinned forks built against libGL.a, run
-# in 86Box on the owner's game data (tools/quake/fixtures.py; never committed).
-#   make loopa-quake GAME=quake|lq|quake2 [CARD=g450]
-quake: lib
-	tools/quake/build.sh
-loopa-quake: quake dostools
-	tools/quake/run.sh $(GAME) $(CARD)
-
-# Half-Life (tools/halflife): the pinned Xash3D FWGS and hlsdk-portable forks
-# built into one executable against libGL.a, run in 86Box on the owner's WON
-# data (tools/halflife/fixtures.py; never committed).
-#   make loopa-halflife MODE=boot|server|maps|map|keys|play [CARD=g450]
-halflife: lib
-	tools/halflife/build.sh
-loopa-halflife: halflife dostools
-	tools/halflife/run.sh $(MODE) $(CARD)
-
-# PrBoom-plus (tools/doom): the pinned fork (a local repository, ~/prboom-plus-dos)
-# built on SDL3 (build/sdl/dos) and libGL.a, run in 86Box on the owner's IWADs
-# (tools/doom/fixtures.py; never committed).
-#   make loopa-doom MODE=nodraw|timedemo|play|keys|cmd [CARD=g450]
-doom: lib sdl
-	tools/doom/build.sh
-loopa-doom: doom dostools
-	tools/doom/run.sh $(MODE) $(CARD)
-
-# JFDuke3D (tools/duke3d): the fork's dos branch (a local repository, ~/jfduke3d-dos) on SDL3 (build/sdl/dos and,
-# for the Linux reference, build/sdl/host), libGL.a, dgk (~/dgk) and GLOS's FM driver (~/GLOS), run in 86Box on the
-# shareware data (tools/duke3d/fixtures.py fetches it; never committed).
-#   make loopa-duke3d MODE=hash|sound|play|demo|cmd [CARD=g450] [VIDMODE=gl] [DEMO=1|2|3]
-#   (demo: the Atomic Edition's own demos, a private fixture: tools/duke3d/fixtures.py --atomic)
-duke3d: lib sdl sdl-host
-	tools/duke3d/build.sh --host
-loopa-duke3d: duke3d dostools
-	tools/duke3d/run.sh $(MODE) $(CARD)
-
 # Host unit tests.
 HOST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -Iinclude -I$(MGAHAL)/hal/include
 build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/glext.h
@@ -345,7 +291,7 @@ setup-djgpp:
 	$(MAKE) -C $(MGAHAL) setup-djgpp DJGPP_PREFIX=$(DJGPP_PREFIX)
 setup-ow:
 	$(MAKE) -C $(MGAHAL) setup-ow
-# NASM for the Build engine's assembly (tools/duke3d's DOS build)
+# NASM for the Build engine's assembly (DOS-Ports' Duke3D build: tools/duke3d there)
 setup-nasm:
 	$(MAKE) -C $(MGAHAL) setup-nasm
 # The 16-bit DOS helpers Loop A and the bench put in C:\HX (built with Open Watcom).

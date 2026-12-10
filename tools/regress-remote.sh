@@ -40,12 +40,13 @@ optdir() { show config.mk | sed -n "s|^$1 *?= *\$(HOME)/||p"; }
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)"
        .cache/mga-glide/86box/roms .cache/mga-glide/fixtures .cache/mga-glide/traces .cache/mga-glide/loopa
        .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors
-       qdos-dosgl q2dos-dosgl xash3d-fwgs-dos hlsdk-portable-dos prboom-plus-dos GLOS/include DOSGAMES)
+       DOS-Ports GLOS/include DOSGAMES)
 [ -x "$HOME/.cache/mga-glide/86box/bin/86Box-$key" ] && paths+=(".cache/mga-glide/86box/bin/86Box-$key")
 present=()
 for p in "${paths[@]}"; do [ -e "$HOME/$p" ] && present+=("$p"); done
 echo "regress-remote: syncing ${#present[@]} paths to $host"
-( cd "$HOME" && rsync -aR --delete --exclude __pycache__ "${present[@]}" "$host:" )
+( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude /DOS-Ports/build --exclude /DOS-Ports/out \
+    --exclude /DOS-Ports/dist "${present[@]}" "$host:" )
 
 # ---- the commit, checked out there --------------------------------------------
 ssh -o BatchMode=yes "$host" '[ -d rgpu-regress.git ] || git init -q --bare rgpu-regress.git

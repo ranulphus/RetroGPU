@@ -125,9 +125,15 @@ if [ "$tier" = smoke ]; then
 fi
 
 # ---- merge: everything ------------------------------------------------------
-# The DOS-GL ports' builds first; then every Loop A step, in REGRESS_JOBS lanes.
+# DOS-GL's own builds and the game ports' (DOS-Ports, the checkout beside this one: DOSPORTS, default ~/DOS-Ports,
+# built against this tree, its builds and runs kept in this tree's build/ and out/ so tiers in several worktrees never
+# share them) first; then every Loop A step, in REGRESS_JOBS lanes.
+dosports=${DOSPORTS:-$HOME/DOS-Ports}
+dp() { make -s -C "$dosports" RETROGPU="$root" DOSPORTS_BUILD="$root/build/dos-ports" DOSPORTS_OUT="$out/dos-ports" "$@"; }
 if [ "$tier" = merge ]; then
-    step gl-build-ports     make -s -C gl rig sdl sdl-examples sdl-host quake halflife doom classicube
+    step gl-build            make -s -C gl rig sdl sdl-examples sdl-host
+    if [ -f "$dosports/Makefile" ]; then step gl-build-ports dp quake halflife doom classicube
+    else skip gl-build-ports "no DOS-Ports checkout at $dosports (DOSPORTS)"; fi
     pstep loopa-selftest     tools/dev make -s loopa-selftest
     pstep loopa-selftest-ext tools/dev make -s loopa-selftest-ext
     pstep loopa-twodtest     tools/dev make -s loopa-twodtest
@@ -161,10 +167,12 @@ if [ "$tier" = merge ]; then
     done
     pstep gl-g4exp           python3 gl/tools/silicon/g4exp.py loopa --card g450,g400,g200
     pstep gl-sdl-g400        make -s -C gl loopa-sdl CARD=g400
-    pstep gl-classicube-g400 make -s -C gl loopa-classicube CARD=g400
-    # (-o quake: gl-build-ports built the ports; two lanes rebuilding them at once raced in one tree, 2026-12-03)
-    pstep gl-quake-g400      make -s -C gl -o quake loopa-quake GAME=quake CARD=g400
-    pstep gl-quake2-g400     make -s -C gl -o quake loopa-quake GAME=quake2 CARD=g400
+    if [ -f "$dosports/Makefile" ]; then
+        # (-o: gl-build-ports built the ports; two lanes rebuilding them at once raced in one tree, 2026-12-03)
+        pstep gl-classicube-g400 dp -o classicube loopa-classicube CARD=g400
+        pstep gl-quake-g400      dp -o quake loopa-quake GAME=quake CARD=g400
+        pstep gl-quake2-g400     dp -o quake loopa-quake GAME=quake2 CARD=g400
+    else for c in gl-classicube-g400 gl-quake-g400 gl-quake2-g400; do pskip $c "no DOS-Ports checkout at $dosports"; done; fi
 fi
 wait
 
