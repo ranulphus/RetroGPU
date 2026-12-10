@@ -112,6 +112,30 @@ static int engine_idle_wait(uint32_t timeout_us)
     return 0;
 }
 
+/* The AIC GART's range in the chip's address space as the BIOS left its memory map: above the frame buffer's
+ * (MC_FB_LOCATION's top) and above an AGP range the BIOS set (MC_AGP_LOCATION, where its base isn't past its top),
+ * on a 4 MB boundary, so no memory controller register is written. The RV280's BIOS leaves 1fff0000 and an AGP range
+ * at 20000000-27ffffff, cold or warm: the range at 28000000. Moving MC_FB_LOCATION's top while the display ran (X.org's
+ * way, mc_make_room) failed after a cold start on the P3 and then froze it (2026-12-10); the DRM's "new memory map"
+ * leaves it as it is, as the PCIe path here does. 0: no room (the frame buffer claims every address). */
+static uint32_t aic_range_above(void)
+{
+    const uint32_t fbl = radeon_rd(RADEON_MC_FB_LOCATION), agl = radeon_rd(RADEON_MC_AGP_LOCATION);
+    uint32_t top = (fbl & 0xFFFF0000u) | 0xFFFFu, at;
+    const uint32_t ab = (agl & 0xFFFFu) << 16, atop = (agl & 0xFFFF0000u) | 0xFFFFu;
+    if ((fbl & 0xFFFF0000u) == 0xFFFF0000u)
+        return 0;
+    if (ab <= atop && atop > top && ab <= top + 1u + GART_BYTES + (4u << 20))
+        top = atop;                             /* (an AGP range right above it: the GART's above that) */
+    at = (top + 1u + 0x3FFFFFu) & ~0x3FFFFFu;
+    if (at < top || at > 0xFFFFFFFFu - GART_BYTES)
+        return 0;
+    if (ab <= atop && at <= atop && at + GART_BYTES - 1u >= ab)
+        return 0;                               /* (it would overlap the AGP range: the old way) */
+    TRACE("gart: above the BIOS's map, MC_FB_LOCATION, MC_AGP_LOCATION", fbl, agl);
+    return at;
+}
+
 /* Room in the chip's address space above the frame buffer for the GART's range: the BIOS leaves MC_FB_LOCATION
  * ffff0000, the frame buffer claiming every address. Its top is lowered to the megabyte below gart_start, X.org's
  * way: only when it must change, with the engine idle, the display's memory requests stopped and the memory
@@ -218,11 +242,15 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         if (!gart || !radeon.fb || radeon.vram_bytes < (1u << 20))
             return -1;
     } else {
-        gart = radeon.fb_location + radeon_rd(RADEON_CONFIG_APER_SIZE);     /* (the DRM's: after the frame buffer) */
-        if (!gart || (gart & 0xFFFFu))
-            return -1;
-        if (mc_make_room(gart) != 0)
-            return -1;
+        gart = aic_range_above();
+        if (!gart) {                            /* (the frame buffer claims every address, the 7000's BIOS: X.org's
+                                                 * live move of its top, the old way, as the one way left) */
+            gart = radeon.fb_location + radeon_rd(RADEON_CONFIG_APER_SIZE);
+            if (!gart || (gart & 0xFFFFu))
+                return -1;
+            if (mc_make_room(gart) != 0)
+                return -1;
+        }
     }
     radeon_engine_reset();
     if (engine_idle_wait(500000u) != 0)
