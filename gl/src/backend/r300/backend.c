@@ -785,6 +785,7 @@ static int valid_ok;                    /* the chip's state is GL's now (until a
  * pixels, colour offset and pitch in bytes; rows_up while it is a framebuffer object's, drawn in GL's row order (no
  * flip: the viewport, the scissor and culling's sign follow); valid_proj the projective units validated for */
 static int tg_w, tg_h, tg_cbytes, tg_zbits, tg_zpx, rows_up;
+static int q_live;                              /* (D9) a query counting: r3_query_begin to r3_query_end */
 static int tg_stencil;                  /* (D10b) the target has a stencil: the window's Z24S8, or a packed attachment's */
 static uint32_t tg_zoff, tg_coff, tg_cpitch;
 static unsigned valid_proj;
@@ -1017,6 +1018,10 @@ static void validate(void)
             r300_depth(tg_zoff, tg_zpx, tg_zbits, zs_of(dgl_gl.depth_func), dgl_gl.depth_mask);
         else if (dgl_gl.stencil_test && tg_zbits == 24 && tg_stencil)
             r300_depth(tg_zoff, tg_zpx, 24, R300_ZS_ALWAYS, 0);    /* (the buffer bound for the stencil) */
+        else if (q_live)                        /* (a query's samples are the Z unit's count: with the unit off the
+                                                 * X1650 counted none, t76's additive quad 2026-12-10; on, always
+                                                 * passing, writing nothing, the same picture) */
+            r300_depth(tg_zoff, tg_zpx, tg_zbits, R300_ZS_ALWAYS, 0);
         else
             r300_depth(0, 0, tg_zbits, -1, 0);
     } else
@@ -2836,6 +2841,8 @@ D79 static void r3_query_begin(int slot)
         return;
     flush();
     r300_query_begin();
+    q_live = 1;
+    valid_ok = 0;                               /* (validate's depth state: the Z unit on while counting) */
 }
 
 D79 static void r3_query_end(int slot)
@@ -2845,6 +2852,8 @@ D79 static void r3_query_end(int slot)
     if (!q_off)
         return;
     flush();
+    q_live = 0;
+    valid_ok = 0;
     for (p = 0; p < 4; p++)
         *(volatile uint32_t *)(radeon.fb + o + 4u * (uint32_t)p) = ~0u;
     r300_query_end(o);
