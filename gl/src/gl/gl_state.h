@@ -362,12 +362,17 @@ int dgl_nf_cvtx(const dgl_cvtx *v, int n, int where);   /* clip.c: the first non
 /* clip.c: a drop's note (nonfinite.c's dgl_nf_note, from dglInit; NULL in the host unit tests): the vertex's clip
  * position, its index in the draw (-1: not known) and where it was dropped (DGL_NF_*) */
 extern void (*dgl_nf_hook)(const float *clip, GLint idx, int where);
-/* nonfinite.c: for a transform engine (it reads positions and the matrix itself): the draw's positions, its MVP
- * matrix and, with planes enabled, the user clip planes all finite; 0: the engine isn't to take the draw (the CPU's
- * path then drops the primitives with such vertices). A static buffer object's positions are looked at once a
- * generation. */
-int dgl_tnl_finite(GLsizei count, const GLint *idx, GLint first);
+/* nonfinite.c: for a transform engine (it reads positions and the matrix itself). dgl_tnl_nf_state, once a draw: its
+ * MVP matrix and, with planes enabled, the user clip planes all finite; dgl_tnl_nf_pos: the draw's positions all
+ * finite (a buffer object's looked at once a generation). 0: the engine isn't to take the draw (the CPU's path then
+ * drops the primitives with such vertices). The engines test the positions as they copy or pack them (DGL_NF_BITS)
+ * and ask dgl_tnl_nf_pos only when one isn't finite there, or before a draw they couldn't take back once begun. */
+int dgl_tnl_nf_state(void);
+int dgl_tnl_nf_pos(GLsizei count, const GLint *idx, GLint first);
 int dgl_mvp_nonfinite(void);            /* nonfinite.c: the MVP matrix not all finite */
+/* A float's word with bit 31 set when it isn't finite (an exponent of all ones), else clear: or'ed over the words of
+ * the positions a packer copies, one test after (no FPU compare, no branch a word) */
+#define DGL_NF_BITS(u) (((unsigned)(u) & 0x7F800000u) + 0x00800000u)
 
 /* i / 255.0f for each byte (vertex.c): the quotients, not their products
  * with 1/255, without a divide. (i / 255 repeats i's eight bits forever, so

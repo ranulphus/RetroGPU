@@ -70,7 +70,12 @@ DGL_COLD void dgl_nf_note(const float *clip, GLint idx, int where)
 
 /* ---- Transform engines (r300, nv30; the Radeon's and NV10's check their own packing) ---------------------------
  * The card transforms the positions it reads itself, so a non-finite one, or a non-finite MVP matrix, would reach it:
- * such a draw is the CPU path's (which drops those primitives). */
+ * such a draw is the CPU path's (which drops those primitives). The matrix and planes are looked at once a draw
+ * (dgl_tnl_nf_state); the positions by the engines as they copy or pack them (DGL_NF_BITS: their words or'ed, one test
+ * a draw), dgl_tnl_nf_pos asked only when one there isn't finite (the copy may hold vertices the draw doesn't use) or
+ * before a draw the engine couldn't take back once begun (several packets inline). A pass of its own over every
+ * index of every draw, as this was first, took the 7600 GT's client-array mesh (GLBENCH GF2M16) from 7,882 to 2,450
+ * Ktris/s, and its buffer objects' meshes 6-19% (p4cuda, 2026-12-10; docs/backend-interface.md). */
 
 /* The MVP matrix not all finite */
 DGL_COLD int dgl_mvp_nonfinite(void)
@@ -84,14 +89,40 @@ DGL_COLD int dgl_mvp_nonfinite(void)
 static int pos_ok(GLint i)
 {
     const unsigned char *p = dgl_pl_v.p + (size_t)i * dgl_pl_v.stride;
-    float f[4] = { 0, 0, 0, 1 };
+    const int n = dgl_pl_v.size < 4 ? dgl_pl_v.size : 4;
+    unsigned a = 0;
     int k;
-    if (dgl_pl_v.type == GL_FLOAT)
-        memcpy(f, p, (size_t)(dgl_pl_v.size < 4 ? dgl_pl_v.size : 4) * sizeof *f);
-    else if (dgl_pl_v.type == GL_DOUBLE)
-        for (k = 0; k < dgl_pl_v.size && k < 4; k++)
-            f[k] = (float)((const double *)p)[k];
-    return !dgl_nf4(f);
+    if (dgl_pl_v.type == GL_FLOAT) {
+        const dgl_bits32 *u = (const dgl_bits32 *)p;
+        for (k = 0; k < n; k++)
+            a |= DGL_NF_BITS(u[k]);
+    } else if (dgl_pl_v.type == GL_DOUBLE)
+        for (k = 0; k < n; k++) {
+            const float f = (float)((const double *)p)[k];
+            dgl_bits32 u;
+            memcpy(&u, &f, sizeof u);
+            a |= DGL_NF_BITS(u);
+        }
+    return !(a >> 31);
+}
+
+/* Float positions' words, n components (2 to 4) of each element (idx's, else first .. first + count - 1) at p a stride
+ * apart, or'ed by DGL_NF_BITS: bit 31 a non-finite one (one pass, no call an element; pos_ok names it after) */
+static unsigned nf_floats(const unsigned char *p, size_t stride, int n, GLsizei count, const GLint *idx, GLint first)
+{
+    unsigned a = 0;
+    GLsizei i;
+    for (i = 0; i < count; i++) {
+        const dgl_bits32 *u = (const dgl_bits32 *)(p + (size_t)(idx ? idx[i] : first + i) * stride);
+        a |= DGL_NF_BITS(u[0]);
+        if (n > 1)
+            a |= DGL_NF_BITS(u[1]);
+        if (n > 2)
+            a |= DGL_NF_BITS(u[2]);
+        if (n > 3)
+            a |= DGL_NF_BITS(u[3]);
+    }
+    return a;
 }
 
 static int engine_refuse(GLint i)
@@ -103,35 +134,43 @@ static int engine_refuse(GLint i)
     return 0;
 }
 
-DGL_COLD int dgl_tnl_finite(GLsizei count, const GLint *idx, GLint first)
+DGL_COLD int dgl_tnl_nf_state(void)
 {
-    dgl_buffer *b = dgl_draw_from_arrays() ? (dgl_buffer *)dgl_gl.va.buf : NULL;
-    GLint lo, hi, i;
+    int i;
     if (dgl_mvp_nonfinite())
         return engine_refuse(-1);
     for (i = 0; i < 6; i++)                     /* (the enabled clip planes, in eye coordinates, as the engines' tables
                                                  * take them) */
         if ((dgl_gl.clip_enabled >> i & 1u) && dgl_nf4(dgl_gl.clip_plane[i]))
             return engine_refuse(-1);
-    if (count <= 0 || (dgl_pl_v.type != GL_FLOAT && dgl_pl_v.type != GL_DOUBLE))
+    return 1;
+}
+
+DGL_COLD int dgl_tnl_nf_pos(GLsizei count, const GLint *idx, GLint first)
+{
+    dgl_buffer *b = dgl_draw_from_arrays() ? (dgl_buffer *)dgl_gl.va.buf : NULL;
+    const int fl = dgl_pl_v.type == GL_FLOAT;
+    GLint lo, hi, i;
+    if (count <= 0 || (!fl && dgl_pl_v.type != GL_DOUBLE))
         return 1;
-    lo = first, hi = first + count - 1;
-    if (idx)
-        for (lo = hi = idx[0], i = 1; i < count; i++) {
-            if (idx[i] < lo) lo = idx[i];
-            if (idx[i] > hi) hi = idx[i];
-        }
     if (b && !b->mapped) {
         /* A buffer object's: the range looked at kept with it for its contents' generation and the array's layout
          * (a static one's draws pay once), joined with the last where they meet */
-        const int same = b->nf.nv && b->nf.gen == b->gen && b->nf.ptr == dgl_gl.va.ptr &&
-                         b->nf.stride == dgl_gl.va.stride && b->nf.type == dgl_gl.va.type &&
-                         b->nf.size == dgl_gl.va.size;
+        int same;
+        lo = first, hi = first + count - 1;
+        if (idx)
+            for (lo = hi = idx[0], i = 1; i < count; i++) {
+                if (idx[i] < lo) lo = idx[i];
+                if (idx[i] > hi) hi = idx[i];
+            }
+        same = b->nf.nv && b->nf.gen == b->gen && b->nf.ptr == dgl_gl.va.ptr && b->nf.stride == dgl_gl.va.stride &&
+               b->nf.type == dgl_gl.va.type && b->nf.size == dgl_gl.va.size;
         if (same && lo >= b->nf.lo && hi < b->nf.nv)
             return 1;
-        for (i = lo; i <= hi; i++)
-            if (!pos_ok(i))
-                return engine_refuse(i);
+        if (!fl || (nf_floats(dgl_pl_v.p, dgl_pl_v.stride, dgl_pl_v.size, hi - lo + 1, NULL, lo) >> 31))
+            for (i = lo; i <= hi; i++)
+                if (!pos_ok(i))
+                    return engine_refuse(i);
         if (same && lo <= b->nf.nv && hi + 1 >= b->nf.lo) {
             b->nf.lo = lo < b->nf.lo ? lo : b->nf.lo;
             b->nf.nv = hi + 1 > b->nf.nv ? hi + 1 : b->nf.nv;
@@ -141,13 +180,10 @@ DGL_COLD int dgl_tnl_finite(GLsizei count, const GLint *idx, GLint first)
         b->nf.type = dgl_gl.va.type, b->nf.size = dgl_gl.va.size;
         return 1;
     }
-    if (idx) {
-        for (i = 0; i < count; i++)
-            if (!pos_ok(idx[i]))
-                return engine_refuse(idx[i]);
-    } else
-        for (i = lo; i <= hi; i++)
-            if (!pos_ok(i))
-                return engine_refuse(i);
+    if (fl && !(nf_floats(dgl_pl_v.p, dgl_pl_v.stride, dgl_pl_v.size, count, idx, first) >> 31))
+        return 1;                               /* (the elements the draw uses, as it gives them) */
+    for (i = 0; i < count; i++)
+        if (!pos_ok(idx ? idx[i] : first + i))
+            return engine_refuse(idx ? idx[i] : first + i);
     return 1;
 }

@@ -1696,12 +1696,20 @@ static void vp_remap(pir_prog *p, const pir_prog *src)
 
 static uint32_t ub(float v);
 
+/* (non-finite vertices) tnl_pack's positions' DGL_NF_BITS or'ed: bit 31 set by a non-finite one since its caller
+ * cleared it (x, y, z and w as fetched: w is 1 where the array has none) */
+static unsigned pack_nf;
+
 /* One vertex of the draw packed as the attributes say (comps: floats a slot, the colour as four bytes in a word) */
 static int tnl_pack(float *o, GLint i, const int *comps)
 {
     dgl_vin v;
     int k;
     dgl_vertex_of(i, &v);
+    {
+        const dgl_bits32 *u = (const dgl_bits32 *)v.pos;
+        pack_nf |= DGL_NF_BITS(u[0]) | DGL_NF_BITS(u[1]) | DGL_NF_BITS(u[2]) | DGL_NF_BITS(u[3]);
+    }
     o[0] = v.pos[0], o[1] = v.pos[1], o[2] = v.pos[2];
     k = 3;
     if (comps[0] == 4)
@@ -1764,6 +1772,7 @@ typedef struct {
     uint32_t sstride[NAT_N], esize[NAT_N], dstride[NAT_N], fmt[16];
     int ncon, cslot[NAT_N];
     float cval[NAT_N][4];
+    int posf;                                   /* (the positions, block 0, floats: tested as nat_copy copies them) */
 } nlay;
 static int nat_on = -1;
 
@@ -1822,6 +1831,7 @@ static int nat_plan(nlay *L, const int *comps)
         L->fmt[i] = 2u;                         /* (float, size 0: off, or the value for every vertex) */
     if (!nat_one(L, 0, &dgl_gl.va, 4, 0))
         return 0;
+    L->posf = dgl_gl.va.type == GL_FLOAT;
     if (comps[2]) {
         if (!dgl_gl.nrm_used)
             nat_con(L, 2, 0.0f, 0.0f, 1.0f, 1.0f);
@@ -1866,17 +1876,39 @@ static uint32_t nat_bytes(const nlay *L, uint32_t nv)
     return b;
 }
 
-/* Vertices v0..v0+nv-1 copied to video memory at base, each attribute's block in turn; off: each slot's offset */
-static void nat_copy(const nlay *L, GLint v0, uint32_t nv, uint32_t base, uint32_t off[16])
+/* Vertices v0..v0+nv-1 copied to video memory at base, each attribute's block in turn; off: each slot's offset. Bit
+ * 31 of the result: a position among them not finite (float positions' words tested as they're copied) */
+static unsigned nat_copy(const nlay *L, GLint v0, uint32_t nv, uint32_t base, uint32_t off[16])
 {
     int i;
     uint32_t k, at = base;
+    unsigned nf = 0;
     memset(off, 0, 16 * sizeof *off);
     for (i = 0; i < L->n; i++) {
         const unsigned char *src = L->src[i] + (size_t)v0 * L->sstride[i];
         const uint32_t es = L->esize[i], ds = L->dstride[i];
         off[L->slot[i]] = at;
-        if (L->sstride[i] == ds && es == ds)    /* (tightly packed, whole words: as it is) */
+        if (!i && L->posf) {                    /* (the positions as floats: whole words, es == ds, each tested) */
+            volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + at);
+            const uint32_t nw = es / 4u;
+            if (L->sstride[i] == ds) {          /* (tightly packed: one run) */
+                const dgl_bits32 *s = (const dgl_bits32 *)src;
+                for (k = nv * nw; k; k--) {
+                    const uint32_t w = *s++;
+                    nf |= DGL_NF_BITS(w);
+                    *d++ = w;
+                }
+            } else
+                for (k = 0; k < nv; k++, src += L->sstride[i]) {
+                    const dgl_bits32 *s = (const dgl_bits32 *)src;
+                    uint32_t j;
+                    for (j = 0; j < nw; j++) {
+                        const uint32_t w = s[j];
+                        nf |= DGL_NF_BITS(w);
+                        *d++ = w;
+                    }
+                }
+        } else if (L->sstride[i] == ds && es == ds)     /* (tightly packed, whole words: as it is) */
             memcpy((void *)(tnt2_fb + at), src, (size_t)nv * ds);
         else {
             volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + at);
@@ -1893,6 +1925,7 @@ static void nat_copy(const nlay *L, GLint v0, uint32_t nv, uint32_t base, uint32
         at += (nv * ds + 63u) & ~63u;
     }
     tnl_vbytes += at - base;
+    return nf;
 }
 
 /* The slots' offsets of nv vertices laid out by nat_copy at base (a kept copy's) */
@@ -1939,7 +1972,8 @@ typedef struct {
     float cur[13];
     int comps[16];
 } bkey;
-static struct { bkey k; uint32_t off, nv; int live, next; } bc[BC_SLOTS];
+static struct { bkey k; uint32_t off, nv; int live, next; unsigned nf; } bc[BC_SLOTS];   /* (nf: a position in the
+                                                 * copy not finite, bit 31) */
 static int bc_head[BC_HASH], bc_on = -1, bc_count;
 static uint32_t bc_block, bc_bytes, bc_used;
 static unsigned long bc_hits, bc_made;
@@ -2011,8 +2045,9 @@ static int words_eq(const void *a, const void *b, size_t n)
 }
 
 /* The video memory offset of the draw's vertices 0..vmax, packed now if they aren't kept yet (D6: copied in their own
- * types with L, nat_copy's layout); 0: they can't be. *kept: how many vertices the copy holds (its layout's size) */
-static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_t *kept)
+ * types with L, nat_copy's layout); 0: they can't be. *kept: how many vertices the copy holds (its layout's size);
+ * *nf: bit 31 when a position in the copy isn't finite (tested once, as it was made) */
+static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_t *kept, unsigned *nf)
 {
     const uint32_t nv = (uint32_t)vmax + 1u,
                    bytes = L ? nat_bytes(L, nv) : (nv * (uint32_t)fl * 4u + 63u) & ~63u;
@@ -2024,6 +2059,7 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
             if (bc[i].nv >= nv) {
                 bc_hits++;
                 *kept = bc[i].nv;
+                *nf = bc[i].nf;
                 return bc[i].off;
             }
             bc[i].live = 0;                     /* (kept for fewer vertices: made again, bigger) */
@@ -2050,13 +2086,14 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
     off = ((bc_block + 255u) & ~255u) + bc_used;
     if (L) {
         uint32_t o[16];
-        nat_copy(L, 0, nv, off, o);
+        *nf = nat_copy(L, 0, nv, off, o);
     } else {
         volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + off);
         float o[16];
         uint32_t w[16];
         GLint vi;
         int n, c;
+        pack_nf = 0;
         for (vi = 0; vi <= vmax; vi++) {
             n = tnl_pack(o, vi, k->comps);
             memcpy(w, o, (size_t)n * 4u);
@@ -2064,11 +2101,12 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
                 *d++ = w[c];
         }
         tnl_vbytes += nv * (uint32_t)fl * 4u;
+        *nf = pack_nf;
     }
     *kept = nv;
     bc_count++;
     bc_used += bytes;
-    bc[slot].k = *k, bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1;
+    bc[slot].k = *k, bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1, bc[slot].nf = *nf;
     bc[slot].next = bc_head[h], bc_head[h] = slot + 1;
     bc_made++;
     return off;
@@ -2194,13 +2232,16 @@ static void elem_base(int32_t b)
 
 /* (D5) The draw from the streaming area: its vertices vmin..vmax written once, the slots pointed at them, the indices
  * (rebased to vmin) or runs through the ring. 0 when it doesn't suit (small, sparse, too many vertices): inline. D6:
- * the arrays in their own types where nat_plan takes them (copied, not packed). */
+ * the arrays in their own types where nat_plan takes them (copied, not packed). -1: a position the draw uses isn't
+ * finite (the copy's positions tested as written, dgl_tnl_nf_pos asked on a hit; nothing sent yet, the streaming
+ * area's room not taken): the CPU's path. */
 static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first, const int *comps, int fl)
 {
     static uint32_t pairs[1024];
     GLint vmin, vmax;
     uint32_t nv, bytes, base, off[16], m, p;
     int i, k, at, nat;
+    unsigned nf;
     nlay L;
     if (sa_on < 0) {
         const char *e = getenv("DGL_TNL_STREAM");
@@ -2220,7 +2261,10 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
     {   /* (static buffers: from their kept copy, the indices as they are) */
         bkey key;
         uint32_t kept;
-        if (vmax < 65535 && bc_key(&key, comps, nat) && (kept = bc_get(&key, vmax, fl, nat ? &L : NULL, &nv)) != 0) {
+        if (vmax < 65535 && bc_key(&key, comps, nat) &&
+            (kept = bc_get(&key, vmax, fl, nat ? &L : NULL, &nv, &nf)) != 0) {
+            if ((nf >> 31) && !dgl_tnl_nf_pos(count, idx, first))
+                return -1;
             vmin = 0;
             base = kept;
             bytes = 0;
@@ -2245,12 +2289,13 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
         return 0;
     base = sa_off + sa_n;
     if (nat)
-        nat_copy(&L, vmin, nv, base, off);
+        nf = nat_copy(&L, vmin, nv, base, off);
     else {
         volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + base);
         float o[16];
         uint32_t w[16];
         GLint vi;
+        pack_nf = 0;
         for (vi = vmin; vi <= vmax; vi++) {
             const int n = tnl_pack(o, vi, comps);
             memcpy(w, o, (size_t)n * 4u);
@@ -2258,7 +2303,10 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
                 *d++ = w[k];
         }
         tnl_vbytes += nv * (uint32_t)fl * 4u;
+        nf = pack_nf;
     }
+    if ((nf >> 31) && !dgl_tnl_nf_pos(count, idx, first))
+        return -1;                              /* (sa_n moves only once drawn: the copy is left as nothing's) */
 draw:
     if (nat) {
         if (!bytes)                             /* (kept: the blocks after its start, as nat_copy laid them) */
@@ -2314,6 +2362,40 @@ drawn:
     return 1;
 }
 
+/* The draw inline through the ring (tnl_pack's vertices, TNL_STAGE floats a packet). One packet's: packed, its
+ * positions tested as packed, then sent; several packets': their positions looked at first (dgl_tnl_nf_pos), as a
+ * draw begun can't be taken back. 0: a position the draw uses isn't finite, nothing sent (the CPU's path). */
+static int tnl_inline(GLenum mode, GLsizei count, const GLint *idx, GLint first, const int *comps, int fl)
+{
+    const int one = count < TNL_STAGE / fl;     /* ((count + 1) * fl <= TNL_STAGE: the loop's packet never full) */
+    int nb = 0, i;
+    if (one) {
+        pack_nf = 0;
+        for (i = 0; i < count; i++)
+            tnl_pack(tnl_buf + i * fl, idx ? idx[i] : first + i, comps);
+        if ((pack_nf >> 31) && !dgl_tnl_nf_pos(count, idx, first))
+            return 0;
+        nb = count;
+    } else if (!dgl_tnl_nf_pos(count, idx, first))
+        return 0;
+    packed_fmt(comps);                          /* (D6: the inline vertices' layout, after a native draw's) */
+    tnt2_rankine_prim_begin((int)mode);
+    for (i = one ? count : 0; i < count; i++) {
+        tnl_pack(tnl_buf + nb * fl, idx ? idx[i] : first + i, comps);
+        if (++nb * fl + fl > TNL_STAGE) {
+            PROF_SWITCH(PROF_D_SETUP);          /* (into the ring) */
+            tnt2_rankine_prim_data(tnl_buf, nb, fl);
+            PROF_SWITCH(PROF_D_XFORM);
+            nb = 0;
+        }
+    }
+    PROF_SWITCH(PROF_D_SETUP);
+    if (nb)
+        tnt2_rankine_prim_data(tnl_buf, nb, fl);
+    tnt2_rankine_prim_end();
+    return 1;
+}
+
 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first);   /* (D7-D9, below) */
 static int pstate_frag(void);
 static uint32_t pr_vp_or;
@@ -2346,8 +2428,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         tnl_no[1]++;
         return 0;                               /* (the CPU's path: its offsets and faces) */
     }
-    if (!dgl_tnl_finite(count, idx, first))
-        return 0;                               /* (a position or the matrix not finite: the CPU's path drops it) */
+    if (!dgl_tnl_nf_state())
+        return 0;                               /* (the matrix or a clip plane not finite: the CPU's path drops it) */
     if (!tnl_now) {
         flush();                                /* (the CPU path's triangles first) */
         tnl_now = 1;
@@ -2451,22 +2533,10 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     for (fl = 0, i = 0; i < 16; i++)
         fl += i == 3 && comps[3] ? 1 : comps[i];
     PROF_SWITCH(PROF_D_XFORM);                  /* (the vertices fetched: the front end's stage for it) */
-    if (!tnl_stream(mode, count, idx, first, comps, fl)) {
-        packed_fmt(comps);                      /* (D6: the inline vertices' layout, after a native draw's) */
-        tnt2_rankine_prim_begin((int)mode);
-        for (nb = 0, i = 0; i < count; i++) {
-            tnl_pack(tnl_buf + nb * fl, idx ? idx[i] : first + i, comps);
-            if (++nb * fl + fl > TNL_STAGE) {
-                PROF_SWITCH(PROF_D_SETUP);      /* (into the ring) */
-                tnt2_rankine_prim_data(tnl_buf, nb, fl);
-                PROF_SWITCH(PROF_D_XFORM);
-                nb = 0;
-            }
-        }
-        PROF_SWITCH(PROF_D_SETUP);
-        if (nb)
-            tnt2_rankine_prim_data(tnl_buf, nb, fl);
-        tnt2_rankine_prim_end();
+    nb = tnl_stream(mode, count, idx, first, comps, fl);
+    if (nb < 0 || (!nb && !tnl_inline(mode, count, idx, first, comps, fl))) {
+        cpu_mode();                             /* (a position not finite: the CPU's path drops its primitives) */
+        return 0;
     }
     tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
            mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
@@ -2556,7 +2626,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         tnl_no[1]++;
         return 0;
     }
-    if (!dgl_tnl_finite(count, idx, first))
+    if (!dgl_tnl_nf_state())
         return 0;                               /* (progdraw.c's path drops such a program's primitives) */
     if ((vp = dgl_prog_current(PIR_VERTEX, &lo, &hi)) != NULL) {
         src = &vp->ap->prog, tab = (const float (*)[4])vp->ap->tab.v, ntab = vp->ap->tab.n;
@@ -2674,20 +2744,9 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             comps[9] = dgl_gl.texr_used ? 3 : 2;
         for (fl = 0, i = 0; i < 16; i++)
             fl += i == 3 && comps[3] ? 1 : comps[i];
-        if (!tnl_stream(mode, count, idx, first, comps, fl)) {
-            packed_fmt(comps);
-            tnt2_rankine_prim_begin((int)mode);
-            for (nb = 0, i = 0; i < count; i++) {
-                tnl_pack(tnl_buf + nb * fl, idx ? idx[i] : first + i, comps);
-                if (++nb * fl + fl > TNL_STAGE) {
-                    tnt2_rankine_prim_data(tnl_buf, nb, fl);
-                    nb = 0;
-                }
-            }
-            if (nb)
-                tnt2_rankine_prim_data(tnl_buf, nb, fl);
-            tnt2_rankine_prim_end();
-        }
+        nb = tnl_stream(mode, count, idx, first, comps, fl);
+        if (nb < 0 || (!nb && !tnl_inline(mode, count, idx, first, comps, fl)))
+            return 0;                           /* (a position not finite: progdraw.c's path drops its primitives) */
         goto counted;
     }
     for (fl = 0, i = 0; i < 16; i++)
@@ -2695,6 +2754,8 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             comps[i] = 4, fl += 4;
     if (!fl)
         return 0;
+    if (!dgl_tnl_nf_pos(count, idx, first))
+        return 0;                               /* (dgl_prog_fetch's vertices, several packets: looked at first) */
     if (!tattr_ok || !pfmt_ok || memcmp(comps, pfmt_last, sizeof comps)) {
         tnt2_rankine_attrs(comps, zero);        /* (every slot four floats) */
         memcpy(pfmt_last, comps, sizeof comps);

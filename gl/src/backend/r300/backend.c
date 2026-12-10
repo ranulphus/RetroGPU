@@ -1443,12 +1443,20 @@ static int tex_projective(int unit)
     return m[3] != 0.0f || m[7] != 0.0f || m[11] != 0.0f || m[15] != 1.0f;
 }
 
+/* (non-finite vertices) tnl_pack's positions' DGL_NF_BITS or'ed: bit 31 set by a non-finite one since its caller
+ * cleared it (x, y, z and w as fetched: w is 1 where the array has none) */
+static unsigned pack_nf;
+
 /* One vertex's inputs as streams of four floats (the program's inputs in the stream order of c->imap) */
 static int tnl_pack(float *o, GLint i, const tnl_vpc *c)
 {
     dgl_vin v;
     int k = 0;
     dgl_vertex_of(i, &v);
+    {
+        const dgl_bits32 *u = (const dgl_bits32 *)v.pos;
+        pack_nf |= DGL_NF_BITS(u[0]) | DGL_NF_BITS(u[1]) | DGL_NF_BITS(u[2]) | DGL_NF_BITS(u[3]);
+    }
     if (c->imap[PIR_VI_POS] >= 0)
         o[k] = v.pos[0], o[k + 1] = v.pos[1], o[k + 2] = v.pos[2], o[k + 3] = v.pos[3], k += 4;
     if (c->imap[PIR_VI_NORMAL] >= 0)
@@ -1530,6 +1538,7 @@ typedef struct {
     const unsigned char *src[FD_N];             /* (NULL: the value for every vertex, cval) */
     uint32_t sstride[FD_N], esize[FD_N], dstride[FD_N], type[FD_N], swz[FD_N];
     float cval[FD_N][4];
+    int posf;                                   /* (the positions, stream 0, floats: tested as fd_copy copies them) */
 } r3lay;
 static int fd_on = -1, fd_fmt_ok;
 static uint32_t fd_type_last[FD_N], fd_swz_last[FD_N];
@@ -1655,6 +1664,7 @@ static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
             fd_tcur(L, k++, 1);
     }
     L->n = k;
+    L->posf = c->imap[PIR_VI_POS] >= 0 && dgl_gl.va.type == GL_FLOAT;
     return k == c->ni;
 }
 
@@ -1669,11 +1679,13 @@ static uint32_t fd_bytes_of(const r3lay *L, uint32_t nv)
 
 /* Vertices v0 .. v0 + nv - 1 copied to dst (a CPU pointer) at chip address base; addr: each stream's address (its
  * element 0 is vertex v0: the draw's indices less v0). arrays_only: the values for every vertex left out (a kept
- * copy's; its draws put them in the streaming area) */
-static void fd_copy(const r3lay *L, const uint32_t srcb[FD_N], GLint v0, uint32_t nv, volatile uint8_t *dst,
-                    uint32_t base, uint32_t addr[FD_N], int arrays_only)
+ * copy's; its draws put them in the streaming area). Bit 31 of the result: a position among them not finite (float
+ * positions' words tested as they're copied) */
+static unsigned fd_copy(const r3lay *L, const uint32_t srcb[FD_N], GLint v0, uint32_t nv, volatile uint8_t *dst,
+                        uint32_t base, uint32_t addr[FD_N], int arrays_only)
 {
     uint32_t at = 0, i;
+    unsigned nf = 0;
     int k;
     for (k = 0; k < L->n; k++) {
         volatile uint32_t *d = (volatile uint32_t *)(dst + at);
@@ -1690,7 +1702,25 @@ static void fd_copy(const r3lay *L, const uint32_t srcb[FD_N], GLint v0, uint32_
         {
             const unsigned char *s = L->src[k] + (size_t)v0 * L->sstride[k];
             const uint32_t ds = L->dstride[k], nw = ds / 4u, sb = srcb[k];
-            if (L->sstride[k] == ds && sb == ds)
+            if (!k && L->posf) {                /* (the positions as floats: whole words, sb == ds, each tested) */
+                if (L->sstride[k] == ds) {      /* (tightly packed: one run) */
+                    const dgl_bits32 *q = (const dgl_bits32 *)s;
+                    for (i = nv * nw; i; i--) {
+                        const uint32_t w = *q++;
+                        nf |= DGL_NF_BITS(w);
+                        *d++ = w;
+                    }
+                } else
+                    for (i = 0; i < nv; i++, s += L->sstride[k]) {
+                        const dgl_bits32 *q = (const dgl_bits32 *)s;
+                        uint32_t j;
+                        for (j = 0; j < nw; j++) {
+                            const uint32_t w = q[j];
+                            nf |= DGL_NF_BITS(w);
+                            *d++ = w;
+                        }
+                    }
+            } else if (L->sstride[k] == ds && sb == ds)
                 memcpy((void *)d, s, (size_t)nv * ds);
             else
                 for (i = 0; i < nv; i++, s += L->sstride[k]) {
@@ -1704,6 +1734,7 @@ static void fd_copy(const r3lay *L, const uint32_t srcb[FD_N], GLint v0, uint32_
         }
     }
     fd_bytes += at;
+    return nf;
 }
 
 /* Room for bytes in the streaming area: the CPU's pointer and the chip's address, or 0 */
@@ -1765,7 +1796,8 @@ typedef struct {
     uint32_t type[FD_N];
     int n;
 } fkey;
-static struct { fkey k; uint32_t off, nv; int live, next; } fk[FK_SLOTS];
+static struct { fkey k; uint32_t off, nv; int live, next; unsigned nf; } fk[FK_SLOTS];   /* (nf: a position in the
+                                                 * copy not finite, bit 31) */
 static int fk_head[FK_HASH], fk_count;
 static uint32_t fk_block, fk_bytes, fk_used;
 static unsigned long fk_hits, fk_made;
@@ -1809,8 +1841,10 @@ static unsigned fk_hash(const fkey *k)
     return (h ^ h >> 16) & (FK_HASH - 1);
 }
 
-/* The arrays' vertices 0 .. vmax kept: the copy's video memory offset (0: not this way); *nv_kept its vertex count */
-static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N], GLint vmax, uint32_t *nv_kept)
+/* The arrays' vertices 0 .. vmax kept: the copy's video memory offset (0: not this way); *nv_kept its vertex count;
+ * *nf: bit 31 when a position in the copy isn't finite (tested once, as it was made) */
+static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N], GLint vmax, uint32_t *nv_kept,
+                       unsigned *nf)
 {
     const uint32_t nv = (uint32_t)vmax + 1u;
     const unsigned h = fk_hash(k);
@@ -1821,6 +1855,7 @@ static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N],
             if (fk[i].nv >= nv) {
                 fk_hits++;
                 *nv_kept = fk[i].nv;
+                *nf = fk[i].nf;
                 return fk[i].off;
             }
             fk[i].live = 0;                     /* (kept for fewer vertices: copied again, bigger) */
@@ -1847,10 +1882,10 @@ static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N],
     }
     slot = fk_count;
     off = ((fk_block + 255u) & ~255u) + fk_used;
-    fd_copy(L, srcb, 0, nv, radeon.fb + off, radeon.fb_location + off, a, 1);
+    *nf = fd_copy(L, srcb, 0, nv, radeon.fb + off, radeon.fb_location + off, a, 1);
     fk_count++;
     fk_used += bytes;
-    fk[slot].k = *k, fk[slot].off = off, fk[slot].nv = nv, fk[slot].live = 1;
+    fk[slot].k = *k, fk[slot].off = off, fk[slot].nv = nv, fk[slot].live = 1, fk[slot].nf = *nf;
     fk[slot].next = fk_head[h], fk_head[h] = slot + 1;
     fk_made++;
     *nv_kept = nv;
@@ -1882,11 +1917,22 @@ static uint32_t fd_prim(GLenum m)
     return 0;
 }
 
-/* The draw from memory: 1 drawn, 0 not this way (inline then) */
+/* The streaming area's quarters that bytes at chip took, fenced (fd_room cleared their marks: marked after the draw) */
+static void fd_fence(uint32_t chip, uint32_t bytes)
+{
+    const uint32_t m = radeon_cp_fence(), end = chip - radeon.fb_location - fd_sa_off + bytes;
+    uint32_t q;
+    for (q = (end - bytes) / FD_SA_PART; q <= (end - 1u) / FD_SA_PART && q < FD_SA_PARTS; q++)
+        fd_sa_mark[q] = m;
+}
+
+/* The draw from memory: 1 drawn, 0 not this way (inline then), -1 a position the draw uses not finite (the copy's
+ * positions tested as written, dgl_tnl_nf_pos asked on a hit; no draw sent: the CPU's path) */
 static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c)
 {
     static int32_t ibuf[R300_INDX_MAX_BE];
     r3lay L;
+    unsigned nf;
     uint32_t srcb[FD_N], nv, bytes, chip, addr[FD_N], esz[FD_N], str[FD_N];
     volatile uint8_t *cpu;
     GLint vmin, vmax;
@@ -1906,8 +1952,10 @@ static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, co
     {   /* (static buffers: from their kept copy, the indices as they are; the values for every vertex streamed) */
         fkey key;
         uint32_t off, nvk;
-        if (vmax < 65535 && fk_key(&key, &L) && (off = fk_get(&key, &L, srcb, vmax, &nvk)) != 0) {
+        if (vmax < 65535 && fk_key(&key, &L) && (off = fk_get(&key, &L, srcb, vmax, &nvk, &nf)) != 0) {
             int nc = 0;
+            if ((nf >> 31) && !dgl_tnl_nf_pos(count, idx, first))
+                return -1;
             for (k = 0; k < L.n; k++)
                 nc += !L.src[k];
             fk_addr(&L, off, nvk, addr);
@@ -1933,7 +1981,12 @@ static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, co
     bytes = fd_bytes_of(&L, nv);
     if (!fd_room(bytes, &cpu, &chip))
         return 0;
-    fd_copy(&L, srcb, vmin, nv, cpu, chip, addr, 0);
+    nf = fd_copy(&L, srcb, vmin, nv, cpu, chip, addr, 0);
+    if ((nf >> 31) && !dgl_tnl_nf_pos(count, idx, first)) {
+        if (!radeon_cp_varea)
+            fd_fence(chip, bytes);              /* (the room taken left as nothing's, its quarters fenced as a draw's) */
+        return -1;
+    }
 draw:
     if (!fd_fmt_ok || fd_n_last != L.n || memcmp(fd_type_last, L.type, (size_t)L.n * 4u) ||
         memcmp(fd_swz_last, L.swz, (size_t)L.n * 4u)) {
@@ -1954,12 +2007,8 @@ draw:
             return 0;
     } else
         r300_draw_vbuf(fd_prim(mode), (uint32_t)count);
-    if (!radeon_cp_varea && bytes) {            /* (the streaming area's quarters: fenced after their draws) */
-        const uint32_t m = radeon_cp_fence(), end = chip - radeon.fb_location - fd_sa_off + bytes;
-        uint32_t q;
-        for (q = (end - bytes) / FD_SA_PART; q <= (end - 1u) / FD_SA_PART && q < FD_SA_PARTS; q++)
-            fd_sa_mark[q] = m;
-    }
+    if (!radeon_cp_varea && bytes)              /* (the streaming area's quarters: fenced after their draws) */
+        fd_fence(chip, bytes);
     if (!fd_draws++)
         DGL_WARN("DGL-R300 the engine's vertices from memory (%s)", radeon_cp_varea ? "system memory" : "video memory");
     fd_streamed += !kept;
@@ -1970,7 +2019,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 {
     const dgl_ffv_entry *e;
     tnl_vpc *c = NULL;
-    int lo, hi, i, ci, sig, t, k, nf, nb, out_map[PIR_VO_COUNT], v3[3];
+    int lo, hi, i, ci, sig, t, k, nf, nb, out_map[PIR_VO_COUNT], v3[3], r, one;
     uint32_t cull;
     float cur[7];
     unsigned long tris = 0;
@@ -1988,8 +2037,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         tnl_no[1]++;
         return 0;
     }
-    if (!dgl_tnl_finite(count, idx, first))
-        return 0;                               /* (a position or the matrix not finite: the CPU's path drops it) */
+    if (!dgl_tnl_nf_state())
+        return 0;                               /* (the matrix or a clip plane not finite: the CPU's path drops it) */
     validate();
     if (!(e = dgl_ffv_current(&lo, &hi))) {
         tnl_no[2]++;
@@ -2102,12 +2151,21 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     } else if (lo <= hi)
         r300_tcl_const(lo, (const float (*)[4])(e->table.v + lo), hi - lo + 1);
     PROF_SWITCH(PROF_D_XFORM);
-    if (fd_draw(mode, count, idx, first, c)) {  /* (D6: from memory) */
+    tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
+           mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
+    if ((r = fd_draw(mode, count, idx, first, c)) > 0) {   /* (D6: from memory) */
         PROF_SWITCH(PROF_D_SETUP);
-        tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
-               mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;
         goto drawn;
     }
+    nf = 4 * c->ni;
+    /* (inline: one packet's positions tested as packed, several packets' looked at first: a draw begun can't be taken
+     * back) */
+    one = tris < (unsigned long)(TNL_STAGE / (3 * nf));      /* ((3 tris + 3) nf <= TNL_STAGE: never sent in the loop) */
+    if (r < 0 || (!one && !dgl_tnl_nf_pos(count, idx, first))) {
+        cpu_mode();                             /* (a position not finite: the CPU's path drops its primitives) */
+        return 0;
+    }
+    tris = 0;
     if (fd_fmt_ok) {                            /* (inline: four floats a stream again) */
         uint32_t ty[FD_N], sw[FD_N];
         for (k = 0; k < c->ni && k < FD_N; k++)
@@ -2115,7 +2173,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         r300_tcl_streams(c->ni, ty, sw);
         fd_fmt_ok = 0;
     }
-    nf = 4 * c->ni;
+    pack_nf = 0;
     for (nb = 0, t = 0; tri_of(mode, count, t, v3); t++, tris++) {
         for (k = 0; k < 3; k++) {
             const int vi = idx ? idx[v3[k]] : first + v3[k];
@@ -2130,8 +2188,13 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         }
     }
     PROF_SWITCH(PROF_D_SETUP);
-    if (nb)
+    if (nb) {
+        if (one && (pack_nf >> 31) && !dgl_tnl_nf_pos(count, idx, first)) {
+            cpu_mode();                         /* (nothing of the draw sent) */
+            return 0;
+        }
         r300_draw(tnl_buf, nb);
+    }
 drawn:
     dgl_prims.tris_in += tris;
     if (!tnl_draws_n++)
@@ -2338,7 +2401,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         tnl_no[1]++;
         return 0;
     }
-    if (!dgl_tnl_finite(count, idx, first))
+    if (!dgl_tnl_nf_state())
         return 0;                               /* (progdraw.c's path drops such a program's primitives) */
     if ((vp = dgl_prog_current(PIR_VERTEX, &lo, &hi)) != NULL) {
         if (dgl_gl.vp_two_side || dgl_gl.clip_enabled)
@@ -2455,6 +2518,9 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     k = fd_draw(mode, count, idx, first, c);    /* (the fixed function's attributes only: from memory, kept copies;
                                                  * D10b: sets 0 and 1 with their q) */
     fd_prog = 0;
+    if (k < 0 || (!k && !dgl_tnl_nf_pos(count, idx, first)))
+        return 0;                               /* (a position not finite: progdraw.c's path drops its primitives;
+                                                 * inline, dgl_prog_fetch's vertices, looked at first) */
     if (k) {
         tris = mode == GL_TRIANGLES ? (unsigned long)count / 3u : mode == GL_QUADS ? (unsigned long)count / 4u * 2u :
                mode == GL_QUAD_STRIP ? (unsigned long)(count - 2) / 2u * 2u : (unsigned long)count - 2u;

@@ -229,8 +229,11 @@ triangle, quad or polygon, line or point. Every other primitive draws as before.
   drops the vertex's primitives. A non-finite point size is put in range.
 - **Transform engines.** A draw that fails its check goes to the CPU path, which drops the primitives.
   - The Radeon's checks its packed positions and the MVP, as before, and now the user clip planes it clips by.
-  - The R300 and NV30 families' (`dgl_tnl_finite`) check the draw's positions, the MVP and the clip planes. A
-    static buffer object's positions are checked once a generation.
+  - The R300 and NV30 families' check the MVP and the clip planes once a draw (`dgl_tnl_nf_state`), and the
+    positions where they copy or pack them anyway: each position's words or'ed by `DGL_NF_BITS`, one test after the
+    copy. A static buffer object's kept copy is tested once, when it is made. Only on a hit, or before an inline
+    draw too long for one packet (one begun can't be taken back), do they look at the positions the draw uses
+    (`dgl_tnl_nf_pos`; a buffer object's once a generation). A refused draw has sent nothing.
   - The NV10's checks the MVP; its packing already checked the positions.
 - **State.** A NaN depth range or clear depth is 0. A NaN point size or line width is refused, and one past 64 (the
   largest the ranges give) is 64, infinite or finite: a huge finite one made the Matrox CPU setup split a point's quad
@@ -245,6 +248,14 @@ The cost on the hot paths:
   fast path's vertex is 9 instructions shorter.
 - The new code is out of line and placed after all other code (`DGL_COLD`).
 - The general path pays one call per quad, quad-strip quad or polygon, and a test of each such vertex's position.
+- The R300 and NV30 engines test positions in their own copies. A pass of its own over each draw's indices, as
+  first written, took the 7600 GT's client-array mesh (GLBENCH GF2M16) from 7,882 to 2,450 Ktris/s and its buffer
+  objects' meshes 6-19% (p4cuda, 2026-12-10). In the copy it is 8,756, faster than before the guard: the float
+  positions go by words, without a `memcpy` call a vertex. The buffer objects' tests are back to where they were
+  (within 1-2%).
+  - What remains: a draw too big for the NV30's streaming area (over 512 KB of vertices) goes inline in several
+    packets, its positions looked at first. GF2L16 and GF2I16 draw 43,740 vertices at once: 6% and 8% below their
+    speed before the guard (30% below with the pass as first written). That look is a second read of megabytes.
 
 Tested by t75 and the unit tests `test_clip` and `test_assembly`.
 
