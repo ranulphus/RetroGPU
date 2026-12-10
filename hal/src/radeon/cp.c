@@ -373,6 +373,63 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     return radeon_cp_idle_wait(500000u);
 }
 
+/* (X.org's radeon_reg.h; not in regs_radeon.h: where the AGP aperture's chip addresses go on the bus) */
+#define RADEON_AGP_BASE 0x0170
+
+/* For a program whose memory was found changed (a NaN in a game's static array with the P3's RV280, 2026-12-10): what
+ * the chip reads, or could write, in system memory. The block's parts at their linear and physical (bus) addresses
+ * (each page's own from VDS: "pages" says whether they are the linear ones, one run elsewhere, or scattered) and where
+ * the chip sees them; the GART's range, whose entries past the ring and the vertex area are all the ring's first page;
+ * the read index's and the scratch registers' write-back addresses as the chip has them, the write-back itself off
+ * (RB_NO_UPDATE, SCRATCH_UMSK 0); the memory map, the AGP aperture being the chip's one other way to memory. Three
+ * lines, each within the log's 256 bytes; the registers below 1000h, read with the ring running. */
+void radeon_cp_say_dma(void)
+{
+    uint32_t rb, va, lo, hi, fbl, agp;
+    const char *pages;
+    int i;
+    if (!radeon_log)
+        return;
+    if (!running || !block) {
+        radeon_log("DGL-RADEON dma none: no command processor, no system memory the card fetches");
+        return;
+    }
+    rb = blk_base + 4096u;                      /* (radeon_cp_init's layout: the table's page, the ring, the spare page,
+                                                   the vertex area) */
+    va = rb + ring_dw * 4u + 4096u;
+    for (i = 1; i < blk_locks && blk_phys[i] == blk_phys[0] + (uint32_t)i * 4096u; i++)
+        ;
+    pages = i < blk_locks ? "scattered" : blk_phys[0] == blk_base ? "lin=phys" : "one run";
+    if (pcie_gart)
+        radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=vram+0x%08lx pages %s",
+                   (unsigned long)rb, (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
+                   (unsigned long)radeon_rd(RADEON_CP_RB_BASE),
+                   (unsigned long)(pcie_rd(RADEON_PCIE_TX_GART_BASE) - radeon.fb_location), pages);
+    else
+        radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=lin 0x%08lx phys "
+                   "0x%08lx wb=lin 0x%08lx phys 0x%08lx pages %s", (unsigned long)rb,
+                   (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
+                   (unsigned long)radeon_rd(RADEON_CP_RB_BASE), (unsigned long)blk_base,
+                   (unsigned long)radeon_rd(RADEON_AIC_PT_BASE), (unsigned long)(va - 4096u),
+                   (unsigned long)phys_of(va - 4096u), pages);
+    if (radeon_cp_varea)
+        radeon_log("DGL-RADEON dma 2/3 varea=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx-0x%08lx", (unsigned long)va,
+                   (unsigned long)(va + radeon_cp_varea_bytes - 1u), (unsigned long)phys_of(va),
+                   (unsigned long)radeon_cp_varea_gart, (unsigned long)(radeon_cp_varea_gart + radeon_cp_varea_bytes - 1u));
+    else
+        radeon_log("DGL-RADEON dma 2/3 varea=none");
+    lo = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_START_LO) : radeon_rd(RADEON_AIC_LO_ADDR);
+    hi = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_END_LO) | 4095u : radeon_rd(RADEON_AIC_HI_ADDR);
+    fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
+    agp = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x05) : radeon_rd(RADEON_MC_AGP_LOCATION);
+    radeon_log("DGL-RADEON dma 3/3 gart=0x%08lx-0x%08lx RB_CNTL=%08lx RPTR_ADDR=%08lx SCRATCH_ADDR=%08lx "
+               "SCRATCH_UMSK=%02lx MC_FB_LOCATION=%08lx MC_AGP_LOCATION=%08lx AGP_BASE=%08lx", (unsigned long)lo,
+               (unsigned long)hi, (unsigned long)radeon_rd(RADEON_CP_RB_CNTL),
+               (unsigned long)radeon_rd(RADEON_CP_RB_RPTR_ADDR), (unsigned long)radeon_rd(RADEON_SCRATCH_ADDR),
+               (unsigned long)radeon_rd(RADEON_SCRATCH_UMSK), (unsigned long)fbl, (unsigned long)agp,
+               (unsigned long)radeon_rd(RADEON_AGP_BASE));
+}
+
 /* (diagnostics: the ring's read and write indexes, its dwords) */
 void radeon_cp_peek(uint32_t *rp, uint32_t *wp, const volatile uint32_t **base, uint32_t *dwords)
 {

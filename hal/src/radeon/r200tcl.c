@@ -20,6 +20,7 @@
 #include "radeon/regs_radeon.h"
 #include "radeon/regs3d_radeon.h"
 #include "radeon/r200_reg.h"
+#include "mga/sys.h"
 #include <string.h>
 
 #ifndef R200_SE_TCL_TEX_CYL_WRAP_CTL
@@ -89,6 +90,20 @@ void r200_tcl_forget(void)
     known = 0;
     fog_sent_mode = -1;
     index_at = 0, index_half = 0, index_fence[0] = index_fence[1] = 0;
+}
+
+/* (the chip's reads of indices: in system memory at the vertex area's end, through the GART, or in video memory; with
+ * the open's DMA lines, cp.c's radeon_cp_say_dma) */
+void r200_tcl_say_index(void)
+{
+    if (r200_tcl_index_sys)
+        RADEON_SAY("DGL-RADEON dma+ idx=lin 0x%08lx-0x%08lx gart 0x%08lx (in the vertex area)",
+                   (unsigned long)sys_linear(r200_tcl_index_sys),
+                   (unsigned long)(sys_linear(r200_tcl_index_sys) + r200_tcl_index_bytes - 1u),
+                   (unsigned long)r200_tcl_index_sys_chip);
+    else if (r200_tcl_index_mem)
+        RADEON_SAY("DGL-RADEON dma+ idx=vram+0x%08lx-0x%08lx", (unsigned long)r200_tcl_index_mem,
+                   (unsigned long)(r200_tcl_index_mem + r200_tcl_index_bytes - 1u));
 }
 
 /* An R100 vector address as the R200's (the regions DOS-GL's engine path uses: matrix slots 0-5 (MODEL_PROJ, MODEL,

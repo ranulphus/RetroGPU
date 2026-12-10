@@ -21,6 +21,7 @@ static void eng_wr(uint32_t reg, uint32_t v)
 static uint32_t t_off, t_dt;
 uint32_t radeon_recover_status;
 int radeon_recover_waited;          /* (0: idle with bus mastering off, 1: only once it was back on) */
+unsigned radeon_recovers;
 static int t_pitch, t_bpp, t_bytes;
 static int c_x0, c_y0, c_x1 = 0x7FFF, c_y1 = 0x7FFF;
 
@@ -163,6 +164,7 @@ int radeon_engine_recover(void)
     int k;
     if (!radeon.mmio)
         return -1;
+    radeon_recovers++;
     radeon_dead = 0;                    /* (its registers below 1000h: these writes are all there) */
     radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
     /* (BUS_CNTL's address is PCIE_INDEX on PCI Express (Linux 2.6.29's radeon_drv.h; the DRM leaves it alone there):

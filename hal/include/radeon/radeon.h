@@ -98,6 +98,18 @@ int  radeon_find_mode(int w, int h, int bpp, radeon_mode *out);
 /* The mode set by the BIOS with its linear window, then the 2D engine reset and set up for it: 0, or -1. */
 int  radeon_set_mode(const radeon_mode *m);
 void radeon_text_mode(void);             /* (none with the engine dead: radeon_dead set, the screen as it is) */
+/* The layer's few log lines (the open's DMA lines, the close's steps): the device level's logger (rg/radeon.c sets
+ * rg_logf), none in the layer's own tests. Each line goes out before the next step: DOS-GL's serial log is polled. */
+#if defined(__GNUC__)
+typedef void radeon_log_fn(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#else
+typedef void radeon_log_fn(const char *fmt, ...);
+#endif
+extern radeon_log_fn *radeon_log;
+#define RADEON_SAY(...) do { if (radeon_log) radeon_log(__VA_ARGS__); } while (0)
+/* The engine's state before a close's waits, said ("DGL-RADEON <who>: before sync ..."): how far a close got on a PC
+ * that froze there (the P3's RV280, 2026-12-10). */
+void radeon_say_close(const char *who);
 extern int radeon_mode_bpp;             /* the mode's bits a pixel: 8, 15, 16 or 32 */
 
 /* The display: the first byte shown (a multiple of 8, from the next frame), the rows' length in bytes (a multiple
@@ -126,6 +138,7 @@ int  radeon_engine_reset(void);         /* (X.org's RADEONEngineReset, without i
 int  radeon_engine_recover(void);       /* after a hang: 0 when the engine came back, else radeon_dead is set */
 extern uint32_t radeon_recover_status;  /* (RBBM_STATUS after the recovery's resets, for the log) */
 extern int radeon_recover_waited;       /* (how the engine came back: 0 bus mastering off, 1 on) */
+extern unsigned radeon_recovers;        /* (radeon_engine_recover's runs: the close's log says whether one ran) */
 /* The target: its first pixel at off in VRAM, pitch_bytes apart (a multiple of 64 bytes: the engine's unit), bpp 8,
  * 15, 16 or 32. The engine places a surface in 1 KB steps: the rest of off goes into x. */
 void radeon_set_target(uint32_t off, int pitch_bytes, int bpp);
@@ -218,6 +231,9 @@ extern int r200_tcl_index_mode;         /* (indexed draws: 0 INDX_2 from r200_tc
 extern uint32_t r200_tcl_index_mem, r200_tcl_index_bytes;     /* (r200tri.c: shared with r200tcl.c) */
 extern volatile uint8_t *r200_tcl_index_sys;   /* (D6: the index ring in system memory: r200tcl.c) */
 extern uint32_t r200_tcl_index_sys_chip;
+/* Where the index ring is ("DGL-RADEON dma+ idx=..." through radeon_log; nothing without one): its user places it
+ * after the open's DMA lines (DOS-GL at its first engine draw), so it says so then; the device's close says it too. */
+void r200_tcl_say_index(void);
 
 /* tcl.c: the transform engine (RADEON_HAS_TCL chips; gl/docs/dx7.md X3), through the command processor only.
  * radeon_tcl's words are SE_TCL_OUTPUT_VTX_FMT's and the consecutive registers after it, written at radeon_tcl_emit
@@ -268,9 +284,10 @@ extern int radeon_tcl_old_packets;      /* 1 (default): 3D_RNDR_GEN_INDX_PRIM, M
 
 /* chip.c: a surface over the depth buffer at off (1 KB aligned), bytes long (a multiple of 1 KB), pitch_bytes a row,
  * 16 or 32 bits (24-bit Z with its stencil): the CPU's reads and writes there translated to the chip's tiling, so
- * the CPU sees the buffer linear. 0, or -1 (not aligned). radeon_depth_surface_off: none (before text mode). */
+ * the CPU sees the buffer linear. 0, or -1 (not aligned). radeon_depth_surface_off: none (before text mode), after an
+ * engine sync: that sync's result (for the close's log). */
 int  radeon_depth_surface(uint32_t off, uint32_t bytes, int pitch_bytes, int bits);
-void radeon_depth_surface_off(void);
+int  radeon_depth_surface_off(void);
 
 /* cp.c: the command processor (RD3). radeon_cp_init loads the microcode (pairs: 256 x low, high words; NULL: the
  * embedded R100 table) and starts the chip fetching a ring of bytes (a power of two, 4 KB to 256 KB) in
@@ -321,6 +338,9 @@ void radeon_out(uint32_t reg, uint32_t v);      /* a drawing-engine register, ei
  * levels without an engine sync. off and bytes multiples of 32. 0, or -1 without the command processor. */
 int  radeon_upload(uint32_t off, const uint32_t *data, uint32_t bytes);
 extern void (*radeon_cp_trace)(const char *stage, uint32_t a, uint32_t b);     /* (a test's log of radeon_cp_init's steps) */
+/* What the chip reads, or could write, in system memory, said once after radeon_cp_init ("DGL-RADEON dma" lines,
+ * radeon_log): the block's parts by linear and physical address, the GART's range, the write-back and AGP registers */
+void radeon_cp_say_dma(void);
 
 /* cursor.c: the hardware cursor (64 x 64), as the Rage 128 layer's: the AND and XOR masks, rows of 8 bytes, the
  * leftmost pixel in bit 7; stored at off (a multiple of 16); colours 0xRRGGBB; radeon_cursor_move takes the image's

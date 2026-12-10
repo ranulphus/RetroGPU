@@ -9,9 +9,12 @@
 #include <string.h>
 
 #define MMIO_BYTES 0x10000u
+/* (X.org's radeon_reg.h; not in regs_radeon.h: the interrupt sources' status, for the close's log) */
+#define RADEON_GEN_INT_STATUS 0x0044
 
 radeon_chip radeon;
 int radeon_mode_bpp;
+radeon_log_fn *radeon_log;
 
 static uint32_t pci_read32(int bus, int dev, int reg)
 {
@@ -463,26 +466,56 @@ int radeon_set_mode(const radeon_mode *m)
     return 0;
 }
 
+/* (the registers below 1000h only, which answer with the engine stuck; BUS_CNTL's address is PCIE_INDEX on PCI
+ * Express) */
+void radeon_say_close(const char *who)
+{
+    if (!radeon_log || !radeon.mmio)
+        return;
+    if (radeon.flags & RADEON_PCIE)
+        radeon_log("DGL-RADEON %s: before sync RBBM_STATUS=%08lx BUS_CNTL=pcie CP_CSQ_CNTL=%08lx GEN_INT_STATUS=%08lx",
+                   who, (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_CP_CSQ_CNTL),
+                   (unsigned long)radeon_rd(RADEON_GEN_INT_STATUS));
+    else
+        radeon_log("DGL-RADEON %s: before sync RBBM_STATUS=%08lx BUS_CNTL=%08lx CP_CSQ_CNTL=%08lx GEN_INT_STATUS=%08lx",
+                   who, (unsigned long)radeon_rd(RADEON_RBBM_STATUS), (unsigned long)radeon_rd(RADEON_BUS_CNTL),
+                   (unsigned long)radeon_rd(RADEON_CP_CSQ_CNTL), (unsigned long)radeon_rd(RADEON_GEN_INT_STATUS));
+}
+
+/* (each step said before the next, "text:" lines, the BIOS's mode set between "mode 3" ones: the P3 froze around a
+ * session's end with its RV280, 2026-12-10, and GLOS logs its own steps there to match) */
 void radeon_text_mode(void)
 {
     sys_rmregs r;
     if (radeon.mmio) {
-        radeon_cp_stop();
+        const unsigned recovers = radeon_recovers;
+        int rc = -1;                            /* (-1 too when no sync ran: the engine dead after the stop) */
+        radeon_say_close("text");
+        if (radeon_cp_running()) {
+            radeon_cp_stop();
+            RADEON_SAY("DGL-RADEON text: command processor stopped, recover=%d dead=%d", radeon_recovers != recovers,
+                       radeon_dead);
+        }
         if (!radeon_dead) {
             radeon_flip_at_line(0);
             if (radeon.flags & RADEON_TILED_Z)  /* (no surface left over a former depth buffer for the next user) */
                 radeon_depth_surface_off();
-            if (radeon_sync(1000000) != 0)
+            if ((rc = radeon_sync(1000000)) != 0)
                 (void)radeon_engine_recover();
         }
+        RADEON_SAY("DGL-RADEON text: sync rc=%d recover=%d", rc, radeon_recovers != recovers);
         /* (no BIOS mode set on an engine that stayed stuck: the BIOS writes its registers into a full FIFO, which holds
          * the PCI bus for good (the P3, 2026-11-25; GLOS skips its own mode set then too). The screen stays as it is.) */
-        if (radeon_dead)
+        if (radeon_dead) {
+            RADEON_SAY("DGL-RADEON text: the engine stuck, no BIOS mode set");
             return;
+        }
     }
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
+    RADEON_SAY("DGL-RADEON mode 3 by the BIOS next");
     sys_rm_int(0x10, &r);
+    RADEON_SAY("DGL-RADEON mode 3 done");
 }
 
 /* ---- The depth buffer's surface (chips that tile depth) ---------------------------------------------------- */
@@ -502,14 +535,16 @@ int radeon_depth_surface(uint32_t off, uint32_t bytes, int pitch_bytes, int bits
     return 0;
 }
 
-void radeon_depth_surface_off(void)
+int radeon_depth_surface_off(void)
 {
+    int rc;
     if (!radeon.mmio)
-        return;
-    radeon_sync(500000);
+        return 0;
+    rc = radeon_sync(500000);
     radeon_wr(RADEON_SURFACE0_INFO, 0);
     radeon_wr(RADEON_SURFACE0_LOWER_BOUND, 0);
     radeon_wr(RADEON_SURFACE0_UPPER_BOUND, 0);
+    return rc;
 }
 
 /* ---- The display ----------------------------------------------------------------------------------------- */

@@ -62,6 +62,9 @@ static int bytes_of(int bpp) { return bpp == 32 ? 4 : bpp == 8 ? 1 : 2; }
 
 static int probe(void)
 {
+#if RG_LOG_LEVEL >= 1
+    radeon_log = rg_logf;                   /* (the layer's lines: the open's DMA, the close's steps; always said) */
+#endif
     if (found) {
         if (found < 0)
             rg_set_error("no ATI Radeon (R100 family) found");
@@ -499,6 +502,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, 0);      /* (the flips' sequence number: it keeps its last value) */
     } else
         RG_WARN("DGL-RADEON no command processor: drawing by plain register writes");
+    radeon_cp_say_dma();                        /* (what the card reads in system memory, said once: always) */
     colour = (uint32_t)st.pitch_bytes * (uint32_t)st.height;
     zcolour = (uint32_t)st.z_pitch_bytes * (uint32_t)st.z_rows;
     st.front_off = win_start;
@@ -556,13 +560,22 @@ static int open_screen(const rg_open *o, rg_opened *out)
     return 0;
 }
 
+/* (the close's steps said, each line out before the next step: the P3 froze around a session's end with its RV280,
+ * 2026-12-10. "close:" lines here, "text:" ones and the BIOS's mode set between "mode 3" lines from radeon_text_mode;
+ * first the R200's index ring, which DOS-GL makes after the open's DMA lines) */
 static void close_dev(void)
 {
     if (!graphics)
         return;
     graphics = 0;
-    if (radeon.flags & RADEON_TILED_Z)
-        radeon_depth_surface_off();
+    if (radeon.flags & RADEON_R200)
+        r200_tcl_say_index();
+    radeon_say_close("close");
+    if (radeon.flags & RADEON_TILED_Z) {        /* (the close's own sync: the depth surface's) */
+        const unsigned recovers = radeon_recovers;
+        const int rc = radeon_depth_surface_off();
+        RG_WARN("DGL-RADEON close: sync rc=%d recover=%d", rc, radeon_recovers != recovers);
+    }
     radeon_text_mode();                         /* (the engine waited for, the command processor stopped) */
     st.active = 0;
 }

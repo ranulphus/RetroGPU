@@ -2194,6 +2194,7 @@ static int rb_tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first
                 return 0;
             r200_tcl_index_mem = (off + 31u) & ~31u, r200_tcl_index_bytes = 65536u;
         }
+        r200_tcl_say_index();                   /* (DGL-RADEON dma+: where the card reads them, once a context) */
     }
     {
         const float *mm = dgl_mvp()->m;
