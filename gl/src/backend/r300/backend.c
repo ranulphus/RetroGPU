@@ -2853,7 +2853,10 @@ D79 static void r3_query_begin(int slot)
     flush();
     r300_query_begin();
     q_live = 1;
-    valid_ok = 0;                               /* (validate's depth state: the Z unit on while counting) */
+    if (!dgl_gl.depth_test)
+        valid_ok = 0;                           /* (validate's depth state: the Z unit on while counting; with the
+                                                 * test on the unit is on anyway, and a validate a query cost
+                                                 * GF5OCC's 40%) */
 }
 
 D79 static void r3_query_end(int slot)
@@ -2864,7 +2867,8 @@ D79 static void r3_query_end(int slot)
         return;
     flush();
     q_live = 0;
-    valid_ok = 0;
+    if (!dgl_gl.depth_test)
+        valid_ok = 0;
     for (p = 0; p < 4; p++)
         *(volatile uint32_t *)(radeon.fb + o + 4u * (uint32_t)p) = ~0u;
     r300_query_end(o);
