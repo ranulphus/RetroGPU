@@ -517,6 +517,11 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     st.heap_end = win_end;
+    {   /* (the card-dead marker's page (GLOS's radeondead) kept off the heap whatever its use) */
+        const uint32_t mk = radeon_dead_marker_off();
+        if (mk && (mk & ~4095u) < st.heap_end && mk >= st.heap_off)
+            st.heap_end = mk & ~4095u;
+    }
     if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
         st.heap_end = st.heap_off + o->heap_kb * 1024u;
     st.active = 1;

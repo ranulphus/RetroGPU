@@ -98,6 +98,8 @@ int  radeon_find_mode(int w, int h, int bpp, radeon_mode *out);
 /* The mode set by the BIOS with its linear window, then the 2D engine reset and set up for it: 0, or -1. */
 int  radeon_set_mode(const radeon_mode *m);
 void radeon_text_mode(void);             /* (none with the engine dead: radeon_dead set, the screen as it is) */
+uint32_t radeon_dead_marker_off(void);   /* (the card-dead marker's offset in the frame buffer for GLOS; 0 none) */
+void radeon_mark_dead(uint32_t reason);  /* (the marker written: DOS-GL gave up on the card and set no mode) */
 /* The layer's few log lines (the open's DMA lines, the close's steps): the device level's logger (rg/radeon.c sets
  * rg_logf), none in the layer's own tests. Each line goes out before the next step: DOS-GL's serial log is polled. */
 #if defined(__GNUC__)

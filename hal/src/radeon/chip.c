@@ -484,6 +484,55 @@ void radeon_say_close(const char *who)
 
 /* (each step said before the next, "text:" lines, the BIOS's mode set between "mode 3" ones: the P3 froze around a
  * session's end with its RV280, 2026-12-10, and GLOS logs its own steps there to match) */
+/* The card-dead marker GLOS reads before its own mode sets (GLOS's radeondead, 2026-12-10; GLOS's display.c): when
+ * DOS-GL gives up on a stuck engine and sets no mode, four little-endian words in the card's last 16 bytes (BAR 0 +
+ * CONFIG_MEMSIZE - 16, CONFIG_MEMSIZE masked to 29 bits, 1-256 MB, within what is mapped): "DGLD", "RADE", the
+ * reason, and the CRC-32 (zlib's) of the first 12 bytes. GLOS then sets no mode and writes nothing to the CP until the
+ * PC restarts (a frozen screen, not a frozen PC), and zeroes the words; it clears a stale one at its start. The page
+ * they sit in is kept off the device's heap (rg/radeon.c). 0: not reachable here. */
+uint32_t radeon_dead_marker_off(void)
+{
+    uint32_t m;
+    if (!radeon.mmio || !radeon.fb)
+        return 0;
+    m = radeon_rd(RADEON_CONFIG_MEMSIZE) & 0x1FFFFFFFu;
+    if (m < (1u << 20) || m > (256u << 20) || m > fb_mapped)
+        return 0;
+    return m - 16u;
+}
+
+static uint32_t crc32_zlib(const uint8_t *p, int n)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    int i, k;
+    for (i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+void radeon_mark_dead(uint32_t reason)
+{
+    const uint32_t off = radeon_dead_marker_off();
+    uint8_t b[12];
+    uint32_t w[4];
+    int i;
+    if (!off)
+        return;
+    w[0] = 0x444C4744u, w[1] = 0x45444152u, w[2] = reason;
+    for (i = 0; i < 12; i++)
+        b[i] = (uint8_t)(w[i / 4] >> (8 * (i % 4)));
+    w[3] = crc32_zlib(b, 12);
+    for (i = 0; i < 4; i++)                     /* (the frame buffer through the CPU's window: never the FIFO) */
+        *(volatile uint32_t *)(radeon.fb + off + 4u * (uint32_t)i) = w[i];
+    wc_lock();
+    (void)*(volatile uint32_t *)(radeon.fb + off + 12u);
+    RADEON_SAY("DGL-RADEON the card marked dead for GLOS (reason %lu, at +0x%08lx)", (unsigned long)reason,
+               (unsigned long)off);
+}
+
 void radeon_text_mode(void)
 {
     sys_rmregs r;
@@ -508,6 +557,7 @@ void radeon_text_mode(void)
          * the PCI bus for good (the P3, 2026-11-25; GLOS skips its own mode set then too). The screen stays as it is.) */
         if (radeon_dead) {
             RADEON_SAY("DGL-RADEON text: the engine stuck, no BIOS mode set");
+            radeon_mark_dead(1u);           /* (1: the engine stayed stuck through a full reset; no mode set) */
             return;
         }
     }
