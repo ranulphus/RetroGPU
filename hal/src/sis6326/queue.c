@@ -15,6 +15,7 @@
 int sis_dead;
 const char *sis_dead_why = "";
 uint16_t sis_dead_status;
+uint32_t sis_dead_dst, sis_dead_tstatus, sis_dead_polls, sis_dead_us;
 unsigned sis_2d_quirks;
 uint32_t sis_2d_commands;
 int sis_tq_split;
@@ -34,24 +35,57 @@ int sis_idle(void)
     return !sis_dead && !busy_now();
 }
 
+/* The waits' clock. Under GLOS each uclock() (sys_time_us on DJGPP) traps several times (PIT 43h/40h, cli, sti):
+ * tens of microseconds a read, and a read after every poll cost more than the engine's work (the P3's GLBENCH on
+ * 55ce327: about 70 us a triangle, ~220 ms a frame; SISTRI's qdiag 100 us a small triangle). And its time can jump:
+ * IRQ 0's ticks held back while the BIOS kept interrupts off come in a burst after (GLOS's vif-stuck), and the
+ * P3's GLQuake timed out the first wait after its mode set ("before the Turbo Queue changed"). So a wait polls
+ * SIS_FREE_POLLS times before it reads the clock, then reads it every SIS_POLLS_PER_CLOCK polls, and gives up only
+ * when the clock says the time is over AND min_polls polls have run (each a PCI read or more: enough of them for
+ * the time to have passed whatever the clock did). */
+#define SIS_FREE_POLLS      256u
+#define SIS_POLLS_PER_CLOCK 64u
+uint32_t sis_wait_polls, sis_wait_clocks;
+
+int sis_wait_over(sis_wait *w, uint32_t timeout_us, uint32_t min_polls)
+{
+    const uint32_t n = ++w->polls;
+    sis_wait_polls++;
+    if (n < SIS_FREE_POLLS)
+        return 0;
+    if (n == SIS_FREE_POLLS) {
+        w->t0 = sys_time_us();
+        sis_wait_clocks++;
+        return 0;
+    }
+    if (n % SIS_POLLS_PER_CLOCK)
+        return 0;
+    sis_wait_clocks++;
+    w->elapsed = sys_time_us() - w->t0;
+    return w->elapsed >= timeout_us && n >= min_polls;
+}
+
 /* Idle twice in a row (a command between the queue and the engine reads idle for a moment on some chips). Before
  * the layer has set a mode the engine has had nothing to do (and in text mode the MMIO window may not decode: the
- * P3's first run read ffff there), so there is nothing to wait for. */
+ * P3's first run read ffff there), so there is nothing to wait for. Each poll reads two or three registers: 2
+ * polls a microsecond of the bound at least. */
 static int wait_idle(uint32_t timeout_us, const char *why)
 {
-    uint32_t t0;
+    sis_wait w = { 0, 0, 0 };
     if (!sis.mmio || !sis.mode_bpp)
         return 0;
     if (sis_dead)
         return -1;
-    t0 = sys_time_us();
     for (;;) {
         if (!busy_now() && !busy_now())
             return 0;
-        if (sys_time_us() - t0 >= timeout_us) {
+        if (sis_wait_over(&w, timeout_us, 2u * timeout_us)) {
             sis_dead = 1;
             sis_dead_why = why;
             sis_dead_status = sis_rd16(SIS_2D_CMD);
+            sis_dead_dst = sis_rd32(SIS_2D_DST);
+            sis_dead_tstatus = sis.d3 ? sis_rd32(SIS_3D_STATUS) : 0u;
+            sis_dead_polls = w.polls, sis_dead_us = w.elapsed;
             return -1;
         }
     }

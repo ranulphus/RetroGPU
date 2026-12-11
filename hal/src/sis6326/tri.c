@@ -40,15 +40,17 @@ static int stop(const char *why)
 {
     sis_dead = 1;
     sis_dead_why = why;
-    sis_dead_status = (uint16_t)(sis_rd32(SIS_3D_STATUS) >> 16);
+    sis_dead_tstatus = sis_rd32(SIS_3D_STATUS);
+    sis_dead_status = (uint16_t)(sis_dead_tstatus >> 16);
     return -1;
 }
 
-/* Room for n writes in the 3D queue (bounded). SIS_QM_DRAIN: from idle, up to the limit; else what TSTATUS says,
+/* Room for n writes in the 3D queue (bounded: queue.c's sis_wait_over, the clock read seldom; one register a
+ * poll, so 4 polls a microsecond of the bound). SIS_QM_DRAIN: from idle, up to the limit; else what TSTATUS says,
  * less the reserve that keeps no more than sis_3d_queue_limit units in flight */
 static int room(uint32_t n)
 {
-    uint32_t t0;
+    sis_wait w = { 0, 0, 0 };
     int waited = 0;
     if (sis_dead)
         return -1;
@@ -70,7 +72,6 @@ static int room(uint32_t n)
         sis_queue_credits -= n;
         return 0;
     }
-    t0 = sys_time_us();
     for (;;) {
         const uint32_t now = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
         const uint32_t idle = sis_3d_queue_idle ? sis_3d_queue_idle : 0xEC0u;
@@ -84,8 +85,10 @@ static int room(uint32_t n)
         }
         if (!waited++)
             sis_3d_queue_waits++;
-        if (sys_time_us() - t0 >= SIS_WAIT_US)
+        if (sis_wait_over(&w, SIS_WAIT_US, 4u * SIS_WAIT_US)) {
+            sis_dead_polls = w.polls, sis_dead_us = w.elapsed;
             return stop("the 3D queue never had room");
+        }
     }
 }
 

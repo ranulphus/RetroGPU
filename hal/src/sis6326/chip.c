@@ -498,12 +498,12 @@ void sis_text_mode(void)
 
 int sis_vsync_wait(uint32_t timeout_us)
 {
-    uint32_t t0 = sys_time_us();
+    sis_wait w = { 0, 0, 0 };              /* (the clock read seldom: queue.c's sis_wait_over) */
     while (sys_inb(0x3DA) & 0x08)
-        if (sys_time_us() - t0 >= timeout_us)
+        if (sis_wait_over(&w, timeout_us, timeout_us))
             return -1;
     while (!(sys_inb(0x3DA) & 0x08))
-        if (sys_time_us() - t0 >= timeout_us)
+        if (sis_wait_over(&w, timeout_us, timeout_us))
             return -1;
     return 0;
 }

@@ -45,6 +45,14 @@ extern sis_chip sis;
 extern int sis_dead;
 extern const char *sis_dead_why;
 extern uint16_t sis_dead_status;            /* 82AA as read when it ran out */
+extern uint32_t sis_dead_dst, sis_dead_tstatus;     /* 8284 (D31: colour expansion busy) and TSTATUS then */
+extern uint32_t sis_dead_polls, sis_dead_us;        /* the wait's polls and its time by the clock */
+/* The bounded waits (queue.c): poll, then sis_wait_over(&w, timeout, min_polls) after each poll that found the
+ * engine busy: 1 once the time is over by the clock (read every 64 polls after the first 256) and min_polls polls
+ * have run. sis_wait_polls and sis_wait_clocks count them all (the probes' and the device's statistics). */
+typedef struct { uint32_t polls, t0, elapsed; } sis_wait;
+int sis_wait_over(sis_wait *w, uint32_t timeout_us, uint32_t min_polls);
+extern uint32_t sis_wait_polls, sis_wait_clocks;
 
 /* The registers (host tests build the layer with SIS6326_MODEL and supply these) */
 #ifdef SIS6326_MODEL

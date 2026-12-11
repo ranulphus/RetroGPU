@@ -35,7 +35,8 @@ static int fired, tend_after_fire, writes_after_fire, primsets;
 static const sis_vertex *want[3];       /* the triangle the test sent */
 static int want_flat, want_tex, want_fs, triangles_checked;
 
-uint32_t sys_time_us(void) { return now_us += 7; }
+static uint32_t clock_reads, clock_jump;     /* (the waits' clock: reads counted; a jump forward on the next read) */
+uint32_t sys_time_us(void) { clock_reads++; now_us += 7 + clock_jump; clock_jump = 0; return now_us; }
 uint8_t sis_sr_read(uint8_t i) { return sr[i & 63]; }
 void sis_sr_write(uint8_t i, uint8_t v) { sr[i & 63] = v; }
 
@@ -437,6 +438,29 @@ static void queue_limit(void)
     drain_model = 0, in_flight = 0;
 }
 
+/* The waits' clock (queue.c's sis_wait_over): not read in the first 256 polls, then every 64; a jump forward (IRQ
+ * 0's ticks caught up) doesn't end a wait before its polls are done; a real time-out does end it */
+static void wait_clock(void)
+{
+    sis_wait w = { 0, 0, 0 };
+    uint32_t i, reads0 = clock_reads;
+    for (i = 0; i < 255; i++)
+        CHECK_EQ(sis_wait_over(&w, 1000, 4000), 0);
+    CHECK_EQ(clock_reads, reads0);                          /* (none yet) */
+    CHECK_EQ(sis_wait_over(&w, 1000, 4000), 0);             /* (the 256th: the clock started) */
+    CHECK_EQ(clock_reads, reads0 + 1);
+    clock_jump = 600000;                                    /* (600 ms at once) */
+    for (i = 0; i < 1000; i++)
+        CHECK_EQ(sis_wait_over(&w, 1000, 4000), 0);         /* (the time over, but only 1256 polls) */
+    CHECK(clock_reads - reads0 <= 1 + 1000 / 64 + 1);
+    for (i = 0; i < 2743; i++)
+        CHECK_EQ(sis_wait_over(&w, 1000, 4000), 0);
+    for (i = 0; i < 64 && !sis_wait_over(&w, 1000, 4000); i++)
+        ;
+    CHECK(i < 64);                                          /* (4000 polls and the time over: done) */
+    CHECK(w.polls >= 4000 && w.elapsed >= 1000);
+}
+
 /* The Turbo Queue off while 3D is on (sis_3d_tq 0), back as it was after; kept with sis_3d_tq 1 */
 static void turbo_queue(void)
 {
@@ -518,6 +542,7 @@ int unit_main(void)
     CHECK(zero_room > 10 && status_reads > 100);
     queue_limit();
     turbo_queue();
+    wait_clock();
     CHECK_EQ(sis_dead, 0);
     sis_3d_end();
     CHECK_EQ(sr[SIS_SR_3D] & 4, 0);

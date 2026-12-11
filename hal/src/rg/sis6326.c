@@ -209,6 +209,14 @@ static int cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t 
 
 /* ---- Opening and closing ------------------------------------------------- */
 
+/* Why the engine stopped, with what its registers read and how long the wait ran (polls; the clock's time) */
+static void dead_error(void)
+{
+    rg_set_error("the SiS 6326's engine: %s (82AA %04x, 8284 %08lx, TSTATUS %08lx; %lu polls, %lu us)", sis_dead_why,
+                 (unsigned)sis_dead_status, (unsigned long)sis_dead_dst, (unsigned long)sis_dead_tstatus,
+                 (unsigned long)sis_dead_polls, (unsigned long)sis_dead_us);
+}
+
 static int open_screen(const rg_open *o, rg_opened *out)
 {
     int bpp = o->color_bits ? o->color_bits : 16, i;
@@ -267,7 +275,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;                          /* (the caller closes: the screen goes back) */
     }
     if (sis_dead) {
-        rg_set_error("the SiS 6326's engine: %s", sis_dead_why);
+        dead_error();
         return -1;
     }
     if (st.pitch_bytes != cur_mode.pitch_bytes && sis_set_pitch(st.pitch_bytes) != 0) {
@@ -300,7 +308,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         sis_fill(0, 0, st.width, st.height, SIS_3D_Z_FAR);
     }
     if (sis_sync(500000) != 0) {
-        rg_set_error("the SiS 6326's engine: %s", sis_dead_why);
+        dead_error();
         return -1;
     }
     (void)sis_set_start(st.front_off);
@@ -398,17 +406,30 @@ static void get_info(rg_info *i)
     i->fit = st.active ? "native" : NULL;
 }
 
+/* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-SIS6326 line) */
 static void get_stats(rg_stats *s)
 {
+    static uint32_t t_last, tris0, waits0, polls0, clocks0, retrace0;
+    const uint32_t now = sys_time_us();
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
     s->timeouts = sis_dead ? 1u : 0u;
+    if (st.active && now - t_last >= 900000u) {
+        RG_ERR("DGL-SIS6326 tris=%lu queue_waits=%lu polls=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
+               (unsigned long)(sis_3d_triangles - tris0), (unsigned long)(sis_3d_queue_waits - waits0),
+               (unsigned long)(sis_wait_polls - polls0), (unsigned long)(sis_wait_clocks - clocks0),
+               (unsigned long)((retrace_us - retrace0) / 1000));
+        t_last = now, tris0 = sis_3d_triangles, waits0 = sis_3d_queue_waits, polls0 = sis_wait_polls;
+        clocks0 = sis_wait_clocks, retrace0 = retrace_us;
+    }
 }
 
 static void crash_lines(void)
 {
-    if (sis_dead)
-        RG_ERR("DGL-SIS6326 the engine stopped: %s (82AA %04x)", sis_dead_why, (unsigned)sis_dead_status);
+    if (sis_dead) {
+        dead_error();
+        RG_ERR("DGL-SIS6326 the engine stopped: %s", rg_error());
+    }
 }
 
 const rg_device rg_sis6326_device = {
