@@ -29,7 +29,9 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
               hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
-              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c
+              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
+              hal/src/rg/sis6326.c hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c \
+              hal/src/sis6326/cursor.c hal/src/sis6326/tri.c hal/src/sis6326/tex.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -143,13 +145,13 @@ build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 # the table alone.
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
-            hal/src/rg/savage.c
+            hal/src/rg/savage.c hal/src/rg/sis6326.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libsis6326.a
 DJ_SRC_VPROBE := tests/virge/vprobe.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
 DJ_SRC_SPROBE := tests/savage/sprobe.c
@@ -374,7 +376,7 @@ build/djgpp/VTRI.EXE: tests/virge/vtri.c build/djgpp/libvirge.a
 build/djgpp/VFLIP.EXE: tests/virge/vflip.c build/djgpp/libvirge.a
 build/djgpp/VWC.EXE: tests/virge/vwc.c build/djgpp/libvirge.a
 build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libsis6326.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c

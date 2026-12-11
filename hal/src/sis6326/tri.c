@@ -13,7 +13,6 @@
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
 #include <string.h>
-#include <math.h>
 
 /* (the P3, 2026-12-11: the chip samples pixels at whole coordinates, so OpenGL's centres need -0.5) */
 float sis_3d_xy_bias = -0.5f, sis_3d_uv_bias;
@@ -360,12 +359,12 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
                 dpu = DDX(pu), dpv = DDX(pv), dq = DDX(tq);
                 for (i = 0; i < 3; i++) {
                     const float q = tq[i] + cA * dq;
-                    tu[i] = (pu[i] + cU * fabsf(dpu)) / q, tv[i] = (pv[i] + cA * dpv) / q, tq[i] = q;
+                    tu[i] = (pu[i] + cU * (dpu < 0 ? -dpu : dpu)) / q, tv[i] = (pv[i] + cA * dpv) / q, tq[i] = q;
                 }
             } else {
                 const float dudx = DDX(tu), dvdx = DDX(tv);
                 for (i = 0; i < 3; i++)
-                    tu[i] += cU * fabsf(dudx), tv[i] += cA * dvdx;
+                    tu[i] += cU * (dudx < 0 ? -dudx : dudx), tv[i] += cA * dvdx;
             }
         }
         for (i = 0; i < 3; i++)

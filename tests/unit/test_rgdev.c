@@ -5,7 +5,7 @@
 #include "mga/hal.h"                    /* (vbe_wait_hook) */
 #include <string.h>
 
-static int mga_ok, virge_ok, tnt2_ok, r128_ok, radeon_ok, savage_ok, soft_ok, probes;
+static int mga_ok, virge_ok, tnt2_ok, r128_ok, radeon_ok, savage_ok, sis_ok, soft_ok, probes;
 static int probe_mga(void) { probes++; if (!mga_ok) rg_set_error("no Matrox card"); return mga_ok ? 0 : -1; }
 static int probe_soft(void) { probes++; return soft_ok ? 0 : -1; }
 static int probe_virge(void) { probes++; return virge_ok ? 0 : -1; }
@@ -13,6 +13,7 @@ static int probe_tnt2(void) { probes++; return tnt2_ok ? 0 : -1; }
 static int probe_r128(void) { probes++; return r128_ok ? 0 : -1; }
 static int probe_radeon(void) { probes++; return radeon_ok ? 0 : -1; }
 static int probe_savage(void) { probes++; return savage_ok ? 0 : -1; }
+static int probe_sis(void) { probes++; return sis_ok ? 0 : -1; }
 
 const rg_device rg_mga_device = { .name = "mga", .probe = probe_mga };
 const rg_device rg_virge_device = { .name = "virge", .probe = probe_virge };
@@ -20,6 +21,7 @@ const rg_device rg_tnt2_device = { .name = "tnt2", .probe = probe_tnt2 };
 const rg_device rg_r128_device = { .name = "r128", .probe = probe_r128 };
 const rg_device rg_radeon_device = { .name = "radeon", .probe = probe_radeon };
 const rg_device rg_savage_device = { .name = "savage", .probe = probe_savage };
+const rg_device rg_sis6326_device = { .name = "sis6326", .probe = probe_sis };
 static int probe_mem(void) { probes++; return 0; }
 const rg_device rg_mem_device = { .name = "mem", .flags = RG_DEV_BY_NAME, .probe = probe_mem };
 static int probe_vbe(void) { probes++; return 0; }
@@ -67,6 +69,17 @@ int unit_main(void)
     CHECK(rg_choose(NULL) == &rg_radeon_device); /* (none before it: the Radeon's) */
     CHECK(rg_choose("radeon") == &rg_radeon_device);
     radeon_ok = 0;
+    /* The SiS 6326's after the Savage4's, before the TNT2's */
+    sis_ok = 1;
+    CHECK(rg_choose(NULL) == &rg_sis6326_device);
+    CHECK(rg_choose("sis6326") == &rg_sis6326_device);
+    savage_ok = 1;
+    CHECK(rg_choose(NULL) == &rg_savage_device);
+    savage_ok = 0, tnt2_ok = 1;
+    CHECK(rg_choose(NULL) == &rg_sis6326_device);
+    sis_ok = 0;
+    CHECK(rg_choose(NULL) == &rg_tnt2_device);
+    tnt2_ok = 0;
     CHECK(rg_choose(NULL) == NULL);              /* (the memory device only by name, though it would probe) */
     CHECK(rg_choose("mem") == &rg_mem_device);
     CHECK(rg_choose("vbe") == &rg_vbe_device);   /* (the VBE device too: by name, or DOS-GL's fallback) */

@@ -1,0 +1,458 @@
+/* sis6326.c - the SiS 6326 device (rg/device.h; docs/sis6326.md SI3): the SiS layer (hal/src/sis6326, libsis6326's
+ * calls) behind the device table, on the ViRGE/DX device's model (hal/src/rg/virge.c): a PCI card, modes by the
+ * BIOS, flips by the display start.
+ *
+ * Modes are the BIOS's (VBE with the linear window; the layer opens its windows again after each set) at 8, 15 and
+ * 16 bits a pixel: the 2D engine draws all three, the 3D engine 15 and 16 (SISTRI0: no 8-bit 3D), so 8-bit modes
+ * offer no depth buffer. A pitch can be asked for (Glide's 1024 pixels): rows of a multiple of 8 bytes under the 2D
+ * engine's 4096.
+ *
+ * Video memory: the display, the 2D engine and the 3D engine's colour and Z writes reach only the low 4 MB, the
+ * layer's staging area, Turbo Queue and cursor at its top (from SIS_STAGING_OFF). So colour buffer A at 0, B after
+ * it, the 16-bit depth buffer (the colour buffers' pitch) after that, each 4 KB aligned, all under
+ * SIS_STAGING_OFF; the texture heap is the upper 4 MB on an 8 MB card whose 8 MB window opens (the 3D engine reads
+ * textures there, the CPU writes them through the window), else what is left of the low 4 MB. Opened, both colour
+ * buffers are black and the depth buffer at its farthest (SIS_3D_Z_FAR). A swap shows the hidden buffer by the
+ * display start (CR0C/0D and SR27[3:0]) and then waits for the vertical retrace whether or not vsync was asked: no
+ * third buffer yet, so the next frame would otherwise be drawn into the one still on screen (the ViRGE/DX's rule).
+ * The hardware cursor's image sits at the layer's own place (SIS_CURSOR_OFF: the chip takes it nowhere else), not
+ * at the caller's offset. No GLOS window yet (window_ok 0: the windowed-GL plan after G7). */
+#include "rg/device.h"
+#include "rg/sis6326_dev.h"
+#include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
+#include "mga/sys.h"
+#include <string.h>
+
+#define ALIGN4K(x) (((x) + 4095u) & ~4095u)
+#define MAX_MODES 40
+#define LOW_END SIS_STAGING_OFF             /* the buffers' limit: the layer's staging, queue and cursor above */
+#define LOW_TEXTURES (256u * 1024u)         /* kept for textures when judging fit, when they must go low */
+
+static struct {
+    int      active;
+    int      width, height, pitch_bytes, bpp;
+    int      double_buffer, depth_bits;
+    uint32_t front_off, back_off, z_off, heap_off, heap_end;
+    int      front_is_a, draw_front;
+    sis_mode mode;
+    rg_open  hooks;
+} st;
+static int found;                           /* 0 not yet, 1 found, -1 none */
+static int mapped, graphics, upper;
+static rg_info info;
+static rg_mode modes[MAX_MODES];
+static sis_mode smodes[MAX_MODES];
+static int nmodes;
+static uint32_t retrace_us;
+
+static int bytes_of(int bpp) { return bpp == 8 ? 1 : 2; }
+
+/* ---- Finding and modes --------------------------------------------------- */
+
+static int probe(void)
+{
+    if (found) {
+        if (found < 0)
+            rg_set_error("no SiS 6326 found");     /* (asked again: the same reason) */
+        return found > 0 ? 0 : -1;
+    }
+    found = -1;
+    if (sis_find() != 0) {
+        rg_set_error("no SiS 6326 found");
+        return -1;
+    }
+    sis.vram_bytes = sis_vram_size();
+    memset(&info, 0, sizeof info);
+    info.chip_name = "SiS 6326";
+    info.device_id = sis.device_id;
+    info.revision = sis.revision;
+    info.vram_bytes = sis.vram_bytes;
+    info.fb_phys = sis.fb_phys;
+    info.mmio_phys = sis.mmio_phys;
+    found = 1;
+    RG_INFO("DGL-DEVICE %s id=%04x rev=%02x vram=%lu", info.chip_name, info.device_id, info.revision,
+            (unsigned long)info.vram_bytes);
+    return 0;
+}
+
+static void caps(rg_caps *c)
+{
+    memset(c, 0, sizeof *c);
+    c->vram_bytes = info.vram_bytes;
+    c->max_color_bits = 16;
+    c->cursor = 1;
+}
+
+/* The low 4 MB's room for the buffers (a smaller card's all of it, less the layer's areas) */
+static uint32_t low_room(void)
+{
+    const uint32_t low = info.vram_bytes < SIS6326_LOW_BYTES ? info.vram_bytes : SIS6326_LOW_BYTES;
+    return low > SIS6326_LOW_BYTES - LOW_END ? low - (SIS6326_LOW_BYTES - LOW_END) : 0;
+}
+
+/* Whether double buffering and a depth buffer fit the low 4 MB (with room for textures there when the card has no
+ * upper 4 MB); no depth at 8 bits (the 3D engine doesn't draw them) */
+static void judge(rg_mode *d)
+{
+    const uint32_t colour = ALIGN4K((uint32_t)d->pitch_px * (uint32_t)bytes_of(d->color_bits) * (uint32_t)d->height);
+    const uint32_t room = low_room(), keep = info.vram_bytes > SIS6326_LOW_BYTES ? 0u : LOW_TEXTURES;
+    d->can_double_buffer = 2u * colour + keep <= room;
+    d->max_depth_bits = d->color_bits != 8 && (d->can_double_buffer ? 3u : 2u) * colour + keep <= room ? 16 : 0;
+}
+
+static int list_modes(rg_mode *out, int max)
+{
+    sis_mode all[64];
+    int n, i;
+    if (probe() != 0)
+        return 0;
+    if (!nmodes) {
+        n = sis_list_modes(all, 64);
+        for (i = 0; i < n && i < 64 && nmodes < MAX_MODES; i++) {
+            rg_mode d;
+            if (all[i].bpp != 8 && all[i].bpp != 15 && all[i].bpp != 16)
+                continue;
+            if ((uint32_t)all[i].pitch_bytes * all[i].height > low_room() || all[i].pitch_bytes >= 4096)
+                continue;                   /* (one buffer must fit the low 4 MB; the 2D engine's pitch) */
+            memset(&d, 0, sizeof d);
+            d.width = d.display_width = all[i].width;
+            d.height = d.display_height = all[i].height;
+            d.color_bits = all[i].bpp;
+            d.bios_mode = all[i].mode;
+            d.pitch_px = all[i].pitch_bytes / bytes_of(all[i].bpp);
+            judge(&d);
+            smodes[nmodes] = all[i];
+            modes[nmodes++] = d;
+        }
+    }
+    for (i = 0; i < nmodes && i < max && out; i++)
+        out[i] = modes[i];
+    return nmodes;
+}
+
+/* ---- Buffers and showing ------------------------------------------------- */
+
+static uint32_t color_off(int front)
+{
+    if (!st.double_buffer)
+        return st.front_off;
+    return st.front_is_a == !!front ? st.front_off : st.back_off;
+}
+
+static int surface(int which, rg_surface *s)
+{
+    if (!st.active)
+        return -1;
+    s->off = color_off(which == RG_SURF_FRONT);
+    s->pitch_bytes = st.pitch_bytes;
+    s->bpp = st.bpp;
+    s->width = st.width;
+    s->height = st.height;
+    return 0;
+}
+
+static void draw_buffer(int front) { st.draw_front = front; }
+
+static int idle(void) { return !mapped || sis_idle(); }
+
+static int sync(void)
+{
+    if (!mapped)
+        return 0;
+    if (sis_sync(500000) != 0)
+        return -1;
+    if (st.hooks.on_sync)
+        st.hooks.on_sync();
+    return 0;
+}
+
+static int swap(int vsync)
+{
+    uint32_t show, t0;
+    (void)vsync;                            /* (the retrace waited for either way: the file's head) */
+    if (!st.active || !st.double_buffer)
+        return 0;
+    show = st.front_is_a ? st.back_off : st.front_off;
+    t0 = sys_time_us();
+    if (st.hooks.wait)
+        st.hooks.wait();
+    (void)sis_set_start(show);              /* (the start first, then the retrace: the ViRGE/DX's order) */
+    (void)sis_vsync_wait(100000);
+    retrace_us += sys_time_us() - t0;
+    st.front_is_a = !st.front_is_a;
+    return RG_SWAP_TARGET;
+}
+
+static int present_front(void) { return 0; }   /* (no scaled modes) */
+
+int rg_sis6326_layout(uint32_t *front, uint32_t *back, uint32_t *z, int *pitch_bytes, int *bpp)
+{
+    if (!st.active)
+        return -1;
+    *front = st.front_off, *back = st.double_buffer ? st.back_off : 0, *z = st.depth_bits ? st.z_off : 0;
+    *pitch_bytes = st.pitch_bytes, *bpp = st.bpp;
+    return 0;
+}
+
+/* ---- 2D and the cursor (the SiS layer's) --------------------------------- */
+
+static void target(const rg_surface *s)
+{
+    sis_set_target(s->off, s->pitch_bytes, s->bpp);
+    sis_set_clip(0, 0, s->width, s->height);
+}
+
+static void copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, int w, int h)
+{
+    sis_copy_from(src->off, src->pitch_bytes, sx, sy, dx, dy, w, h);
+}
+
+static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
+{
+    sis_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? SIS_MONO_TRANSPARENT : 0u);
+}
+
+static int cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512])
+{
+    (void)off;                              /* (the chip's place for it: the file's head) */
+    return sis_cursor_load(SIS_CURSOR_OFF, and_mask, xor_mask);
+}
+
+/* ---- Opening and closing ------------------------------------------------- */
+
+static int open_screen(const rg_open *o, rg_opened *out)
+{
+    int bpp = o->color_bits ? o->color_bits : 16, i;
+    uint32_t colour, end;
+    rg_surface s;
+    if (probe() != 0)
+        return -1;
+    list_modes(NULL, 0);
+    for (i = 0; i < nmodes; i++)
+        if (modes[i].width == o->width && modes[i].height == o->height && modes[i].color_bits == bpp)
+            break;
+    if (i == nmodes) {
+        rg_set_error("no usable %dx%dx%d mode on this card (8, 15 and 16 bits only)", o->width, o->height, bpp);
+        return -1;
+    }
+    memset(&st, 0, sizeof st);
+    st.hooks = *o;
+    st.mode = smodes[i];
+    st.width = o->width;
+    st.height = o->height;
+    st.bpp = bpp;
+    st.pitch_bytes = smodes[i].pitch_bytes;
+    if (o->pitch_px > 0 && o->pitch_px * bytes_of(bpp) != st.pitch_bytes) {
+        /* (a pitch asked for, Glide's 1024 pixels: CR13 and SR0A[7:4] after the BIOS's set) */
+        const int want = o->pitch_px * bytes_of(bpp);
+        if (o->pitch_px < st.width || (want & 7) || want >= 4096) {
+            rg_set_error("a pitch of %d pixels at %dx%dx%d: rows are multiples of 8 bytes, at least the width, under "
+                         "4096 bytes", o->pitch_px, o->width, o->height, bpp);
+            return -1;
+        }
+        st.pitch_bytes = want;
+        RG_INFO("DGL-SIS6326 pitch %d px: the BIOS's %d", o->pitch_px, smodes[i].pitch_bytes / bytes_of(bpp));
+    }
+    st.double_buffer = o->double_buffer != 0;
+    st.depth_bits = o->depth_bits && bpp != 8 ? 16 : 0;
+    colour = ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
+    st.front_off = 0;
+    st.back_off = st.double_buffer ? colour : 0;
+    st.z_off = st.depth_bits ? (st.double_buffer ? 2u : 1u) * colour : 0;
+    end = (st.double_buffer ? 2u : 1u) * colour + (st.depth_bits ? colour : 0u);
+    if (end > low_room()) {
+        rg_set_error("%dx%dx%d with these buffers needs %lu bytes of the low 4 MB; %lu are free", st.width, st.height,
+                     bpp, (unsigned long)end, (unsigned long)low_room());
+        return -1;
+    }
+    if (!mapped) {
+        if (sis_map() != 0) {
+            rg_set_error("cannot map the SiS 6326's frame buffer and registers");
+            return -1;
+        }
+        mapped = 1;
+    }
+    graphics = 1;                           /* (about to leave text mode) */
+    if (sis_set_mode(&st.mode) != 0) {
+        rg_set_error("VBE mode %03x failed", st.mode.mode);
+        return -1;                          /* (the caller closes: the screen goes back) */
+    }
+    if (sis_dead) {
+        rg_set_error("the SiS 6326's engine: %s", sis_dead_why);
+        return -1;
+    }
+    if (st.pitch_bytes != st.mode.pitch_bytes && sis_set_pitch(st.pitch_bytes) != 0) {
+        rg_set_error("the pitch of %d bytes was refused", st.pitch_bytes);
+        return -1;
+    }
+    /* The texture heap: the upper 4 MB through the 8 MB window, else the low 4 MB's rest */
+    upper = sis.fb_bytes >= SIS6326_LOW_BYTES * 2u && sis_open_upper();
+    if (upper) {
+        st.heap_off = SIS6326_LOW_BYTES;
+        st.heap_end = sis.fb_bytes;
+    } else {
+        st.heap_off = ALIGN4K(end);
+        st.heap_end = low_room();
+    }
+    if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
+        st.heap_end = st.heap_off + o->heap_kb * 1024u;
+    st.active = 1;
+    /* Everything clear: both colour buffers black, depth at its farthest; then the first buffer shown */
+    st.front_is_a = 1;
+    for (i = 0; i < (st.double_buffer ? 2 : 1); i++) {
+        s.off = i ? st.back_off : st.front_off;
+        s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
+        target(&s);
+        sis_fill(0, 0, st.width, st.height, 0);
+    }
+    if (st.depth_bits) {
+        s.off = st.z_off, s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
+        target(&s);
+        sis_fill(0, 0, st.width, st.height, SIS_3D_Z_FAR);
+    }
+    if (sis_sync(500000) != 0) {
+        rg_set_error("the SiS 6326's engine: %s", sis_dead_why);
+        return -1;
+    }
+    (void)sis_set_start(st.front_off);
+    RG_INFO("DGL-SIS6326 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx, textures %06lx..%06lx (%s)", st.width,
+            st.height, st.bpp, st.pitch_bytes, (unsigned long)st.front_off, (unsigned long)st.back_off,
+            (unsigned long)st.z_off, (unsigned long)st.heap_off, (unsigned long)st.heap_end,
+            upper ? "the upper 4 MB" : "the low 4 MB");
+    memset(out, 0, sizeof *out);
+    out->width = st.width;
+    out->height = st.height;
+    out->pitch_px = st.pitch_bytes / bytes_of(bpp);
+    out->double_buffer = st.double_buffer;
+    out->depth_bits = st.depth_bits;
+    out->color_bits = st.bpp;
+    out->vsync = o->vsync != 0;
+    out->mem_start = st.heap_off;
+    out->mem_end = st.heap_end;
+    out->vram_bytes = sis.vram_bytes;
+    out->display_width = st.width;
+    out->display_height = st.height;
+    out->fit = "native";
+    return 0;
+}
+
+/* Every way out: 3D off, the cursor hidden, then the layer's own way back (the engine idled, the BIOS's text mode,
+ * every register it changed as found) */
+static void close_dev(void)
+{
+    if (!graphics)
+        return;
+    graphics = 0;
+    st.active = 0;
+    if (mapped) {
+        sis_3d_end();
+        if (!sis_dead)
+            sis_cursor_show(0);
+        sis_unmap();
+        mapped = 0;
+        upper = 0;
+        if (!sis_restore_ok)
+            RG_WARN("DGL-SIS6326 not every register read back as found: %s", sis_restore_why);
+    }
+}
+
+static int window_ok(void) { return 0; }
+static int window_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
+static int open_glos(const rg_open *o, rg_opened *out) { (void)o; (void)out; return 1; }
+
+/* ---- Reading and diagnostics -------------------------------------------- */
+
+/* The buffer's pixels as RGBA8 (bit replication to 8 bits; 8 bits a pixel as grey, the palette unknown here), rows
+ * top down from (x, y); outside the buffer black. */
+static int read_px(int front, int x, int y, int w, int h, uint8_t *rgba, int stride)
+{
+    const volatile uint8_t *fb;
+    int i, j, bpb = bytes_of(st.bpp);
+    if (!st.active)
+        return -1;
+    fb = sis.fb + color_off(front);
+    for (j = 0; j < h; j++, rgba += stride) {
+        int sy = y + j;
+        uint8_t *p = rgba;
+        if ((j & 15) == 15 && st.hooks.yield)
+            st.hooks.yield();
+        for (i = 0; i < w; i++, p += 4) {
+            int sx = x + i;
+            unsigned r = 0, g = 0, b = 0;
+            if (sx >= 0 && sx < st.width && sy >= 0 && sy < st.height) {
+                const volatile uint8_t *q = fb + (uint32_t)sy * (uint32_t)st.pitch_bytes + (uint32_t)sx * (uint32_t)bpb;
+                if (st.bpp == 8) {
+                    r = g = b = q[0];
+                } else {
+                    unsigned c = q[0] | (unsigned)q[1] << 8;
+                    if (st.bpp == 15) {
+                        r = (c >> 10) & 31, g = (c >> 5) & 31, b = c & 31;
+                        r = (r << 3) | (r >> 2), g = (g << 3) | (g >> 2), b = (b << 3) | (b >> 2);
+                    } else {
+                        r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+                        r = (r << 3) | (r >> 2), g = (g << 2) | (g >> 4), b = (b << 3) | (b >> 2);
+                    }
+                }
+            }
+            p[0] = (uint8_t)r, p[1] = (uint8_t)g, p[2] = (uint8_t)b, p[3] = 255;
+        }
+    }
+    return 0;
+}
+
+static void get_info(rg_info *i)
+{
+    *i = info;
+    i->display_width = st.active ? st.width : 0;
+    i->display_height = st.active ? st.height : 0;
+    i->picture_width = st.active ? st.width : 0;
+    i->picture_height = st.active ? st.height : 0;
+    i->fit = st.active ? "native" : NULL;
+}
+
+static void get_stats(rg_stats *s)
+{
+    memset(s, 0, sizeof *s);
+    s->retrace_us = retrace_us;
+    s->timeouts = sis_dead ? 1u : 0u;
+}
+
+static void crash_lines(void)
+{
+    if (sis_dead)
+        RG_ERR("DGL-SIS6326 the engine stopped: %s (82AA %04x)", sis_dead_why, (unsigned)sis_dead_status);
+}
+
+const rg_device rg_sis6326_device = {
+    .name = "sis6326",
+    .probe = probe,
+    .caps = caps,
+    .modes = list_modes,
+    .open = open_screen,
+    .window_ok = window_ok,
+    .window_modes = window_modes,
+    .open_glos = open_glos,
+    .close = close_dev,
+    .swap = swap,
+    .present_front = present_front,
+    .draw_buffer = draw_buffer,
+    .surface = surface,
+    .target = target,
+    .clip = sis_set_clip,
+    .fill = sis_fill,
+    .copy = sis_copy,
+    .copy_from = copy_from,
+    .image = sis_image,
+    .mono = mono,
+    .cursor_load = cursor_load,
+    .cursor_colours = sis_cursor_colours,       /* (0xRRGGBB: 6 bits a gun at any depth) */
+    .cursor_show = sis_cursor_show,
+    .cursor_move = sis_cursor_move,
+    .idle = idle,
+    .sync = sync,
+    .read = read_px,
+    .info = get_info,
+    .stats = get_stats,
+    .crash = crash_lines,
+};

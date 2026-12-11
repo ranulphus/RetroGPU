@@ -63,6 +63,7 @@ static inline void sis_wr8(uint32_t off, uint8_t v) { *(volatile uint8_t *)(sis.
 
 /* chip.c */
 int  sis_find(void);                /* 0: a 6326 on PCI (buses 0-7); sis's PCI fields filled */
+uint32_t sis_vram_size(void);       /* SR0C's memory size, read with SR05 opened and put back (before sis_map too) */
 /* 0: the extension registers open (SR05), the MMIO window on (SR0B D[6:5] = 3) with the engine's registers (SR27
  * D6), BAR1 and BAR0 mapped; the registers it changes are kept as found */
 int  sis_map(void);

@@ -6,7 +6,7 @@
 #include "sis6326/sis6326.h"
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
-#include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 
 sis_chip sis;
@@ -49,6 +49,58 @@ void sis_pci_write32(int bus, int dev, int fn, int reg, uint32_t v)
 /* SR05 = 86h opens the extension registers (A1h read back); the BIOS's mode sets may close them again */
 static void unlock(void) { sis_sr_write(SIS_SR_LOCK, 0x86); }
 
+/* The few messages the layer writes, without the C library's formatter (Glide's Open Watcom runtime links none):
+ * %d, %s, and %0Nx / %0NX / %0Nlx (lower or upper case hex in N digits) */
+static void say(char *out, int size, const char *f, ...)
+{
+    va_list ap;
+    char *o = out, *const end = out + size - 1;
+    if (size <= 0)
+        return;
+    va_start(ap, f);
+    while (*f && o < end) {
+        int width = 0, upper = 0;
+        if (*f != '%') {
+            *o++ = *f++;
+            continue;
+        }
+        f++;
+        while (*f >= '0' && *f <= '9')
+            width = width * 10 + (*f++ - '0');
+        if (*f == 'l')
+            f++;
+        if (*f == 's') {
+            const char *t = va_arg(ap, const char *);
+            while (*t && o < end)
+                *o++ = *t++;
+        } else if (*f == 'd') {
+            int v = va_arg(ap, int);
+            char d[12];
+            int n = 0;
+            unsigned u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+            do d[n++] = (char)('0' + u % 10u); while ((u /= 10u) != 0 && n < 11);
+            if (v < 0 && o < end)
+                *o++ = '-';
+            while (n && o < end)
+                *o++ = d[--n];
+        } else if (*f == 'x' || *f == 'X') {
+            unsigned long v = va_arg(ap, unsigned long);
+            int n = 8;
+            upper = *f == 'X';
+            while (n > 1 && !((v >> (4 * (n - 1))) & 15u) && n > width)
+                n--;
+            while (n && o < end) {
+                const unsigned dgt = (unsigned)(v >> (4 * --n)) & 15u;
+                *o++ = (char)(dgt < 10 ? '0' + dgt : (upper ? 'A' : 'a') + dgt - 10);
+            }
+        }
+        if (*f)
+            f++;
+    }
+    *o = 0;
+    va_end(ap);
+}
+
 int sis_find(void)
 {
     int bus, dev;
@@ -72,6 +124,18 @@ static uint32_t vram_bytes(uint8_t sr0c)
     static const uint8_t mb[8] = { 1, 2, 4, 0, 0, 2, 4, 8 };
     const unsigned code = ((sr0c & 0x10u) >> 2) | ((sr0c & 0x06u) >> 1);
     return mb[code] ? (uint32_t)mb[code] << 20 : 4u << 20;
+}
+
+uint32_t sis_vram_size(void)
+{
+    uint8_t lock, sr0c;
+    if (kept)
+        return vram_bytes(sis_found_sr[SIS_SR_MISC2]);
+    lock = sis_sr_read(SIS_SR_LOCK);
+    unlock();
+    sr0c = sis_sr_read(SIS_SR_MISC2);
+    sis_sr_write(SIS_SR_LOCK, lock == 0xA1 ? 0x86 : 0x00);      /* (the lock as found, X.Org's way) */
+    return vram_bytes(sr0c);
 }
 
 static int overlaps(uint32_t base, uint32_t limit, uint32_t lo, uint32_t hi)    /* [base, limit] and [lo, hi) */
@@ -109,20 +173,20 @@ int sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes)
                         }
                         v &= 0xFFFFFFF0u;
                         if (v && v >= lo && v < hi) {
-                            snprintf(who, (size_t)who_bytes, "%d:%d.%d BAR%d %08lx", bus, dev, fn, i, (unsigned long)v);
+                            say(who, who_bytes, "%d:%d.%d BAR%d %08lx", bus, dev, fn, i, (unsigned long)v);
                             return 1;
                         }
                     }
                     v = sis_pci_read32(bus, dev, fn, type == 1 ? 0x38 : 0x30);
                     if (type <= 1 && (v & 1) && (v & 0xFFFFF800u) >= lo && (v & 0xFFFFF800u) < hi) {
-                        snprintf(who, (size_t)who_bytes, "%d:%d.%d ROM %08lx", bus, dev, fn, (unsigned long)v);
+                        say(who, who_bytes, "%d:%d.%d ROM %08lx", bus, dev, fn, (unsigned long)v);
                         return 1;
                     }
                     if (type == 1) {                            /* a bridge's two memory windows */
                         for (i = 0; i < 2; i++) {
                             v = sis_pci_read32(bus, dev, fn, 0x20 + 4 * i);
                             if (overlaps((v & 0xFFF0u) << 16, (v & 0xFFF00000u) | 0xFFFFFu, lo, hi)) {
-                                snprintf(who, (size_t)who_bytes, "%d:%d.%d bridge window %08lx", bus, dev, fn,
+                                say(who, who_bytes, "%d:%d.%d bridge window %08lx", bus, dev, fn,
                                          (unsigned long)v);
                                 return 1;
                             }
@@ -132,7 +196,7 @@ int sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes)
                             const uint32_t b = sis_pci_read32(bus, dev, fn, 0x1C + 8 * i),
                                            l = sis_pci_read32(bus, dev, fn, 0x20 + 8 * i) | 0xFFFu;
                             if (b && overlaps(b, l, lo, hi)) {
-                                snprintf(who, (size_t)who_bytes, "%d:%d.%d CardBus window %08lx", bus, dev, fn,
+                                say(who, who_bytes, "%d:%d.%d CardBus window %08lx", bus, dev, fn,
                                          (unsigned long)b);
                                 return 1;
                             }
@@ -219,15 +283,16 @@ void sis_unmap(void)
         const uint8_t r = restore_list[i], v = sis_sr_read(r);
         if (v != sis_found_sr[r]) {
             if (sis_restore_ok)
-                snprintf(w, sizeof sis_restore_why, "SR%02X %02x, found %02x", r, v, sis_found_sr[r]);
+                say(w, (int)sizeof sis_restore_why, "SR%02X %02x, found %02x", (unsigned long)r, (unsigned long)v,
+                    (unsigned long)sis_found_sr[r]);
             sis_restore_ok = 0;
         }
     }
     sis_sr_write(SIS_SR_LOCK, sis_found_sr[SIS_SR_LOCK] == 0xA1 ? 0x86 : 0x00);
     if (sis_sr_read(SIS_SR_LOCK) != sis_found_sr[SIS_SR_LOCK]) {
         if (sis_restore_ok)
-            snprintf(w, sizeof sis_restore_why, "SR05 %02x, found %02x", sis_sr_read(SIS_SR_LOCK),
-                     sis_found_sr[SIS_SR_LOCK]);
+            say(w, (int)sizeof sis_restore_why, "SR05 %02x, found %02x", (unsigned long)sis_sr_read(SIS_SR_LOCK),
+                (unsigned long)sis_found_sr[SIS_SR_LOCK]);
         sis_restore_ok = 0;
     }
     kept = 0;
@@ -401,7 +466,7 @@ int sis_set_mode(const sis_mode *m)
         sis_dead_why = "the MMIO window reads ffff after the mode set (not decoding)";
         sis_dead_status = 0xFFFF;
     }
-    if (sis_tq_wanted && sis.mmio && !sis_dead)
+    if (sis_tq_wanted && sis.mmio && !sis_dead && (!sis.d3 || sis_3d_tq))    /* (3D keeps it off: tri.c) */
         (void)sis_tq(1);
     return 0;
 }
