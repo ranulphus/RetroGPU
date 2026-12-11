@@ -273,21 +273,30 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                 {   /* the footprint in level 0's texels */
                     const double ux = (Ax - u * Qx) / Q * tw, uy = (Ay - u * Qy) / Q * tw;
                     const double vx = (Bx - vv * Qx) / Q * th, vy = (By - vv * Qy) / Q * th;
-                    if (sr.lod_rule == 1)
+                    /* (the chip's rule with chip_span: the larger x step, log2 by exponent and mantissa) */
+                    const int lr = sr.lod_rule ? sr.lod_rule : sr.chip_span ? 7 : 8;
+                    if (lr == 1)
                         rho2 = dmax(fabs(ux) + fabs(vx), fabs(uy) + fabs(vy)), rho2 *= rho2;
-                    else if (sr.lod_rule == 2)
+                    else if (lr == 2)
                         rho2 = dmax(dmax(fabs(ux), fabs(vx)), dmax(fabs(uy), fabs(vy))), rho2 *= rho2;
-                    else if (sr.lod_rule == 3)
+                    else if (lr == 3)
                         rho2 = fabs(ux * vy - uy * vx);
-                    else if (sr.lod_rule == 4)
+                    else if (lr == 4)
                         rho2 = ux * ux + vx * vx;
-                    else if (sr.lod_rule == 5)
+                    else if (lr == 5)
                         rho2 = uy * uy + vy * vy;
-                    else if (sr.lod_rule == 6)
+                    else if (lr == 6)
                         rho2 = dmin(ux * ux + vx * vx, uy * uy + vy * vy);
+                    else if (lr == 7)
+                        rho2 = dmax(fabs(ux), fabs(vx)), rho2 *= rho2;
                     else
-                    rho2 = dmax(ux * ux + vx * vx, uy * uy + vy * vy);
+                        rho2 = dmax(ux * ux + vx * vx, uy * uy + vy * vy);
                     lambda = rho2 > 0 ? 0.5 * log(rho2) / log(2.0) : -16;
+                    if (lr == 7 && rho2 > 0) {     /* (log2 as a float's exponent and mantissa) */
+                        int e;
+                        const double m = frexp(sqrt(rho2), &e);    /* rho = m 2^e, m in [0.5, 1) */
+                        lambda = (e - 1) + (2 * m - 1);
+                    }
                     if (sr.lod_sel)
                         lambda += sr.lod_sel == 1 ? -0.5 : sr.lod_sel == 2 ? 0.5 : sr.lod_sel == 3 ? -1 : 1;
                 }

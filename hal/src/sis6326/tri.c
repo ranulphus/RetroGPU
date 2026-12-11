@@ -22,6 +22,7 @@ float sis_3d_tex_dx, sis_3d_tex_dy;
 int sis_3d_span_fix = 1;
 int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
+uint32_t sis_3d_queue_limit = 1024u, sis_3d_queue_low = 0xFFFFu, sis_3d_queue_idle;
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
 
 static struct {
@@ -41,7 +42,8 @@ static int stop(const char *why)
     return -1;
 }
 
-/* Room for n writes in the 3D queue (bounded) */
+/* Room for n writes in the 3D queue (bounded): what TSTATUS says, less the reserve that keeps no more than
+ * sis_3d_queue_limit units in flight */
 static int room(uint32_t n)
 {
     uint32_t t0;
@@ -54,7 +56,12 @@ static int room(uint32_t n)
     }
     t0 = sys_time_us();
     for (;;) {
-        sis_queue_credits = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
+        const uint32_t now = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
+        const uint32_t idle = sis_3d_queue_idle ? sis_3d_queue_idle : 0xEC0u;
+        const uint32_t keep = sis_3d_queue_limit && sis_3d_queue_limit < idle ? idle - sis_3d_queue_limit : 0u;
+        if (now < sis_3d_queue_low)
+            sis_3d_queue_low = now;
+        sis_queue_credits = now > keep ? now - keep : 0u;
         if (sis_queue_credits >= n) {
             sis_queue_credits -= n;
             return 0;
@@ -85,6 +92,8 @@ int sis_3d_begin(void)
     if (tq)
         (void)sis_tq(1);
     sis_queue_credits = 0;
+    if (sis_sync(SIS_WAIT_US) == 0)         /* (the room at idle: the limit's base) */
+        sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
     memset(&st, 0, sizeof st);
     st.src = SIS_BF_SRC_ALPHA, st.dst = SIS_BF_INV_SRC_ALPHA;    /* (Utah-GLX's default, off) */
     st.dirty = 1;
@@ -176,6 +185,7 @@ void sis_3d_texture(const sis_texture *t)
     static const uint32_t wraps_u[3] = { SIS_TEX1_WRAP_U, SIS_TEX1_MIRROR_U, SIS_TEX1_CLAMP_U };
     static const uint32_t wraps_v[3] = { SIS_TEX1_WRAP_V, SIS_TEX1_MIRROR_V, SIS_TEX1_CLAMP_V };
     static const uint32_t envs[3] = { 0u, 2u << 26 | 2u << 24, 4u << 26 | 1u << 24 };
+    static const uint32_t chip_min[6] = { 0u, 1u, 2u, 4u, 3u, 5u };     /* (GL's 3 and 4 are the chip's 4 and 3) */
     int n, last;
     st.dirty = 1;
     st.tex_on = t != NULL;
@@ -186,7 +196,7 @@ void sis_3d_texture(const sis_texture *t)
     /* (the level count as Utah-GLX wrote it whatever the levels: max(log2 w, log2 h)) */
     st.tex1 = (uint32_t)(t->fmt & 0xFF) << 24 | wraps_u[t->wrap_u % 3] | wraps_v[t->wrap_v % 3] |
               (uint32_t)(t->lw > t->lh ? t->lw : t->lh) << 8 | (t->mag_linear ? SIS_TEX1_MAG_LINEAR : 0u) |
-              ((uint32_t)t->min_filter & 7u);
+              chip_min[t->min_filter % 6];
     st.tex2 = envs[t->env % 3];
     st.tex4 = (uint32_t)t->lw << 28 | (uint32_t)t->lh << 24;
     st.border = t->border;

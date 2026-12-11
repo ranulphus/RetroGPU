@@ -200,7 +200,7 @@ typedef struct {
     int lw, lh;                     /* log2 of level 0's width and height, 0-9 (non-square allowed) */
     int levels;                     /* 1 without mipmaps; up to max(lw, lh) + 1 */
     int mag_linear;                 /* magnification: 0 NEAREST, 1 LINEAR */
-    int min_filter;                 /* SIS_MIN_*: GL's six (the chip's codes 0-5) */
+    int min_filter;                 /* SIS_MIN_*: GL's six by GL's meaning (the layer sends the chip's code) */
     int wrap_u, wrap_v;             /* SIS_WRAP_* */
     int env;                        /* SIS_ENV_* */
     int persp;                      /* perspective correction (TenTXPP) */
@@ -208,6 +208,12 @@ typedef struct {
 } sis_texture;
 enum { SIS_TEX_RGB555 = 0x50, SIS_TEX_RGB565 = 0x51, SIS_TEX_ARGB1555 = 0x52, SIS_TEX_ARGB4444 = 0x53,
        SIS_TEX_ARGB8888 = 0x73, SIS_TEX_L8 = 0x33, SIS_TEX_AL44 = 0x38, SIS_TEX_AL88 = 0x3C };
+/* GL's names: <the filter in a level>_MIP_<between levels>. The chip's codes 3 and 4 are the other way round
+ * from GL's NEAREST_MIPMAP_LINEAR and LINEAR_MIPMAP_NEAREST (the P3, ced7a0c: code 4 blends two levels, code 3
+ * never does), so the layer swaps them. Its level of detail: rho the larger of |du/dx| and |dv/dx| in level 0's
+ * texels (x's step only), lambda log2 rho taken as the float's exponent plus its mantissa less one (piecewise
+ * linear between powers of two); the nearest level rounds lambda, the blend's weight is lambda's fraction
+ * (SISTRI's tex-mip frame replayed to 9 pixels of 56,204). */
 enum { SIS_MIN_NEAREST, SIS_MIN_LINEAR, SIS_MIN_NEAREST_MIP_NEAREST, SIS_MIN_NEAREST_MIP_LINEAR,
        SIS_MIN_LINEAR_MIP_NEAREST, SIS_MIN_LINEAR_MIP_LINEAR };
 enum { SIS_WRAP_REPEAT, SIS_WRAP_MIRROR, SIS_WRAP_CLAMP };
@@ -261,6 +267,12 @@ extern int sis_3d_blend_raw;
 /* What the last sis_tri sent (for the host tests and the probes' logs) */
 extern uint32_t sis_3d_last_primset;
 extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
+/* The 3D queue's discipline. TSTATUS D[27:16] says the room in 8-byte units (3776 at idle with the split at 3;
+ * the 3D share is 28 KB, 3584), and the layer counts one unit a register write. sis_3d_queue_limit: the most units
+ * in flight (the room kept above the idle room less it; 1024 by default); 0 trusts TSTATUS to the last unit
+ * (ced7a0c: the P3's mipdiag, the first case to fill the queue, then drew differently from run to run).
+ * sis_3d_queue_low: the least room read (for the probes); sis_3d_queue_idle: the room read at sis_3d_begin. */
+extern uint32_t sis_3d_queue_limit, sis_3d_queue_low, sis_3d_queue_idle;
 
 /* tex.c: textures in video memory as Utah-GLX laid them out: each level linear, rows at their pitch (the row's
  * bytes, at least 4), levels one after another at 32-byte alignment; the pitch control (TTXnPCTL) as log2 of the

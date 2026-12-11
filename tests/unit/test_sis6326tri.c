@@ -25,6 +25,9 @@ uint8_t sis_found_sr[64];
 static uint8_t regs[0x10000], sr[64], *vram;
 static uint32_t now_us, rng = 99;
 static long budget;                     /* writes allowed since the last TSTATUS read */
+static int drain_model;                 /* 1: TSTATUS as the P3's, 3776 at idle less the writes in flight, the
+                                           engine taking a few at each read (queue_limit) */
+static long in_flight, most_in_flight;
 static int status_reads, zero_room;
 static uint32_t written;                /* bit per (slot * 8 + register) written since the last PRIMSET */
 static int fired, tend_after_fire, writes_after_fire, primsets;
@@ -46,6 +49,14 @@ static float fl(uint32_t off) { float f; memcpy(&f, regs + off, 4); return f; }
 
 uint32_t sis_rd32(uint32_t off)
 {
+    if (off == SIS_3D_STATUS && drain_model) {
+        in_flight -= (long)rnd(41);
+        if (in_flight < 0)
+            in_flight = 0;
+        status_reads++;
+        budget = 3776 - in_flight;
+        return (uint32_t)budget << 16 | (in_flight ? 0u : SIS_3D_STATUS_IDLEQE | SIS_3D_STATUS_IDLE);
+    }
     if (off == SIS_3D_STATUS) {
         /* room: often none, else up to 64 entries; the engine always idle */
         uint32_t free = rnd(4) == 0 ? 0 : rnd(65);
@@ -112,6 +123,8 @@ void sis_wr32(uint32_t off, uint32_t v)
     if (off >= 0x8800u) {
         budget--;
         CHECK(budget >= 0);
+        if (++in_flight > most_in_flight)
+            most_in_flight = in_flight;
     }
     memcpy(regs + off, &v, 4);
     if (off == SIS_3D_PRIMSET) {
@@ -135,6 +148,8 @@ void sis_wr8(uint32_t off, uint8_t v)
 {
     budget--;
     CHECK(budget >= 0);
+    if (++in_flight > most_in_flight)
+        most_in_flight = in_flight;
     regs[off] = v;
     if (off == SIS_3D_TEND) {
         CHECK(fired && !writes_after_fire);
@@ -275,6 +290,18 @@ static void state_registers(void)
         CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
         CHECK_EQ(r32(SIS_3D_TEX1) & SIS_TEX1_CLEAR_CACHE, 0u);
     }
+    {   /* GL's filters to the chip's codes: 3 and 4 swapped (the P3: the chip's 4 blends levels) */
+        static const int want[6] = { 0, 1, 2, 4, 3, 5 };
+        int f;
+        for (f = 0; f < 6; f++) {
+            t.min_filter = f;
+            sis_3d_texture(&t);
+            CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+            CHECK_EQ(r32(SIS_3D_TEX1) & 7u, (uint32_t)want[f]);
+        }
+        t.min_filter = SIS_MIN_LINEAR_MIP_LINEAR;
+        sis_3d_texture(&t);
+    }
     /* flat shading: vertex c's position in the sort */
     sis_3d_texture(NULL), want_tex = 0;
     sis_3d_flat(1), want_flat = 1;
@@ -335,6 +362,36 @@ static void span_fix(void)
     want_tex = 0;
 }
 
+/* The queue's discipline against a queue like the P3's (3776 units at idle): never more than sis_3d_queue_limit
+ * writes in flight; with no limit, up to the whole room */
+static void queue_limit(void)
+{
+    static const struct { uint32_t limit; long most; } q[] = { { 1024, 1024 }, { 256, 256 }, { 3584, 3584 }, { 0, 3776 } };
+    sis_vertex v[3];
+    unsigned k;
+    int i, j;
+    drain_model = 1, in_flight = 0;
+    sis_3d_end();
+    CHECK_EQ(sis_3d_begin(), 0);
+    CHECK_EQ(sis_3d_queue_idle, 3776);
+    sis_3d_target(0, 1280, 16, 640, 480);
+    for (k = 0; k < sizeof q / sizeof q[0]; k++) {
+        sis_3d_queue_limit = q[k].limit, most_in_flight = 0;
+        for (i = 0; i < 400; i++) {
+            for (j = 0; j < 3; j++) {
+                memset(&v[j], 0, sizeof v[j]);
+                v[j].x = (float)rnd(600), v[j].y = (float)rnd(400), v[j].w = 1, v[j].argb = 0xFF808080u;
+            }
+            CHECK_EQ(sis_tri(&v[0], &v[1], &v[2]), 0);
+        }
+        CHECK(most_in_flight <= q[k].most);
+        CHECK(most_in_flight > q[k].most - 100);    /* (and it does fill to the limit) */
+        CHECK_EQ(sis_sync(1000000), 0);
+    }
+    sis_3d_queue_limit = 1024;
+    drain_model = 0, in_flight = 0;
+}
+
 static void texture_layout(void)
 {
     sis_texture t;
@@ -388,6 +445,7 @@ int unit_main(void)
     texture_layout();
     span_fix();
     CHECK(zero_room > 10 && status_reads > 100);
+    queue_limit();
     CHECK_EQ(sis_dead, 0);
     sis_3d_end();
     CHECK_EQ(sr[SIS_SR_3D] & 4, 0);

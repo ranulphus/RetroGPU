@@ -33,9 +33,10 @@ typedef struct {
      * fog bytes rounded and clamped), 2 unrounded (for fitting); OpenGL's reference never has it. */
     int chip_span, centre_fix;
     double chip_bias;
-    /* (fitting the chip's level of detail, SISTRI mipdiag: lod_rule the footprint's measure, 0 OpenGL's (the longer
-     * of the x and y steps), 1 the longer sum |du| + |dv|, 2 the largest single step, 3 the area's root, 4 x's step,
-     * 5 y's, 6 the shorter; lod_sel a bias on lambda, 0 none, 1 -0.5, 2 +0.5, 3 -1, 4 +1) */
+    /* lod_rule, the level of detail's footprint: 0 the chip's with chip_span (7), else OpenGL's (8); for fitting:
+     * 1 the longer sum |du| + |dv|, 2 the largest single step, 3 the area's root, 4 x's step, 5 y's, 6 the
+     * shorter, 7 the chip's (sis6326.h: max(|du/dx|, |dv/dx|), log2 as exponent plus mantissa less one), 8
+     * OpenGL's (the longer of the x and y steps). lod_sel a bias on lambda: 0 none, 1 -0.5, 2 +0.5, 3 -1, 4 +1 */
     int lod_rule, lod_sel;
     int tex, env, lw, lh, levels, mag_linear, min_filter, wrap_u, wrap_v, persp, has_alpha;
     uint32_t *texel[10];            /* each level as ARGB8888, rows of its width */
