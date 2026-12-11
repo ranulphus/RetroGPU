@@ -5,6 +5,9 @@
 #include <stdint.h>
 
 void     dgl_vram_init(uint32_t start, uint32_t end);
+/* Two regions, [start1, end1) below [start2, end2) (end1 <= start2): the gap between them a used block that is never
+ * freed, so free blocks either side never merge across it. An empty region is left out. */
+void     dgl_vram_init2(uint32_t start1, uint32_t end1, uint32_t start2, uint32_t end2);
 int      dgl_vram_alloc(uint32_t size, uint32_t *off);     /* 0 ok, -1 out of memory */
 void     dgl_vram_free(uint32_t off);
 uint32_t dgl_vram_used(void);

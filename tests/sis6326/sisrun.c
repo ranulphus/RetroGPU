@@ -88,18 +88,32 @@ int sisrun_open(void)
         hx_done(1);
         return -1;
     }
+    sisrun_step("take the card: map BAR1 and BAR0's first 64 KB before any register is read (GLOS gives a "
+                "machine's program the card's own ports so)");
+    if (sis_take() != 0) {
+        hx_test("map", 0, "6326 at %d:%d: BAR0 %08lx or BAR1 %08lx not mapped", sis.bus, sis.dev,
+                (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
+        hx_done(1);
+        return -1;
+    }
+    if (!sis_regs_real()) {                 /* (a virtual VGA's registers even so: nothing to test) */
+        hx_test("map", 0, "6326 at %d:%d: %s", sis.bus, sis.dev, sis_virtual_why);
+        sis_release();
+        hx_done(1);
+        return -1;
+    }
     sisrun_step("list the VBE modes (4F00, 4F01 each) before anything is changed");
     (void)sis_list_modes(m, 64);
     vbe_line("before the layer opens the chip");
     sisrun_step("open SR05, the MMIO window on (SR0B D[6:5]=3, SR27 D6), map BAR0 and BAR1");
     {
-        const int m = sis_map();
-        if (m == -2) {                      /* (a virtual VGA's registers: nothing to test, nothing to put back) */
+        const int mr = sis_map();
+        if (mr == -2) {                      /* (a virtual VGA's registers: nothing to test, nothing to put back) */
             hx_test("map", 0, "6326 at %d:%d: %s", sis.bus, sis.dev, sis_virtual_why);
             hx_done(1);
             return -1;
         }
-        if (m < 0) {
+        if (mr < 0) {
             hx_test("map", 0, "6326 at %d:%d: BAR0 %08lx or BAR1 %08lx not mapped", sis.bus, sis.dev,
                     (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
             sis_unmap();

@@ -22,6 +22,7 @@
 #include "sis6326/sis6326.h"
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 #include <string.h>
 
 #define ALIGN4K(x) (((x) + 4095u) & ~4095u)
@@ -57,7 +58,15 @@ static int probe(void)
         rg_set_error("no SiS 6326 found");
         return -1;
     }
-    if (!sis_regs_real()) {                 /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
+    /* The card taken before its registers or the BIOS's modes are read (GLOS gives a machine's program the card's
+       own ports with its first mapping of it), kept for the modes and the open; then the registers judged */
+    if (sis_take() != 0) {
+        rg_set_error("cannot map the SiS 6326's frame buffer (%08lx) and registers (%08lx)",
+                     (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
+        return -1;
+    }
+    if (!sis_regs_real()) {                 /* (a virtual VGA's still) */
+        sis_release();
         rg_set_error("SiS 6326 registers not reachable: %s", sis_virtual_why);
         return -1;
     }
@@ -179,8 +188,13 @@ static int swap(int vsync)
     t0 = sys_time_us();
     if (hooks.wait)
         hooks.wait();
-    (void)sis_set_start(show);              /* (the start first, then the retrace: the ViRGE/DX's order) */
-    (void)sis_vsync_wait(100000);
+    {
+        const int o = PROF_SWITCH(PROF_FLIP);
+        (void)sis_set_start(show);          /* (the start first, then the retrace: the ViRGE/DX's order) */
+        (void)PROF_SWITCH(PROF_VSYNC);
+        (void)sis_vsync_wait(100000);
+        PROF_BACK(o);
+    }
     retrace_us += sys_time_us() - t0;
     st.front_is_a = !st.front_is_a;
     return RG_SWAP_TARGET;
@@ -314,6 +328,11 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
         st.heap_end = st.heap_off + o->heap_kb * 1024u;
+    /* ... and beside the upper 4 MB the low 4 MB's rest (2 MB at 640x480x16 with two buffers and Z: GLBENCH's Toy
+       Town on 39eb33a needed more than the upper 4 MB, evicting and writing its textures again every frame) */
+    st.low_heap_off = st.low_heap_end = 0;
+    if (st.upper && !o->heap_kb && ALIGN4K(end) + 0x10000u <= low_room())
+        st.low_heap_off = ALIGN4K(end), st.low_heap_end = low_room();
     st.active = 1;
     /* Everything clear: both colour buffers black, depth at its farthest; then the first buffer shown (8284 D31 an
        earlier program's 3D drawing left cleared first: recover.c) */
@@ -335,10 +354,11 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     (void)sis_set_start(st.front_off);
-    RG_INFO("DGL-SIS6326 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx, textures %06lx..%06lx (%s)", st.width,
-            st.height, st.bpp, st.pitch_bytes, (unsigned long)st.front_off, (unsigned long)st.back_off,
+    RG_INFO("DGL-SIS6326 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx, textures %06lx..%06lx (%s) and %06lx..%06lx",
+            st.width, st.height, st.bpp, st.pitch_bytes, (unsigned long)st.front_off, (unsigned long)st.back_off,
             (unsigned long)st.z_off, (unsigned long)st.heap_off, (unsigned long)st.heap_end,
-            st.upper ? "the upper 4 MB" : "the low 4 MB");
+            st.upper ? "the upper 4 MB" : "the low 4 MB", (unsigned long)st.low_heap_off,
+            (unsigned long)st.low_heap_end);
     memset(out, 0, sizeof *out);
     out->width = st.width;
     out->height = st.height;

@@ -11,6 +11,7 @@
 #include "sis6326/sis6326.h"
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 
 int sis_dead;
 const char *sis_dead_why = "";
@@ -86,13 +87,9 @@ int sis_wait_over(sis_wait *w, uint32_t timeout_us, uint32_t min_polls)
  * the layer has set a mode the engine has had nothing to do (and in text mode the MMIO window may not decode: the
  * P3's first run read ffff there), so there is nothing to wait for. Each poll reads two or three registers: 2
  * polls a microsecond of the bound at least. */
-static int wait_idle(uint32_t timeout_us, const char *why)
+static int wait_idle_polls(uint32_t timeout_us, const char *why)
 {
     sis_wait w = { 0, 0, 0 };
-    if (!sis.mmio || !sis.mode_bpp)
-        return 0;
-    if (sis_dead)
-        return -1;
     for (;;) {
         if (!busy_now() && !busy_now())
             return 0;
@@ -106,6 +103,28 @@ static int wait_idle(uint32_t timeout_us, const char *why)
             return -1;
         }
     }
+}
+
+/* (DOS-GL's PROF builds: the time as the fifo stage's, cause flush; queue.c's tri.c note) */
+static int wait_idle(uint32_t timeout_us, const char *why)
+{
+    if (!sis.mmio || !sis.mode_bpp)
+        return 0;
+    if (sis_dead)
+        return -1;
+#ifdef MGA_PROF
+    {
+        const int o = prof_switch(PROF_FIFO);
+        const uint64_t t0 = prof_rdtsc();
+        const int r = wait_idle_polls(timeout_us, why);
+        prof_wcyc[PROF_W_FLUSH] += prof_rdtsc() - t0;
+        prof_wn[PROF_W_FLUSH]++;
+        prof_back(o);
+        return r;
+    }
+#else
+    return wait_idle_polls(timeout_us, why);
+#endif
 }
 
 int sis_sync(uint32_t timeout_us) { return wait_idle(timeout_us, "an idle wait"); }

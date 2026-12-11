@@ -72,6 +72,10 @@ static inline void sis_wr8(uint32_t off, uint8_t v) { *(volatile uint8_t *)(sis.
 /* chip.c */
 int  sis_find(void);                /* 0: a 6326 on PCI (buses 0-7); sis's PCI fields filled */
 uint32_t sis_vram_size(void);       /* SR0C's memory size, read with SR05 opened and put back (before sis_map too) */
+/* The card taken (BAR1 and BAR0's first 64 KB mapped) before any register is read: under GLOS a program in a
+ * machine gets the card's own VGA ports so. sis_map takes it; sis_unmap lets go last. 0, or -1 (not mapped) */
+int  sis_take(void);
+void sis_release(void);
 /* 1: 3C4/3C5 reach the card's own sequencer (SR05 reads A1h after the unlock, SR0C not 0); 0: a virtual VGA's
  * (GLOS's NDOS machine for an unmarked program), sis_virtual_why saying what was read. sis_map returns -2 then. */
 int  sis_regs_real(void);

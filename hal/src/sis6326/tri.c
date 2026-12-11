@@ -12,7 +12,24 @@
 #include "sis6326/sis6326.h"
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 #include <string.h>
+
+/* Stage timers (DOS-GL's make PROF=1; DGL-PROF lines with DGL_STATS=2), the Matrox set-up's stages reused: splane
+ * is sis_tri's arithmetic (sort, direction, gradients, the span start's centring), sinc its register writes, strap
+ * the state registers (emit), fifo the waits for the queue's room (room) and for idle (queue.c's sis_sync); wr
+ * counts the register writes, fiford the TSTATUS reads. Nothing in other builds. */
+#ifdef MGA_PROF
+#  define WAIT_BEGIN(o, t0) ((o) = prof_switch(PROF_FIFO), (t0) = prof_rdtsc())
+#  define WAIT_END(o, t0)   (prof_wcyc[PROF_W_FIFO] += prof_rdtsc() - (t0), prof_wn[PROF_W_FIFO]++, prof_back(o))
+#  define TSTATUS_READ()    (prof_fifo_rd++)
+#  define WRITES(n)         (prof_wr += (n))
+#else
+#  define WAIT_BEGIN(o, t0) ((void)(o), (void)(t0))
+#  define WAIT_END(o, t0)   ((void)(o), (void)(t0))
+#  define TSTATUS_READ()    ((void)0)
+#  define WRITES(n)         ((void)0)
+#endif
 
 /* (the P3, 2026-12-11: the chip samples pixels at whole coordinates, so OpenGL's centres need -0.5) */
 float sis_3d_xy_bias = -0.5f, sis_3d_uv_bias;
@@ -51,7 +68,8 @@ static int stop(const char *why)
 static int room(uint32_t n)
 {
     sis_wait w = { 0, 0, 0 };
-    int waited = 0;
+    int waited = 0, prof_o = 0;
+    uint64_t prof_t0 = 0;
     if (sis_dead)
         return -1;
     if (sis_queue_credits >= n) {
@@ -76,16 +94,22 @@ static int room(uint32_t n)
         const uint32_t now = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
         const uint32_t idle = sis_3d_queue_idle ? sis_3d_queue_idle : 0xEC0u;
         const uint32_t keep = sis_3d_queue_limit && sis_3d_queue_limit < idle ? idle - sis_3d_queue_limit : 0u;
+        TSTATUS_READ();
         if (now < sis_3d_queue_low)
             sis_3d_queue_low = now;
         sis_queue_credits = now > keep ? now - keep : 0u;
         if (sis_queue_credits >= n) {
             sis_queue_credits -= n;
+            if (waited)
+                WAIT_END(prof_o, prof_t0);
             return 0;
         }
-        if (!waited++)
+        if (!waited++) {
             sis_3d_queue_waits++;
+            WAIT_BEGIN(prof_o, prof_t0);
+        }
         if (sis_wait_over(&w, SIS_WAIT_US, 4u * SIS_WAIT_US)) {
+            WAIT_END(prof_o, prof_t0);
             sis_dead_polls = w.polls, sis_dead_us = w.elapsed;
             return stop("the 3D queue never had room");
         }
@@ -307,7 +331,7 @@ static uint32_t enables(void)
 }
 
 /* The state registers, as Utah-GLX's sis6326DDUpdateState sends them (the texture's first) */
-static int emit(void)
+static int emit_regs(void)
 {
     int n;
     if (sis_3d_idle_before_state && sis_sync(SIS_WAIT_US) < 0)
@@ -340,8 +364,21 @@ static int emit(void)
     sis_wr32(SIS_3D_DBASE, st.dbase);
     sis_wr32(SIS_3D_CLIP_TB, st.clip_tb);
     sis_wr32(SIS_3D_CLIP_LR, st.clip_lr);
+    WRITES(st.tex_on ? 32u : 11u);
     st.dirty = 0;
     return 0;
+}
+
+static int emit(void)
+{
+#ifdef MGA_PROF
+    const int o = prof_switch(PROF_STRAP);
+    const int r = emit_regs();
+    prof_back(o);
+    return r;
+#else
+    return emit_regs();
+#endif
 }
 
 static uint32_t fbits(float f)
@@ -351,7 +388,7 @@ static uint32_t fbits(float f)
     return u;
 }
 
-int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
+static int tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
 {
     const sis_vertex *v[3];
     float x[3], y[3], area, su[3], sv[3], sw[3];
@@ -452,8 +489,10 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
 #undef DDX
 #undef DDY
     }
+    (void)PROF_SWITCH(PROF_SINC);           /* (sis_tri goes back to its caller's stage) */
     if (room(2u + 3u * (4u + (st.fog_on || st.spec ? 1u : 0u) + (st.tex_on ? 3u : 0u))) < 0)
         return -1;
+    WRITES(2u + 3u * (4u + (st.fog_on || st.spec ? 1u : 0u) + (st.tex_on ? 3u : 0u)));
     sis_wr32(SIS_3D_PRIMSET, prim);
     for (i = 0; i < 3; i++) {
         const uint32_t base = SIS_3D_VERTEX(i);
@@ -479,4 +518,16 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
     if (sis_3d_queue_mode == SIS_QM_SYNC && sis_sync(SIS_WAIT_US) < 0)
         return -1;
     return 0;
+}
+
+int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
+{
+#ifdef MGA_PROF
+    const int o = prof_switch(PROF_SPLANE);
+    const int r = tri(a, b, c);
+    prof_back(o);
+    return r;
+#else
+    return tri(a, b, c);
+#endif
 }

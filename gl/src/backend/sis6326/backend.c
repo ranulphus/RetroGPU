@@ -26,14 +26,17 @@
  *     W at most 1, as Utah-GLX keeps it; the divide is unchanged by the scale).
  * Lines and points are drawn as quads. Clears are the 2D engine's fills (DGL_SIS6326_CLEAR=3d: the 3D engine's
  * rectangle). A stopped engine is brought back mid-run by the layer's recovery steps, or the program ends with the
- * reason. Textures live in the device's heap (the upper 4 MB), written by the CPU, evicted oldest first. */
+ * reason. Textures live in the device's heap (the upper 4 MB, and the low 4 MB's rest beside it), written by the CPU,
+ * evicted oldest first. */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
 #include "rg/sis6326_dev.h"
 #include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
 #include "mga/prof.h"
+#include "mga/sys.h"
 #include "mga/fp.h"
 #include <math.h>
 #include <stdlib.h>
@@ -975,8 +978,47 @@ static void tex_reset(uint32_t start, uint32_t end)
             free(t->be);
             t->be = NULL;
         }
-    dgl_vram_init(start, end);
+    /* (the device's heap, and below it the low 4 MB's rest when the heap is the upper 4 MB) */
+    if (start == rg_sis6326.heap_off && rg_sis6326.low_heap_end > rg_sis6326.low_heap_off &&
+        rg_sis6326.low_heap_end <= start)
+        dgl_vram_init2(rg_sis6326.low_heap_off, rg_sis6326.low_heap_end, start, end);
+    else
+        dgl_vram_init(start, end);
 }
+
+#ifdef MGA_PROF
+/* DGL-MICRO (PROF builds, DGL_STATS=3, at start): what single operations cost on this PC, in cycles, so the
+ * DGL-SIS6326 line's counts read as time: a register write (16 at a time from idle, to the 2D foreground colour,
+ * which every 2D command sets anew), a TSTATUS read (a poll of the queue's room), a clock read (sys_time_us: DJGPP's
+ * uclock, trapped under GLOS) */
+static volatile uint32_t micro_out;
+
+static void prof_micro(void)
+{
+    uint64_t t0, wr = 0, rd, clk;
+    int i, r;
+    if (!rg_sis6326.active || sis_3d_sync(500000) < 0)
+        return;
+    for (r = 0; r < 50; r++) {
+        (void)sis_3d_sync(500000);
+        t0 = prof_rdtsc();
+        for (i = 0; i < 16; i++)
+            sis_wr32(SIS_2D_FG, 0);
+        wr += prof_rdtsc() - t0;
+    }
+    (void)sis_3d_sync(500000);
+    t0 = prof_rdtsc();
+    for (i = 0; i < 1000; i++)
+        micro_out = sis_rd32(SIS_3D_STATUS);
+    rd = (prof_rdtsc() - t0) / 1000;
+    t0 = prof_rdtsc();
+    for (i = 0; i < 20; i++)
+        micro_out = sys_time_us();
+    clk = (prof_rdtsc() - t0) / 20;
+    DGL_ERR("DGL-MICRO sis6326 write=%lu tstatus_read=%lu clock_read=%lu (cycles each)", (unsigned long)(wr / 800),
+            (unsigned long)rd, (unsigned long)clk);
+}
+#endif
 
 static void stats(dgl_be_stats *s)
 {
@@ -999,4 +1041,7 @@ const dgl_backend dgl_sis6326_backend = {
     .tex_store = tex_store,
     .tex_change = NULL,
     .stats = stats,
+#ifdef MGA_PROF
+    .prof_micro = prof_micro,
+#endif
 };

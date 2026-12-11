@@ -50,6 +50,30 @@ __attribute__((used)) char __sisprobe_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 
 #define SIS_VENDOR 0x1039
 #define SIS_6326   0x6326
 #define MMIO_BYTES 0x10000u
+#define TAKE_FB_BYTES 0x10000u
+
+/* The card taken before any register is read: BAR1 and BAR0's first 64 KB mapped, kept to the end. Under GLOS a
+ * program in a machine gets the card's own VGA ports with its first mapping of the card. */
+static volatile void *take_fb, *take_mm;
+
+static void take(uint32_t bar0, uint32_t bar1)
+{
+    const uint32_t b0 = bar0 & 0xFFFFFFF0u, b1 = bar1 & 0xFFFFFFF0u;
+    take_fb = !(bar0 & 1) && b0 ? sys_map_phys(b0, TAKE_FB_BYTES) : NULL;
+    take_mm = !(bar1 & 1) && b1 ? sys_map_phys(b1, MMIO_BYTES) : NULL;
+    hx_log("SISPROBE-TAKE BAR0 %08lx %s, BAR1 %08lx %s (mapped before any register is read: under GLOS a machine's "
+           "program gets the card's own ports so)", (unsigned long)b0, take_fb ? "mapped" : "NOT mapped",
+           (unsigned long)b1, take_mm ? "mapped" : "NOT mapped");
+}
+
+static void release(void)
+{
+    if (take_fb)
+        sys_unmap_phys(take_fb, TAKE_FB_BYTES);
+    if (take_mm)
+        sys_unmap_phys(take_mm, MMIO_BYTES);
+    take_fb = take_mm = NULL;
+}
 
 static uint16_t crtc = 0x3D4;                   /* the CRTC's index port: 3D4, or 3B4 when MISC bit 0 is clear */
 
@@ -500,6 +524,7 @@ int main(int argc, char **argv)
                (unsigned long)b, b ? (unsigned long)((b & (0u - b)) >> 10) : 0ul);
     }
     bios_line();
+    take(bar0, bar1);
 
     /* The mode in force (the BIOS data area's mode byte, VBE 4F03) and, for a VBE mode, its bytes per line */
     vbuf = (uint8_t *)sys_dos_alloc(1024, &vseg);
@@ -601,8 +626,10 @@ int main(int argc, char **argv)
     hx_test("restore", sr05_back == sr05_raw && cr80_back == cr80_raw && cr80_post == cr80_pre,
             "SR05 %02x CR80 %02x (%02x with SR05 closed) as found %02x %02x (%02x); index ports back to %02x %02x",
             sr05_back, cr80_back, cr80_post, sr05_raw, cr80_raw, cr80_pre, idx_sr, idx_cr);
-    if (!real)
+    if (!real) {
+        release();
         hx_done(1);
+    }
 
     decode_lines(rev, bar0, cfg[15]);
     if (now_bpl)
@@ -667,5 +694,6 @@ int main(int argc, char **argv)
 
     /* Last: the MMIO window, read only, if the BIOS left it at BAR1 */
     mmio_lines(bar1, no3d);
+    release();
     hx_done(0);
 }

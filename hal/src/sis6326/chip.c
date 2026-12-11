@@ -128,6 +128,39 @@ static uint32_t vram_bytes(uint8_t sr0c)
     return mb[code] ? (uint32_t)mb[code] << 20 : 4u << 20;
 }
 
+/* The card taken before any of its registers is read: BAR1 (the MMIO window, all 64 KB) and BAR0's first 64 KB
+ * mapped. Under GLOS a program in a machine gets the card's own VGA ports with its first mapping of the card; until
+ * then 3C4/3C5 are a virtual VGA's (the P3's GLQuake on 39eb33a: its probe read the sequencer before anything was
+ * mapped, saw the virtual one, and DOS-GL drew in software). Kept until sis_unmap has put the registers back. */
+#define TAKE_FB_BYTES 0x10000u
+static volatile void *take_fb, *take_mmio;
+
+int sis_take(void)
+{
+    if (take_fb && take_mmio)
+        return 0;
+    if (!sis.fb_phys || !sis.mmio_phys)
+        return -1;
+    if (!take_mmio)
+        take_mmio = sys_map_phys(sis.mmio_phys, SIS6326_MMIO_BYTES);
+    if (!take_fb)
+        take_fb = sys_map_phys(sis.fb_phys, TAKE_FB_BYTES);
+    if (!take_fb || !take_mmio) {
+        sis_release();
+        return -1;
+    }
+    return 0;
+}
+
+void sis_release(void)
+{
+    if (take_fb)
+        sys_unmap_phys(take_fb, TAKE_FB_BYTES);
+    if (take_mmio)
+        sys_unmap_phys(take_mmio, SIS6326_MMIO_BYTES);
+    take_fb = take_mmio = NULL;
+}
+
 /* Whether 3C4/3C5 reach the card's own sequencer: SR05 reads A1h after the unlock (86h) on the 6326, and SR0C (the
  * memory size and more; 56h on the P3's 8 MB card) isn't 0. A virtual VGA's give neither (GLOS API 2.22: an unmarked
  * DOS program runs in an NDOS machine whose VGA ports are virtual until it goes full-screen; the P3's SISTRI read
@@ -293,10 +326,12 @@ int sis_map(void)
 {
     char who[64];
     int i;
-    if (!sis.fb_phys || !sis.mmio_phys)
+    if (!sis.fb_phys || !sis.mmio_phys || sis_take() != 0)
         return -1;
-    if (!kept && !sis_regs_real())
+    if (!kept && !sis_regs_real()) {
+        sis_release();
         return -2;                          /* (not the card's registers: sis_virtual_why) */
+    }
     if (!kept) {
         sis_found_sr[SIS_SR_LOCK] = sis_sr_read(SIS_SR_LOCK);
         unlock();
@@ -347,8 +382,10 @@ void sis_unmap(void)
         sys_unmap_phys(sis.mmio, SIS6326_MMIO_BYTES);
     sis.fb = sis.mmio = NULL;
     sis.tq = 0, sis.upper = 0;
-    if (!kept)
+    if (!kept) {
+        sis_release();
         return;
+    }
     /* Every register the layer may have changed, as found, read back while still open; then the lock as found
        (X.Org's sisRestoreExtRegisterLock: 86h if it read A1h, else 00h) */
     unlock();
@@ -373,6 +410,7 @@ void sis_unmap(void)
         sis_restore_ok = 0;
     }
     kept = 0;
+    sis_release();                          /* (last: the registers were put back through the card's own ports) */
 }
 
 /* ---- Modes through the BIOS ------------------------------------------------------------------------------- */
