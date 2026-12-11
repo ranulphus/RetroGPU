@@ -28,6 +28,7 @@ static long budget;                     /* writes allowed since the last TSTATUS
 static int drain_model;                 /* 1: TSTATUS as the P3's, 3776 at idle less the writes in flight, the
                                            engine taking a few at each read (queue_limit) */
 static long in_flight, most_in_flight;
+static int state_sent_busy;             /* a state register written with writes in flight */
 static int status_reads, zero_room;
 static uint32_t written;                /* bit per (slot * 8 + register) written since the last PRIMSET */
 static int fired, tend_after_fire, writes_after_fire, primsets;
@@ -123,6 +124,8 @@ void sis_wr32(uint32_t off, uint32_t v)
     if (off >= 0x8800u) {
         budget--;
         CHECK(budget >= 0);
+        if (drain_model && off == SIS_3D_ZSET && in_flight)
+            state_sent_busy = 1;
         if (++in_flight > most_in_flight)
             most_in_flight = in_flight;
     }
@@ -362,11 +365,14 @@ static void span_fix(void)
     want_tex = 0;
 }
 
-/* The queue's discipline against a queue like the P3's (3776 units at idle): never more than sis_3d_queue_limit
- * writes in flight; with no limit, up to the whole room */
+/* The queue's disciplines against a queue like the P3's (3776 units at idle): SIS_QM_POLL never more than
+ * sis_3d_queue_limit writes in flight (with no limit, up to the whole room); SIS_QM_DRAIN writes only from idle, up
+ * to the limit; SIS_QM_SYNC one triangle (and its state) at a time */
 static void queue_limit(void)
 {
-    static const struct { uint32_t limit; long most; } q[] = { { 1024, 1024 }, { 256, 256 }, { 3584, 3584 }, { 0, 3776 } };
+    static const struct { int mode; uint32_t limit; long most; } q[] = {
+        { SIS_QM_POLL, 1024, 1024 }, { SIS_QM_POLL, 256, 256 }, { SIS_QM_POLL, 3584, 3584 }, { SIS_QM_POLL, 0, 3776 },
+        { SIS_QM_DRAIN, 1024, 1024 }, { SIS_QM_DRAIN, 0, 3776 }, { SIS_QM_SYNC, 1024, 56 } };
     sis_vertex v[3];
     unsigned k;
     int i, j;
@@ -376,19 +382,37 @@ static void queue_limit(void)
     CHECK_EQ(sis_3d_queue_idle, 3776);
     sis_3d_target(0, 1280, 16, 640, 480);
     for (k = 0; k < sizeof q / sizeof q[0]; k++) {
-        sis_3d_queue_limit = q[k].limit, most_in_flight = 0;
+        sis_3d_queue_mode = q[k].mode, sis_3d_queue_limit = q[k].limit, most_in_flight = 0;
         for (i = 0; i < 400; i++) {
             for (j = 0; j < 3; j++) {
                 memset(&v[j], 0, sizeof v[j]);
                 v[j].x = (float)rnd(600), v[j].y = (float)rnd(400), v[j].w = 1, v[j].argb = 0xFF808080u;
             }
+            if (i % 50 == 0)
+                sis_3d_blend(i % 100 == 0, SIS_BF_ONE, SIS_BF_ZERO);     /* (the state now and then) */
             CHECK_EQ(sis_tri(&v[0], &v[1], &v[2]), 0);
+            if (q[k].mode == SIS_QM_SYNC)
+                CHECK_EQ(in_flight, 0);
         }
         CHECK(most_in_flight <= q[k].most);
-        CHECK(most_in_flight > q[k].most - 100);    /* (and it does fill to the limit) */
+        if (q[k].mode != SIS_QM_SYNC)
+            CHECK(most_in_flight > q[k].most - 100);    /* (and it does fill to the limit) */
         CHECK_EQ(sis_sync(1000000), 0);
     }
-    sis_3d_queue_limit = 1024;
+    /* the state sent only from idle when asked */
+    sis_3d_queue_mode = SIS_QM_POLL, sis_3d_queue_limit = 0, sis_3d_idle_before_state = 1;
+    for (i = 0; i < 40; i++) {
+        for (j = 0; j < 3; j++) {
+            memset(&v[j], 0, sizeof v[j]);
+            v[j].x = (float)rnd(600), v[j].y = (float)rnd(400), v[j].w = 1, v[j].argb = 0xFF808080u;
+        }
+        sis_3d_blend(i & 1, SIS_BF_ONE, SIS_BF_ZERO);
+        state_sent_busy = 0;
+        CHECK_EQ(sis_tri(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(state_sent_busy, 0);
+    }
+    sis_3d_idle_before_state = 0;
+    sis_3d_queue_mode = SIS_QM_SYNC, sis_3d_queue_limit = 1024;
     drain_model = 0, in_flight = 0;
 }
 

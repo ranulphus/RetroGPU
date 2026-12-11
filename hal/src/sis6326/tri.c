@@ -23,6 +23,7 @@ int sis_3d_span_fix = 1;
 int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
 uint32_t sis_3d_queue_limit = 1024u, sis_3d_queue_low = 0xFFFFu, sis_3d_queue_idle;
+int sis_3d_queue_mode = SIS_QM_SYNC, sis_3d_idle_before_state, sis_3d_tex_cache = 2;
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
 
 static struct {
@@ -42,8 +43,8 @@ static int stop(const char *why)
     return -1;
 }
 
-/* Room for n writes in the 3D queue (bounded): what TSTATUS says, less the reserve that keeps no more than
- * sis_3d_queue_limit units in flight */
+/* Room for n writes in the 3D queue (bounded). SIS_QM_DRAIN: from idle, up to the limit; else what TSTATUS says,
+ * less the reserve that keeps no more than sis_3d_queue_limit units in flight */
 static int room(uint32_t n)
 {
     uint32_t t0;
@@ -51,6 +52,20 @@ static int room(uint32_t n)
     if (sis_dead)
         return -1;
     if (sis_queue_credits >= n) {
+        sis_queue_credits -= n;
+        return 0;
+    }
+    if (sis_3d_queue_mode == SIS_QM_DRAIN) {
+        uint32_t now;
+        sis_3d_queue_waits++;
+        if (sis_sync(SIS_WAIT_US) < 0)
+            return stop("the 3D engine never went idle");
+        now = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
+        if (now < sis_3d_queue_low)
+            sis_3d_queue_low = now;
+        sis_queue_credits = sis_3d_queue_limit && sis_3d_queue_limit < now ? sis_3d_queue_limit : now;
+        if (sis_queue_credits < n)
+            return stop("the idle 3D queue had no room");
         sis_queue_credits -= n;
         return 0;
     }
@@ -223,7 +238,7 @@ static uint32_t enables(void)
     if (st.spec) e |= SIS_EN_SPECULAR;
     if (st.dither) e |= SIS_EN_DITHER;
     if (st.tex_on) {
-        e |= SIS_EN_TEXMAP | SIS_EN_TEXCACHE | SIS_EN_LARGECACHE;
+        e |= SIS_EN_TEXMAP | (sis_3d_tex_cache > 0 ? SIS_EN_TEXCACHE : 0u) | (sis_3d_tex_cache > 1 ? SIS_EN_LARGECACHE : 0u);
         if (st.persp) e |= SIS_EN_TEXPERSP;
     }
     return e;
@@ -233,9 +248,11 @@ static uint32_t enables(void)
 static int emit(void)
 {
     int n;
-    if (room(st.tex_on ? 33 : 12) < 0)
+    if (sis_3d_idle_before_state && sis_sync(SIS_WAIT_US) < 0)
         return -1;
-    if (st.tex_on) {
+    if (st.tex_on) {                        /* (in two parts: without the Turbo Queue the room is 32) */
+        if (room(21) < 0)
+            return -1;
         sis_wr32(SIS_3D_TEX1, st.tex1 | (st.clear_cache ? SIS_TEX1_CLEAR_CACHE : 0u));
         sis_wr32(SIS_3D_TEX2, st.tex2);
         sis_wr32(SIS_3D_TEX3, 0);
@@ -248,6 +265,8 @@ static int emit(void)
         sis_wr32(SIS_3D_TEXCR, 0x00FFFFFFu);    /* (luminance texels take their colour from TTXCR: white) */
         st.clear_cache = 0;
     }
+    if (room(11) < 0)
+        return -1;
     sis_wr32(SIS_3D_ZSET, st.zset);
     sis_wr32(SIS_3D_ZBASE, st.zbase);
     sis_wr32(SIS_3D_ASET, st.aset);
@@ -395,5 +414,7 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
     sis_wr8(SIS_3D_TEND, 0xFF);
     sis_3d_last_primset = prim;
     sis_3d_triangles++;
+    if (sis_3d_queue_mode == SIS_QM_SYNC && sis_sync(SIS_WAIT_US) < 0)
+        return -1;
     return 0;
 }

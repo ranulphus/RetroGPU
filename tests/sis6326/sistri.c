@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [qlimit=N]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [qmode=M] [qlimit=N]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -32,10 +32,12 @@
  *   mipdiag   only the level-of-detail checks (mip-nn, mip-nl, mip-ln, mip-ll: GL's mipmap filters): flat
  *             levels, the level (or the blend of two) each of 384 samples shows against the chip's rule (and
  *             OpenGL's), at 16 scales and 12 shapes (SISTRI-MIP lines: the pixels)
- *   qdiag     only the queue check: mip-nn's screen drawn again and again under each queue discipline (SISTRI-Q
- *             lines: CRC, pixels unlike the one-triangle-at-a-time frame); passes when the layer's default draws
+ *   qdiag     only the queue check: small triangles (mip-nn's screen, the state before each, Gouraud cells)
+ *             under each queue discipline, the Turbo Queue off, the textures low, the cache small or off
+ *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
  *             the same frame every time
- *   qlimit    sis_3d_queue_limit, the most queue units in flight (1024; 0 trusts TSTATUS to the last unit)
+ *   qmode     sis_3d_queue_mode: sync (the default: idle after each triangle), drain, poll
+ *   qlimit    sis_3d_queue_limit, the most queue units in flight for drain and poll (1024; 0: TSTATUS's room)
  *   save      the named cases' frames (td- cases: the "model" way's; "all": every case) as <savepfx>nn.PPM
  *             (SISFnn) beside the log, nn the first number with no file, a SISTRI-SAVE line naming each: for a
  *             host replay pixel by pixel
@@ -911,14 +913,14 @@ static double mip_want(int chip, int nearest, int row, int col)
     return l < 0 ? 0 : l > 7 ? 7 : l;
 }
 
-static int mip_levels(void)
+static int mip_levels(uint32_t base)
 {
     uint16_t *lv;
     int d, i;
     if (!(lv = malloc(128 * 128 * 2)))
         return -1;
     memset(&mip_tex, 0, sizeof mip_tex);
-    mip_tex.base = toff, mip_tex.fmt = SIS_TEX_RGB565, mip_tex.lw = mip_tex.lh = 7, mip_tex.levels = 8;
+    mip_tex.base = base, mip_tex.fmt = SIS_TEX_RGB565, mip_tex.lw = mip_tex.lh = 7, mip_tex.levels = 8;
     mip_tex.wrap_u = mip_tex.wrap_v = SIS_WRAP_REPEAT, mip_tex.env = SIS_ENV_REPLACE;
     for (d = 0; d < 8; d++) {
         const uint16_t c = (uint16_t)(((d & 1) ? 31u : 0u) << 11 | (uint32_t)(8 * d) << 5 | 16u);
@@ -933,34 +935,42 @@ static int mip_levels(void)
     return 0;
 }
 
-/* One screen of cells with the filter; sync_each: the engine idle after every triangle; tilt: no edge level or
- * upright (the cells' triangles otherwise have one of each) */
-static int mip_screen(int filter, int sync_each, int tilt)
+/* One screen of cells with the filter. kind 0: mipdiag's; 1 ("states"): the filter NEAREST_MIP_NEAREST and
+ * LINEAR_MIP_NEAREST by turns, so the state is sent before every triangle; 2 ("gouraud"): no texture, each cell
+ * its own colour. bg: the screen's colour first (0 as clear() leaves it) */
+static int mip_screen(int filter, int kind, uint16_t bg)
 {
-    static const float tri[2][2][3][2] = {
-        { { { 1, 1 }, { 39, 1 }, { 1, 39 } }, { { 39, 1 }, { 39, 39 }, { 1, 39 } } },
-        { { { 1, 1 }, { 39, 2.3f }, { 1.9f, 39 } }, { { 39, 2.3f }, { 38.2f, 39.6f }, { 1.9f, 39 } } } };
+    static const float tri[2][3][2] = { { { 1, 1 }, { 39, 1 }, { 1, 39 } }, { { 39, 1 }, { 39, 39 }, { 1, 39 } } };
     int row, col, h, j;
     clear();
+    if (bg) {
+        sis_set_target(0, pitch, bpp);
+        sis_fill(0, 0, W, H, bg);
+        if (sis_sync(2000000) < 0)
+            return -1;
+    }
     mip_tex.min_filter = filter;
-    sis_3d_texture(&mip_tex);
+    sis_3d_texture(kind == 2 ? NULL : &mip_tex);
     for (row = 0; row < 12; row++)
         for (col = 0; col < 16; col++) {
             const double k = mip_k[col], th = mip_shape[row].rot * 3.14159265358979 / 180.0;
             const double ax = k * mip_shape[row].sx, ay = k * mip_shape[row].sy;
+            const uint32_t cell = argb((float)(64 + col * 12), (float)(40 + row * 16), (float)(200 - col * 8), 255);
             for (h = 0; h < 2; h++) {
                 sis_vertex v[3];
                 for (j = 0; j < 3; j++) {
-                    const double dx = tri[tilt][h][j][0], dy = tri[tilt][h][j][1];
+                    const double dx = tri[h][j][0], dy = tri[h][j][1];
                     memset(&v[j], 0, sizeof v[j]);
                     v[j].x = (float)(col * 40 + dx), v[j].y = (float)(row * 40 + dy), v[j].z = 0.5f, v[j].w = 1;
-                    v[j].argb = 0xFFFFFFFFu, v[j].fs = 0xFF000000u;
+                    v[j].argb = kind == 2 ? cell : 0xFFFFFFFFu, v[j].fs = 0xFF000000u;
                     v[j].u = (float)((0.3 + ax * cos(th) * dx - ay * sin(th) * dy) / 128.0);
                     v[j].v = (float)((0.3 + ax * sin(th) * dx + ay * cos(th) * dy) / 128.0);
                 }
+                if (kind == 1) {
+                    mip_tex.min_filter = h ? SIS_MIN_LINEAR_MIP_NEAREST : SIS_MIN_NEAREST_MIP_NEAREST;
+                    sis_3d_texture(&mip_tex);
+                }
                 if (sis_tri(&v[0], &v[1], &v[2]) < 0)
-                    return -1;
-                if (sync_each && sis_3d_sync(1000000) < 0)
                     return -1;
             }
         }
@@ -983,7 +993,7 @@ static int mip_fit(int filter, int chip)
             for (h = 0; h < 2; h++) {
                 int fr;
                 const double lc = mip_lambda(mip_sample(row, col, h), &fr), want = mip_want(chip, nearest, row, col);
-                fit += nearest ? !fr && fabs(lc - want) < 0.01 : fabs(lc - want) <= 0.07;
+                fit += nearest ? !fr && fabs(lc - want) < 0.01 : fabs(lc - want) <= 0.1;   /* (the weight in 16ths) */
             }
     return fit;
 }
@@ -991,7 +1001,7 @@ static int mip_fit(int filter, int chip)
 static void mipdiag(void)
 {
     int f, row, col;
-    if (mip_levels() < 0) {
+    if (mip_levels(toff) < 0) {
         hx_test("mipdiag", 0, "the levels couldn't be written");
         return;
     }
@@ -1001,7 +1011,7 @@ static void mipdiag(void)
         char top[200] = "";
         int blends = 0, n = 0, fit, glfit;
         sisrun_step("%s: 16 x 12 cells, two triangles each, GL's filter %d", name, filter);
-        if (mip_screen(filter, 0, 0) < 0) {
+        if (mip_screen(filter, 0, 0) < 0) {     /* (kind 0, the screen black) */
             hx_test(name, 0, "the engine stuck: %s", sis_dead_why);
             break;
         }
@@ -1031,71 +1041,150 @@ static void mipdiag(void)
     sis_3d_texture(NULL);
 }
 
-/* ---- qdiag: does a full 3D queue lose writes? (ced7a0c's mipdiag, the first case to fill the queue, drew
- * differently from run to run.) mip-nn's screen (384 triangles) drawn again and again under each discipline:
- * the frame's CRC, its pixels that differ from the frame drawn one triangle at a time (sync after each), its
- * samples off the chip's rule, the queue waits and the least room read. "trust" is ced7a0c's (fill to the last
- * unit TSTATUS gives); "share" stops at the 3D share (28 KB); 2048, 1024 (the layer's default now) and 256 units
- * in flight; "flush" clears the texture cache and idles before each frame; "tilt" draws the cells with no level
- * or upright edge (against tilt-sync) */
+/* ---- qdiag: which queue discipline draws small triangles right. ca9e9c7's qdiag: mip-nn's screen (384 small
+ * textured triangles) drawn with the queue polled differed from the one drawn a triangle at a time by 3,000 to
+ * 97,000 pixels, whatever the depth (256 units in flight too). Here each discipline (sis6326.h SIS_QM_*: sync,
+ * drain, poll, at a limit) draws three kinds of screen: "mip" (mip-nn's), "states" (the texture state sent before
+ * every triangle, the filter alternating between two that give the same picture) and "gouraud" (no texture, each
+ * cell its own colour); and "mip" again with the Turbo Queue off, the textures in the low 4 MB (at 3 MB), the
+ * texture cache small or off, and the state sent only from idle. The screen starts grey (QBG), and the 64 KB at 2 MB
+ * (where the textures at 6 MB alias in the low 4 MB) magenta, so a wrong pixel says what it is: grey, not drawn;
+ * black, a texel of zeros; magenta, a texel read from the low 4 MB; else a wrong colour. Each frame against its
+ * kind's first sync frame; its time. SISTRI-Q lines; the frames by save=q-NAME. */
+#define QBG 0x4208u                     /* (grey: no level's colour, no cell's) */
+#define QALIAS 0xF81Fu
 static void qdiag(void)
 {
-    static const struct { const char *name; uint32_t limit; int sync, tilt, flush, reps; } q[] = {
-        { "sync", 1024, 1, 0, 0, 2 },       { "trust", 0, 0, 0, 0, 3 },         { "trust-flush", 0, 0, 0, 1, 2 },
-        { "share", 3584, 0, 0, 0, 3 },      { "limit-2048", 2048, 0, 0, 0, 3 }, { "limit-1024", 1024, 0, 0, 0, 3 },
-        { "limit-256", 256, 0, 0, 0, 2 },   { "tilt-sync", 1024, 1, 1, 0, 1 },  { "tilt-trust", 0, 0, 1, 0, 2 },
-        { "tilt-1024", 1024, 0, 1, 0, 2 } };
+    enum { MIP, STATES, GOURAUD };
+    static const struct { const char *name; int kind, mode; uint32_t limit; int notq, low, cache, idle_state, reps; } q[] = {
+        { "sync", MIP, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
+        { "poll", MIP, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
+        { "poll-1024", MIP, SIS_QM_POLL, 1024, 0, 0, 2, 0, 2 },
+        { "drain", MIP, SIS_QM_DRAIN, 0, 0, 0, 2, 0, 2 },
+        { "drain-1024", MIP, SIS_QM_DRAIN, 1024, 0, 0, 2, 0, 2 },
+        { "drain-256", MIP, SIS_QM_DRAIN, 256, 0, 0, 2, 0, 2 },
+        { "drain-64", MIP, SIS_QM_DRAIN, 64, 0, 0, 2, 0, 2 },
+        { "poll-notq", MIP, SIS_QM_POLL, 0, 1, 0, 2, 0, 2 },
+        { "sync-notq", MIP, SIS_QM_SYNC, 0, 1, 0, 2, 0, 1 },
+        { "poll-low", MIP, SIS_QM_POLL, 0, 0, 1, 2, 0, 2 },
+        { "sync-low", MIP, SIS_QM_SYNC, 0, 0, 1, 2, 0, 1 },
+        { "poll-smallcache", MIP, SIS_QM_POLL, 0, 0, 0, 1, 0, 2 },
+        { "poll-nocache", MIP, SIS_QM_POLL, 0, 0, 0, 0, 0, 2 },
+        { "states-sync", STATES, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
+        { "states-poll", STATES, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
+        { "states-poll-idle", STATES, SIS_QM_POLL, 0, 0, 0, 2, 1, 2 },
+        { "states-drain-256", STATES, SIS_QM_DRAIN, 256, 0, 0, 2, 0, 2 },
+        { "gouraud-sync", GOURAUD, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
+        { "gouraud-poll", GOURAUD, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
+        { "gouraud-drain", GOURAUD, SIS_QM_DRAIN, 0, 0, 0, 2, 0, 2 } };
+    const int keep_mode = sis_3d_queue_mode, keep_cache = sis_3d_tex_cache;
     const uint32_t keep_limit = sis_3d_queue_limit;
-    uint16_t *truth[2] = { NULL, NULL }, *row;
-    char bad[200] = "";
-    int nb = 0, k, r, default_ok = 1;
+    uint16_t *truth[3] = { NULL, NULL, NULL }, *row;
+    char good[300] = "", bad[300] = "";
+    int ng = 0, nb = 0, k, r, have[3] = { 0, 0, 0 }, cur_low = -1, default_ok = 1;
+    uint32_t i;
     if (!(truth[0] = malloc((size_t)W * H * 2)) || !(truth[1] = malloc((size_t)W * H * 2)) ||
-        !(row = malloc((size_t)W * 2)) || mip_levels() < 0) {
-        hx_test("qdiag", 0, "no memory, or the levels couldn't be written");
+        !(truth[2] = malloc((size_t)W * H * 2)) || !(row = malloc((size_t)W * 2))) {
+        hx_test("qdiag", 0, "no memory");
         return;
     }
-    for (k = 0; k < (int)(sizeof q / sizeof q[0]) && !sis_dead; k++)
+    (void)sis_sync(2000000);
+    for (i = 0; i < 65536u / 2; i++)        /* (the alias of the textures at 6 MB) */
+        *(volatile uint16_t *)(sis.fb + 2 * MB + 2 * i) = QALIAS;
+    for (k = 0; k < (int)(sizeof q / sizeof q[0]) && !sis_dead; k++) {
+        long worst = 0;
+        int same = 1;
+        uint32_t first_crc = 0;
+        if (q[k].low != cur_low) {
+            if (mip_levels(q[k].low ? 3 * MB : toff) < 0) {
+                hx_test("qdiag", 0, "the levels couldn't be written");
+                break;
+            }
+            cur_low = q[k].low;
+        }
         for (r = 0; r < q[k].reps && !sis_dead; r++) {
             const uint32_t waits = sis_3d_queue_waits;
-            uint32_t crc = 0;
-            long differ = 0;
+            uint32_t crc = 0, t0;
+            long differ = 0, grey = 0, black = 0, alias = 0, other = 0;
             int y, x, fit;
-            sisrun_step("qdiag %s %d: mip-nn's screen, %s", q[k].name, r + 1,
-                        q[k].sync ? "the engine idle after each triangle" : "the queue as named");
-            sis_3d_queue_limit = q[k].limit, sis_3d_queue_low = 0xFFFFu;
-            if (q[k].flush) {
-                (void)sis_3d_sync(4000000);
-                sis_3d_tex_written();       /* (the cache cleared at the next send) */
+            char nm[24];
+            sisrun_step("qdiag %s %d: %s, queue mode %d, limit %lu%s%s%s%s", q[k].name, r + 1,
+                        q[k].kind == MIP ? "mip-nn's screen" : q[k].kind == STATES ? "the state before each triangle"
+                                                                                  : "Gouraud cells",
+                        q[k].mode, (unsigned long)q[k].limit, q[k].notq ? ", no Turbo Queue" : "",
+                        q[k].low ? ", textures at 3 MB" : "", q[k].cache < 2 ? (q[k].cache ? ", small cache" : ", no cache") : "",
+                        q[k].idle_state ? ", idle before the state" : "");
+            if (q[k].notq) {                /* (the queue off: its room read again) */
+                (void)sis_sync(2000000);
+                (void)sis_tq(0);
+                (void)sis_sync(2000000);
+                sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
             }
-            if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, q[k].sync, q[k].tilt) < 0) {
+            sis_3d_queue_mode = q[k].mode, sis_3d_queue_limit = q[k].limit, sis_3d_tex_cache = q[k].cache;
+            sis_3d_idle_before_state = q[k].idle_state, sis_3d_queue_low = 0xFFFFu;
+            t0 = sys_time_us();
+            if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, q[k].kind, QBG) < 0) {
                 hx_test("qdiag", 0, "%s: the engine stuck: %s", q[k].name, sis_dead_why);
                 break;
             }
+            t0 = sys_time_us() - t0;
+            sis_3d_queue_mode = keep_mode, sis_3d_queue_limit = keep_limit, sis_3d_tex_cache = keep_cache;
+            sis_3d_idle_before_state = 0;
+            if (q[k].notq) {
+                (void)sis_sync(2000000);
+                (void)sis_tq(1);
+                (void)sis_sync(2000000);
+                sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
+                sis_3d_texture(NULL);       /* (the state sent again) */
+            }
             for (y = 0; y < H; y++) {
-                uint16_t *t = truth[q[k].tilt] + (size_t)y * W;
+                uint16_t *t = truth[q[k].kind] + (size_t)y * W;
                 for (x = 0; x < W; x++)
                     row[x] = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
                 crc = hx_crc32(crc, row, W * 2);
-                if (q[k].sync && r == 0)
+                if (!have[q[k].kind])
                     memcpy(t, row, (size_t)W * 2);
                 else
                     for (x = 0; x < W; x++)
-                        differ += row[x] != t[x];
+                        if (row[x] != t[x]) {
+                            differ++;
+                            if (row[x] == QBG) grey++;
+                            else if (row[x] == 0) black++;
+                            else if (row[x] == QALIAS) alias++;
+                            else other++;
+                        }
             }
-            fit = q[k].tilt ? -1 : mip_fit(SIS_MIN_NEAREST_MIP_NEAREST, 1);
-            hx_log("SISTRI-Q %s %d: crc %08lx, %ld pixels differ from %s, samples off the chip's rule %d, %lu queue "
-                   "waits, least room %lu", q[k].name, r + 1, (unsigned long)crc, differ,
-                   q[k].tilt ? "tilt-sync's" : "sync's", fit < 0 ? -1 : 384 - fit,
-                   (unsigned long)(sis_3d_queue_waits - waits), (unsigned long)sis_3d_queue_low);
-            if (differ && nb < (int)sizeof bad - 40)
-                nb += snprintf(bad + nb, sizeof bad - (size_t)nb, " %s/%d:%ld", q[k].name, r + 1, differ);
-            if (differ && (!strcmp(q[k].name, "limit-1024") || !strcmp(q[k].name, "tilt-1024")))
-                default_ok = 0;
+            fit = q[k].kind == MIP ? mip_fit(SIS_MIN_NEAREST_MIP_NEAREST, 1) : -1;
+            hx_log("SISTRI-Q %s %d: crc %08lx, %ld pixels unlike %s's first sync frame (grey %ld, black %ld, magenta "
+                   "%ld, other %ld), samples off the chip's rule %d, %lu queue waits, least room %lu, %lu us",
+                   q[k].name, r + 1, (unsigned long)crc, differ, q[k].kind == MIP ? "mip" : q[k].kind == STATES ?
+                   "states" : "gouraud", grey, black, alias, other, fit < 0 ? -1 : 384 - fit,
+                   (unsigned long)(sis_3d_queue_waits - waits), (unsigned long)sis_3d_queue_low, (unsigned long)t0);
+            snprintf(nm, sizeof nm, "q-%s", q[k].name);
+            if (r == 0)
+                save_frame(nm);
+            have[q[k].kind] = 1;
+            if (r == 0)
+                first_crc = crc;
+            same &= crc == first_crc;
+            if (differ > worst)
+                worst = differ;
         }
-    sis_3d_queue_limit = keep_limit;
-    hx_test("qdiag", default_ok && !sis_dead, "the layer's default (1024 in flight) %s; frames unlike one drawn a "
-            "triangle at a time:%s", default_ok ? "drew the same frame every time" : "did not", nb ? bad : " none");
-    free(truth[0]), free(truth[1]), free(row);
+        if (worst || !same) {
+            if (nb < (int)sizeof bad - 40)
+                nb += snprintf(bad + nb, sizeof bad - (size_t)nb, " %s:%ld", q[k].name, worst);
+            if (q[k].mode == keep_mode && (keep_mode != SIS_QM_POLL || q[k].limit == keep_limit) && !q[k].notq &&
+                !q[k].low && q[k].cache == keep_cache && !q[k].idle_state)
+                default_ok = 0;
+        } else if (ng < (int)sizeof good - 30)
+            ng += snprintf(good + ng, sizeof good - (size_t)ng, " %s", q[k].name);
+    }
+    sis_3d_queue_mode = keep_mode, sis_3d_queue_limit = keep_limit, sis_3d_tex_cache = keep_cache;
+    sis_3d_idle_before_state = 0;
+    hx_test("qdiag", default_ok && !sis_dead, "the layer's default (queue mode %d) %s; right every time:%s; wrong "
+            "(most pixels):%s", keep_mode, default_ok ? "right every time" : "wrong", ng ? good : " none",
+            nb ? bad : " none");
+    free(truth[0]), free(truth[1]), free(truth[2]), free(row);
     sis_3d_texture(NULL);
 }
 
@@ -1122,6 +1211,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
         else if (!strncmp(argv[i], "savepfx=", 8)) save_pfx = argv[i] + 8;
         else if (!strncmp(argv[i], "qlimit=", 7)) sis_3d_queue_limit = (uint32_t)atol(argv[i] + 7);
+        else if (!strncmp(argv[i], "qmode=", 6)) sis_3d_queue_mode = !strcmp(argv[i] + 6, "poll") ? SIS_QM_POLL :
+                                                                   !strcmp(argv[i] + 6, "drain") ? SIS_QM_DRAIN : SIS_QM_SYNC;
         else if (!strncmp(argv[i], "save=", 5)) save_list = argv[i] + 5;
         else if (!strcmp(argv[i], "prset")) prset = 1;
         else if (!strcmp(argv[i], "nofix")) sis_3d_span_fix = 0;
@@ -1131,13 +1222,14 @@ int main(int argc, char **argv)
         sr.zscale = 32768;                  /* (the chip's: z x 32768, SISTRI0's zrange) */
     sisrun_init(argv, "SISTRI", "SISTRI.TXT");
     hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f span fix %d%s %d bits, Z/textures %s, queue "
-           "%s%s%s%s%s%s%s%s%s; at most %lu queue units in flight", ntri,
+           "%s%s%s%s%s%s%s%s%s; queue mode %d (0 poll, 1 drain, 2 sync), limit %lu", ntri,
            only ? " only=" : "", only ? only : "", sis_3d_xy_bias, sis_3d_uv_bias, sr.zscale, sis_3d_zmul,
            sis_3d_span_fix, prset ? " prset" : glref ? " glref" : "", bpp,
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
            mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "", mode_qdiag ? "; qdiag" : "",
-           save_list ? "; save=" : "", save_list ? save_list : "", (unsigned long)sis_3d_queue_limit);
+           save_list ? "; save=" : "", save_list ? save_list : "", sis_3d_queue_mode,
+           (unsigned long)sis_3d_queue_limit);
     if (low)
         toff = 2 * MB;
     if (sisrun_open() < 0)
