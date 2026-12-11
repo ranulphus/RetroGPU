@@ -2016,6 +2016,32 @@ static void fd_fence(uint32_t chip, uint32_t bytes)
         fd_sa_mark[q] = m;
 }
 
+static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c);
+
+/* (a program's draw) Quads, quad strips and polygons from memory as a list of triangles by indices, split as GL's (and
+ * the inline path's, tri_of): the chip's own QUAD_LIST splits a quad along its other diagonal, so a quad whose corners'
+ * values don't lie in a plane came out shaded differently: t57's set 5 from an array on the X1650 once sets 2-7 were
+ * streamed (worst-frac 0.157 at 16 and 32 bits, 2026-12-11). The fixed function's draws keep the chip's primitives. */
+static GLint *fq;
+static int fq_cap;
+D79 static int fd_tris(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c)
+{
+    int t, k, n = 0, v[3];
+    const int need = 3 * (mode == GL_QUADS ? count / 2 : count - 2);
+    if (need <= 0 || need > 3 * 65535)
+        return 0;
+    if (need > fq_cap) {
+        GLint *q = (GLint *)realloc(fq, (size_t)need * sizeof *q);
+        if (!q)
+            return 0;
+        fq = q, fq_cap = need;
+    }
+    for (t = 0; tri_of(mode, count, t, v) && n + 3 <= need; t++)
+        for (k = 0; k < 3; k++)
+            fq[n++] = idx ? idx[v[k]] : first + v[k];
+    return n ? fd_draw(GL_TRIANGLES, n, fq, 0, c) : 0;
+}
+
 /* The draw from memory: 1 drawn, 0 not this way (inline then), -1 a position the draw uses not finite (the copy's
  * positions tested as written, dgl_tnl_nf_pos asked on a hit; no draw sent: the CPU's path) */
 static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c)
@@ -2027,6 +2053,8 @@ static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, co
     volatile uint8_t *cpu;
     GLint vmin, vmax;
     int k, i, kept = 0;
+    if (fd_prog && (mode == GL_QUADS || mode == GL_QUAD_STRIP || mode == GL_POLYGON))
+        return fd_tris(mode, count, idx, first, c);
     if (!fd_plan(&L, c, srcb) || !fd_prim(mode))
         return 0;
     if (idx) {
