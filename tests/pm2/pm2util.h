@@ -132,8 +132,8 @@ static int pm2u_start(const char *name)
     }
     if (pm2_map() < 0) {
         check("map", 0, "%04x:%04x at %02x:%02x.0: region 0 %08lx or the frame buffer %08lx not mapped (PCI command "
-              "%04x)", pm2.vendor, pm2.device_id, pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys,
-              (unsigned long)pm2.fb_phys, pm2.pci_command);
+              "%04x): %s", pm2.vendor, pm2.device_id, pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys,
+              (unsigned long)pm2.fb_phys, pm2.pci_command, pm2_map_why());
         return -1;
     }
     if (!pm2_vga_on()) {                /* (left in a mode by a killed program: the BIOS can't reach the card) */

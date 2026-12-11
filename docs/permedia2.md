@@ -794,3 +794,37 @@ fog is folded the same way. Other fog colours under a colour blend still aren't 
 **Found by the host test meanwhile.** Slices cut a shared edge from its end with the lesser x (then y), so a
 neighbouring triangle (whose vertices come in another order) cuts it at the same bits. Before, it was the
 lower-numbered vertex.
+
+## In a GLOS machine (2026-12-11: GLQuake from a batch on bench E, GLOS API 2.22)
+
+GLQuake started from a batch ran in an NDOS machine. DOS-GL fell back to VBE (`the VBE BIOS has no 640x480 mode at
+16 bits`), and the machine never took the screen: the log has no `GLOS-NDOS full` line.
+
+**Our order was already machine-safe** (the rule of RetroGPU main's 906943b):
+- **Device probe:** `pm2_find` reads PCI configuration only, then `pm2_map` maps region 0 and the frame buffer
+  (reads only, no configuration write). Only after that come ChipConfig through MMIO (the VGA-off check, f666a8e)
+  and the ports' check (`pm2_ports_real`, port 3C8h).
+- **SR05 and GR09** are read only by the first mode set's `pm2_state_read`, after the maps.
+- **Probes:** `pm2u_start` follows the same order.
+- **PM2PROBE:** maps region 0 before its port test; its SR05/GR09 and VBE come after it.
+
+**What stopped it is GLOS's side: it doesn't know the Permedia 2 as the PC's display.**
+- In a machine, DPMI 0800h maps only the display card's memory BARs (`ndm_lfb_ok`, kernel/vm/ndm.c), and that
+  card comes from `pci_lfb_range` (kernel/drv/pci.c).
+- `pci_lfb_range` takes a display-class device's first *prefetchable* memory BAR of 1 MB or more. Its only
+  exceptions are Matrox's and S3's BAR 0 and the Savage4's BAR 1.
+- All three of the Permedia 2's BARs are plain memory BARs, none prefetchable (PM2PROBE: bar0 e6000000 the 128 KB
+  of registers, bar1 e5800000 and bar2 e5000000 the two 8 MB apertures).
+- So `ndm_card()` is NULL, every map of the card's BARs is refused in a machine (0x8021), and `pm2_map` fails
+  before any port is touched.
+- **The fix belongs in GLOS:** a Permedia 2 case in `pci_lfb_range` (104C:3D07 and 3D3D:0007; 3D3D:0009 is the
+  2v). BAR 2 is the frame buffer (X's region 2; BAR 1 is the other aperture onto the same memory), capped at the memory's size
+  (4 MB here; MemConfig's banks x 2 MB) or 8 MB. Region 0 (BAR 0) is then reachable too, as the "other memory BARs
+  of that card" (N6g.2).
+
+**Here:**
+- `pm2_map` now records why it failed (`pm2_map_fail`, `pm2_map_why()`: decoding off, region 0's map refused, a
+  reset under way, all ones, the frame buffer's map refused).
+- The device says every refusal in a `DGL-PM2` line: the map's reason, or the ports still virtual.
+- The probes' `map` test names the reason.
+- Next time, a machine's refusal reads plainly instead of as VBE's missing mode.

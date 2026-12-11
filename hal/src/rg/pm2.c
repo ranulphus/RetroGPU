@@ -58,7 +58,10 @@ static int probe(void)
         return -1;
     }
     if (pm2_map() != 0) {
-        rg_set_error("cannot map the Permedia 2's registers and frame buffer (PCI command %04x)", pm2.pci_command);
+        rg_set_error("cannot map the Permedia 2 at %02x:%02x.0 (region 0 %08lx, frame buffer %08lx, PCI command %04x): "
+                     "%s", pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys, (unsigned long)pm2.fb_phys, pm2.pci_command,
+                     pm2_map_why());
+        RG_ERR("DGL-PM2 %s", rg_error());
         return -1;
     }
     if (!pm2_vga_on()) {                    /* (left in a mode by a killed program: no BIOS call can reach it) */
@@ -73,6 +76,7 @@ static int probe(void)
     if (!pm2_ports_real(&was, &seen)) {     /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
         rg_set_error("Permedia 2 registers not reachable: the VGA's ports are virtual (port 3C8h's write didn't "
                      "reach the RAMDAC: %02x read %02x)", was ^ 0xA5u, seen);
+        RG_ERR("DGL-PM2 %s", rg_error());
         pm2_unmap();
         return -1;
     }

@@ -39,20 +39,26 @@ int pm2_find(void)
     return -1;
 }
 
+int pm2_map_fail;
+
 int pm2_map(void)
 {
     pm2_wait w = { 0, 0, 0 };
     uint32_t mcf;
+    pm2_map_fail = PM2_MAP_OK;
     if (!pm2.r0_phys || !pm2.fb_phys || !(pm2.pci_command & 0x0002))     /* (memory decoding as the BIOS left it) */
-        return -1;
+        return pm2_map_fail = PM2_MAP_DECODING, -1;
+    /* (region 0 first, before any port of the VGA's is touched: in a GLOS machine the VGA's ports reach the card only
+       once the machine holds the screen, which a map of one of the card's memory BARs gives it; RetroGPU 906943b) */
     pm2.r0 = (volatile uint32_t *)sys_map_phys(pm2.r0_phys, PM2_R0_MAP_BYTES);
     if (!pm2.r0)
-        return -1;
+        return pm2_map_fail = PM2_MAP_REGS, -1;
     while ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u)    /* (a software reset under way: not to be used yet) */
            && !pm2_wait_over(&w, 10000u, PM2_POLLS_PER_US * 10000u))
         ;
     mcf = pm2_rd(PM2_R0_MEM_CONFIG);
     if ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u) || mcf == 0xFFFFFFFFu) {
+        pm2_map_fail = mcf == 0xFFFFFFFFu ? PM2_MAP_NO_CHIP : PM2_MAP_RESET;
         pm2_unmap();
         return -1;
     }
@@ -60,11 +66,25 @@ int pm2_map(void)
     pm2.fifo_idle = pm2_rd(PM2_R0_IN_FIFO_SPACE);
     pm2.fb = (volatile uint8_t *)sys_map_phys(pm2.fb_phys, pm2.vram_bytes);
     if (!pm2.fb) {
+        pm2_map_fail = PM2_MAP_FB;
         pm2_unmap();
         return -1;
     }
     pm2_dead = 0;
     return 0;
+}
+
+const char *pm2_map_why(void)
+{
+    switch (pm2_map_fail) {
+    case PM2_MAP_DECODING: return "memory decoding off or no BARs (as the BIOS left the card)";
+    case PM2_MAP_REGS: return "region 0's map refused (DPMI 0800h; in a GLOS machine: GLOS doesn't know this card as "
+                              "the PC's display)";
+    case PM2_MAP_RESET: return "a software reset under way";
+    case PM2_MAP_NO_CHIP: return "region 0 reads all ones";
+    case PM2_MAP_FB: return "the frame buffer's map refused (DPMI 0800h)";
+    default: return "mapped";
+    }
 }
 
 void pm2_unmap(void)

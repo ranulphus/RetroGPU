@@ -40,6 +40,11 @@ int  pm2_find(void);                /* 0: a Permedia 2 (TI's 104C:3D07 or 3Dlabs
 /* 0: region 0 and the frame buffer mapped (reads only: memory decoding as the BIOS left it, no reset under way,
    MemConfig's size) */
 int  pm2_map(void);
+/* Why pm2_map last failed (PM2_MAP_OK: it didn't). A map refused (PM2_MAP_REGS, PM2_MAP_FB) is what a GLOS machine
+   gives a program while GLOS doesn't know the card as the PC's display (its DPMI 0800h takes only that card's BARs) */
+enum { PM2_MAP_OK, PM2_MAP_DECODING, PM2_MAP_REGS, PM2_MAP_RESET, PM2_MAP_NO_CHIP, PM2_MAP_FB };
+extern int pm2_map_fail;
+const char *pm2_map_why(void);
 void pm2_unmap(void);
 uint32_t pm2_pci_read(int reg);
 /* Whether the VGA's I/O ports are the card's: port 3C8h written (the DAC's write index) must show in region 0's copy
