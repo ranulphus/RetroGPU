@@ -8,7 +8,8 @@
  * program on the Matrox device and the ViRGE/DX's is the check that the
  * table fits both cards.
  *
- *   RGDEV [dev=NAME] [bpp=N] [n=OPS] [pitch=PX]   (pitch: the rows' length asked for, as Glide's 1024)
+ *   RGDEV [dev=NAME] [bpp=N] [n=OPS] [pitch=PX]   (pitch: the rows' length asked for, as Glide's 1024; bpp 15, 16
+ *                                                 or 32: the model in the same format, 8888 at 32)
  *
  * HX-TEST lines: choose, modes, open, clear, draw, swap, cursor, close. */
 #include "hx.h"
@@ -29,7 +30,8 @@ __attribute__((used)) char __rgdev_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G'
 #define H 480
 
 static const rg_device *d;
-static uint16_t *ref;               /* the hidden buffer as it should be (16 bits a pixel) */
+static uint8_t *ref;                /* the hidden buffer as it should be (16 bits a pixel, or 32: 8888) */
+static int ref_bpp = 16;
 static sw_surf rs;
 static unsigned seed = 3;
 static int nops = 200;
@@ -56,8 +58,11 @@ static int differs(int front, int bpp, char *why)
             return 1;
         }
         for (x = 0; x < W; x++) {
-            unsigned c = ref[y * W + x], r, g, b;
-            if (bpp == 15) {
+            unsigned c = ref_bpp == 32 ? ((const uint32_t *)ref)[y * W + x] : ((const uint16_t *)ref)[y * W + x];
+            unsigned r, g, b;
+            if (bpp == 32) {
+                r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            } else if (bpp == 15) {
                 r = (c >> 10) & 31, g = (c >> 5) & 31, b = c & 31;
                 r = (r << 3) | (r >> 2), g = (g << 3) | (g >> 2), b = (b << 3) | (b >> 2);
             } else {
@@ -74,12 +79,12 @@ static int differs(int front, int bpp, char *why)
     return 0;
 }
 
-static uint32_t rpix(void) { return rnd(0x10000); }
+static uint32_t rpix(void) { return ref_bpp == 32 ? rnd(0x10000) << 16 ^ rnd(0x10000) : rnd(0x10000); }
 
 static void draw_script(void)
 {
     static uint8_t bits[64 * 64 / 8];
-    static uint16_t img[96 * 64];
+    static uint32_t img[96 * 64];
     int i, k;
     for (i = 0; i < nops; i++) {
         int op = ri(0, 9), x = ri(-20, W - 20), y = ri(-20, H - 20), w = ri(1, 120), h = ri(1, 90);
@@ -113,12 +118,17 @@ static void draw_script(void)
             sw_mono(&rs, x, y, mw, mh, bits, stride, fg, bg, fl);
         } else {                                    /* pixels from the CPU */
             int iw = ri(1, 96), ih = ri(1, 64);
-            for (k = 0; k < iw * ih; k++)
-                img[k] = (uint16_t)rpix();
+            const int bpb = ref_bpp == 32 ? 4 : 2;
+            for (k = 0; k < iw * ih; k++) {
+                if (bpb == 4)
+                    img[k] = rpix();
+                else
+                    ((uint16_t *)img)[k] = (uint16_t)rpix();
+            }
             if (x < 0) x = 0;
             if (y < 0) y = 0;
-            d->image(x, y, iw, ih, img, iw * 2);
-            sw_image(&rs, x, y, iw, ih, img, iw * 2);
+            d->image(x, y, iw, ih, img, iw * bpb);
+            sw_image(&rs, x, y, iw, ih, img, iw * bpb);
         }
     }
 }
@@ -162,10 +172,11 @@ int main(int argc, char **argv)
     hx_test("open", 1, "%dx%d pitch=%d double=%d depth=%d memory %lu..%lu of %lu", op.width, op.height, op.pitch_px,
             op.double_buffer, op.depth_bits, (unsigned long)op.mem_start, (unsigned long)op.mem_end,
             (unsigned long)op.vram_bytes);
-    ref = calloc((size_t)W * H, 2);
+    ref_bpp = bpp == 32 ? 32 : 16;
+    ref = calloc((size_t)W * H, (size_t)ref_bpp / 8);
     if (!ref)
         hx_done(1);
-    rs.mem = (uint8_t *)ref, rs.pitch_px = W, rs.bpp = 16, rs.cx0 = rs.cy0 = 0, rs.cx1 = W, rs.cy1 = H;
+    rs.mem = ref, rs.pitch_px = W, rs.bpp = ref_bpp, rs.cx0 = rs.cy0 = 0, rs.cx1 = W, rs.cy1 = H;
 
     /* Open leaves both buffers black. */
     bad = d->sync() != 0 || differs(0, bpp, why) || differs(1, bpp, why);
