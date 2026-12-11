@@ -430,6 +430,19 @@ void tnt2_curie_vp_load(int slot, const uint32_t *w, int n)
 /* (D4) The program at slot in use, its inputs and outputs, then ENGINE (Mesa's nv30_vertprog.c order; 0x11 its own
  * transform: clip-space positions, the card's clipping and viewport; 0x103 window coordinates). The NV30 (D6) has
  * no VP_ATTRIB_EN/RESULT_EN (0x1ff0/0x1ff4: the NV40's alone): its program starts and ENGINE follows (Mesa's 0x13) */
+/* The polygon offset of filled polygons on the engine's own triangles (Mesa's nv30_state.c: POLYGON_OFFSET_FILL_ENABLE,
+ * then the factor and GL's units x 2 as floats); on 0: off, as the set-up leaves it (the CPU path offsets its window
+ * vertices itself). */
+void tnt2_rankine_poly_offset(int on, float factor, float units)
+{
+    if (on) {
+        uint32_t v[2];                                  /* (set apart: Open Watcom's C89 takes no computed initialiser) */
+        v[0] = f2u(factor), v[1] = f2u(units * 2.0f);
+        tnt2_methods(RK, 0x0a78, v, 2);
+    }
+    m1(0x0a68, on ? 1u : 0u);
+}
+
 void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine)
 {
     uint32_t v[2];

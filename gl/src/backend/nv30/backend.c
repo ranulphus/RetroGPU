@@ -1644,11 +1644,38 @@ static int tnl_enabled(void)
 
 /* The card's transform left for the CPU path's: culling, flat shading, two sides and clip planes off; the target
  * (the window coordinates' viewport), the pass-through program and the layout sent again at the next validate */
+/* The chip's polygon offset as last sent (the set-up leaves it off): on the engine's own triangles only, the CPU path
+ * offsetting its window vertices itself. engine_offset(1) at each engine draw sets it from GL's, (0) on leaving the
+ * engine turns it off. DGL_NV_HWOFFSET=0: polygon-offset draws the CPU's path's, as before (GLOS Bench's Forest's
+ * shadow pass on the 7600 GT: every one of its draws the CPU's, 2026-12-11). */
+static int hw_off;
+static float hw_off_f, hw_off_u;
+static int hw_offset_ok(void)
+{
+    static int ok = -1;
+    if (ok < 0) {
+        const char *e = getenv("DGL_NV_HWOFFSET");
+        ok = !(e && *e == '0');
+    }
+    return ok;
+}
+static void engine_offset(int engine)
+{
+    const int on = engine && dgl_gl.offset_fill && (dgl_gl.offset_factor != 0.0f || dgl_gl.offset_units != 0.0f);
+    const float f = on ? dgl_gl.offset_factor : 0.0f, u = on ? dgl_gl.offset_units : 0.0f;
+    if (on == hw_off && (!on || (f == hw_off_f && u == hw_off_u)))
+        return;
+    flush();
+    tnt2_rankine_poly_offset(on, f, u);
+    hw_off = on, hw_off_f = f, hw_off_u = u;
+}
+
 static void tnl_leave(void)
 {
     if (!tnl_now)
         return;
     tnl_now = 0;
+    engine_offset(0);
     tnt2_curie_raster(0, GL_BACK, 0x901u, 0, 0, 0);
     cpu_ff = 0x901u;
     valid_ok = 0;
@@ -2427,7 +2454,8 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
                       "programs sent)");
         return 0;
     }
-    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill || (dgl_gl.lighting && dgl_gl.light_two_side) ||
+    if (dgl_gl.polygon_mode != GL_FILL || (dgl_gl.offset_fill && !hw_offset_ok()) ||
+        (dgl_gl.lighting && dgl_gl.light_two_side) ||
         ((dgl_gl.texture_cube[0] || dgl_gl.texture_cube[1]) && !nv_d10b())) {   /* (D10b: cube maps by texgen too) */
         tnl_no[1]++;
         return 0;                               /* (the CPU's path: its offsets and faces) */
@@ -2442,6 +2470,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         tvp_cur = -1;
     }
     validate();
+    engine_offset(1);                           /* (the polygon offset by the chip: the CPU path's is per window vertex) */
     if (!(e = dgl_ffv_current(&lo, &hi))) {
         tnl_no[3]++;
         cpu_mode();
@@ -2623,7 +2652,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     uint32_t clip = 0;
     tnl_vpc *c = NULL;
     unsigned long tris;
-    if (dgl_gl.polygon_mode != GL_FILL || dgl_gl.offset_fill) {      /* (immediate mode too: dgl_prog_fetch reads
+    if (dgl_gl.polygon_mode != GL_FILL || (dgl_gl.offset_fill && !hw_offset_ok())) {   /* (immediate mode too: dgl_prog_fetch reads
                                                                          * it, and the fixed function's engine takes
                                                                          * it: ARB_position_invariant's passes agree
                                                                          * under GL_EQUAL at Z24 (t55 on the FX 5200)) */
@@ -2691,6 +2720,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         tvp_ok = tattr_ok = trast_ok = 0;
         tvp_cur = -1;
     }
+    engine_offset(1);                           /* (the polygon offset by the chip: the CPU path's is per window vertex) */
     if (!pstate_frag())                         /* (the fragment program, its units, the state) */
         return 0;
     ci = (int)(c - vpc);
@@ -3215,6 +3245,7 @@ static void install(void)
     }
     prog_mode = valid_prog = pready = pr_active = 0;
     back_on = 0, cpu_ff = 0x901u;               /* (D9: the chip's state from tnt2_rankine_init) */
+    hw_off = 0;                                 /* (and its polygon offset off) */
     q_dma = 0;                                  /* (DMA_QUERY bound again at the first query) */
     p_lay = ~0u, p_units = 0, p_cc = 0;
     pnbatch = 0;

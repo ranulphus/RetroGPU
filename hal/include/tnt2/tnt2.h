@@ -169,6 +169,7 @@ extern uint32_t tnt2_ring_wait_us, tnt2_ring_waits, tnt2_ring_words;   /* (the r
 extern int tnt2_ring_measure;           /* (1: the waits timed, tnt2_ring_wait_us) */
 void tnt2_curie_vp_load(int slot, const uint32_t *w, int n);
 void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine);
+void tnt2_rankine_poly_offset(int on, float factor, float units);   /* (the engine's fill offset; 0: off) */
 void tnt2_curie_vp_const(int index, const float (*v)[4], int n);
 void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, int y, int w, int h);
 void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en);
