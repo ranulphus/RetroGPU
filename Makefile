@@ -91,6 +91,7 @@ DJ_SRC_STACKPG := tests/shim/stackpg.c
 DJ_SRC_MOUSETST := tests/shim/mousetst.c
 DJ_SRC_JOYTEST := tests/shim/joytest.c
 DJ_SRC_SBBEEP := tests/shim/sbbeep.c
+DJ_SRC_ESDAC := tests/shim/esdac.c
 DJ_SRC_FPCHECK := tests/hal/fpcheck.c
 DJ_SRC_TWODTEST := tests/hal/twodtest.c tests/hal/sw2d.c
 DJ_SRC_WARPTRI := tests/hal/warptri.c
@@ -356,6 +357,7 @@ build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c
 build/djgpp/JOYTEST.EXE: tests/shim/joytest.c
 build/djgpp/SBBEEP.EXE: tests/shim/sbbeep.c
+build/djgpp/ESDAC.EXE: tests/shim/esdac.c
 build/djgpp/FPCHECK.EXE: tests/hal/fpcheck.c tests/unit/fpcheck.inc hal/include/mga/fp.h hal/include/mga/setupconv.h
 dostests-djgpp: build/djgpp/HELLO.EXE build/djgpp/PROBE.EXE build/djgpp/HOOKS.EXE build/djgpp/SCALE.EXE \
                 build/djgpp/STACKPG.EXE build/djgpp/MOUSETST.EXE build/djgpp/JOYTEST.EXE build/djgpp/SBBEEP.EXE \
@@ -422,7 +424,7 @@ bench-check:
 # (tools/loopa/selftest_ext.py; CHECKS="486 vbe" runs some).
 loopa-selftest-ext: dostests build/djgpp/STACKPG.EXE build/djgpp/PROBE.EXE build/djgpp/WARPTRI.EXE build/djgpp/MODETEST.EXE \
                     build/djgpp/VRAMBUS.EXE build/djgpp/FOGPROBE.EXE \
-                    build/djgpp/CLOCKMON.EXE v86test
+                    build/djgpp/CLOCKMON.EXE build/djgpp/ESDAC.EXE v86test
 	$(DEV) $(PYTHON) tools/loopa/selftest_ext.py $(CHECKS)
 
 # The HAL's 2D primitives, cursor and display start on every Matrox card

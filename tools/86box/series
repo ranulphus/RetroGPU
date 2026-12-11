@@ -54,3 +54,4 @@ local/0138-mga-z24-stencil.patch
 local/0139-mga-plnwt.patch
 local/0140-sdl-monitor-regs.patch
 local/0141-mga-g400-warp-map1-sizes.patch
+local/0142-es137x-dac-start-loads-count.patch

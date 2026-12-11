@@ -33,6 +33,11 @@ Each check runs one short job through run.py and looks at its result:
           the PIT has wrapped and IRQ 0 hasn't yet counted it (the HAL's
           waits took that for a timeout)
 
+  es1371  ESDAC with --sound es1371 (local patch 0142): each DAC's first
+          interrupt after a start, and after a stop and a start again, comes
+          a whole period (200 ms) after it, as the next one does; without
+          0142 the first came one sample after the start and the restart's
+          where the count stood at the stop
   wc      write-combining by the MTRRs (docs/write-combining.md) on the bf6's
           Pentium II with a G400: WCSET sets, finds and takes away its range;
           the HAL's mapping sets one under CWSDPR0 (PROBE) and gives it back
@@ -342,9 +347,20 @@ def check_g100stall():
         (k, v[0]) + tuple(v[1]) + (v[2],)) for k, v in out.items()))
 
 
+def check_es1371():
+    st, serial = job("selftest-es1371", "--sound", "es1371", "--exe", "build/djgpp/ESDAC.EXE")
+    stats = [l[len("HX-STAT esdac "):] for l in serial.split("\n") if l.startswith("HX-STAT esdac ")]
+    failed = [l.split()[1] for l in serial.split("\n") if l.startswith("HX-TEST ") and " FAIL " in l]
+    good = st == "PASS" and len(stats) == 2
+    return report("es1371", good, "ESDAC %s%s; %s%s" % (
+        st, ", failed: " + " ".join(failed) if failed else "", "; ".join(stats) or "no esdac lines",
+        "" if good else " (an 86Box without local patch 0142?)"))
+
+
 CHECKS = {"486": check_486, "vbe": check_vbe, "net": check_net, "com2": check_com2, "himemx": check_himemx,
           "cpu": check_cpu, "pci": check_pci, "rtc": check_rtc, "hazards": check_hazards, "clock": check_clock, "wc": check_wc,
-          "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall}
+          "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall,
+          "es1371": check_es1371}
 
 
 def main():

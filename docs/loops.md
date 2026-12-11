@@ -122,6 +122,7 @@ picks some) checks them:
 | `pci` | The HAL's PROBE on the 486dx2 with each PCI Matrox card |
 | `rtc` | RTCSET on the BF6 and the 486dx2: a change of century through INT 1Ah 05h leaves RTC registers A and B as they were and the year as set |
 | `hazards` | On the G400 (patches 0124, 0125): WARPTRI's own runs report no hazard; `WARPTRI hazards` reports `warp-inflight` twice and `warp-opmode`, `rfw` and `tlut` once, as many as it commits; WARPTRI by AGP from cached conventional memory reports `agp-cached`, with AGP at 2x; PROBE sees revision 05 |
+| `es1371` | ESDAC with `--sound es1371` (patch 0142): each DAC's first interrupt after its first start, and after a stop and a start half a period later, comes a whole period (200 ms) after the start, as the next one does. Without 0142 the first came 50 µs (a sample) after the start and the restart's 100 ms after it, where the count stood at the stop |
 | `clock` | CLOCKMON: a minute of DJGPP's `uclock()` alone, then a minute of the DJGPP port's `sys_time_us()` alone; `sys_time_us()` never reads below its last reading. `uclock()` steps back a tick (54.9 ms) 3 to 5 times a minute in 86Box, when the PIT has wrapped and IRQ 0 hasn't yet counted it at 0040:006C, and a HAL wait took the step for a 71-minute timeout (a DOS-GL WARP failure and an engine reset). With main's port the second minute had 3 steps back; the port now holds the clock over them and counts them (`sys_time_backs`, also on WARPTRI's `HX-STAT`) |
 
 **V86TEST** (`tests/cpu/`) is a CPU self-test for the paths a virtual-8086
@@ -244,6 +245,12 @@ It found six places where 86Box differed, and GLOS's tests found more. Local pat
   frames stopped reaching SLiRP, with the emulator still running. Found by GLOS's network test, whose app
   opens 16 connections at once (2026-11-12). 86Box's master has the same fix; the patch goes when the pin
   moves past it.
+- **0142:** the Ensoniq ES1370/ES1371 load a DAC's sample counter from its sample count register (24h DAC1, 28h
+  DAC2) when the DAC's enable bit goes from 0 to 1, so the first interrupt after a start comes a whole period
+  later; Linux's es1371 relies on it (it writes the first period's count, sets the enable bit, then writes the
+  count for the rest). 86Box loaded the counter only when it ran out: after a stop and a start the first
+  interrupt came wherever the count stood at the stop, and after power-on one sample after the start. The
+  CMI8738 model reloads at a start already. Found by GLOS. Selftest `es1371` covers both DACs.
 - **0003 dropped:** it indexed the 16-bit DAC palette by each component's top bits. A real G400 indexes it by the
   component's own value, the layout its BIOS loads, so the runtimes' ramps, written for 0003, put every frame on
   the card's monitor at an eighth of its brightness. `dac_set_ramp` now writes the BIOS's layout.
