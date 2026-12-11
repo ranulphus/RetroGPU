@@ -1,0 +1,154 @@
+/* sis6326.h - RetroGPU's SiS 6326 register layer (docs/sis6326.md, the SiS 6326 and Permedia 2 plan's SI1): finding
+ * and mapping the chip (BAR0 the frame buffer, BAR1 the registers), the extension registers opened for the session,
+ * the MMIO window and the linear window (8 MB by SR21 D7, as X.Org writes it), modes through the BIOS's VBE, the
+ * display start and pitch, the Turbo Queue at 4 MB - 64 KB, bounded idle waits with a stop on a stuck engine, 2D
+ * through the engine and the hardware cursor. Everything it changes is put back at sis_unmap. Port-neutral: only
+ * mga/sys.h's platform calls.
+ *
+ * Video memory as the layer keeps it (the low 4 MB is all the display, the 2D engine, the cursor and the queue
+ * reach; an 8 MB card's upper 4 MB is the 3D engine's, written by the CPU through the 8 MB window):
+ *   0 .. SIS_STAGING_OFF          the caller's (front and back buffers, off-screen surfaces)
+ *   SIS_STAGING_OFF, 64 KB        the layer's staging: images and mono bitmaps the CPU writes for the engine
+ *   SIS_TQ_OFF, 32 KB             the Turbo Queue (SR2C = 126)
+ *   SIS_CURSOR_OFF, 1 KB          the cursor's image (SR38[7:4] = F, pattern F: X.Org's place) */
+#ifndef SIS6326_SIS6326_H
+#define SIS6326_SIS6326_H
+#include <stdint.h>
+
+#define SIS_STAGING_OFF         0x3E0000u
+#define SIS_STAGING_BYTES       0x10000u
+#define SIS_TQ_OFF              0x3F0000u
+#define SIS_CURSOR_OFF          0x3FFC00u
+
+typedef struct {
+    int      bus, dev;
+    uint16_t device_id;
+    uint8_t  revision;
+    uint32_t fb_phys, mmio_phys;    /* BAR0 (the frame buffer), BAR1 (the registers, 64 KB) */
+    uint32_t vram_bytes;            /* SR0C by X.Org's table (8 MB on the P3's card) */
+    uint32_t fb_bytes;              /* BAR0 mapped: 8 MB when the card has it and nothing else on PCI claims
+                                       BAR0 + 4..8 MB, else the low 4 MB (or less) */
+    int      upper;                 /* 1 while SR21 D7 is set (the CPU's window over 8 MB: sis_window_8mb) */
+    int      tq;                    /* 1 while the Turbo Queue is on */
+    int      mode_bpp, mode_pitch;  /* the mode the layer set (0: none) */
+    volatile uint8_t *fb;
+    volatile uint8_t *mmio;
+} sis_chip;
+
+extern sis_chip sis;
+/* 1 once a wait on the engine ran out: from then on the layer neither writes the engine's registers nor waits on
+ * them (a full queue holds the PCI bus), and sis_dead_why names the wait */
+extern int sis_dead;
+extern const char *sis_dead_why;
+extern uint16_t sis_dead_status;            /* 82AA as read when it ran out */
+
+/* The registers (host tests build the layer with SIS6326_MODEL and supply these) */
+#ifdef SIS6326_MODEL
+uint32_t sis_rd32(uint32_t off);
+uint16_t sis_rd16(uint32_t off);
+void sis_wr32(uint32_t off, uint32_t v);
+void sis_wr16(uint32_t off, uint16_t v);
+#else
+static inline uint32_t sis_rd32(uint32_t off) { return *(volatile uint32_t *)(sis.mmio + off); }
+static inline uint16_t sis_rd16(uint32_t off) { return *(volatile uint16_t *)(sis.mmio + off); }
+static inline void sis_wr32(uint32_t off, uint32_t v) { *(volatile uint32_t *)(sis.mmio + off) = v; }
+static inline void sis_wr16(uint32_t off, uint16_t v) { *(volatile uint16_t *)(sis.mmio + off) = v; }
+#endif
+
+/* chip.c */
+int  sis_find(void);                /* 0: a 6326 on PCI (buses 0-7); sis's PCI fields filled */
+/* 0: the extension registers open (SR05), the MMIO window on (SR0B D[6:5] = 3) with the engine's registers (SR27
+ * D6), BAR1 and BAR0 mapped; the registers it changes are kept as found */
+int  sis_map(void);
+/* The engine idled, the queue off, the BIOS's text mode if the layer set a graphics mode, then every register it
+ * changed as found and the lock as found; sis_restore_ok says whether they read back so (sis_restore_why if not) */
+void sis_unmap(void);
+extern int sis_restore_ok;
+extern char sis_restore_why[160];
+uint8_t sis_sr_read(uint8_t index);
+void    sis_sr_write(uint8_t index, uint8_t value);
+uint8_t sis_cr_read(uint8_t index);
+void    sis_cr_write(uint8_t index, uint8_t value);
+uint32_t sis_pci_read32(int bus, int dev, int fn, int reg);
+void     sis_pci_write32(int bus, int dev, int fn, int reg, uint32_t v);
+/* Whether another PCI function's memory BAR or ROM, or a bridge's memory window, lies in [lo, hi): 1 (who names
+ * it), else 0. BARs are not sized: a BAR claims from its base. */
+int  sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes);
+extern uint8_t sis_found_sr[64];    /* SR00-3F as sis_map found them */
+
+typedef struct {
+    uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 */
+} sis_mode;
+int  sis_list_modes(sis_mode *out, int max);
+int  sis_find_mode(int w, int h, int bpp, sis_mode *out);
+/* The BIOS's set (4F02 with the linear frame buffer), then the layer's registers again: SR05, the MMIO window, the
+ * engine's registers and the logical width (SR27), the linear window checked against BAR0 (SR06 D7, SR20/21), the
+ * 8 MB window if it was open, the Turbo Queue if sis_tq_wanted. 0 or -1. */
+int  sis_set_mode(const sis_mode *m);
+extern int sis_tq_wanted;           /* (1 by default: the queue on after each mode set) */
+extern uint8_t sis_mode_sr21;       /* SR21 as the BIOS's last mode set left it */
+void sis_text_mode(void);
+int  sis_vsync_wait(uint32_t timeout_us);           /* the next vertical retrace's start (3DA bit 3) */
+/* The display start: CR0D, CR0C and SR27[3:0], in dwords (20 bits: the low 4 MB), from the next frame */
+int  sis_set_start(uint32_t byte_off);
+/* ... or by the fast page flip (SR2F D4 on, SR30/31/32 latched at the SR32 write; its units taken as dwords, a
+ * guess SISFLIP shows); sis_fast_flip_off puts SR2F D4 back as found */
+int  sis_set_start_fast(uint32_t byte_off);
+void sis_fast_flip_off(void);
+int  sis_set_pitch(int pitch_bytes);                /* CR13 and SR0A[7:4] in 8 bytes, SR27's logical width */
+/* SR21 D7 (on: 8 MB, X.Org's value; off: SR21 as the mode set left it). 0, or -1 when 8 MB isn't mapped */
+int  sis_window_8mb(int on);
+/* With the 8 MB window on, one dword under the staging area and its twin 4 MB up: 1 distinct memory, 0 the upper
+ * twin aliases the lower, -1 neither (the upper reads back something else). The two dwords are the layer's. */
+int  sis_upper_check(void);
+int  sis_open_upper(void);          /* the window on and checked: 1, or 0 (put back) */
+
+/* queue.c: the Turbo Queue, the idle waits and the command issue */
+int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C all 2D, SR27 D7; after an idle wait */
+int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 and 8284 D31 clear) */
+int  sis_sync(uint32_t timeout_us); /* 0 when idle; -1 on time-out (sis_dead set) */
+/* The 2D engine's general registers for one command, written in X.Org's order, the command word last (a 16-bit
+ * write), then a dummy read. Widths in bytes and heights in rows, as counts: the issue writes them less one (unless
+ * SIS_Q_WIDTH_FULL). Addresses as given: the primitives keep them under 4 MB (SIS8MB passes others). */
+typedef struct {
+    uint32_t src, dst;
+    uint16_t spitch, dpitch, wbytes, h;
+    uint32_t fg, bg;
+    uint8_t  fgrop, bgrop;
+    uint16_t cmd;
+} sis_2d_regs;
+int  sis_2d_issue(const sis_2d_regs *r);
+extern uint32_t sis_2d_commands;            /* (commands issued) */
+/* The §9 unknowns as switches, so a probe can try the other reading without a rebuild */
+extern unsigned sis_2d_quirks;
+#define SIS_Q_WIDTH_FULL  1u        /* the width register as the count (Utah-GLX's and Mesa's), not less one */
+#define SIS_Q_XNEG_PIXEL  2u        /* X-decreasing copies from the last pixel's first byte, not its last byte */
+#define SIS_Q_MONO_ROWS   4u        /* colour expansion one row a command (X.Org's CTSCE), not a band of rows */
+#define SIS_Q_QUEUED      8u        /* no idle wait before each command (with the Turbo Queue on only) */
+#define SIS_WAIT_US       500000u   /* each wait's bound */
+
+/* engine2d.c: 2D drawing with the ViRGE layer's calls' meaning (virge/virge.h): a target in the low 4 MB (off and
+ * pitch_bytes multiples of 8, the pitch under 4096; bpp 8, 15 or 16: the engine takes the depth from the mode, so
+ * the target's depth is the mode's), a clip (inclusive-exclusive) trimming everything; colours are pixel values of
+ * the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first byte. Images and
+ * mono bitmaps go through the staging area (written by the CPU, then a blit or an enhanced colour expansion). */
+void sis_set_target(uint32_t off, int pitch_bytes, int bpp);
+void sis_set_clip(int x0, int y0, int x1, int y1);
+void sis_fill(int x, int y, int w, int h, uint32_t value);
+void sis_copy(int sx, int sy, int dx, int dy, int w, int h);
+void sis_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
+#define SIS_MONO_TRANSPARENT 1u
+void sis_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, unsigned flags);
+void sis_image(int x, int y, int w, int h, const void *px, int stride);
+
+/* cursor.c: the hardware cursor, 64 x 64, the ViRGE layer's meaning: AND and XOR masks, rows of 8 bytes, the
+ * leftmost pixel in bit 7 (AND 0: colour 0 for XOR 0, colour 1 for XOR 1; AND 1: the screen, inverted for XOR 1).
+ * The image at off, 1 KB, in the low 4 MB: the chip takes SR38[7:4] as address bits 21:18 and SR1E[7:4] as a
+ * pattern, the pattern's KB in the last 16 KB of that 256 KB (X.Org's and XFree86 3.3.6's places agree on it): off
+ * must have bits 17:14 set (SIS_CURSOR_OFF does). Colours 0xRRGGBB at any depth (6 bits a gun). */
+int  sis_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512]);
+void sis_cursor_colours(uint32_t c0, uint32_t c1);
+void sis_cursor_show(int on);
+void sis_cursor_move(int x, int y);         /* the image's top left; up to 63 pixels off the top or the left */
+
+#endif

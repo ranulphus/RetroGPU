@@ -174,6 +174,11 @@ DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
 DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
+# SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor).
+SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c
+build/djgpp/libsis6326.a: $(SIS6326_SRCS:%.c=build/djgpp/%.o)
+	@rm -f $@
+	$(DJAR) rcs $@ $^
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).

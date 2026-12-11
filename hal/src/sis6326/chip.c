@@ -1,0 +1,482 @@
+/* chip.c - the SiS 6326: finding it on PCI, its two windows, the extension registers open for the session, modes
+ * through the BIOS's VBE with the layer's registers after them, the display start and pitch, the 8 MB window
+ * (docs/sis6326.md, SI1). Facts from xf86-video-sis 0.12.0 (sis_vga.c's SISInit for the old series: SR0B, SR20/21,
+ * SR27; sis_setup.c's memory size; sis_driver.c's AdjustFrame and the lock's restore), MIT; register meanings from
+ * SiS's data sheet (a private reference); see ~/bench-archive/sis6326-src/notes/sis6326.md §2, §3 and §11. */
+#include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
+#include "mga/sys.h"
+#include <stdio.h>
+#include <string.h>
+
+sis_chip sis;
+int sis_tq_wanted = 1;
+uint8_t sis_mode_sr21;
+uint8_t sis_found_sr[64];
+int sis_restore_ok;
+char sis_restore_why[160];
+
+static int kept;                    /* the found registers read (sis_map), to be put back (sis_unmap) */
+static int fast_on;                 /* SR2F D4 set by sis_set_start_fast */
+
+/* The registers the layer may change, put back at sis_unmap in this order (the queue and the engine first, SR32
+ * after SR30/31 since it latches them) */
+static const uint8_t restore_list[] = {
+    SIS_SR_ENGINE, SIS_SR_TQ_BASE, SIS_SR_TQ_SPLIT, SIS_SR_TQ_SIZE, SIS_SR_MISC1, SIS_SR_LFB_BASE, SIS_SR_LFB_CTRL,
+    SIS_SR_GFX_MODE, SIS_SR_CRT_OVERFLOW, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+    SIS_SR_MISC7, SIS_SR_FB_SIZE, SIS_SR_FLIP_LO, SIS_SR_FLIP_MID, SIS_SR_FLIP_HI
+};
+
+uint8_t sis_sr_read(uint8_t index) { sys_outb(0x3C4, index); return sys_inb(0x3C5); }
+void sis_sr_write(uint8_t index, uint8_t value) { sys_outb(0x3C4, index); sys_outb(0x3C5, value); }
+uint8_t sis_cr_read(uint8_t index) { sys_outb(0x3D4, index); return sys_inb(0x3D5); }
+void sis_cr_write(uint8_t index, uint8_t value) { sys_outb(0x3D4, index); sys_outb(0x3D5, value); }
+
+uint32_t sis_pci_read32(int bus, int dev, int fn, int reg)
+{
+    sys_outl(0xCF8, 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) |
+                    (uint32_t)(reg & 0xFC));
+    return sys_inl(0xCFC);
+}
+
+void sis_pci_write32(int bus, int dev, int fn, int reg, uint32_t v)
+{
+    sys_outl(0xCF8, 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) |
+                    (uint32_t)(reg & 0xFC));
+    sys_outl(0xCFC, v);
+}
+
+/* SR05 = 86h opens the extension registers (A1h read back); the BIOS's mode sets may close them again */
+static void unlock(void) { sis_sr_write(SIS_SR_LOCK, 0x86); }
+
+int sis_find(void)
+{
+    int bus, dev;
+    for (bus = 0; bus < 8; bus++)
+        for (dev = 0; dev < 32; dev++)
+            if (sis_pci_read32(bus, dev, 0, 0x00) == (SIS6326_PCI_VENDOR | SIS6326_PCI_DEVICE << 16)) {
+                memset(&sis, 0, sizeof sis);
+                sis.bus = bus, sis.dev = dev;
+                sis.device_id = SIS6326_PCI_DEVICE;
+                sis.revision = (uint8_t)sis_pci_read32(bus, dev, 0, 0x08);
+                sis.fb_phys = sis_pci_read32(bus, dev, 0, 0x10) & 0xFFFFFFF0u;
+                sis.mmio_phys = sis_pci_read32(bus, dev, 0, 0x14) & 0xFFFFFFF0u;
+                return 0;
+            }
+    return -1;
+}
+
+/* X.Org's table (sis_setup.c's sisOldSetup): code D4 << 2 | D[2:1] of SR0C gives {1, 2, 4, -, -, 2, 4, 8} MB */
+static uint32_t vram_bytes(uint8_t sr0c)
+{
+    static const uint8_t mb[8] = { 1, 2, 4, 0, 0, 2, 4, 8 };
+    const unsigned code = ((sr0c & 0x10u) >> 2) | ((sr0c & 0x06u) >> 1);
+    return mb[code] ? (uint32_t)mb[code] << 20 : 4u << 20;
+}
+
+static int overlaps(uint32_t base, uint32_t limit, uint32_t lo, uint32_t hi)    /* [base, limit] and [lo, hi) */
+{
+    return base <= limit && base < hi && limit >= lo;
+}
+
+int sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes)
+{
+    int bus, dev, fn, i;
+    for (bus = 0; bus < 8; bus++)
+        for (dev = 0; dev < 32; dev++)
+            for (fn = 0; fn < 8; fn++) {
+                const uint32_t id = sis_pci_read32(bus, dev, fn, 0x00);
+                uint32_t hdr, v;
+                int type, nbar;
+                if ((id & 0xFFFF) == 0xFFFF) {
+                    if (fn == 0)
+                        break;
+                    continue;
+                }
+                hdr = sis_pci_read32(bus, dev, fn, 0x0C) >> 16;
+                if (!(bus == sis.bus && dev == sis.dev)) {
+                    type = (int)(hdr & 0x7F);
+                    nbar = type == 0 ? 6 : type == 1 ? 2 : 0;
+                    for (i = 0; i < nbar; i++) {
+                        v = sis_pci_read32(bus, dev, fn, 0x10 + 4 * i);
+                        if (v & 1)
+                            continue;                           /* (I/O) */
+                        if (((v >> 1) & 3) == 2) {              /* (64 bits: the upper half must be 0) */
+                            const uint32_t up = sis_pci_read32(bus, dev, fn, 0x14 + 4 * i);
+                            i++;
+                            if (up)
+                                continue;
+                        }
+                        v &= 0xFFFFFFF0u;
+                        if (v && v >= lo && v < hi) {
+                            snprintf(who, (size_t)who_bytes, "%d:%d.%d BAR%d %08lx", bus, dev, fn, i, (unsigned long)v);
+                            return 1;
+                        }
+                    }
+                    v = sis_pci_read32(bus, dev, fn, type == 1 ? 0x38 : 0x30);
+                    if (type <= 1 && (v & 1) && (v & 0xFFFFF800u) >= lo && (v & 0xFFFFF800u) < hi) {
+                        snprintf(who, (size_t)who_bytes, "%d:%d.%d ROM %08lx", bus, dev, fn, (unsigned long)v);
+                        return 1;
+                    }
+                    if (type == 1) {                            /* a bridge's two memory windows */
+                        for (i = 0; i < 2; i++) {
+                            v = sis_pci_read32(bus, dev, fn, 0x20 + 4 * i);
+                            if (overlaps((v & 0xFFF0u) << 16, (v & 0xFFF00000u) | 0xFFFFFu, lo, hi)) {
+                                snprintf(who, (size_t)who_bytes, "%d:%d.%d bridge window %08lx", bus, dev, fn,
+                                         (unsigned long)v);
+                                return 1;
+                            }
+                        }
+                    } else if (type == 2) {                     /* a CardBus bridge's */
+                        for (i = 0; i < 2; i++) {
+                            const uint32_t b = sis_pci_read32(bus, dev, fn, 0x1C + 8 * i),
+                                           l = sis_pci_read32(bus, dev, fn, 0x20 + 8 * i) | 0xFFFu;
+                            if (b && overlaps(b, l, lo, hi)) {
+                                snprintf(who, (size_t)who_bytes, "%d:%d.%d CardBus window %08lx", bus, dev, fn,
+                                         (unsigned long)b);
+                                return 1;
+                            }
+                        }
+                    }
+                }
+                if (fn == 0 && !(hdr & 0x80))
+                    break;                                      /* (one function) */
+            }
+    return 0;
+}
+
+/* The MMIO window at BAR1 (X.Org: SR0B |= 60h) and the engine's registers (SR27 D6) with the logical width for a
+ * pitch (SR27 D[5:4]: 1024, 2048 or 4096 bytes, else "invalid": X.Org's choice; clipping and lines need it, the
+ * layer's blits don't) */
+static void engine_regs_on(int pitch_bytes)
+{
+    const uint8_t lw = pitch_bytes == 1024 ? 0x00 : pitch_bytes == 2048 ? 0x10 : pitch_bytes == 4096 ? 0x20 : 0x30;
+    sis_sr_write(SIS_SR_MISC1, (uint8_t)(sis_sr_read(SIS_SR_MISC1) | 0x60));
+    sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & ~0x30) | 0x40 | lw));
+}
+
+int sis_map(void)
+{
+    char who[64];
+    int i;
+    if (!sis.fb_phys || !sis.mmio_phys)
+        return -1;
+    if (!kept) {
+        sis_found_sr[SIS_SR_LOCK] = sis_sr_read(SIS_SR_LOCK);
+        unlock();
+        for (i = 0; i < 64; i++)
+            if (i != SIS_SR_LOCK)
+                sis_found_sr[i] = sis_sr_read((uint8_t)i);
+        kept = 1;
+    } else
+        unlock();
+    sis.vram_bytes = vram_bytes(sis_found_sr[SIS_SR_MISC2]);
+    sis.fb_bytes = sis.vram_bytes < SIS6326_LOW_BYTES ? sis.vram_bytes : SIS6326_LOW_BYTES;
+    if (sis.vram_bytes > SIS6326_LOW_BYTES
+        && !sis_range_claimed(sis.fb_phys + SIS6326_LOW_BYTES, sis.fb_phys + sis.vram_bytes, who, sizeof who))
+        sis.fb_bytes = sis.vram_bytes;
+    engine_regs_on(0);
+    sis.mmio = (volatile uint8_t *)sys_map_phys(sis.mmio_phys, SIS6326_MMIO_BYTES);
+    sis.fb = (volatile uint8_t *)sys_map_phys(sis.fb_phys, sis.fb_bytes);
+    if (!sis.fb && sis.fb_bytes > SIS6326_LOW_BYTES) {          /* (a host that won't map 8 MB: the low 4 MB) */
+        sis.fb_bytes = SIS6326_LOW_BYTES;
+        sis.fb = (volatile uint8_t *)sys_map_phys(sis.fb_phys, sis.fb_bytes);
+    }
+    if (!sis.mmio || !sis.fb) {
+        sis_unmap();
+        return -1;
+    }
+    /* (no write-combining here: SI6 checks the card with it first) */
+    sis_dead = 0;
+    sis.tq = 0, sis.upper = 0, sis.mode_bpp = 0;
+    return 0;
+}
+
+void sis_unmap(void)
+{
+    char *w = sis_restore_why;
+    size_t i;
+    if (sis.mode_bpp)
+        sis_text_mode();
+    else if (sis.mmio && !sis_dead) {
+        (void)sis_sync(SIS_WAIT_US);
+        if (sis.tq)
+            (void)sis_tq(0);
+    }
+    if (sis.fb)
+        sys_unmap_phys(sis.fb, sis.fb_bytes);
+    if (sis.mmio)
+        sys_unmap_phys(sis.mmio, SIS6326_MMIO_BYTES);
+    sis.fb = sis.mmio = NULL;
+    sis.tq = 0, sis.upper = 0;
+    if (!kept)
+        return;
+    /* Every register the layer may have changed, as found, read back while still open; then the lock as found
+       (X.Org's sisRestoreExtRegisterLock: 86h if it read A1h, else 00h) */
+    unlock();
+    for (i = 0; i < sizeof restore_list; i++)
+        sis_sr_write(restore_list[i], sis_found_sr[restore_list[i]]);
+    sis_restore_ok = 1;
+    *w = 0;
+    for (i = 0; i < sizeof restore_list; i++) {
+        const uint8_t r = restore_list[i], v = sis_sr_read(r);
+        if (v != sis_found_sr[r]) {
+            if (sis_restore_ok)
+                snprintf(w, sizeof sis_restore_why, "SR%02X %02x, found %02x", r, v, sis_found_sr[r]);
+            sis_restore_ok = 0;
+        }
+    }
+    sis_sr_write(SIS_SR_LOCK, sis_found_sr[SIS_SR_LOCK] == 0xA1 ? 0x86 : 0x00);
+    if (sis_sr_read(SIS_SR_LOCK) != sis_found_sr[SIS_SR_LOCK]) {
+        if (sis_restore_ok)
+            snprintf(w, sizeof sis_restore_why, "SR05 %02x, found %02x", sis_sr_read(SIS_SR_LOCK),
+                     sis_found_sr[SIS_SR_LOCK]);
+        sis_restore_ok = 0;
+    }
+    kept = 0;
+}
+
+/* ---- Modes through the BIOS ------------------------------------------------------------------------------- */
+
+static uint8_t *vbuf;
+static uint16_t vseg;
+
+static int vbe(sys_rmregs *r)
+{
+    if (sys_rm_int(0x10, r) < 0)
+        return -1;
+    return (r->eax & 0xFFFF) == 0x004F ? 0 : -1;
+}
+
+int sis_list_modes(sis_mode *out, int max)
+{
+    sys_rmregs r;
+    uint16_t list[200];
+    const uint16_t *ml;
+    int n = 0, i, k = 0;
+    if (!vbuf && !(vbuf = (uint8_t *)sys_dos_alloc(1024, &vseg)))
+        return 0;
+    memset(vbuf, 0, 512);
+    memcpy(vbuf, "VBE2", 4);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F00, r.es = vseg, r.edi = 0;
+    if (vbe(&r) < 0 || memcmp(vbuf, "VESA", 4) != 0)
+        return 0;
+    ml = (const uint16_t *)sys_real_ptr((uint16_t)(vbuf[16] | (vbuf[17] << 8)), (uint16_t)(vbuf[14] | (vbuf[15] << 8)));
+    for (i = 0; ml && i < 200 && ml[i] != 0xFFFF; i++)
+        list[n++] = ml[i];
+    for (i = 0; i < n && k < max; i++) {
+        uint8_t *mi = vbuf + 512;
+        int bpp;
+        memset(mi, 0, 256);
+        memset(&r, 0, sizeof r);
+        r.eax = 0x4F01, r.ecx = list[i], r.es = vseg, r.edi = 512;
+        /* (supported, graphics, a linear frame buffer; packed 8 bits, or direct colour 15/16 bits: 15 when a 16-bit
+           mode has 5 green bits; the engine has no 32-bit 2D, and 24-bit packed only some of it) */
+        if (vbe(&r) < 0 || (mi[0] & 0x91) != 0x91)
+            continue;
+        bpp = mi[25];
+        if (bpp == 16 && mi[27] == 6 && mi[0x21] == 5)
+            bpp = 15;
+        if (!((bpp == 8 && mi[27] == 4) || ((bpp == 15 || bpp == 16) && mi[27] == 6)))
+            continue;
+        out[k].mode = list[i];
+        out[k].width = (uint16_t)(mi[18] | (mi[19] << 8));
+        out[k].height = (uint16_t)(mi[20] | (mi[21] << 8));
+        out[k].bpp = (uint16_t)bpp;
+        out[k].pitch_bytes = (uint16_t)(mi[16] | (mi[17] << 8));
+        k++;
+    }
+    return k;
+}
+
+int sis_find_mode(int w, int h, int bpp, sis_mode *out)
+{
+    sis_mode m[64];
+    int n = sis_list_modes(m, 64), i;
+    for (i = 0; i < n; i++)
+        if (m[i].width == w && m[i].height == h && m[i].bpp == bpp) {
+            *out = m[i];
+            return 0;
+        }
+    return -1;
+}
+
+/* The linear window as X.Org programs it without VBE (SR06 D7, SR20 = base bits 26:19, SR21 = bits 31:27 | 4 MB),
+ * written only where the BIOS's mode set left it otherwise */
+static void window_check(void)
+{
+    const uint8_t s20 = (uint8_t)((sis.fb_phys & 0x07F80000u) >> 19), s21 = (uint8_t)(sis.fb_phys >> 27);
+    if (sis_sr_read(SIS_SR_LFB_BASE) != s20 || (sis_sr_read(SIS_SR_LFB_CTRL) & 0x1F) != s21
+        || !(sis_sr_read(SIS_SR_LFB_CTRL) & 0xE0)) {
+        sis_sr_write(SIS_SR_LFB_BASE, s20);
+        sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)(s21 | 0x60));
+    }
+    if (!(sis_sr_read(SIS_SR_GFX_MODE) & 0x80))
+        sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) | 0x80));
+}
+
+int sis_set_mode(const sis_mode *m)
+{
+    sys_rmregs r;
+    if (sis.mmio && !sis_dead)
+        (void)sis_sync(SIS_WAIT_US);
+    if (sis.tq)
+        (void)sis_tq(0);
+    if (fast_on)
+        sis_fast_flip_off();
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F02;
+    r.ebx = (uint32_t)m->mode | 0x4000u;
+    if (vbe(&r) < 0)
+        return -1;
+    unlock();
+    engine_regs_on(m->pitch_bytes);
+    window_check();
+    sis_mode_sr21 = sis_sr_read(SIS_SR_LFB_CTRL);
+    if (sis.upper)
+        sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)((sis_mode_sr21 & 0x1F) | 0x80));
+    sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) & ~0x40));     /* (the cursor off) */
+    sis.mode_bpp = m->bpp, sis.mode_pitch = m->pitch_bytes;
+    if (sis_tq_wanted && sis.mmio && !sis_dead)
+        (void)sis_tq(1);
+    return 0;
+}
+
+void sis_text_mode(void)
+{
+    sys_rmregs r;
+    if (sis.mmio && !sis_dead)
+        (void)sis_sync(SIS_WAIT_US);
+    if (sis.tq)
+        (void)sis_tq(0);
+    if (fast_on)
+        sis_fast_flip_off();
+    sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) & ~0x40));
+    if (sis.upper)
+        sis_sr_write(SIS_SR_LFB_CTRL, sis_mode_sr21);
+    sis.upper = 0;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    sys_rm_int(0x10, &r);
+    unlock();                                   /* (the BIOS's set may close them) */
+    engine_regs_on(0);                          /* (the MMIO window kept open while mapped: sis_unmap restores it) */
+    sis.mode_bpp = 0, sis.mode_pitch = 0;
+}
+
+/* ---- The display ------------------------------------------------------------------------------------------ */
+
+int sis_vsync_wait(uint32_t timeout_us)
+{
+    uint32_t t0 = sys_time_us();
+    while (sys_inb(0x3DA) & 0x08)
+        if (sys_time_us() - t0 >= timeout_us)
+            return -1;
+    while (!(sys_inb(0x3DA) & 0x08))
+        if (sys_time_us() - t0 >= timeout_us)
+            return -1;
+    return 0;
+}
+
+/* X.Org's AdjustFrame for the old series: CR11's protect bit cleared around the writes, CR0D, CR0C, then SR27's
+ * low nibble read-modify-written */
+int sis_set_start(uint32_t byte_off)
+{
+    const uint32_t u = byte_off >> 2;
+    uint8_t cr11;
+    if ((byte_off & 3u) || byte_off >= SIS6326_LOW_BYTES)
+        return -1;
+    cr11 = sis_cr_read(0x11);
+    sis_cr_write(0x11, (uint8_t)(cr11 & 0x7F));
+    sis_cr_write(0x0D, (uint8_t)u);
+    sis_cr_write(0x0C, (uint8_t)(u >> 8));
+    sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & 0xF0) | ((u >> 16) & 0x0F)));
+    sis_cr_write(0x11, (uint8_t)((sis_cr_read(0x11) & 0x7F) | (cr11 & 0x80)));
+    return 0;
+}
+
+/* The fast page flip (the data sheet's SR2F D4, SR30-32: "tearing free double buffer swapping"); no driver uses
+ * it, so its units (dwords here, as CR0C/0D's) and when it takes effect are SISFLIP's to show */
+int sis_set_start_fast(uint32_t byte_off)
+{
+    const uint32_t u = byte_off >> 2;
+    if ((byte_off & 3u) || byte_off >= SIS6326_LOW_BYTES)
+        return -1;
+    if (!fast_on) {
+        sis_sr_write(SIS_SR_FB_SIZE, (uint8_t)(sis_sr_read(SIS_SR_FB_SIZE) | 0x10));
+        fast_on = 1;
+    }
+    sis_sr_write(SIS_SR_FLIP_LO, (uint8_t)u);
+    sis_sr_write(SIS_SR_FLIP_MID, (uint8_t)(u >> 8));
+    sis_sr_write(SIS_SR_FLIP_HI, (uint8_t)((sis_sr_read(SIS_SR_FLIP_HI) & 0xF0) | ((u >> 16) & 0x0F)));
+    return 0;
+}
+
+void sis_fast_flip_off(void)
+{
+    sis_sr_write(SIS_SR_FB_SIZE, (uint8_t)((sis_sr_read(SIS_SR_FB_SIZE) & ~0x10) | (sis_found_sr[SIS_SR_FB_SIZE] & 0x10)));
+    fast_on = 0;
+}
+
+int sis_set_pitch(int pitch_bytes)
+{
+    const unsigned q = (unsigned)pitch_bytes >> 3;
+    if (pitch_bytes <= 0 || (pitch_bytes & 7) || q > 0xFFF)
+        return -1;
+    sis_cr_write(0x13, (uint8_t)q);
+    sis_sr_write(SIS_SR_CRT_OVERFLOW, (uint8_t)((sis_sr_read(SIS_SR_CRT_OVERFLOW) & 0x0F) | ((q >> 8) << 4)));
+    engine_regs_on(pitch_bytes);
+    sis.mode_pitch = pitch_bytes;
+    return 0;
+}
+
+/* ---- The 8 MB window (§11: SR21 D7 is reserved in the data sheet; X.Org writes 80h | base for 8192 KB) ------ */
+
+int sis_window_8mb(int on)
+{
+    if (on) {
+        if (sis.fb_bytes < (8u << 20) || !sis.mode_bpp)
+            return -1;
+        sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)((sis_sr_read(SIS_SR_LFB_CTRL) & 0x1F) | 0x80));
+        sis.upper = 1;
+    } else {
+        if (sis.mode_bpp)
+            sis_sr_write(SIS_SR_LFB_CTRL, sis_mode_sr21);
+        sis.upper = 0;
+    }
+    return 0;
+}
+
+int sis_upper_check(void)
+{
+    volatile uint32_t *lo, *hi;
+    uint32_t keep, a, b;
+    if (!sis.upper || sis.fb_bytes < (8u << 20))
+        return -1;
+    if (sis.mmio && !sis_dead)
+        (void)sis_sync(SIS_WAIT_US);
+    lo = (volatile uint32_t *)(sis.fb + SIS_STAGING_OFF);
+    hi = (volatile uint32_t *)(sis.fb + SIS_STAGING_OFF + SIS6326_LOW_BYTES);
+    keep = *hi;
+    *lo = 0x6326A001u;
+    *hi = 0x6326B002u;
+    a = *lo, b = *hi;
+    if (a == 0x6326B002u)
+        return 0;                               /* (the upper twin is the lower dword) */
+    if (a != 0x6326A001u || b != 0x6326B002u)
+        return -1;
+    *hi = 0x6326C003u;
+    a = *lo, b = *hi;
+    *hi = keep;
+    return a == 0x6326A001u && b == 0x6326C003u ? 1 : -1;
+}
+
+int sis_open_upper(void)
+{
+    if (sis_window_8mb(1) < 0)
+        return 0;
+    if (sis_upper_check() == 1)
+        return 1;
+    sis_window_8mb(0);
+    return 0;
+}

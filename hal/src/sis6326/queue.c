@@ -1,0 +1,103 @@
+/* queue.c - the SiS 6326's command path (docs/sis6326.md, SI1): the Turbo Queue (its 32 KB at 4 MB - 64 KB), the
+ * engine's idle test and the bounded waits with a stop on a stuck engine, and the issue of one 2D command.
+ *
+ * X.Org waits for the engine before every command ("TQ is never used on 6326/5597, because the accelerator always
+ * Syncs") on command 1's D6, the engine busy or the hardware queue not empty, and after an enhanced colour
+ * expansion on 8284's D31; it finds the queue's free count at 82A8 unusable. The layer does the same by default,
+ * with the Turbo Queue on as X.Org sets it (SR27 D7, SR2C, SR3C all 2D, SR3D D7 clear on the revisions it names),
+ * so a write never waits on a full queue. SIS_Q_QUEUED (the Turbo Queue on) leaves out the wait before each command
+ * and lets the queue take them, for SISTWOD's "queued" run. Facts from xf86-video-sis 0.12.0 (sis_accel.h's
+ * sisBLTSync and sisSETCMD, sis_vga.c's Turbo Queue set-up), MIT. */
+#include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
+#include "mga/sys.h"
+
+int sis_dead;
+const char *sis_dead_why = "";
+uint16_t sis_dead_status;
+unsigned sis_2d_quirks;
+uint32_t sis_2d_commands;
+
+static int busy_now(void)
+{
+    return (sis_rd16(SIS_2D_CMD) & SIS_CMD_BUSY) != 0 || (sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY) != 0;
+}
+
+int sis_idle(void)
+{
+    if (!sis.mmio)
+        return 1;
+    return !sis_dead && !busy_now();
+}
+
+/* Idle twice in a row (a command between the queue and the engine reads idle for a moment on some chips) */
+static int wait_idle(uint32_t timeout_us, const char *why)
+{
+    uint32_t t0;
+    if (!sis.mmio)
+        return 0;
+    if (sis_dead)
+        return -1;
+    t0 = sys_time_us();
+    for (;;) {
+        if (!busy_now() && !busy_now())
+            return 0;
+        if (sys_time_us() - t0 >= timeout_us) {
+            sis_dead = 1;
+            sis_dead_why = why;
+            sis_dead_status = sis_rd16(SIS_2D_CMD);
+            return -1;
+        }
+    }
+}
+
+int sis_sync(uint32_t timeout_us) { return wait_idle(timeout_us, "an idle wait"); }
+
+/* X.Org's list of the 6326 revisions whose queue it sets to 30 KB (SR3D D7 clear) */
+static int queue_30k(uint8_t rev)
+{
+    static const uint8_t revs[] = { 0xD0, 0xD1, 0xD2, 0x92, 0x0A, 0x1A, 0x2A, 0x0B, 0x1B, 0x2B };
+    unsigned i;
+    for (i = 0; i < sizeof revs; i++)
+        if (revs[i] == rev)
+            return 1;
+    return 0;
+}
+
+int sis_tq(int on)
+{
+    if (sis.mmio && !sis_dead && wait_idle(SIS_WAIT_US, "before the Turbo Queue changed") < 0 && on)
+        return -1;
+    if (on) {
+        sis_sr_write(SIS_SR_TQ_BASE, (uint8_t)(SIS_TQ_OFF >> 15));
+        sis_sr_write(SIS_SR_TQ_SPLIT, (uint8_t)(sis_sr_read(SIS_SR_TQ_SPLIT) & 0xFC));
+        if (queue_30k(sis.revision))
+            sis_sr_write(SIS_SR_TQ_SIZE, (uint8_t)(sis_sr_read(SIS_SR_TQ_SIZE) & 0x7F));
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)(sis_sr_read(SIS_SR_ENGINE) | 0xC0));
+        sis.tq = 1;
+    } else {
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)(sis_sr_read(SIS_SR_ENGINE) & 0x7F));
+        sis.tq = 0;
+    }
+    return 0;
+}
+
+int sis_2d_issue(const sis_2d_regs *r)
+{
+    uint32_t w;
+    if (sis_dead || !sis.mmio || !r->wbytes || !r->h)
+        return -1;
+    if (!((sis_2d_quirks & SIS_Q_QUEUED) && sis.tq) && wait_idle(SIS_WAIT_US, "before a command") < 0)
+        return -1;
+    w = (uint32_t)r->wbytes - ((sis_2d_quirks & SIS_Q_WIDTH_FULL) ? 0u : 1u);
+    sis_wr32(SIS_2D_SRC, r->src);
+    sis_wr32(SIS_2D_DST, r->dst);
+    sis_wr32(SIS_2D_PITCH, (uint32_t)r->dpitch << 16 | r->spitch);
+    sis_wr32(SIS_2D_WH, (uint32_t)(r->h - 1u) << 16 | (w & 0xFFFFu));
+    sis_wr32(SIS_2D_FG, (uint32_t)r->fgrop << 24 | (r->fg & 0xFFFFFFu));
+    sis_wr32(SIS_2D_BG, (uint32_t)r->bgrop << 24 | (r->bg & 0xFFFFFFu));
+    sis_wr16(SIS_2D_CMD, r->cmd);
+    (void)sis_rd32(SIS_2D_QSTATUS);             /* (X.Org's sisSETCMD: a read after the command word) */
+    sis_2d_commands++;
+    return 0;
+}
