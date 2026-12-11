@@ -171,6 +171,9 @@ DJ_SRC_SCOMB := tests/savage/scomb.c build/djgpp/libsavage.a
 DJ_SRC_SBLEND := tests/savage/sblend.c build/djgpp/libsavage.a
 DJ_SRC_SPERF := tests/savage/sperf.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
+# The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
+# relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
+DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -288,6 +291,7 @@ build/djgpp/SPERF.EXE: tests/savage/sperf.c build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
+build/djgpp/SISPROBE.EXE: tests/sis6326/sisprobe.c
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
