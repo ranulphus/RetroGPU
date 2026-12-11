@@ -386,6 +386,7 @@ help:
 	@echo "check-exports  verify module name and exported names against the games"
 	@echo "check-clib     verify the DLL links only self-contained C-library code"
 	@echo "tests-host     build and run host unit tests"
+	@echo "bench-check    Loop B's run.py on the host (no bench PC)"
 	@echo "hal-ow|hal-djgpp|hal-host   build the shared HAL for each toolchain"
 	@echo "header         regenerate glide/include/glide/glide2.h from glide/abi/"
 	@echo "setup-ow|setup-djgpp        install pinned toolchains"
@@ -403,7 +404,7 @@ gl-%:
 -include $(shell find build -name '*.d' 2>/dev/null)
 
 # ---- Loop A (86Box) ------------------------------------------------------
-.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext
+.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext bench-check
 86box:
 	$(DEV) tools/86box/build.sh
 
@@ -411,6 +412,11 @@ gl-%:
 # no emulator needed. After a deliberate change: tools/loopa/cfgcheck.py --update.
 loopa-cfgcheck:
 	$(PYTHON) tools/loopa/cfgcheck.py
+
+# Loop B's run.py on the host (tools/bench/test_run.py): RUN.BAT, the verdict, --direct's log files, whole jobs
+# against a fake GLOS. No bench PC.
+bench-check:
+	$(PYTHON) tools/bench/test_run.py
 
 # The harness's machine options: 486 profiles, the VBE card, and more
 # (tools/loopa/selftest_ext.py; CHECKS="486 vbe" runs some).

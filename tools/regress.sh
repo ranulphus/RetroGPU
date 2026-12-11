@@ -104,6 +104,7 @@ step build-rg             make -s build/djgpp/RGDEV.EXE      # (on the host, as 
 step glide-checks          tools/dev make -s check-header check-exports check-clib
 step no-3dfx               python3 tools/ci/no_3dfx.py
 step loopa-cfgcheck        make -s loopa-cfgcheck
+step bench-check           make -s bench-check
 step tests-host            tools/dev make -s tests-host
 step gl-build              make -s -C gl lib examples conform-dos
 step gl-tests-host         make -s -C gl tests-host

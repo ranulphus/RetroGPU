@@ -50,6 +50,25 @@ through it instead, with the poller as the fallback (GLOS PRD D10, H8):
   4. `C:\OUT` is fetched by SFTP into `files/`; what the job printed goes to `stdout.txt`;
   5. the PC does not reboot. On `HANG` or `TIMEOUT` the job is killed (`glos kill`), and the `reset` hook
      runs only if even that gets no answer.
+- **`--direct`** runs the job's session in GLOS's direct mode (`glos run --direct`: IOPL 3, the real
+  interrupt flag; `docs/rage128.md`'s bursts want it). Protected-mode code at IOPL 3 bypasses GLOS's I/O
+  bitmap, so a program's COM1 writes go to the PC's own UART and never reach `glos log`; only RUN.BAT's
+  `SERSAY` lines (real-mode code, still trapped) come live. So:
+  - `RUN.BAT` sets `HX_LOGFILE=C:\OUT\HX.LOG` (the hx shim's lines, `tests/shim/hx.c`) and
+    `DGL_LOG=C:\OUT\DGL.LOG` (DOS-GL's `DGL-` lines, its devices' included: `gl/src/dgl/log.c`), moved with
+    `OUT` to the PC's drive and base. One file each: two handles appending to one file in one DOS program
+    would each seek to the end their own SFT entry knows and write over the other's lines.
+  - After the job they come back with `C:\OUT`, with any other `*.LOG` a program wrote there (a game's own:
+    `--set RTCW_LOG=C:\OUT\RTCW.LOG`). Their lines judge the job as live lines do (`HX-DONE`, bench records,
+    `MGL-EXIT`) and go into `serial.log` before `HX-EXIT`, each file's after an `HX-LOGFILE NAME lines=N`
+    line (the files' lines are in order within a file, not between files). `result.json` has `"direct"`
+    and `"logs"` (each file's line count).
+  - The program says nothing live, so `--idle` defaults to `--timeout`, and `HX-CAPTURE` can't trigger a
+    grab. A job that hangs is still killed, and its files are fetched if the PC answers.
+  - Glide's runtime has no log file (`glide/src/rt/log.c`: COM1 only): its `MGL-` lines, `MGL-EXIT` among
+    them, are lost in direct mode, so a `--game` job there ends `CRASH`.
+  - `make bench-check` (`tools/bench/test_run.py`) runs `run.py`'s RUN.BAT, verdicts and `--direct` jobs
+    against a fake GLOS on the host.
 - `result.json` says which way the job went (`"transport"`).
 - `tools/bench/glosssh.py HOST[:PORT] KEY COMMAND...` runs one command on such a PC (`glos shot > s.png`,
   `glos stat`, a DOS command line).
