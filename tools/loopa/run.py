@@ -298,7 +298,7 @@ def config_text(a, serial, cimg, bootimg, extra_hdd, tail=""):
         # COM2 (--com2) is 86Box's named-pipe device on the bridge's pty.
         "@COM2@": "1\nserial2_device = pipe" if getattr(a, "com2", False) else "0",
         # LPT1: for --net plip (86Box's PLIP device, a network card on a parallel port), or --lpt1 DEVICE (GLOS's
-        # printing: text_prt, 86Box's Generic Text Printer, whose pages land in the run's vm/printer/; none, the port
+        # printing: text_prt, 86Box's Generic Text Printer, whose pages are kept in the run's printer/; none, the port
         # with nothing on it); else no LPT1 at all.
         "@LPT1@": ("1\nlpt1_device = %s" % a.lpt1 if a.lpt1 != "none" else "1") if getattr(a, "lpt1", None)
                   else "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
@@ -816,6 +816,9 @@ def run(a):
         if os.path.isdir(shots):
             for i, fn in enumerate(sorted(os.listdir(shots))):
                 shutil.copyfile(os.path.join(shots, fn), os.path.join(out, "screen-%d%s" % (i, os.path.splitext(fn)[1])))
+        pages = os.path.join(vm, "printer")     # (--lpt1 text_prt: the Generic Text Printer's pages, a file each)
+        if os.path.isdir(pages):
+            shutil.copytree(pages, os.path.join(out, "printer"), dirs_exist_ok=True)
         if not a.keep_vm:
             shutil.rmtree(vm, ignore_errors=True)
     finally:
@@ -889,7 +892,7 @@ def main():
                     "(iDX4-100, VME/PVI), both on a Shuttle HOT-433A")
     ap.add_argument("--sound", default=None)
     ap.add_argument("--lpt1", metavar="DEVICE", help="LPT1 with 86Box's DEVICE on it: text_prt (the Generic Text "
-                    "Printer: what is printed is in the run's vm/printer/), none (the port alone)")
+                    "Printer: its pages kept in the run's printer/), none (the port alone)")
     ap.add_argument("--net", choices=sorted(hostio.NICS), help="network card on SLiRP user networking "
                     "(ne2k is ISA at 300h, IRQ 10)")
     ap.add_argument("--net-switch", metavar="NAME", help="--net's card on 86Box's local network switch NAME "
