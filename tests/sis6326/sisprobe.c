@@ -41,6 +41,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GLOS's window mark (N6g.5; gl/src/dgl/glos.c's for DOS-GL's programs): "GLOS-GLW", NUL, version 1, in .data (not
+ * const: DJGPP puts read-only data in .text), kept by `used`. Under GLOS (API 2.22) an unmarked DOS program runs in
+ * an NDOS machine whose VGA ports (3C4/3C5...) are virtual until it goes full-screen (the P3: SISTRI read SR0C as 0
+ * there and sized the card at 1 MB); a marked one runs in the system VM with the card's own. */
+__attribute__((used)) char __sisprobe_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 #define SIS_VENDOR 0x1039
 #define SIS_6326   0x6326
 #define MMIO_BYTES 0x10000u
@@ -418,7 +424,7 @@ static void mmio_lines(uint32_t bar1, int no3d)
 int main(int argc, char **argv)
 {
     static char logenv[160];
-    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, no3d = 0, file = 0, moved = 0, wrapped = 0, nlfb = 0;
+    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, no3d = 0, file = 0, moved = 0, wrapped = 0, nlfb = 0, real;
     uint16_t list[200], vbe_now = 0xFFFF;
     uint32_t cfg[16], cmd, bar0, bar1, bar2, lfbs[8], vbe_total_kb = 0;
     uint8_t rev, sr05_raw, cr80_raw, cr80_pre, sr05_on, cr80_on, sr05_back, cr80_back, cr80_post, idx_sr, idx_cr;
@@ -541,11 +547,18 @@ int main(int argc, char **argv)
     dump8("CR", 0x00, cr, 0x27);
     dump8("CRX", 0x80, crx, 32);
     dump8("CRX", 0xA0, crx + 32, 32);
+    /* A virtual VGA's registers (GLOS's NDOS machine for an unmarked program: SR05 doesn't open, SR0C reads 0) say
+     * nothing of the card: said plainly, the locks put back, no decoding */
+    real = sr05_on == 0xA1 && sr[0x0C] != 0;
+    hx_test("regs", real, real ? "the card's own registers (SR05 %02x after the unlock, SR0C %02x)"
+            : "SR05 %02x after the unlock (A1 on the card) and SR0C %02x: a virtual VGA's registers, not the card's "
+              "(under GLOS a program without its window mark runs in a machine whose VGA ports are virtual)",
+            sr05_on, sr[0x0C]);
 
     /* The scanline counter: CR20's read latches it, then CR1B (horizontal 7:0), CR1C (vertical 7:0), CR1D (D4
      * horizontal bit 8, D[2:0] vertical 10:8); 16 samples ~1.3 ms apart, with 3DA's retrace bit */
     t0 = sys_time_us();
-    for (i = 0; i < 16; i++) {
+    for (i = 0; real && i < 16; i++) {
         uint8_t d;
         (void)cr_read(0x20);
         scan_h[i] = cr_read(0x1B);
@@ -561,17 +574,18 @@ int main(int argc, char **argv)
             wrapped = 1;
         sys_delay_us(1300);
     }
-    for (i = 0; i < 16; i += 8) {
+    for (i = 0; real && i < 16; i += 8) {
         char line[260];
         int k, len = sprintf(line, "SISPROBE-SCAN v/h/retrace@us:");
         for (k = i; k < i + 8; k++)
             len += sprintf(line + len, " %u/%u/%u@%lu", scan_v[k], scan_h[k], scan_r[k], (unsigned long)scan_t[k]);
         hx_log("%s", line);
     }
-    hx_test("scanline", moved, "vertical counter %s, %s", moved ? "moving" : "not moving",
-            wrapped ? "wrapped" : "no wrap seen");
-
-    bar2_lines(bx, dx, cmd, bar2);
+    if (real) {
+        hx_test("scanline", moved, "vertical counter %s, %s", moved ? "moving" : "not moving",
+                wrapped ? "wrapped" : "no wrap seen");
+        bar2_lines(bx, dx, cmd, bar2);
+    }
 
     /* The locks put back (X.Org's sisRestoreExtRegisterLock: 86h if it read A1h, else 00h; a write only where this
      * program unlocked), CR80 first while SR05 is still open, each read back; then both index ports */
@@ -587,6 +601,8 @@ int main(int argc, char **argv)
     hx_test("restore", sr05_back == sr05_raw && cr80_back == cr80_raw && cr80_post == cr80_pre,
             "SR05 %02x CR80 %02x (%02x with SR05 closed) as found %02x %02x (%02x); index ports back to %02x %02x",
             sr05_back, cr80_back, cr80_post, sr05_raw, cr80_raw, cr80_pre, idx_sr, idx_cr);
+    if (!real)
+        hx_done(1);
 
     decode_lines(rev, bar0, cfg[15]);
     if (now_bpl)

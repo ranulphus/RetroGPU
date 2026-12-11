@@ -128,6 +128,30 @@ static uint32_t vram_bytes(uint8_t sr0c)
     return mb[code] ? (uint32_t)mb[code] << 20 : 4u << 20;
 }
 
+/* Whether 3C4/3C5 reach the card's own sequencer: SR05 reads A1h after the unlock (86h) on the 6326, and SR0C (the
+ * memory size and more; 56h on the P3's 8 MB card) isn't 0. A virtual VGA's give neither (GLOS API 2.22: an unmarked
+ * DOS program runs in an NDOS machine whose VGA ports are virtual until it goes full-screen; the P3's SISTRI read
+ * SR0C as 0 there, sized the card at 1 MB and "restored" the fakes). sis_virtual_why says what was read. */
+char sis_virtual_why[128];
+
+int sis_regs_real(void)
+{
+    const uint8_t lock = sis_sr_read(SIS_SR_LOCK);
+    uint8_t open, sr0c;
+    unlock();
+    open = sis_sr_read(SIS_SR_LOCK);
+    sr0c = sis_sr_read(SIS_SR_MISC2);
+    if (!kept)
+        sis_sr_write(SIS_SR_LOCK, lock == 0xA1 ? 0x86 : 0x00);
+    if (open == 0xA1 && sr0c != 0) {
+        sis_virtual_why[0] = 0;
+        return 1;
+    }
+    say(sis_virtual_why, (int)sizeof sis_virtual_why, "SR05 %02x after the unlock (card: A1), SR0C %02x (card: not 0): "
+        "a virtual VGA's, as in GLOS's machine for an unmarked program", (unsigned long)open, (unsigned long)sr0c);
+    return 0;
+}
+
 uint32_t sis_vram_size(void)
 {
     uint8_t lock, sr0c;
@@ -271,6 +295,8 @@ int sis_map(void)
     int i;
     if (!sis.fb_phys || !sis.mmio_phys)
         return -1;
+    if (!kept && !sis_regs_real())
+        return -2;                          /* (not the card's registers: sis_virtual_why) */
     if (!kept) {
         sis_found_sr[SIS_SR_LOCK] = sis_sr_read(SIS_SR_LOCK);
         unlock();

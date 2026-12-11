@@ -72,8 +72,13 @@ static inline void sis_wr8(uint32_t off, uint8_t v) { *(volatile uint8_t *)(sis.
 /* chip.c */
 int  sis_find(void);                /* 0: a 6326 on PCI (buses 0-7); sis's PCI fields filled */
 uint32_t sis_vram_size(void);       /* SR0C's memory size, read with SR05 opened and put back (before sis_map too) */
+/* 1: 3C4/3C5 reach the card's own sequencer (SR05 reads A1h after the unlock, SR0C not 0); 0: a virtual VGA's
+ * (GLOS's NDOS machine for an unmarked program), sis_virtual_why saying what was read. sis_map returns -2 then. */
+int  sis_regs_real(void);
+extern char sis_virtual_why[128];
 /* 0: the extension registers open (SR05), the MMIO window on (SR0B D[6:5] = 3) with the engine's registers (SR27
- * D6), BAR1 and BAR0 mapped; the registers it changes are kept as found */
+ * D6), BAR1 and BAR0 mapped; the registers it changes are kept as found. -2: the VGA registers aren't the card's
+ * (sis_regs_real, sis_virtual_why); -1 otherwise. */
 int  sis_map(void);
 /* The engine idled, the queue off, the BIOS's text mode if the layer set a graphics mode, then every register it
  * changed as found and the lock as found; sis_restore_ok says whether they read back so (sis_restore_why if not) */

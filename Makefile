@@ -198,6 +198,14 @@ DJ_SRC_SISTRI := tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sis
 # SISRESET: an engine found stuck (docs/sis6326.md, "The stuck engine"): its state read, recover.c's steps tried in
 # turn until it reads idle, each logged; everything else put back as found.
 DJ_SRC_SISRESET := tests/sis6326/sisreset.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+# GLOS runs a DOS program that carries its window mark (GLOS-GLW in .data) in the system VM with the card's own VGA
+# ports; an unmarked one in an NDOS machine whose ports are virtual (GLOS API 2.22). The raw-register programs carry
+# it (tests/sis6326/sisrun.c, sisprobe.c, tests/rg/rgdev.c); glw-check says so of each.
+GLW_EXES := $(addprefix build/djgpp/,SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE SISMMIO.EXE \
+            SISRESET.EXE SISTRI0.EXE SISTRI.EXE RGDEV.EXE)
+glw-check: $(GLW_EXES)
+	@for f in $(GLW_EXES); do n=$$(grep -ac GLOS-GLW $$f); echo "$$f GLOS-GLW x$$n"; [ $$n -gt 0 ] || exit 1; done
+.PHONY: glw-check
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).

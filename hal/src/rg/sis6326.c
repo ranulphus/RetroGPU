@@ -57,6 +57,10 @@ static int probe(void)
         rg_set_error("no SiS 6326 found");
         return -1;
     }
+    if (!sis_regs_real()) {                 /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
+        rg_set_error("SiS 6326 registers not reachable: %s", sis_virtual_why);
+        return -1;
+    }
     sis.vram_bytes = sis_vram_size();
     memset(&info, 0, sizeof info);
     info.chip_name = "SiS 6326";
@@ -264,8 +268,12 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     if (!mapped) {
-        if (sis_map() != 0) {
-            rg_set_error("cannot map the SiS 6326's frame buffer and registers");
+        const int m = sis_map();
+        if (m != 0) {
+            if (m == -2)
+                rg_set_error("SiS 6326 registers not reachable: %s", sis_virtual_why);
+            else
+                rg_set_error("cannot map the SiS 6326's frame buffer and registers");
             return -1;
         }
         mapped = 1;

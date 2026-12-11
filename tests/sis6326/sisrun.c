@@ -7,6 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GLOS's window mark (N6g.5; gl/src/dgl/glos.c's for DOS-GL's programs): "GLOS-GLW", NUL, version 1, in .data (not
+ * const: DJGPP puts read-only data in .text), kept by `used`. Under GLOS (API 2.22) an unmarked DOS program runs in
+ * an NDOS machine whose VGA ports (3C4/3C5...) are virtual until it goes full-screen (the P3: SISTRI read SR0C as 0
+ * there and sized the card at 1 MB); a marked one runs in the system VM with the card's own. */
+__attribute__((used)) char __sis_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 const char *sisrun_prog = "SIS";
 static int nstep;
 
@@ -86,12 +92,20 @@ int sisrun_open(void)
     (void)sis_list_modes(m, 64);
     vbe_line("before the layer opens the chip");
     sisrun_step("open SR05, the MMIO window on (SR0B D[6:5]=3, SR27 D6), map BAR0 and BAR1");
-    if (sis_map() < 0) {
-        hx_test("map", 0, "6326 at %d:%d: BAR0 %08lx or BAR1 %08lx not mapped", sis.bus, sis.dev,
-                (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
-        sis_unmap();
-        hx_done(1);
-        return -1;
+    {
+        const int m = sis_map();
+        if (m == -2) {                      /* (a virtual VGA's registers: nothing to test, nothing to put back) */
+            hx_test("map", 0, "6326 at %d:%d: %s", sis.bus, sis.dev, sis_virtual_why);
+            hx_done(1);
+            return -1;
+        }
+        if (m < 0) {
+            hx_test("map", 0, "6326 at %d:%d: BAR0 %08lx or BAR1 %08lx not mapped", sis.bus, sis.dev,
+                    (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
+            sis_unmap();
+            hx_done(1);
+            return -1;
+        }
     }
     hx_test("map", 1, "6326 rev %02x at %d:%d, BAR0 %08lx (%lu KB mapped of %lu KB), BAR1 %08lx", sis.revision,
             sis.bus, sis.dev, (unsigned long)sis.fb_phys, (unsigned long)(sis.fb_bytes >> 10),

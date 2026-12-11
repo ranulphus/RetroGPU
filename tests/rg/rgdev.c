@@ -19,6 +19,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GLOS's window mark (N6g.5; gl/src/dgl/glos.c's for DOS-GL's programs): "GLOS-GLW", NUL, version 1, in .data (not
+ * const: DJGPP puts read-only data in .text), kept by `used`. Under GLOS (API 2.22) an unmarked DOS program runs in
+ * an NDOS machine whose VGA ports (3C4/3C5...) are virtual until it goes full-screen (the P3: SISTRI read SR0C as 0
+ * there and sized the card at 1 MB); a marked one runs in the system VM with the card's own. */
+__attribute__((used)) char __rgdev_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 #define W 640
 #define H 480
 
