@@ -82,6 +82,9 @@ typedef struct {
      * for the card (room in its ring or queue, fences) and their time, where the back end measures them; the fixed
      * function's draws whose vertices went inline, packed by the CPU, not from the arrays' memory) */
     uint32_t tnl_prog_fetched, tnl_vs_made, tnl_waits, tnl_wait_us, tnl_inline;
+    /* (DGL-TNLSTAT, the R300 and NV30 back ends' kept copies, kcache.h: those freed for room (dead, or not drawn
+     * lately) once the card had finished with them; the waits for the card when none could be) */
+    uint32_t tnl_vbo_evicted, tnl_vbo_drops;
 } dgl_be_stats;
 
 typedef struct dgl_backend {

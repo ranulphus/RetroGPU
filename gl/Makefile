@@ -96,7 +96,7 @@ build/build_id: FORCE
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
-build/djgpp/src/dgl/cpurate.o: DJ_CFLAGS += -ffunction-sections
+build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o: DJ_CFLAGS += -ffunction-sections
 # (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
 # their own after the hot code)
 build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
@@ -215,8 +215,9 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0
+              cpurate alpha0 kcache
 UNIT_cpurate := src/dgl/cpurate.c
+UNIT_kcache := src/backend/mga/kcache.c src/backend/mga/vram.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \

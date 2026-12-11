@@ -21,6 +21,7 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
+#include "../mga/kcache.h"
 #include "rg/tnt2_dev.h"
 #include "tnt2/tnt2.h"
 #include "tnt2/nv40vp.h"
@@ -2033,9 +2034,12 @@ static void nat_send(const nlay *L)
  * 0..its highest index packed once into video memory and drawn from there, indices only, while nothing they came from
  * changed (the buffers' generations, the arrays' layout, the current values standing for arrays that are off, the
  * packed layout). The card transforms, so nothing in the copy depends on the matrices (the NV10's cache does).
- * Full: everything kept goes once the chip has drawn (counted: bc_drops). DGL_TNL_VBO=0: every draw streamed.
- * The block at most a third of the textures' heap, from 64 MB down to 4 MB, with a slot for each 16 KB of it: a 256 MB card's
- * 64 MB and 4096 copies hold a whole flight's worth (PilotIslands, 2026-12-11: 16 MB dropped every second or two). */
+ * DGL_TNL_VBO=0: every draw streamed. The block at most a third of the textures' heap, from 64 MB down to 4 MB, with a
+ * slot for each 16 KB of it: a 256 MB card's 64 MB and 4096 copies hold a whole flight's worth (PilotIslands,
+ * 2026-12-11: 16 MB dropped every second or two). Each copy has its own room in it (kcache.h: a ring with holes swept
+ * by a clock): a copy remade bigger, one whose buffer changed (never drawn again) or one not drawn lately is freed
+ * once the card has finished the frame that last drew it; only when nothing can go without it does the CPU wait for
+ * the card (bcc.drops: before, everything went at that wait, once the block had filled). */
 #define BC_SLOTS_PER (16u << 10)
 #define BC_HASH 2048
 typedef struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size, en; } bkarr;
@@ -2049,11 +2053,13 @@ typedef struct {
     bkarr x[6];
 } bkey;
 #define BKEY_LEN(k) (offsetof(bkey, x) + (size_t)(k)->nx * sizeof(bkarr))
-static struct bcent { bkey k; uint32_t off, nv; int live, next; unsigned nf; } *bc;   /* (nf: a position in the
-                                                 * copy not finite, bit 31; bc_slots of them, with the block) */
-static int bc_head[BC_HASH], bc_on = -1, bc_count, bc_slots;
-static uint32_t bc_block, bc_bytes, bc_used, bc_heap;
-static unsigned long bc_hits, bc_made, bc_drops;
+static struct bcent { bkey k; uint32_t off, nv; int live, next; unsigned nf, h; } *bc;   /* (nf: a position in the
+                                                 * copy not finite, bit 31; h: its bucket; bc_slots of them, with the
+                                                 * block, each bcc's slot of the same index) */
+static int bc_head[BC_HASH], bc_on = -1, bc_slots;
+static uint32_t bc_block, bc_bytes, bc_heap;
+static unsigned long bc_hits, bc_made;
+static kcache bcc;                              /* (the copies' room in the block) */
 
 static int bc_arr(bkarr *k, const dgl_array *a, int needed)
 {
@@ -2138,6 +2144,42 @@ static int words_eq(const void *a, const void *b, size_t n)
     return 1;
 }
 
+/* (kcache) Copy `slot` freed: out of its bucket */
+static DGL_COLD void bc_gone(int slot)
+{
+    int *p = &bc_head[bc[slot].h];
+    while (*p && *p != slot + 1)
+        p = &bc[*p - 1].next;
+    if (*p)
+        *p = bc[slot].next;
+    bc[slot].live = 0;
+}
+
+/* (kcache) Nothing could be freed without the card finishing what it was given: wait */
+static DGL_COLD int bc_wait(void) { return tnt2_sync(1000000); }
+
+/* The block, at the first copy (kc_want's size, halved while the heap refuses it, down to 4 MB) and its slots; -1:
+ * none, the cache off */
+static DGL_COLD int bc_start(void)
+{
+    for (bc_bytes = kc_want(bc_heap); bc_bytes >= (4u << 20); bc_bytes >>= 1)
+        if (dgl_vram_alloc(bc_bytes + 256u, &bc_block) == 0)
+            break;
+    if (bc_block) {
+        bc_slots = (int)(bc_bytes / BC_SLOTS_PER);
+        free(bc);
+        if (!(bc = (struct bcent *)malloc((size_t)bc_slots * sizeof *bc)) ||
+            kc_init(&bcc, (bc_block + 255u) & ~255u, bc_bytes, bc_slots) != 0) {
+            dgl_vram_free(bc_block);
+            bc_block = 0;
+        }
+        bcc.gone = bc_gone, bcc.wait = bc_wait;
+    }
+    if (!bc_block)
+        bc_on = 0;
+    return bc_block ? 0 : -1;
+}
+
 /* The video memory offset of the draw's vertices 0..vmax, packed now if they aren't kept yet (D6: copied in their own
  * types with L, nat_copy's layout); 0: they can't be. *kept: how many vertices the copy holds (its layout's size);
  * *nf: bit 31 when a position in the copy isn't finite (tested once, as it was made) */
@@ -2152,44 +2194,21 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
         if (bc[i].live && words_eq(&bc[i].k, k, BKEY_LEN(k))) {
             if (bc[i].nv >= nv) {
                 bc_hits++;
+                kc_drawn(&bcc, i);              /* (not reused until the card has finished this segment) */
                 *kept = bc[i].nv;
                 *nf = bc[i].nf;
                 return bc[i].off;
             }
             bc[i].live = 0;                     /* (kept for fewer vertices: made again, bigger) */
+            kc_kill(&bcc, i);
             break;
         }
-    if (!bc_block) {
-        uint32_t want = 64u << 20;
-        while (want > (4u << 20) && want > bc_heap / 3u)   /* (a third: a 256 MB card's heap is just under 256) */
-            want >>= 1;
-        for (bc_bytes = want; bc_bytes >= (4u << 20); bc_bytes >>= 1)
-            if (dgl_vram_alloc(bc_bytes + 256u, &bc_block) == 0)
-                break;
-        if (bc_block) {
-            bc_slots = (int)(bc_bytes / BC_SLOTS_PER);
-            free(bc);
-            if (!(bc = (struct bcent *)malloc((size_t)bc_slots * sizeof *bc))) {
-                dgl_vram_free(bc_block);
-                bc_block = 0;
-            }
-        }
-        if (!bc_block) {
-            bc_on = 0;
-            return 0;
-        }
-    }
+    if (!bc_block && bc_start() != 0)
+        return 0;
     if (bytes > bc_bytes / 4u)
         return 0;
-    if (bc_used + bytes > bc_bytes || bc_count == bc_slots) {
-        if (tnt2_sync(1000000) != 0)            /* (full: everything kept goes, once the chip has drawn from it) */
-            return 0;
-        memset(bc_head, 0, sizeof bc_head);
-        bc_used = 0, bc_count = 0;
-        bc_drops++;
-    }
-    slot = bc_count;
-    off = ((bc_block + 255u) & ~255u) + bc_used;
+    if ((slot = kc_alloc(&bcc, bytes, &off)) < 0)
+        return 0;
     if (L) {
         uint32_t o[16];
         *nf = nat_copy(L, 0, nv, off, o);
@@ -2210,10 +2229,8 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
         *nf = pack_nf;
     }
     *kept = nv;
-    bc_count++;
-    bc_used += bytes;
     memcpy(&bc[slot].k, k, BKEY_LEN(k));       /* (D7-D9: as far as it is compared) */
-    bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1, bc[slot].nf = *nf;
+    bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1, bc[slot].nf = *nf, bc[slot].h = h;
     bc[slot].next = bc_head[h], bc_head[h] = slot + 1;
     bc_made++;
     return off;
@@ -3369,7 +3386,7 @@ static void install(void)
     memset(vpc, 0, sizeof vpc);
     vpc_next = 0, vp_slot_next = 16, tvp_cur = tconst_of = -1;
     sa_off = sa_block = sa_n = 0;               /* (D5: a new context's heap; taken at the first streamed draw) */
-    bc_block = bc_used = 0, bc_count = 0;
+    bc_block = 0;                               /* (its copies forgotten: kc_init again with the block) */
     ic_clear();                                 /* (D6: the index copies with it; the element base sent again) */
     ic_block = 0, eb_known = 0;
     memset(bc_head, 0, sizeof bc_head);
@@ -3697,9 +3714,10 @@ static void stats(dgl_be_stats *s)
                  (unsigned long)(tnt2_ring_words - w0), (unsigned long)(tnt2_ring_waits - n0),
                  (unsigned long)((tnt2_ring_wait_us - us0) / 1000u), (unsigned long)((sys_time_us() - t0) / 1000u),
                  tnl_draws_n, tnl_streamed_n);
-        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made, %lu full drops (%lu KB, %d slots); refused: primitive "
-                 "%lu, state %lu, flat %lu, program %lu", bc_hits, bc_made, bc_drops, (unsigned long)(bc_bytes >> 10),
-                 bc_slots, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
+        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made, %lu evicted, %lu dead freed, %lu drops (waits; %lu of "
+                 "%lu KB in %d of %d slots); refused: primitive %lu, state %lu, flat %lu, program %lu", bc_hits, bc_made,
+                 bcc.evicted, bcc.freed, bcc.drops, (unsigned long)(bcc.used >> 10), (unsigned long)(bc_bytes >> 10),
+                 bcc.count, bc_slots, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
         DGL_WARN("DGL-NVRING vertex and index bytes into video memory %lu over the second; index copies: %lu hits, %lu "
                  "made (D6)", tnl_vbytes - vb0, ic_hits, ic_made);
         DGL_WARN("DGL-NVRING programs (D7-D9): card draws %lu, CPU path's draws %lu, skipped %lu", tnl_prog_draws,
@@ -3713,6 +3731,7 @@ static void stats(dgl_be_stats *s)
     s->tnl_draws = (uint32_t)(tnl_draws_n + tnl_prog_draws);
     s->mem_used = dgl_vram_used();
     s->tnl_vbo_hits = (uint32_t)bc_hits, s->tnl_vbo_made = (uint32_t)bc_made;     /* (the kept copies, D5/D6) */
+    s->tnl_vbo_evicted = (uint32_t)(bcc.evicted + bcc.freed), s->tnl_vbo_drops = (uint32_t)bcc.drops;
     s->tnl_prog_fetched = (uint32_t)tnlp_fetched, s->tnl_vs_made = (uint32_t)tnl_vs_made;
     s->tnl_inline = (uint32_t)tnl_inline_n;
     s->tnl_waits = tnt2_ring_waits, s->tnl_wait_us = tnt2_ring_wait_us;          /* (the time: DGL_NV_RING=1's) */
