@@ -437,18 +437,22 @@ def game_disk(a, vm, tmp):
         return None, None, ""
     game = json.load(open(a.games_file))[a.game]
     fix = os.environ.get("FIXTURES_DIR", os.path.join(CACHE, "fixtures"))
-    # The D: image's size comes from the game (63 x 16 x cylinders, at most 1023:
-    # the BIOS CHS limit, about 504 MB).
+    # The D: image's size comes from the game (63 x 16 x cylinders). Up to 1023 cylinders (the BIOS CHS limit, about
+    # 504 MB) mkimage.sh makes it; past that, mkimage-lba.sh: the same size in cylinders of 255 heads (at most 2 GB),
+    # a FAT16 LBA partition (0Eh) the BIOS's INT 13h extensions read.
     cyl = int(game.get("cylinders", 406))
-    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh"), a.game,
-                               os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
+    heads = 16
+    if cyl > 1023:
+        heads, cyl = 255, -(-cyl * 16 // 255)
+    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh" if heads == 16 else "tools/games/mkimage-lba.sh"),
+                               a.game, os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
                               check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
     gimg = os.path.join(vm, "game.img")
     sh(["cp", "--sparse=always", gimg_src, gimg])
     if a.sound is None:
         a.sound = game.get("sound", "")
-    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, 16, %d, 0, ide\nhdd_02_fn = %s\n"
-                                        "hdd_02_ide_channel = 0:1\n" % (cyl, gimg))
+    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, %d, %d, 0, ide\nhdd_02_fn = %s\n"
+                                        "hdd_02_ide_channel = 0:1\n" % (heads, cyl, gimg))
 
 
 def scratch_cyls(mb):
