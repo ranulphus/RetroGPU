@@ -28,7 +28,8 @@ extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D c
 
 static struct {
     uint32_t zset, zbase, dset, dbase, aset, fog, clip_tb, clip_lr;
-    uint32_t tex1, tex2, tex4, texbase[10], texpitch[5], border;
+    uint32_t tex1, tex2, tex4, texbase[10], texpitch[5], border, texcr;
+    uint32_t rop_x;                         /* TROP (DSET 27:24) XOR COPY_PEN's 0xC: zero is COPY_PEN */
     int ztest, zwrite, atest, blend, fog_on, spec, dither, flat, tex_on, persp, extra;
     int src, dst, dst_alpha;                /* (the blend's codes; whether the destination keeps alpha) */
     int dirty, clear_cache;
@@ -112,6 +113,7 @@ int sis_3d_begin(void)
         sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
     memset(&st, 0, sizeof st);
     st.src = SIS_BF_SRC_ALPHA, st.dst = SIS_BF_INV_SRC_ALPHA;    /* (Utah-GLX's default, off) */
+    st.texcr = 0x00FFFFFFu;
     st.dirty = 1;
     return 0;
 }
@@ -132,12 +134,34 @@ void sis_3d_end(void)
 
 void sis_3d_target(uint32_t off, int pitch_bytes, int bpp, int w, int h)
 {
-    st.dset = SIS_DSET_COPY_PEN | (bpp == 16 ? SIS_DSET_565 : bpp == 15 ? SIS_DSET_555 : SIS_DSET_8) |
-              ((uint32_t)pitch_bytes & 0x3FFFu);
+    st.dset = ((st.rop_x ^ SIS_ROP_COPY) & 15u) << 24 |
+              (bpp == 16 ? SIS_DSET_565 : bpp == 15 ? SIS_DSET_555 : SIS_DSET_8) | ((uint32_t)pitch_bytes & 0x3FFFu);
     st.dst_alpha = 0;                       /* (565, 555 and 8 bits keep none) */
     st.dbase = off & 0x7FFFFFu;
     st.clip_tb = 0u << 13 | (uint32_t)((h - 1) & 0x1FFF);
     st.clip_lr = 0u << 13 | (uint32_t)((w - 1) & 0x1FFF);
+    st.dirty = 1;
+}
+
+void sis_3d_clip(int x0, int y0, int x1, int y1)
+{
+    if (x1 <= x0 || y1 <= y0)               /* (empty: the caller draws nothing; the chip's clip is inclusive) */
+        x1 = x0 + 1, y1 = y0 + 1;
+    st.clip_tb = (uint32_t)(y0 & 0x1FFF) << 13 | (uint32_t)((y1 - 1) & 0x1FFF);
+    st.clip_lr = (uint32_t)(x0 & 0x1FFF) << 13 | (uint32_t)((x1 - 1) & 0x1FFF);
+    st.dirty = 1;
+}
+
+void sis_3d_rop(int rop)
+{
+    st.rop_x = ((uint32_t)rop ^ SIS_ROP_COPY) & 15u;
+    st.dset = (st.dset & ~(15u << 24)) | ((uint32_t)rop & 15u) << 24;
+    st.dirty = 1;
+}
+
+void sis_3d_tex_colour(uint32_t rgb)
+{
+    st.texcr = rgb & 0xFFFFFFu;
     st.dirty = 1;
 }
 
@@ -212,7 +236,8 @@ void sis_3d_texture(const sis_texture *t)
     st.tex1 = (uint32_t)(t->fmt & 0xFF) << 24 | wraps_u[t->wrap_u % 3] | wraps_v[t->wrap_v % 3] |
               (uint32_t)(t->lw > t->lh ? t->lw : t->lh) << 8 | (t->mag_linear ? SIS_TEX1_MAG_LINEAR : 0u) |
               chip_min[t->min_filter % 6];
-    st.tex2 = envs[t->env % 3];
+    st.tex2 = (t->env & SIS_ENV_RAW(0, 0)) ? ((uint32_t)(t->env >> 2) & 0x3Fu) << 26 | ((uint32_t)t->env & 3u) << 24
+                                           : envs[t->env % 3];
     st.tex4 = (uint32_t)t->lw << 28 | (uint32_t)t->lh << 24;
     st.border = t->border;
     for (n = 0; n < 10; n++) {             /* (levels past the last repeat it: never read without mipmaps) */
@@ -262,7 +287,7 @@ static int emit(void)
             sis_wr32(SIS_3D_TEXPITCH(2 * n), st.texpitch[n]);
         sis_wr32(SIS_3D_TEX4, st.tex4);
         sis_wr32(SIS_3D_TEXBORDER, st.border);
-        sis_wr32(SIS_3D_TEXCR, 0x00FFFFFFu);    /* (luminance texels take their colour from TTXCR: white) */
+        sis_wr32(SIS_3D_TEXCR, st.texcr);       /* (luminance texels' colour: white unless set) */
         st.clear_cache = 0;
     }
     if (room(11) < 0)

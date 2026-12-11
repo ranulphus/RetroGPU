@@ -293,6 +293,27 @@ static void state_registers(void)
         CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
         CHECK_EQ(r32(SIS_3D_TEX1) & SIS_TEX1_CLEAR_CACHE, 0u);
     }
+    {   /* the clip, the raster operation, the texture colour, a raw environment (SI4's) */
+        sis_3d_clip(10, 20, 110, 220);
+        sis_3d_rop(SIS_ROP_NOP);
+        sis_3d_tex_colour(0x123456u);
+        t.env = SIS_ENV_RAW(4, 2);
+        sis_3d_texture(&t);
+        CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(r32(SIS_3D_CLIP_TB), 20u << 13 | 219u);
+        CHECK_EQ(r32(SIS_3D_CLIP_LR), 10u << 13 | 109u);
+        CHECK_EQ(r32(SIS_3D_DSET) >> 24, (uint32_t)SIS_ROP_NOP);
+        CHECK_EQ(r32(SIS_3D_TEXCR), 0x123456u);
+        CHECK_EQ(r32(SIS_3D_TEX2), 4u << 26 | 2u << 24);
+        sis_3d_rop(SIS_ROP_COPY);
+        sis_3d_tex_colour(0xFFFFFFu);
+        sis_3d_target(0, 1280, 16, 640, 480);
+        t.env = SIS_ENV_MODULATE;
+        sis_3d_texture(&t);
+        CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(r32(SIS_3D_DSET) >> 24, (uint32_t)SIS_ROP_COPY);
+        CHECK_EQ(r32(SIS_3D_CLIP_TB), 479u);
+    }
     {   /* GL's filters to the chip's codes: 3 and 4 swapped (the P3: the chip's 4 blends levels) */
         static const int want[6] = { 0, 1, 2, 4, 3, 5 };
         int f;

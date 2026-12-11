@@ -221,6 +221,10 @@ enum { SIS_WRAP_REPEAT, SIS_WRAP_MIRROR, SIS_WRAP_CLAMP };
 /* The environments (TTXBLCMD << 26 | TTXBLAMD << 24, Utah-GLX's): REPLACE Ct, At; MODULATE Ct·Cf, At·Af; DECAL
  * (1 - At)·Cf + At·Ct, Af */
 enum { SIS_ENV_REPLACE, SIS_ENV_MODULATE, SIS_ENV_DECAL };
+/* Any other of the data sheet's modes: TTXBLCMD (6 bits) and TTXBLAMD (2 bits), e.g. SIS_ENV_RAW(1, 0) the pixel's
+ * colour and the texel's alpha (GL's REPLACE of a GL_ALPHA texture), SIS_ENV_RAW(4, 0) (1 - L) Cpix + L Cr for L8
+ * and AL88 texels (GL's BLEND of luminance; Cr is sis_3d_tex_colour's) */
+#define SIS_ENV_RAW(cmd, amd) (0x100 | (cmd) << 2 | (amd))
 
 /* 3D on: SR39 D2, the queue's split for 3D (the Turbo Queue off and on again around it). 0, or -1 (no mode). */
 int  sis_3d_begin(void);
@@ -229,6 +233,14 @@ void sis_3d_end(void);              /* both engines idled, SR39 D2 as found, the
  * sheet's "index or RGB 8bpp", format 00: no sub-codes given); the clip (inclusive, Utah-GLX's) to w x h */
 void sis_3d_target(uint32_t off, int pitch_bytes, int bpp, int w, int h);
 void sis_3d_zbuf(uint32_t off, int pitch_bytes);           /* Z16 there */
+void sis_3d_clip(int x0, int y0, int x1, int y1);         /* inclusive-exclusive, after sis_3d_target (which sets the
+                                                              whole target); an empty one draws a pixel: skip instead */
+/* The raster operation on the colour written (TROP, GL's logic ops: the ROP2 codes, P the fragment, D the buffer):
+ * SIS_ROP_COPY by default, SIS_ROP_NOP keeps the colour (GL's colour mask all off: depth still written) */
+#define SIS_ROP_COPY 0xC
+#define SIS_ROP_NOP  0xA
+void sis_3d_rop(int rop);
+void sis_3d_tex_colour(uint32_t rgb);                      /* TTXCR, luminance texels' colour (white by default) */
 void sis_3d_depth(int test, int func, int write);          /* SIS_Z_* */
 void sis_3d_blend(int on, int src, int dst);               /* SIS_BF_* */
 void sis_3d_alpha_test(int on, int func, int ref);         /* the fragment's alpha against ref, SIS_Z_*'s codes */

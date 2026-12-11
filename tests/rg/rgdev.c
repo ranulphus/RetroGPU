@@ -153,9 +153,18 @@ int main(int argc, char **argv)
         d->close();
         hx_done(1);
     }
-    hx_test("open", 1, "%dx%d pitch=%d double=%d depth=%d memory %lu..%lu of %lu", op.width, op.height, op.pitch_px,
-            op.double_buffer, op.depth_bits, (unsigned long)op.mem_start, (unsigned long)op.mem_end,
-            (unsigned long)op.vram_bytes);
+    {   /* (the colour format said: the mode the device's list gives for it, and the bits it opened) */
+        const int got = op.color_bits ? op.color_bits : 16;     /* (rg_opened: 0 means 16) */
+        int bios = -1;
+        for (i = 0; i < n && i < 32; i++)
+            if (modes[i].width == W && modes[i].height == H && modes[i].color_bits == got)
+                bios = modes[i].bios_mode;
+        hx_test("open", got == bpp || (bpp == 24 && got == 32),
+                "%dx%dx%d (%s, mode %03x) pitch=%d double=%d depth=%d memory %lu..%lu of %lu", op.width, op.height,
+                got, got == 15 ? "555" : got == 16 ? "565" : got == 8 ? "8-bit" : "32-bit", bios & 0xFFFF,
+                op.pitch_px, op.double_buffer, op.depth_bits, (unsigned long)op.mem_start, (unsigned long)op.mem_end,
+                (unsigned long)op.vram_bytes);
+    }
     ref = calloc((size_t)W * H, 2);
     if (!ref)
         hx_done(1);
