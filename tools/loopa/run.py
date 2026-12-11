@@ -297,8 +297,11 @@ def config_text(a, serial, cimg, bootimg, extra_hdd, tail=""):
         "@DYNAREC@": str(getattr(a, "dynarec", 1)),
         # COM2 (--com2) is 86Box's named-pipe device on the bridge's pty.
         "@COM2@": "1\nserial2_device = pipe" if getattr(a, "com2", False) else "0",
-        # LPT1 is there only for --net plip: 86Box's PLIP device, a network card on a parallel port.
-        "@LPT1@": "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
+        # LPT1: for --net plip (86Box's PLIP device, a network card on a parallel port), or --lpt1 DEVICE (GLOS's
+        # printing: text_prt, 86Box's Generic Text Printer, whose pages land in the run's vm/printer/; none, the port
+        # with nothing on it); else no LPT1 at all.
+        "@LPT1@": ("1\nlpt1_device = %s" % a.lpt1 if a.lpt1 != "none" else "1") if getattr(a, "lpt1", None)
+                  else "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
         # Sections appended at the end: the network card (--net), COM2's pipe.
         "@TAIL@": tail,
         "@RENDERER@": "sdl_software",
@@ -885,6 +888,8 @@ def main():
                     help="bf6 (Pentium II 350, the default), 486dx2 (i486DX2-66, no CR4) or 486dx4 "
                     "(iDX4-100, VME/PVI), both on a Shuttle HOT-433A")
     ap.add_argument("--sound", default=None)
+    ap.add_argument("--lpt1", metavar="DEVICE", help="LPT1 with 86Box's DEVICE on it: text_prt (the Generic Text "
+                    "Printer: what is printed is in the run's vm/printer/), none (the port alone)")
     ap.add_argument("--net", choices=sorted(hostio.NICS), help="network card on SLiRP user networking "
                     "(ne2k is ISA at 300h, IRQ 10)")
     ap.add_argument("--net-switch", metavar="NAME", help="--net's card on 86Box's local network switch NAME "
