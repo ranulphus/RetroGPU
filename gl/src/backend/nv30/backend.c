@@ -31,6 +31,7 @@
 #include "mga/fp.h"
 #include "mga/sys.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1799,7 +1800,7 @@ static void packed_fmt(const int *comps)
  * only (float colours go packed, which clamps them to bytes); texture coordinates FLOAT or SHORT, s and t (and r when
  * the program reads it: never q from an array, as fetch()). An attribute without an array: its value for every
  * vertex. Each copied to 4-byte-aligned elements in a block of its own. 0: the packed path. DGL_TNL_NATIVE=0: never. */
-#define NAT_N 5
+#define NAT_N 11                                /* (the position, the normal, the colour, sets 0-7: D7-D9's programs) */
 typedef struct {
     int n, slot[NAT_N];
     const unsigned char *src[NAT_N];
@@ -1851,6 +1852,38 @@ static void nat_con(nlay *L, int slot, float x, float y, float z, float w)
 
 static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
+/* (D7-D9) A program's coordinate sets 2-7 on their slots (10-15): each array as progdraw.c's inputs read it (its own size,
+ * the card filling (0, 0, 0, 1)), else its current coordinates. Only by the native copy: tnl_pack has no such sets.
+ * Echoes' plants (EV16, eight a draw by one-hot weights in sets 1-3) read every vertex through dgl_prog_fetch, inline,
+ * a corner at a time while the fixed function's slots were the only ones streamed: about 17 ms of the 7600 GT's Ultra
+ * walk frame (52.0 against the CPU batch's 35.4), 2026-12-11. DGL_TNL_SETS=0: as then. */
+D79 static int tnl_sets_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("DGL_TNL_SETS");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+D79 static int nat_sets(nlay *L, const int *comps)
+{
+    int slot;
+    if (!tnl_sets_on())
+        return 0;
+    for (slot = 10; slot < 16; slot++)
+        if (comps[slot]) {
+            const dgl_array *a = dgl_tc_array(slot - 8);
+            const float *c = dgl_gl.cur_tcx[slot - 10];
+            if (a->enabled) {
+                if (!nat_one(L, slot, a, 4, 0))
+                    return 0;
+            } else
+                nat_con(L, slot, c[0], c[1], c[2], c[3]);
+        }
+    return 1;
+}
+
 static int nat_plan(nlay *L, const int *comps)
 {
     int i;
@@ -1897,6 +1930,8 @@ static int nat_plan(nlay *L, const int *comps)
         } else
             nat_con(L, 9, dgl_gl.cur_tex1[0], dgl_gl.cur_tex1[1], dgl_gl.texr_used ? dgl_gl.cur_texr[1] : 0.0f, 1.0f);
     }
+    if ((comps[10] | comps[11] | comps[12] | comps[13] | comps[14] | comps[15]) && !nat_sets(L, comps))
+        return 0;
     return 1;
 }
 
@@ -2003,25 +2038,46 @@ static void nat_send(const nlay *L)
  * 64 MB and 4096 copies hold a whole flight's worth (PilotIslands, 2026-12-11: 16 MB dropped every second or two). */
 #define BC_SLOTS_PER (16u << 10)
 #define BC_HASH 2048
+typedef struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size, en; } bkarr;
 typedef struct {
-    struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size, en; } a[5];
+    bkarr a[5];
     float cur[13];
     int comps[16];
+    int nx;                                     /* (D7-D9) x's entries the key holds: a program's sets 2-7 (their
+                                                 * current coordinates aren't in the copy: only the native copy
+                                                 * takes them); 0 the fixed function's, compared no further */
+    bkarr x[6];
 } bkey;
+#define BKEY_LEN(k) (offsetof(bkey, x) + (size_t)(k)->nx * sizeof(bkarr))
 static struct bcent { bkey k; uint32_t off, nv; int live, next; unsigned nf; } *bc;   /* (nf: a position in the
                                                  * copy not finite, bit 31; bc_slots of them, with the block) */
 static int bc_head[BC_HASH], bc_on = -1, bc_count, bc_slots;
 static uint32_t bc_block, bc_bytes, bc_used, bc_heap;
 static unsigned long bc_hits, bc_made, bc_drops;
 
-static int bc_arr(bkey *k, int n, const dgl_array *a, int needed)
+static int bc_arr(bkarr *k, const dgl_array *a, int needed)
 {
     if (!needed || !a->enabled)
         return 1;
     if (!a->buf || a->buf->usage != GL_STATIC_DRAW_ARB || a->buf->mapped)
         return 0;
-    k->a[n].b = a->buf, k->a[n].ptr = a->ptr, k->a[n].serial = a->buf->serial, k->a[n].gen = a->buf->gen;
-    k->a[n].stride = a->stride, k->a[n].type = a->type, k->a[n].size = a->size, k->a[n].en = 1;
+    k->b = a->buf, k->ptr = a->ptr, k->serial = a->buf->serial, k->gen = a->buf->gen;
+    k->stride = a->stride, k->type = a->type, k->size = a->size, k->en = 1;
+    return 1;
+}
+
+/* (D7-D9) A program's sets 2-7 in the key (x's entries up to the last set read; those off, nothing): 0 when an array
+ * isn't a kept buffer's */
+D79 static int bc_sets(bkey *k, const int *comps)
+{
+    int i;
+    for (i = 10; i < 16; i++)
+        if (comps[i]) {
+            while (k->nx <= i - 10)
+                memset(&k->x[k->nx++], 0, sizeof k->x[0]);
+            if (!bc_arr(&k->x[i - 10], dgl_tc_array(i - 8), 1))
+                return 0;
+        }
     return 1;
 }
 
@@ -2033,10 +2089,12 @@ static int bc_key(bkey *k, const int *comps, int nat)
     }
     if (!bc_on || !dgl_draw_from_arrays() || !dgl_gl.va.enabled || !dgl_gl.va.buf)
         return 0;
-    memset(k, 0, sizeof *k);
-    if (!bc_arr(k, 0, &dgl_gl.va, 1) || !bc_arr(k, 1, &dgl_gl.ca, comps[3] != 0) ||
-        !bc_arr(k, 2, &dgl_gl.ta, comps[8] != 0) || !bc_arr(k, 3, &dgl_gl.ta1, comps[9] != 0) ||
-        !bc_arr(k, 4, &dgl_gl.na, comps[2] != 0))
+    memset(k, 0, offsetof(bkey, x));
+    if (!bc_arr(&k->a[0], &dgl_gl.va, 1) || !bc_arr(&k->a[1], &dgl_gl.ca, comps[3] != 0) ||
+        !bc_arr(&k->a[2], &dgl_gl.ta, comps[8] != 0) || !bc_arr(&k->a[3], &dgl_gl.ta1, comps[9] != 0) ||
+        !bc_arr(&k->a[4], &dgl_gl.na, comps[2] != 0))
+        return 0;
+    if ((comps[10] | comps[11] | comps[12] | comps[13] | comps[14] | comps[15]) && !bc_sets(k, comps))
         return 0;
     if (comps[3] && !dgl_gl.ca.enabled)
         memcpy(k->cur, dgl_gl.cur_color, 4 * sizeof(float));
@@ -2091,7 +2149,7 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
     uint32_t off;
     int i, slot;
     for (i = bc_head[h] - 1; i >= 0; i = bc[i].next - 1)
-        if (bc[i].live && words_eq(&bc[i].k, k, sizeof *k)) {
+        if (bc[i].live && words_eq(&bc[i].k, k, BKEY_LEN(k))) {
             if (bc[i].nv >= nv) {
                 bc_hits++;
                 *kept = bc[i].nv;
@@ -2154,7 +2212,8 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
     *kept = nv;
     bc_count++;
     bc_used += bytes;
-    bc[slot].k = *k, bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1, bc[slot].nf = *nf;
+    memcpy(&bc[slot].k, k, BKEY_LEN(k));       /* (D7-D9: as far as it is compared) */
+    bc[slot].off = off, bc[slot].nv = nv, bc[slot].live = 1, bc[slot].nf = *nf;
     bc[slot].next = bc_head[h], bc_head[h] = slot + 1;
     bc_made++;
     return off;
@@ -2306,8 +2365,10 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
     } else
         vmin = first, vmax = first + count - 1;
     nat = nat_plan(&L, comps);
-    if (!nat && (comps[8] == 4 || comps[9] == 4))
-        return 0;                               /* (a set of four: its raw q only by the native copy) */
+    if (!nat && (comps[8] == 4 || comps[9] == 4 || (comps[10] | comps[11] | comps[12] | comps[13] | comps[14] |
+                                                    comps[15])))
+        return 0;                               /* (a set of four: its raw q only by the native copy; D7-D9's sets
+                                                 * 2-7 likewise) */
     {   /* (static buffers: from their kept copy, the indices as they are) */
         bkey key;
         uint32_t kept;
@@ -2669,7 +2730,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     const pir_prog *src;
     const float (*tab)[4];
     int ntab, lo = 0, hi = -1, i, ci, comps[16], fl, nb, two = 0, q4;
-    unsigned serial, sig;
+    unsigned serial, sig, hs;
     uint32_t clip = 0;
     tnl_vpc *c = NULL;
     unsigned long tris;
@@ -2798,7 +2859,8 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
              (int)(dgl_draw_from_arrays() && dgl_gl.ta.enabled && dgl_gl.ta.size == 4 && (c->attrib_en & 0x100u)) |
              (int)(dgl_draw_from_arrays() && dgl_gl.ta1.enabled && dgl_gl.ta1.size == 4 && (c->attrib_en & 0x200u)) << 1;
     }
-    if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu) &&
+    hs = tnl_sets_on() ? c->attrib_en & 0xFC00u : 0u;     /* (sets 2-7 read: their slots too, natively; nat_sets) */
+    if (!(c->attrib_en & ~(TNL_ATTRS | hs)) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu) &&
         !(dgl_gl.tq_used && (((c->attrib_en & 0x100u) && !dgl_gl.ta.enabled) ||
                              ((c->attrib_en & 0x200u) && !dgl_gl.ta1.enabled))) &&
         !((c->attrib_en & 0x100u) && dgl_gl.ta.enabled && dgl_gl.ta.size > 3 && !(q4 & 1)) &&
@@ -2817,16 +2879,20 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             comps[8] = q4 & 1 ? 4 : dgl_gl.texr_used ? 3 : 2;
         if (c->attrib_en & 0x200u)
             comps[9] = q4 & 2 ? 4 : dgl_gl.texr_used ? 3 : 2;
+        for (i = 10; i < 16; i++)
+            if (hs >> i & 1u)
+                comps[i] = 4;                   /* (as the array has them: nat_one takes its size) */
         for (fl = 0, i = 0; i < 16; i++)
             fl += i == 3 && comps[3] ? 1 : comps[i];
         nb = tnl_stream(mode, count, idx, first, comps, fl);
         if (nb < 0)
             return 0;                           /* (a position not finite: progdraw.c's path drops its primitives) */
-        if (nb || (!q4 && tnl_inline(mode, count, idx, first, comps, fl)))
+        if (nb || (!q4 && !hs && tnl_inline(mode, count, idx, first, comps, fl)))
             goto counted;
-        if (!q4)
+        if (!q4 && !hs)
             return 0;
-        memset(comps, 0, sizeof comps);         /* (not streamed: a set of four by the general path below) */
+        memset(comps, 0, sizeof comps);         /* (not streamed: a set of four, or sets 2-7, by the general path
+                                                 * below: tnl_pack has neither) */
     }
     for (fl = 0, i = 0; i < 16; i++)
         if (c->attrib_en >> i & 1u)

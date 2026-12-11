@@ -1561,8 +1561,9 @@ static int tri_of(GLenum mode, GLsizei count, int t, int v[3])
  * chip fetches through its GART; indices in the draw's packet (the ring is system memory: a copy into cached memory),
  * the primitive the card's own. An attribute without an array: its value in a one-element stream (stride 0). What
  * this doesn't take goes inline as before (four floats a stream, triangle lists): float colours (clamped there),
- * types the card hasn't, sparse or huge index ranges. DGL_TNL_FEED=0: always inline. */
-#define FD_N 6
+ * types the card hasn't, sparse or huge index ranges. DGL_TNL_FEED=0: always inline. (A program's draw: up to nine
+ * streams, r300_tcl_on's, its coordinate sets 2-7 too: fd_sets.) */
+#define FD_N 9
 #define R300_INDX_MAX_BE 16000                  /* (r300tri.c's R300_INDX_MAX: indices in one packet) */
 #define R300_INDX_PIECE (R300_INDX_MAX_BE / 3 * 3)  /* (a longer list of triangles: packets of whole triangles) */
 #define FD_SA_SIZE (2u << 20)
@@ -1654,6 +1655,37 @@ static void fd_tcur(r3lay *L, int k, int g)
                dgl_gl.texr_used ? dgl_gl.cur_texr[g] : 0.0f, 1.0f);
 }
 
+/* (a program's draw) Its coordinate sets 2-7 after stream k, in c->imap's order: each array as progdraw.c's inputs read
+ * it (its own size, (0, 0, 0, 1) filling the rest; fd_arr's floats and shorts), else the set's current coordinates.
+ * The streams then, or -1: not this way. Echoes' plants (EV16, eight a draw by one-hot weights in sets 1-3) went
+ * through dgl_prog_fetch a vertex a corner, inline, while the fixed function's sets were the only ones streamed: about
+ * 8.5 ms of the X1650's Ultra walk frame (34.6 against the CPU batch's 25.3), 2026-12-11. DGL_TNL_SETS=0: as then. */
+static int fd_sets_on = -1;
+D79 static int fd_sets(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N], int k)
+{
+    int g, b;
+    if (fd_sets_on < 0) {
+        const char *e = getenv("DGL_TNL_SETS");
+        fd_sets_on = !(e && *e == '0');
+    }
+    for (g = 2; g < DGL_COORD_SETS; g++) {
+        const dgl_array *a;
+        if (c->imap[PIR_VI_TEX0 + g] < 0)
+            continue;
+        if (!fd_sets_on || k >= FD_N)
+            return -1;
+        a = dgl_tc_array(g);
+        if (a->enabled) {
+            if (!(b = fd_arr(L, k, a, 4, 0)))
+                return -1;
+            srcb[k++] = (uint32_t)b;
+        } else
+            fd_con(L, k++, dgl_gl.cur_tcx[g - 2][0], dgl_gl.cur_tcx[g - 2][1], dgl_gl.cur_tcx[g - 2][2],
+                   dgl_gl.cur_tcx[g - 2][3]);
+    }
+    return k;
+}
+
 /* The program's inputs in c->imap's order (tnl_pack's) from the arrays; srcb: bytes a vertex each copies (0 constant) */
 static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
 {
@@ -1706,6 +1738,8 @@ static int fd_plan(r3lay *L, const tnl_vpc *c, uint32_t srcb[FD_N])
         } else
             fd_tcur(L, k++, 1);
     }
+    if (fd_prog && k < c->ni && (k = fd_sets(L, c, srcb, k)) < 0)
+        return 0;
     L->n = k;
     L->posf = c->imap[PIR_VI_POS] >= 0 && dgl_gl.va.type == GL_FLOAT;
     return k == c->ni;
