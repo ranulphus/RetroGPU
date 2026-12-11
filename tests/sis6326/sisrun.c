@@ -30,7 +30,14 @@ void sisrun_init(char **argv, const char *prog, const char *file)
         snprintf(path, sizeof path, "%s", getenv("HX_LOGFILE"));
         how = 2;
     }
-    hx_init(1, argv, prog);
+    {
+        static char lower[16];
+        size_t i;
+        for (i = 0; prog[i] && i < sizeof lower - 1; i++)
+            lower[i] = (char)(prog[i] >= 'A' && prog[i] <= 'Z' ? prog[i] + 32 : prog[i]);
+        lower[i] = 0;
+        hx_init(1, argv, lower);                /* (the shim's names are lower case: "stwod", "sisprobe") */
+    }
     hx_log(how == 1 ? "%s-FILE lines appended to %s" : how == 2 ? "%s-FILE HX_LOGFILE=%s (the caller's)"
                     : "%s-FILE cannot open %s: COM1 only", prog, path);
 }
