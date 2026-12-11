@@ -55,8 +55,11 @@ static int have_state;                  /* the 3D state below was sent since the
                                            back) */
 static int z_doubled;                   /* the depth buffer holds the Voodoo's 16-bit values for the LFB */
 /* The vertices' shift beyond the layer's half pixel (sis_3d_xy_bias: the chip samples at whole pixels, the Voodoo at
- * their centres): the option sis_bias=X,Y in 64ths of a pixel; the texture moves back along its gradients by it (the
- * Savage4's way) */
+ * their centres), the texture moved back along its gradients by it (the Savage4's way). A sample exactly on an edge
+ * is the chip's on right and bottom edges, the Voodoo's on top and left: 3/64 up and left turns the ties the Voodoo's
+ * way (the P3, 6316c8c: t04's pixels out 556 at 0, 209 at 1/64, 158 at 2, 133 at 3, 139 at 4, 282 at 6; t08's 160 at
+ * 0, none from 1). The option sis_bias=X,Y in 64ths tries others. */
+#define SIS_BIAS_DEFAULT (-3)
 static float bias_x, bias_y;
 static int ramp_loaded;                 /* a ramp other than the identity is in the DAC's palette */
 
@@ -136,8 +139,8 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     rg_open o;
     rg_opened op;
     int tries;
-    bias_x = mg_config.sis_bias_set ? (float)mg_config.sis_bias[0] / 64.0f : 0.0f;
-    bias_y = mg_config.sis_bias_set ? (float)mg_config.sis_bias[1] / 64.0f : 0.0f;
+    bias_x = (float)(mg_config.sis_bias_set ? mg_config.sis_bias[0] : SIS_BIAS_DEFAULT) / 64.0f;
+    bias_y = (float)(mg_config.sis_bias_set ? mg_config.sis_bias[1] : SIS_BIAS_DEFAULT) / 64.0f;
     if (mg_config.sis_bias_set)
         mg_line("MGL-SIS6326 vertices moved %d,%d 64ths of a pixel (sis_bias)", mg_config.sis_bias[0],
                 mg_config.sis_bias[1]);
