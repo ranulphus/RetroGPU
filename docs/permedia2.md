@@ -89,4 +89,20 @@ Left for later, because each needs writes: SR05 in each VBE mode (mode sets, PM1
 the ROM BAR is off; everything the notes list for S1 and S2 (FIFO overflow, the Sync round trip, block fills, the
 display start's latch). The board's markings (TI or 3Dlabs, the SGRAM parts) are for the owner's eyes.
 
-**Results:** to follow after the bench run.
+**Results, the tualatin (2026-12-11, `PM2PROBE` 7ce160a, GLOS API 2.19, text mode):** every test passed, the RAMDAC
+and VGA index registers found and left as they were.
+
+| What | Read |
+|---|---|
+| Identity | `104c:3d07` rev 01 (TI TVP4020, the Permedia 2), subsystem `1102:100f` (Creative Graphics Blaster Exxtreme), class 030000 |
+| BARs | BAR0 `e6000000` (region 0, the registers), BAR1 `e5800000` and BAR2 `e5000000` (both 8 MB-aligned), the ROM BAR off; no capability list; irq 10 |
+| Memory | MemConfig `a6002021`: 2 banks, **4096 KB SGRAM**, CAS 2, no block writes; MemControl 0 |
+| Chip | ChipConfig `00000026`: VGA on, PClk; apertures both standard; VideoControl 0 (the VGA displays: SR05 = 4Bh) |
+| RAMDAC | CI8, 6-bit palette, the cursor off, both PLLs locked |
+| VBE | 2.0, 4096 KB, **only two modes: 640x400x8 and 640x480x8, banked (64 KB at A000h), no linear frame buffer**; 4F07 supported |
+| BIOS | Creative "Graphics Blaster Exxtreme VGA BIOS", 09/30/97, Phoenix and 3Dlabs, 29 KB |
+
+So DOS-GL sets this card's modes itself (PM1): the video timing registers, the pixel PLL and the RAMDAC's colour
+mode, as X.Org's `pm2_dac.c` and NetBSD's `pm2fb` do, with the standard VESA timings, the owner watching the first.
+GLOS's desktop takes only VBE modes with a linear frame buffer, so on this card alone it has none (text console and
+SSH); GLOS's own-modes path could take PM1's mode set later.
