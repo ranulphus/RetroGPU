@@ -1,0 +1,479 @@
+/* test_pm2be.c - the Permedia 2 back end (src/backend/pm2/backend.c, PM4) against a model of the chip at the layer's
+ * interface (pm2/tri.h): triangles with flat alpha (the top vertex's), Gouraud colour, NEAREST texels (CI8 through
+ * the LUT, 8888, 565, 4444, 1555), MODULATE / DECAL / COPY, the chip's three blends (84, 81, 16) and the write masks.
+ * Each case draws one window-space triangle over a known background through the back end's own validation and
+ * compares every covered pixel with GL's result: flat alpha's slices, the colour recipes channel by channel (ZERO,
+ * SRC_COLOR and the like), SRC_ALPHA, ONE from the premultiplied copy, the last pass alone writing depth, and that no
+ * pass covers a pixel twice. The layer's own registers are test_pm2_tri's; what the chip does with them, PM2TRI's. */
+#include "unit.h"
+#include "../../src/backend/pm2/backend.c"
+#include <stdarg.h>
+
+/* ---- What the back end calls: DOS-GL's front end, the device, the layer ----------------------------------------- */
+dgl_gl_state dgl_gl;
+dgl_context dgl_ctx;
+dgl_prim_counts dgl_prims;
+dgl_sinks dgl_sink;
+dgl_tex_counts dgl_texc;
+rg_pm2_ctx rg_pm2;
+const rg_device rg_pm2_device;
+pm2_chip pm2;
+int pm2_dead;
+
+void dgl_logf(const char *fmt, ...) { (void)fmt; }
+uint32_t rg_pm2_color_off(int front) { (void)front; return 0; }
+
+static dgl_texture *bound;
+static dgl_texenv env;
+int dgl_alpha_class(const unsigned char *rgba, long n)
+{
+    int c = DGL_ALPHA_OPAQUE;
+    long i;
+    for (i = 0; i < n; i++)
+        if (rgba[4 * i + 3] != 255)
+            c = rgba[4 * i + 3] == 0 && c == DGL_ALPHA_OPAQUE ? DGL_ALPHA_BINARY : DGL_ALPHA_GRADIENT;
+    return c;
+}
+static int at_on;                       /* the alpha test: GL_GREATER at_ref when on */
+static float at_ref_gl;
+int dgl_alpha_test_eff(GLenum *func, GLfloat *ref)
+{
+    *func = GL_GREATER, *ref = at_ref_gl;
+    return at_on;
+}
+int dgl_clip_polygon(const dgl_cvtx *in, int n, dgl_cvtx *out, float gx, float gy)
+{
+    (void)gx, (void)gy;
+    memcpy(out, in, sizeof *in * (size_t)n);
+    return n;
+}
+const unsigned char *dgl_level_rgba(const dgl_level *L, int slot) { (void)slot; return L->rgba; }
+void dgl_level_rgba_done(void) { }
+int dgl_nf_cvtx(const dgl_cvtx *v, int n, int where) { (void)v, (void)n, (void)where; return 0; }
+unsigned dgl_outcode(const dgl_cvtx *v, float gx, float gy) { (void)v, (void)gx, (void)gy; return 0; }
+const dgl_palette *dgl_palette_for(const dgl_texture *t) { (void)t; return NULL; }
+const unsigned char *dgl_palette_texel(const dgl_palette *p, unsigned i) { return p->rgba + 4 * i; }
+int dgl_poly_general(const GLint *ids, int n, GLint provoking) { (void)ids, (void)n, (void)provoking; return 0; }
+const dgl_texenv *dgl_tex_env(int unit) { (void)unit; return &env; }
+int dgl_texture_count(void) { return 1; }
+dgl_texture *dgl_texture_nth(int i) { return i == 0 ? bound : NULL; }
+dgl_texture *dgl_unit_texture(int unit) { (void)unit; return bound; }
+
+/* The model chip */
+#define W 64
+#define H 64
+static uint8_t vram[1u << 20];
+static float fb[H][W][3];
+static int cover[H][W];
+static pm2_texture tex;
+static int tex_on, blend_on, depth_test, depth_write, stencil_write;
+static uint32_t blend_op, wmask = 0xFFFFFFFFu, lut[256];
+static int npasses_masked, depth_log[16], ndepth;
+
+int pm2_tex_bits(int fmt) { return fmt == PM2_TF_8888 ? 32 : fmt == PM2_TF_CI8 ? 8 : 16; }
+uint32_t pm2_tex_bytes(const pm2_texture *t) { return (uint32_t)((1u << t->lw) * (1u << t->lh) * (unsigned)pm2_tex_bits(t->fmt) / 8u); }
+int pm2_tex_load(const pm2_texture *t, const void *texels)
+{
+    if (t->base + pm2_tex_bytes(t) > sizeof vram)
+        return -1;
+    memcpy(vram + t->base, texels, pm2_tex_bytes(t));
+    return 0;
+}
+int pm2_3d_begin(void) { return 0; }
+void pm2_3d_blend(int on, uint32_t op) { blend_on = on, blend_op = op; }
+void pm2_3d_chroma(int mode, uint32_t lo, uint32_t hi, int reject) { (void)mode, (void)lo, (void)hi, (void)reject; }
+void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixel, uint32_t colour_mask, int depth,
+                       uint32_t z, uint32_t z_mask)
+{
+    (void)x0, (void)y0, (void)x1, (void)y1, (void)colour, (void)pixel, (void)colour_mask, (void)depth, (void)z;
+    (void)z_mask;
+}
+void pm2_3d_clip(int x0, int y0, int x1, int y1) { (void)x0, (void)y0, (void)x1, (void)y1; }
+void pm2_3d_depth(int test, int func, int write)
+{
+    (void)func;
+    depth_test = test, depth_write = write;
+    if (ndepth < 16)
+        depth_log[ndepth++] = write;
+}
+void pm2_3d_dither(int on) { (void)on; }
+void pm2_3d_fog(int on, uint32_t rgb) { (void)on, (void)rgb; }
+void pm2_3d_lut(int first, const uint32_t *argb, int n) { memcpy(lut + first, argb, sizeof *argb * (size_t)n); }
+void pm2_3d_stencil(int test, int func, int ref, int sfail, int dpfail, int dppass)
+{
+    (void)test, (void)func, (void)ref, (void)sfail, (void)dpfail, (void)dppass;
+}
+void pm2_3d_stencil_masks(int compare, int write) { (void)compare, stencil_write = write; }
+int pm2_3d_sync(void) { return 0; }
+int pm2_3d_target(uint32_t off, int pitch_px, int bpp, int w, int h)
+{
+    (void)off, (void)pitch_px, (void)bpp, (void)w, (void)h;
+    return 0;
+}
+void pm2_3d_texture(const pm2_texture *t)
+{
+    tex_on = t != NULL;
+    if (t)
+        tex = *t;
+}
+void pm2_3d_write_mask(uint32_t raw)
+{
+    if (raw != wmask && raw != 0xFFFFFFFFu && raw != 0xFFFFu * 0x00010001u)
+        npasses_masked++;
+    wmask = raw;
+}
+int pm2_3d_zbuf(uint32_t off, int pitch_px, int stencil) { (void)off, (void)pitch_px, (void)stencil; return 0; }
+
+static void texel(float u, float v, float *t)
+{
+    const int w = 1 << tex.lw, h = 1 << tex.lh;
+    int s = (int)floorf(u * (float)w), r = (int)floorf(v * (float)h);
+    uint32_t c;
+    s = ((s % w) + w) % w, r = ((r % h) + h) % h;
+    switch (tex.fmt) {
+    case PM2_TF_CI8: c = lut[vram[tex.base + (uint32_t)(r * w + s)]]; break;
+    case PM2_TF_8888: memcpy(&c, vram + tex.base + 4u * (uint32_t)(r * w + s), 4); break;
+    default: {
+        uint16_t p;
+        memcpy(&p, vram + tex.base + 2u * (uint32_t)(r * w + s), 2);
+        if (tex.fmt == PM2_TF_565)
+            c = 0xFF000000u | (uint32_t)((p >> 11) * 255 / 31) << 16 | (uint32_t)(((p >> 5) & 63) * 255 / 63) << 8
+                | (uint32_t)((p & 31) * 255 / 31);
+        else if (tex.fmt == PM2_TF_5551)
+            c = (p >> 15 ? 0xFF000000u : 0) | (uint32_t)(((p >> 10) & 31) * 255 / 31) << 16
+                | (uint32_t)(((p >> 5) & 31) * 255 / 31) << 8 | (uint32_t)((p & 31) * 255 / 31);
+        else
+            c = (uint32_t)((p >> 12) * 17) << 24 | (uint32_t)(((p >> 8) & 15) * 17) << 16
+                | (uint32_t)(((p >> 4) & 15) * 17) << 8 | (uint32_t)((p & 15) * 17);
+        break;
+    }
+    }
+    t[0] = (float)((c >> 16) & 255), t[1] = (float)((c >> 8) & 255), t[2] = (float)(c & 255), t[3] = (float)(c >> 24);
+}
+
+/* Barycentric weights of a pixel's centre, top-left rule; 0 outside */
+static int weights(const float *x, const float *y, float px, float py, float *wt)
+{
+    float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+    int i;
+    if (area == 0)
+        return 0;
+    for (i = 0; i < 3; i++) {
+        const int j = (i + 1) % 3, k = (i + 2) % 3;
+        float e = ((x[k] - x[j]) * (py - y[j]) - (y[k] - y[j]) * (px - x[j])) / area;
+        if (e < 0)
+            return 0;
+        if (e == 0) {                   /* (on the edge: the top or left edge's only) */
+            float dx = x[k] - x[j], dy = y[k] - y[j];
+            if (area < 0)
+                dx = -dx, dy = -dy;
+            if (!(dy < 0 || (dy == 0 && dx > 0)))
+                return 0;
+        }
+        wt[i] = e;
+    }
+    return 1;
+}
+
+int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
+{
+    const pm2_vertex *v[3];
+    float x[3], y[3];
+    int px, py, i, top = 0;
+    v[0] = a, v[1] = b, v[2] = c;
+    for (i = 0; i < 3; i++) {
+        x[i] = v[i]->x, y[i] = v[i]->y;
+        if (v[i]->y < v[top]->y)
+            top = i;
+    }
+    for (py = 0; py < H; py++)
+        for (px = 0; px < W; px++) {
+            float wt[3], col[4], q = 0, uq = 0, vq = 0, src[4];
+            int k;
+            if (!weights(x, y, (float)px + 0.5f, (float)py + 0.5f, wt))
+                continue;
+            cover[py][px]++;
+            for (k = 0; k < 3; k++)
+                col[k] = 0;
+            for (i = 0; i < 3; i++) {
+                col[0] += wt[i] * (float)((v[i]->argb >> 16) & 255);
+                col[1] += wt[i] * (float)((v[i]->argb >> 8) & 255);
+                col[2] += wt[i] * (float)(v[i]->argb & 255);
+                q += wt[i] * v[i]->q, uq += wt[i] * v[i]->u * v[i]->q, vq += wt[i] * v[i]->v * v[i]->q;
+            }
+            col[3] = (float)(v[top]->argb >> 24);
+            memcpy(src, col, sizeof src);
+            if (tex_on) {
+                float t[4];
+                texel(uq / q, vq / q, t);
+                if (tex.env == PM2_ENV_MODULATE)
+                    for (k = 0; k < 4; k++)
+                        src[k] = t[k] * col[k] / 255;
+                else if (tex.env == PM2_ENV_DECAL)
+                    for (k = 0; k < 3; k++)
+                        src[k] = col[k] * (1 - t[3] / 255) + t[k] * t[3] / 255;
+                else
+                    memcpy(src, t, sizeof src);
+            }
+            for (k = 0; k < 3; k++) {
+                static const uint32_t m16[3] = { 0xF800u, 0x07E0u, 0x001Fu };
+                float *d = &fb[py][px][k], o = src[k];
+                if (!(wmask & m16[k]))
+                    continue;
+                if (blend_on && blend_op == PM2_BLEND_TI_BLEND)
+                    o = src[k] * src[3] / 255 + *d * (1 - src[3] / 255);
+                else if (blend_on && blend_op == PM2_BLEND_TI_PREMULT)
+                    o = src[k] + *d * (1 - src[3] / 255);
+                else if (blend_on && blend_op == PM2_BLEND_TI_FORMAT)
+                    o = *d;
+                *d = o > 255 ? 255 : o;
+            }
+        }
+    return 0;
+}
+
+/* ---- The cases ------------------------------------------------------------------------------------------------- */
+typedef struct { float x, y, r, g, b, a, s, t; } gv;     /* window coordinates, GL's colour and coordinates */
+
+static void background(void)
+{
+    int x, y;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++)
+            fb[y][x][0] = 40.0f + 3.0f * (float)x, fb[y][x][1] = 230.0f - 3.0f * (float)y, fb[y][x][2] = 128.0f;
+    memset(cover, 0, sizeof cover);
+}
+
+static unsigned char tex_rgba[16 * 16 * 4];
+static dgl_texture gltex;
+
+/* A 16 x 16 texture (NEAREST, REPEAT): ifc and ifmt as GL's, its texels by kind (0 coloured, 1 grey, 2 alpha ramp) */
+static void texture(int ifc, GLint ifmt, int kind)
+{
+    int i;
+    for (i = 0; i < 16 * 16; i++) {
+        unsigned char *p = &tex_rgba[4 * i];
+        const int x = i % 16, y = i / 16;
+        p[0] = (unsigned char)(30 + x * 14), p[1] = (unsigned char)(250 - y * 13), p[2] = (unsigned char)((x ^ y) * 15);
+        p[3] = 255;
+        if (kind == 1)
+            p[1] = p[2] = p[0];
+        if (kind == 2)
+            p[3] = (unsigned char)(x * 17);
+        if (ifc == DGL_IF_LUMINANCE)
+            p[1] = p[2] = p[0], p[3] = 255;
+    }
+    tex_drop(&gltex);
+    memset(&gltex, 0, sizeof gltex);
+    gltex.level[0].w = gltex.level[0].h = 16, gltex.level[0].ifc = ifc, gltex.level[0].ifmt = ifmt;
+    gltex.level[0].rgba = tex_rgba;
+    gltex.min_filter = gltex.mag_filter = GL_NEAREST, gltex.wrap_s = gltex.wrap_t = GL_REPEAT;
+    gltex.dirty = 1;
+    bound = &gltex;
+}
+
+static void gl_texel(float u, float v, float *t)
+{
+    int s = (int)floorf(u * 16), r = (int)floorf(v * 16), k;
+    s = ((s % 16) + 16) % 16, r = ((r % 16) + 16) % 16;
+    for (k = 0; k < 4; k++)
+        t[k] = tex_rgba[4 * (r * 16 + s) + k];
+}
+
+static float factor(GLenum f, const float *s, const float *d, int k)
+{
+    switch (f) {
+    case GL_ZERO: return 0;
+    case GL_ONE: return 255;
+    case GL_SRC_COLOR: return s[k];
+    case GL_ONE_MINUS_SRC_COLOR: return 255 - s[k];
+    case GL_DST_COLOR: return d[k];
+    case GL_SRC_ALPHA: return s[3];
+    case GL_ONE_MINUS_SRC_ALPHA: return 255 - s[3];
+    default: return 255;
+    }
+}
+
+/* One triangle through the back end; the worst difference from GL over its pixels, *twice: pixels a pass covered
+   twice (npass the passes expected) */
+static float draw(const gv *g, GLenum src, GLenum dst, GLenum mode, int textured, int npass, int *twice)
+{
+    static float before[H][W][3];
+    dgl_cvtx c[3];
+    float worst = 0;
+    int i, px, py;
+    background();
+    memcpy(before, fb, sizeof fb);
+    dgl_gl.blend = src != GL_ONE || dst != GL_ZERO;
+    dgl_gl.blend_src = src, dgl_gl.blend_dst = dst;
+    dgl_gl.texture_2d = textured;
+    env.mode = mode;
+    dgl_gl.dirty = ~0u;
+    if (!textured)
+        bound = NULL;
+    for (i = 0; i < 3; i++) {
+        memset(&c[i], 0, sizeof c[i]);
+        c[i].x = g[i].x / W * 2 - 1, c[i].y = 1 - g[i].y / H * 2, c[i].z = 0, c[i].w = 1;
+        c[i].r = g[i].r, c[i].g = g[i].g, c[i].b = g[i].b, c[i].a = g[i].a, c[i].s = g[i].s, c[i].t = g[i].t;
+        c[i].eye_d = 1;
+    }
+    npasses_masked = 0, ndepth = 0;
+    CHECK(tb_begin());
+    tb_triangle(&c[0], &c[1], &c[2], &c[2]);
+    *twice = 0;
+    for (py = 0; py < H; py++)
+        for (px = 0; px < W; px++) {
+            float x[3], y[3], wt[3], s[4] = { 0, 0, 0, 0 }, u = 0, v = 0, d[3], k;
+            int j;
+            for (i = 0; i < 3; i++)
+                x[i] = g[i].x, y[i] = g[i].y;
+            if (cover[py][px] > npass)
+                (*twice)++;
+            if (!weights(x, y, (float)px + 0.5f, (float)py + 0.5f, wt))
+                continue;
+            for (i = 0; i < 3; i++) {
+                s[0] += wt[i] * g[i].r * 255, s[1] += wt[i] * g[i].g * 255, s[2] += wt[i] * g[i].b * 255;
+                s[3] += wt[i] * g[i].a * 255, u += wt[i] * g[i].s, v += wt[i] * g[i].t;
+            }
+            if (textured) {
+                float t[4];
+                const float fu = u * 16 - floorf(u * 16), fv = v * 16 - floorf(v * 16);
+                if (fu < 0.01f || fu > 0.99f || fv < 0.01f || fv > 0.99f)
+                    continue;           /* (a texel's edge: either texel is NEAREST's, as the slices' rounding goes) */
+                gl_texel(u, v, t);
+                if (mode == GL_REPLACE)
+                    memcpy(s, t, sizeof s);
+                else
+                    for (j = 0; j < 4; j++)
+                        s[j] = s[j] * t[j] / 255;
+            }
+            if (at_on && fabsf(s[3] / 255 - at_ref_gl) < 1.0f / 32)
+                continue;               /* (within a slice of the reference: either way) */
+            for (j = 0; j < 3; j++) {
+                d[j] = before[py][px][j];
+                if (at_on && !(s[3] / 255 > at_ref_gl)) {
+                    if (fabsf(d[j] - fb[py][px][j]) > worst)
+                        worst = fabsf(d[j] - fb[py][px][j]);
+                    continue;
+                }
+                k = (s[j] * factor(src, s, d, j) + d[j] * factor(dst, s, d, j)) / 255;
+                k = k > 255 ? 255 : k;
+                if (fabsf(k - fb[py][px][j]) > worst) {
+                    worst = fabsf(k - fb[py][px][j]);
+                    if (getenv("PM2BE_WHERE"))
+                        fprintf(stderr, "  (%d,%d) ch %d: GL %.1f, drawn %.1f (dst %.1f src %.1f u %.4f v %.4f)\n", px, py,
+                                j, (double)k, (double)fb[py][px][j], (double)d[j], (double)s[j], (double)(u * 16),
+                                (double)(v * 16));
+                }
+            }
+        }
+    return worst;
+}
+
+static const gv tri_a[3] = {
+    { 4, 6, 1.0f, 0.2f, 0.3f, 0.0f, 0.0f, 0.0f },
+    { 60, 10, 0.3f, 0.9f, 0.2f, 1.0f, 1.0f, 0.0f },
+    { 20, 58, 0.2f, 0.4f, 1.0f, 0.5f, 0.3f, 1.0f },
+};
+static const gv tri_white[3] = {
+    { 4, 6, 1, 1, 1, 0.2f, 0.0f, 0.0f }, { 60, 10, 1, 1, 1, 1.0f, 1.0f, 0.0f }, { 20, 58, 1, 1, 1, 0.6f, 0.3f, 1.0f },
+};
+
+void unit_run(void)
+{
+    int twice;
+    float e;
+    rg_pm2.active = 1, rg_pm2.width = W, rg_pm2.height = H, rg_pm2.pitch_px = W, rg_pm2.bpp = 16;
+    rg_pm2.depth_bits = 16;
+    dgl_ctx.active = 1, dgl_ctx.width = dgl_ctx.height = H, dgl_ctx.width = W;
+    dgl_gl.viewport[0] = dgl_gl.viewport[1] = 0, dgl_gl.viewport[2] = W, dgl_gl.viewport[3] = H;
+    dgl_gl.depth_near = 0, dgl_gl.depth_far = 1;
+    dgl_gl.color_mask[0] = dgl_gl.color_mask[1] = dgl_gl.color_mask[2] = dgl_gl.color_mask[3] = 1;
+    dgl_gl.shade_model = GL_SMOOTH;
+    dgl_vram_init(4096, sizeof vram);
+    install();
+
+    /* Flat alpha: SRC_ALPHA, ONE_MINUS_SRC_ALPHA with alpha 0 to 1 across, sliced to 1/32 (half a slice: 4 of 255) */
+    e = draw(tri_a, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_MODULATE, 0, 1, &twice);
+    CHECK(e <= 5.0f);
+    CHECK(twice == 0);
+    if (e > 5.0f) fprintf(stderr, "84 sliced: worst %.1f\n", (double)e);
+    e = draw(tri_a, GL_SRC_ALPHA, GL_ONE, GL_MODULATE, 0, 1, &twice);     /* (premultiplied: exact per vertex) */
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "SRC_ALPHA, ONE: worst %.1f\n", (double)e);
+    e = draw(tri_a, GL_ONE, GL_ONE, GL_MODULATE, 0, 1, &twice);
+    CHECK(e <= 1.0f);
+
+    /* The colour recipes, untextured coloured vertices: a pass a channel, each sliced by its own alpha */
+    e = draw(tri_a, GL_ZERO, GL_SRC_COLOR, GL_MODULATE, 0, 3, &twice);
+    CHECK(e <= 5.0f);
+    CHECK(npasses_masked == 3);
+    CHECK(twice == 0);
+    if (e > 5.0f) fprintf(stderr, "ZERO, SRC_COLOR: worst %.1f\n", (double)e);
+    e = draw(tri_a, GL_DST_COLOR, GL_ZERO, GL_MODULATE, 0, 3, &twice);
+    CHECK(e <= 5.0f);
+    e = draw(tri_a, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 0, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    e = draw(tri_a, GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 0, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
+
+    /* Textured: an RGB texture (REPLACE: one pass a channel through its CI8 copies), then under coloured vertices
+       (MODULATE: ZERO, SRC_COLOR adds a pass a channel for the vertices) */
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_white, GL_ZERO, GL_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
+    CHECK(e <= 2.0f);
+    CHECK(npasses_masked == 3);
+    if (e > 2.0f) fprintf(stderr, "textured ZERO, SRC_COLOR (REPLACE): worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ZERO, GL_SRC_COLOR, GL_MODULATE, 1, 6, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "textured ZERO, SRC_COLOR (MODULATE): worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 1, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "textured ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 1, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "textured ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
+
+    /* GLQuake's lightmaps: a luminance texture, ZERO, ONE_MINUS_SRC_COLOR, one pass with no masks */
+    texture(DGL_IF_LUMINANCE, GL_LUMINANCE, 1);
+    e = draw(tri_white, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_REPLACE, 1, 1, &twice);
+    CHECK(e <= 2.0f);
+    CHECK(npasses_masked == 0);
+
+    /* SRC_ALPHA, ONE of a texture with alpha: its premultiplied copy */
+    texture(DGL_IF_RGBA, GL_RGBA8, 2);
+    e = draw(tri_a, GL_SRC_ALPHA, GL_ONE, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "textured SRC_ALPHA, ONE: worst %.1f\n", (double)e);
+
+    /* The alpha test on the vertices' alpha (untextured: the host's, a slice at a time), and on a texture's under
+       MODULATE (the chroma test's, which the model leaves out: the slices' host decisions alone are checked) */
+    bound = NULL;
+    at_on = 1, at_ref_gl = 0.5f;
+    e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 0, 1, &twice);
+    CHECK(e <= 1.0f);
+    if (e > 1.0f) fprintf(stderr, "alpha test GREATER 0.5: worst %.1f\n", (double)e);
+    e = draw(tri_a, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_MODULATE, 0, 1, &twice);
+    CHECK(e <= 5.0f);
+    at_on = 0;
+
+    /* SRC_ALPHA, ONE_MINUS_SRC_ALPHA of a texture with alpha under coloured vertices of varying alpha */
+    texture(DGL_IF_RGBA, GL_RGBA8, 2);
+    e = draw(tri_a, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "textured 84: worst %.1f\n", (double)e);
+
+    /* Depth written by a pass set's last pass only */
+    dgl_gl.depth_test = 1, dgl_gl.depth_func = GL_LEQUAL, dgl_gl.depth_mask = 1;
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_white, GL_ZERO, GL_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
+    CHECK(ndepth >= 4);
+    CHECK(ndepth >= 4 && depth_log[ndepth - 1] == 1 && depth_log[ndepth - 2] == 0 && depth_log[ndepth - 3] == 0);
+    dgl_gl.depth_test = 0;
+    tex_drop(&gltex);
+}

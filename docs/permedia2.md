@@ -646,3 +646,65 @@ sent as window-space floats to the Delta (`pm2_tri`).
 
 The layer gained `pm2_3d_write_mask`, `pm2_3d_stencil_masks`, `pm2_3d_clip` (the user scissor), `pm2_3d_chroma_bounds`
 and `pm2_3d_clear_rect`. `pm2_3d_clear` is now the whole target through `pm2_3d_clear_rect`.
+
+## PM4 on the card: the first conformance run (the tualatin, 2026-12-11, 8005b78)
+
+PM2TRI `only=chroma-alpha` passed all three cases: the chroma test's alpha bounds work as TI says, so the alpha
+test stays on it. t76's alpha0 check passed too (no pixel under alpha-0 texels changed). RGDEV `bpp=32` passed in
+full.
+
+Conformance was 67/76 at 16 bits and 66/76 at 32. Every failure was a picture (each run itself passed). The causes:
+
+| Test | What failed | Cause | Now |
+|---|---|---|---|
+| t20, t22, t24, t28, t30, t21 (C), t25 (x1) | single-unit lightmap passes | DST_COLOR, ZERO, ZERO, SRC_COLOR and ZERO, ONE_MINUS_SRC_COLOR with **coloured** textures were drawn by the luminance | fixed: a channel at a time |
+| t09 (top-right, bottom-right) | coloured modulates, untextured | the same | fixed: a channel at a time |
+| t09 (top-left, bottom-middle) | blending by a varying alpha | flat alpha in pieces (mean of corners, 4-way splits three deep): steps up to 0.1 | fixed: slices of 1/32 |
+| t76 (frame 0) | rims round the additive clouds | SRC_ALPHA, ONE of a texture with alpha drew without the texel's alpha | fixed: the premultiplied copy |
+| t27 (32 bits) | the 1024 x 512 frame copy drawn untextured | unsized RGB stored as 8888 at 32 bits (2 MB, the heap ~1.1 MB), though the front end holds it as RGB565 | fixed: 565 (1 MB), and any 8888 copy that can't fit falls back to 16 bits |
+| t09 (bottom-left) | ONE_MINUS_DST_COLOR, ZERO | no blend of the chip's has a source factor that reads the destination | classed (`pm2`) |
+| t25 (x2, x4, unit 0's x2) | DST_COLOR, SRC_COLOR and DST_COLOR, ONE | the same: no source factor reads the destination | classed (`pm2`); DST_COLOR, ONE now keeps the destination (was additive, which washed out to white) |
+
+**A channel at a time.** ZERO, SRC_COLOR (and DST_COLOR, ZERO), ZERO, ONE_MINUS_SRC_COLOR and ONE,
+ONE_MINUS_SRC_COLOR are drawn as up to three passes. Each pass writes one channel through the SGRAM's write mask
+(FBHardwareWriteMask, TI 5.10.7):
+- dst × S as 84 with a black source of alpha 1 − Sk;
+- dst × (1 − S) as 84 with alpha Sk;
+- S + dst × (1 − S) as 81 with alpha Sk.
+
+Where Sk comes from:
+- **Textured:** Sk is the texel's channel, read through a CI8 copy whose index is that channel, the LUT turning
+  the index into the pass's alpha. That's three bytes a texel beside the texture, made on first use.
+- **Under coloured vertices (MODULATE):** the vertices' Ck multiplies in through the vertex alpha. For dst × S,
+  where a product can't be an alpha 1 − TkCk, there's a second pass a channel (dst × Tk, then × Ck).
+- **Untextured:** Sk is the vertices' channel, sliced flat (above).
+
+A grey source (a luminance or intensity texture, a grey RGB one, or no texture, under grey vertices or REPLACE)
+stays one pass. GLQuake's luminance lightmaps are one pass with no masks, as before.
+
+With several passes, only the last one writes depth and stencil. Every pass sees the depth and stencil the first
+one did, so they cover the same pixels. `DGL_PM2_MODULATE=lum` puts back the one-pass luminance version (faster,
+monochrome) for a game that wants speed.
+
+**SRC_ALPHA, ONE:**
+- Untextured, or textured without alpha: the vertices' colour times each slice's alpha, sent with alpha 0
+  through 81. Per vertex, the products had been Gouraud-interpolated: up to 44 levels off on the host test's
+  triangle.
+- A texture with alpha: a premultiplied copy (its colour times its alpha). A CI8 texture is premultiplied through
+  its LUT instead.
+
+**The host test** (`gl/tests/unit/test_pm2be.c`, in the gl host tier) runs the back end's own validation and
+drawing against a model of the chip at the layer's interface:
+- flat alpha (the top vertex's), Gouraud colour;
+- NEAREST texels through the LUT;
+- MODULATE, DECAL and COPY;
+- the three blends and the write masks.
+
+It draws one triangle over a known background and compares it with GL's result. It covers 84 by a varying alpha,
+SRC_ALPHA, ONE, the colour recipes untextured and textured, a luminance lightmap, a texture with alpha, the alpha
+test, and depth written by the last pass only. It also checks that no pass covers a pixel twice. It found the
+products' error above before any card did.
+
+**The `pm2` class:** t09_0 ignores the bottom-left quad; t25's frame ignores the x2, x4 and unit 0's x2 quads, at
+tolerance 24 (the G400's 36 isn't the Permedia 2's). Nothing else is classed: the rest should pass as GL's, and the
+next run says.

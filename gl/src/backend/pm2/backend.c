@@ -10,16 +10,18 @@
  *     triangle piece on the host, pieces split in screen space where the three corners want different ones (Glide's
  *     Voodoo model, glide/src/backend/share.c's mg_split, on GL's vertices); GL's *_MIPMAP_LINEAR as the nearest
  *     level (no trilinear: listed);
- *   - alpha flat across a triangle (the top vertex's): each piece is sent with its corners' mean alpha, pieces split
- *     where the corners' alpha differs by more than a sixteenth and alpha matters (blending by it, the alpha test);
+ *   - alpha flat across a triangle (the top vertex's): where the blend reads it (or the alpha test GL's), a triangle
+ *     is cut along its alpha into slices at most 1/32 apart, each sent with its middle's (emit);
  *   - no alpha test unit: a textured triangle's test is the chroma test on the texel's alpha (bounds on A alone, the
  *     fragment dropped, depth unwritten), its reference divided by the piece's vertex alpha under MODULATE; an
  *     untextured (or DECAL) piece's flat alpha is tested here;
  *   - blending: the chip's 84 (SRC_ALPHA, ONE_MINUS_SRC_ALPHA), 16 (ZERO, ONE) and 81 (ONE, ONE_MINUS_SRC_ALPHA, the
  *     layer setting BlendType Ramp), and GL pairs built from them (PM2TRI's blend-recipes: ONE, ONE and SRC_ALPHA, ONE
- *     through 81 with the source's alpha 0; ZERO, ONE_MINUS_SRC_ALPHA and the modulates through 84 with a black source;
- *     the modulates exact for a grey source, a coloured one by its luminance: listed). docs/permedia2.md "Blending for
- *     PM4" has the table;
+ *     through 81 with the source's alpha 0; ZERO, ONE_MINUS_SRC_ALPHA and the modulates through 84 with a black source).
+ *     The colour pairs (ZERO, SRC_COLOR, ZERO, ONE_MINUS_SRC_COLOR, ONE, ONE_MINUS_SRC_COLOR) a channel a pass
+ *     through the SGRAM's write masks, a texture's channel through a CI8 copy and the LUT (chan_passes; one pass for
+ *     a grey source; DGL_PM2_MODULATE=lum: one pass by the luminance). docs/permedia2.md "Blending for PM4" and "PM4
+ *     on the card" have the tables;
  *   - luminance, alpha and intensity textures as CI8 through the texel LUT (and the modulate recipes' alphas through
  *     it too); RGB565, ARGB1555, ARGB4444, ARGB8888 otherwise;
  *   - the one-bit stencil with Z15 (the device's, when stencil is asked for), the colour mask per bit (the SGRAM's
@@ -52,13 +54,23 @@ typedef struct {
     int      lut;                       /* CI8 copies: the LUT's kind (LK_*), 0 none */
     int      ifc;                       /* GL's base format (DGL_IF_*) */
     int      has_alpha;                 /* texels with alpha below 1 */
-    uint32_t lum_block;                 /* the luminance copy for the modulate recipes (CI8; 0: none yet) */
-    pm2_texture lum[MAX_LEVELS];
+    int      grey;                      /* every texel's R, G and B equal */
+    /* the colour recipes' CI8 copies through the LUT: the index R, G and B (chans 3), or the luminance (chans 1) */
+    uint32_t chan_block;
+    int      chans;
+    pm2_texture chan[3][MAX_LEVELS];
+    /* SRC_ALPHA, ONE of a texture with alpha: a copy with its colour premultiplied by its alpha */
+    uint32_t pm_block;
+    pm2_texture pm[MAX_LEVELS];
     unsigned stamp;
 } xtex;
 
 enum { LK_NONE, LK_L, LK_A, LK_I };                 /* a CI8 copy's base LUT: luminance, alpha, intensity */
-enum { LT_NONE, LT_MOD, LT_MODINV };                /* the LUT's transform: black with 1 - L, black with L */
+/* the LUT's transform for the colour recipes (the index i the texel's value): black with 1 - i (ZERO, SRC_COLOR),
+   black with i (ZERO, ONE_MINUS_SRC_COLOR), i in every channel and alpha (ONE, ONE_MINUS_SRC_COLOR) */
+enum { LT_NONE, LT_MOD, LT_MODINV, LT_SCREEN, LT_PM };      /* (LT_PM: the base premultiplied, SRC_ALPHA, ONE) */
+/* how a level is written: as it is, one channel's or the luminance's CI8 index, premultiplied */
+enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM };
 
 static unsigned stamp;
 static uint32_t tris, pieces, lines_, points_;
@@ -114,8 +126,8 @@ static int chip_format(const dgl_level *l, int *lut)
     switch (l->ifc) {
     case DGL_IF_RGB5_A1:
         return PM2_TF_5551;
-    case DGL_IF_RGB:
-        return at_8bits(l->ifmt) || rg_pm2.bpp == 32 ? PM2_TF_8888 : PM2_TF_565;
+    case DGL_IF_RGB:                    /* (unsized RGB is held as RGB565 by the front end: tex_store) */
+        return at_8bits(l->ifmt) ? PM2_TF_8888 : PM2_TF_565;
     case DGL_IF_LUMINANCE:
         return *lut = LK_L, PM2_TF_CI8;
     case DGL_IF_ALPHA:
@@ -133,10 +145,10 @@ static void tex_drop(dgl_texture *t)
 {
     xtex *x = (xtex *)t->be;
     if (x) {
-        uint32_t b[2];
+        uint32_t b[3];
         int i;
-        b[0] = x->block, b[1] = x->lum_block;
-        for (i = 0; i < 2; i++)
+        b[0] = x->block, b[1] = x->chan_block, b[2] = x->pm_block;
+        for (i = 0; i < 3; i++)
             if (b[i] && dgl_vram_retire(b[i]) != 0) {  /* (drawing queued may still read it: free after a sync) */
                 (void)pm2_3d_sync();
                 dgl_vram_sync_done();
@@ -144,6 +156,16 @@ static void tex_drop(dgl_texture *t)
             }
         free(x);
         t->be = NULL;
+    }
+}
+
+/* A block given back (a copy made again): retired, or freed after a sync */
+static void block_drop(uint32_t b)
+{
+    if (b && dgl_vram_retire(b) != 0) {
+        (void)pm2_3d_sync();
+        dgl_vram_sync_done();
+        dgl_vram_free(b);
     }
 }
 
@@ -184,14 +206,16 @@ static uint32_t lay_out(pm2_texture *m, int n, int fmt, int lw, int lh, uint32_t
     return off;
 }
 
-/* One level, RGBA8 rows, converted to the map's format (CI8: the index is the luminance, alpha or intensity's value)
-   and written by the CPU */
-static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, int lut)
+/* One level, RGBA8 rows, converted to the map's format and written by the CPU. CI8: the index is the luminance,
+   alpha or intensity's value (lut), or by how: one channel, the luminance. UP_PM: the colour premultiplied by the
+   alpha. */
+static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, int lut, int how)
 {
     static uint8_t *tmp;
     static size_t tmp_bytes;
     const int tb = pm2_tex_bits(m->fmt) / 8;
     const size_t bytes = (size_t)w * h * (size_t)(tb ? tb : 1);
+    uint8_t px[4];
     int i;
     if (bytes > tmp_bytes) {
         uint8_t *t = (uint8_t *)malloc(bytes);
@@ -201,41 +225,70 @@ static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, i
         tmp = t, tmp_bytes = bytes;
     }
     q_tables();
-    switch (m->fmt) {
-    case PM2_TF_8888: {
-        uint32_t *d = (uint32_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint32_t)s[3] << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
-        break;
-    }
-    case PM2_TF_CI8:
-        for (i = 0; i < w * h; i++, s += 4)
-            tmp[i] = lut == LK_A ? s[3] : lut == LK_L || lut == LK_I ? s[0] : (uint8_t)lum_of(s[0], s[1], s[2]);
-        break;
-    case PM2_TF_565: {
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)(q5[s[0]] << 11 | q6[s[1]] << 5 | q5[s[2]]);
-        break;
-    }
-    case PM2_TF_5551: {
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)((s[3] >> 7) << 15 | q5[s[0]] << 10 | q5[s[1]] << 5 | q5[s[2]]);
-        break;
-    }
-    default: {                          /* ARGB4444 */
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)(q4[s[3]] << 12 | q4[s[0]] << 8 | q4[s[1]] << 4 | q4[s[2]]);
-        break;
-    }
+    for (i = 0; i < w * h; i++, s += 4) {
+        const uint8_t *c = s;
+        if (how == UP_PM) {
+            px[0] = (uint8_t)((s[0] * s[3] + 127u) / 255u), px[1] = (uint8_t)((s[1] * s[3] + 127u) / 255u);
+            px[2] = (uint8_t)((s[2] * s[3] + 127u) / 255u), px[3] = s[3];
+            c = px;
+        }
+        switch (m->fmt) {
+        case PM2_TF_8888:
+            ((uint32_t *)tmp)[i] = (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+            break;
+        case PM2_TF_CI8:
+            tmp[i] = how >= UP_R && how <= UP_B ? c[how - UP_R] : how == UP_LUM ? (uint8_t)lum_of(c[0], c[1], c[2])
+                   : lut == LK_A ? c[3] : lut == LK_L || lut == LK_I ? c[0] : (uint8_t)lum_of(c[0], c[1], c[2]);
+            break;
+        case PM2_TF_565:
+            ((uint16_t *)tmp)[i] = (uint16_t)(q5[c[0]] << 11 | q6[c[1]] << 5 | q5[c[2]]);
+            break;
+        case PM2_TF_5551:
+            ((uint16_t *)tmp)[i] = (uint16_t)((c[3] >> 7) << 15 | q5[c[0]] << 10 | q5[c[1]] << 5 | q5[c[2]]);
+            break;
+        default:                        /* ARGB4444 */
+            ((uint16_t *)tmp)[i] = (uint16_t)(q4[c[3]] << 12 | q4[c[0]] << 8 | q4[c[1]] << 4 | q4[c[2]]);
+            break;
+        }
     }
     (void)pm2_tex_load(m, tmp);
 }
 
 /* Whether GL's minification filter reads more than the base level */
 static int mipmapped(GLenum f) { return f != GL_NEAREST && f != GL_LINEAR; }
+
+/* Level i's texels as RGBA8 (a paletted level expanded into *expanded, freed by the caller); NULL: none */
+static const uint8_t *level_src(dgl_texture *t, int i, const dgl_palette *pal, unsigned char **expanded)
+{
+    const dgl_level *l = &t->level[i];
+    *expanded = NULL;
+    if (pal) {
+        int k;
+        if (!l->idx || (*expanded = (unsigned char *)malloc((size_t)l->w * l->h * 4)) == NULL)
+            return NULL;
+        for (k = 0; k < l->w * l->h; k++)
+            memcpy(*expanded + 4 * k, dgl_palette_texel(pal, l->idx[k]), 4);
+        return *expanded;
+    }
+    return dgl_level_rgba(l, i);
+}
+
+/* The 16-bit format for a texture's texels by their alpha (565 opaque, 1555 cut-out, 4444 otherwise) */
+static int fmt16_of(dgl_texture *t, int n, const dgl_palette *pal)
+{
+    int cls = DGL_ALPHA_OPAQUE, i;
+    for (i = 0; i < n && cls != DGL_ALPHA_GRADIENT; i++) {
+        const dgl_level *l = &t->level[i];
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i, pal, &ex);
+        const int c = src ? dgl_alpha_class(src, (long)l->w * l->h) : DGL_ALPHA_GRADIENT;
+        if (c > cls)
+            cls = c;
+        free(ex);
+    }
+    dgl_level_rgba_done();
+    return cls == DGL_ALPHA_OPAQUE ? PM2_TF_565 : cls == DGL_ALPHA_BINARY ? PM2_TF_5551 : PM2_TF_4444;
+}
 
 /* The texture's copy, made or made again when its levels changed. NULL: draw untextured. */
 static xtex *prepare(dgl_texture *t)
@@ -244,8 +297,9 @@ static xtex *prepare(dgl_texture *t)
     xtex *x = (xtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
+    pm2_texture probe[MAX_LEVELS];
     uint32_t size;
-    int fmt, lut, n, i, lw, lh;
+    int fmt, lut, n, i, lw, lh, ok;
     if (x && !t->dirty && !pal && (x->mm || !mipmapped(t->min_filter))) {
         x->stamp = ++stamp;
         return x;
@@ -270,55 +324,49 @@ static xtex *prepare(dgl_texture *t)
                 break;
             }
         }
-    if (!pal && rg_pm2.bpp == 16 && l0->ifc == DGL_IF_RGBA && (l0->ifmt == 4 || l0->ifmt == GL_RGBA)) {
-        /* (an unsized RGBA texture on a 16-bit screen in a 16-bit format by its texels' alpha, the other back ends'
-           rule: RGB565 opaque, ARGB1555 cut-out, ARGB4444 any other) */
-        int cls = DGL_ALPHA_OPAQUE;
-        for (i = 0; i < n && cls != DGL_ALPHA_GRADIENT; i++) {
-            const dgl_level *l = &t->level[i];
-            const uint8_t *src = dgl_level_rgba(l, i);
-            const int c = src ? dgl_alpha_class(src, (long)l->w * l->h) : DGL_ALPHA_GRADIENT;
-            if (c > cls)
-                cls = c;
-        }
-        fmt = cls == DGL_ALPHA_OPAQUE ? PM2_TF_565 : cls == DGL_ALPHA_BINARY ? PM2_TF_5551 : PM2_TF_4444;
-    }
-    {
-        xtex *old = (xtex *)t->be;
-        pm2_texture probe[MAX_LEVELS];
+    if (!pal && rg_pm2.bpp == 16 && l0->ifc == DGL_IF_RGBA && (l0->ifmt == 4 || l0->ifmt == GL_RGBA))
+        fmt = fmt16_of(t, n, NULL);     /* (unsized RGBA on a 16-bit screen: the other back ends' rule) */
+    if (x) {
         t->be = NULL;
-        if (old) {
+        {
             dgl_texture tmp;
-            tmp.be = old;               /* (both blocks retired as a drop would) */
+            tmp.be = x;                 /* (every block retired as a drop would) */
             tex_drop(&tmp);
         }
+    }
+    x = (xtex *)calloc(1, sizeof *x);
+    if (!x)
+        return NULL;
+    size = lay_out(probe, n, fmt, lw, lh, 0);
+    ok = room(size + 64u, &x->block, t) == 0;
+    if (!ok && fmt == PM2_TF_8888) {
+        /* (the heap can't hold it at 32 bits, as t27's 1024 x 512 frame at 640x480x32: at 16, by its alpha) */
+        fmt = fmt16_of(t, n, pal);
         size = lay_out(probe, n, fmt, lw, lh, 0);
-        x = (xtex *)calloc(1, sizeof *x);
-        if (!x || room(size + 64u, &x->block, t) != 0) {
-            free(x);
-            warn_once(2, "out of texture memory: a texture drawn untextured");
-            return NULL;
-        }
+        ok = room(size + 64u, &x->block, t) == 0;
+        if (ok)
+            warn_once(18, "a texture stored at 16 bits a texel: the heap couldn't hold it at 32");
+    }
+    if (!ok) {
+        free(x);
+        warn_once(2, "out of texture memory: a texture drawn untextured");
+        return NULL;
     }
     (void)lay_out(x->lvl, n, fmt, lw, lh, (x->block + 63u) & ~63u);
-    x->has_alpha = 0;
+    x->has_alpha = 0, x->grey = 1;
     for (i = 0; i < n; i++) {
         const dgl_level *l = &t->level[i];
-        const uint8_t *src = dgl_level_rgba(l, i);
-        unsigned char *expanded = NULL;
-        if (pal) {
-            int k;
-            if ((expanded = (unsigned char *)malloc((size_t)l->w * l->h * 4)) != NULL)
-                for (k = 0; k < l->w * l->h; k++)
-                    memcpy(expanded + 4 * k, dgl_palette_texel(pal, l->idx[k]), 4);
-            src = expanded;
-        }
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i, pal, &ex);
         if (src) {
+            long k;
             if (i == 0)
                 x->has_alpha = dgl_alpha_class(src, (long)l->w * l->h) != DGL_ALPHA_OPAQUE;
-            upload_level(&x->lvl[i], src, l->w, l->h, lut);
+            for (k = 0; k < (long)l->w * l->h && x->grey; k++)
+                x->grey = src[4 * k] == src[4 * k + 1] && src[4 * k + 1] == src[4 * k + 2];
+            upload_level(&x->lvl[i], src, l->w, l->h, lut, UP_PLAIN);
         }
-        free(expanded);
+        free(ex);
     }
     dgl_level_rgba_done();
     for (i = 0; i < n; i++)
@@ -335,51 +383,94 @@ static xtex *prepare(dgl_texture *t)
     return x;
 }
 
-/* The modulate recipes' luminance copy of an RGB(A) texture: CI8 whose index is the texel's luminance */
-static int lum_copy(dgl_texture *t, xtex *x)
+/* The colour recipes' CI8 copies: want 3, one a channel (the index R, G, B); 1, the luminance. -1: no room. */
+static int chan_copy(dgl_texture *t, xtex *x, int want)
 {
+    const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
+    pm2_texture probe[MAX_LEVELS];
+    uint32_t one, base;
+    int i, k;
+    if (x->chans == want)
+        return 0;
+    block_drop(x->chan_block);
+    x->chan_block = 0, x->chans = 0;
+    one = lay_out(probe, x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, 0);
+    if (room(one * (uint32_t)want + 64u, &x->chan_block, t) != 0) {
+        x->chan_block = 0;
+        return -1;
+    }
+    base = (x->chan_block + 63u) & ~63u;
+    for (k = 0; k < want; k++)
+        (void)lay_out(x->chan[k], x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, base + (uint32_t)k * one);
+    for (i = 0; i < x->levels; i++) {
+        const dgl_level *l = &t->level[i];
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i, pal, &ex);
+        for (k = 0; k < want && src; k++)
+            upload_level(&x->chan[k][i], src, l->w, l->h, LK_NONE, want == 3 ? UP_R + k : UP_LUM);
+        free(ex);
+    }
+    dgl_level_rgba_done();
+    for (k = 0; k < want; k++)
+        for (i = 0; i < x->levels; i++)
+            x->chan[k][i].lut = 1;
+    x->chans = want;
+    return 0;
+}
+
+/* The premultiplied copy (SRC_ALPHA, ONE of a texture with alpha). -1: no room. */
+static int pm_copy(dgl_texture *t, xtex *x)
+{
+    const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
     pm2_texture probe[MAX_LEVELS];
     uint32_t size;
     int i;
-    if (x->lum_block)
+    if (x->pm_block)
         return 0;
-    size = lay_out(probe, x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, 0);
-    if (room(size + 64u, &x->lum_block, t) != 0) {
-        x->lum_block = 0;
+    size = lay_out(probe, x->levels, x->lvl[0].fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
+    if (room(size + 64u, &x->pm_block, t) != 0) {
+        x->pm_block = 0;
         return -1;
     }
-    (void)lay_out(x->lum, x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, (x->lum_block + 63u) & ~63u);
+    (void)lay_out(x->pm, x->levels, x->lvl[0].fmt, x->lvl[0].lw, x->lvl[0].lh, (x->pm_block + 63u) & ~63u);
     for (i = 0; i < x->levels; i++) {
         const dgl_level *l = &t->level[i];
-        const uint8_t *src = dgl_level_rgba(l, i);
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i, pal, &ex);
         if (src)
-            upload_level(&x->lum[i], src, l->w, l->h, LK_NONE);
-        x->lum[i].lut = 1;
+            upload_level(&x->pm[i], src, l->w, l->h, x->lut, UP_PM);
+        x->pm[i].lut = x->lvl[i].lut;
+        free(ex);
     }
     dgl_level_rgba_done();
     return 0;
 }
 
-/* ---- The LUT: a CI8 copy's base entries, under a modulate recipe's transform; sent when it changes */
+/* ---- The LUT: a CI8 copy's base entries, under a colour recipe's transform; sent when it changes */
 static int lut_sig = -1;
 
 static void lut_load(int kind, int transform)
 {
     uint32_t e[256];
     unsigned i;
-    const int sig = kind * 4 + transform;
+    const int sig = kind * 8 + transform;
     if (sig == lut_sig)
         return;
     for (i = 0; i < 256; i++) {
-        unsigned a = 255, r = i, g = i, b = i;
+        unsigned a = 255, r = i, g = i, b = i, l;
         if (kind == LK_A)
             a = i, r = g = b = 255;
         else if (kind == LK_I)
             a = i;
+        l = lum_of(r, g, b);
         if (transform == LT_MOD)
-            a = 255u - lum_of(r, g, b), r = g = b = 0;
+            a = 255u - l, r = g = b = 0;
         else if (transform == LT_MODINV)
-            a = lum_of(r, g, b), r = g = b = 0;
+            a = l, r = g = b = 0;
+        else if (transform == LT_SCREEN)
+            a = r = g = b = l;
+        else if (transform == LT_PM)
+            r = r * a / 255u, g = g * a / 255u, b = b * a / 255u;
         e[i] = a << 24 | r << 16 | g << 8 | b;
     }
     pm2_3d_lut(0, e, 256);
@@ -428,6 +519,8 @@ static int recipe_of(GLenum s, GLenum d)
     default:
         break;
     }
+    if (s == GL_DST_COLOR && d == GL_ONE)
+        return warn_once(19, "blend DST_COLOR, ONE (doubling) not drawn: the destination kept"), R_16;
     if (d == GL_ONE)
         return warn_once(7, "a blend pair with destination ONE drawn as additive (ONE, ONE)"), R_ADD;
     warn_once(8, "a blend pair the Permedia 2 can't build drawn as SRC_ALPHA, ONE_MINUS_SRC_ALPHA");
@@ -446,7 +539,12 @@ static uint32_t op_of(int r)
 
 /* ---- State ------------------------------------------------------------------ */
 
-static int fogging, skip_all, recipe, z15, alpha_matters;
+static int fogging, skip_all, recipe, z15;
+static int al_key;                      /* the blend reads the source's alpha: pieces sliced flat by it */
+static int chan_recipe;                 /* a colour recipe (ZERO, SRC_COLOR and the like): channel by channel */
+static int lum_only;                    /* DGL_PM2_MODULATE=lum: colour recipes by the luminance, one pass */
+static int tex_grey;                    /* the colour recipe's texture is grey: one map for every channel */
+static int writes_on;                   /* depth or stencil written: only a pass set's last pass writes */
 static int valid_ok;
 static const dgl_texture *valid_tex;
 static float vx_s, vx_o, vy_s, vy_o, vz_s, vz_o;
@@ -454,7 +552,8 @@ static float vx_s, vx_o, vy_s, vy_o, vz_s, vz_o;
 static xtex *cur_x;
 static dgl_texture *cur_t;
 static GLenum cur_min, cur_mag;
-static int cur_env, chip_env, env_white, tex_lut_transform, use_lum, sent_level, sent_linear;
+static int cur_env, chip_env, env_white, tex_lut_transform, sent_level, sent_linear, cur_level, cur_linear;
+static const pm2_texture *cur_maps, *sent_maps;    /* the level maps drawn from (lvl, pm, chan[k]) and as sent */
 static float lod_bias;
 static int split_depth = 4;             /* DGL_PM2_SPLIT: how deep a triangle splits for its levels (0: the centroid's) */
 /* the alpha test: off, by the chroma test on the texel, or on the CPU (each piece's flat alpha) */
@@ -538,22 +637,22 @@ static uint32_t write_mask(void)
     return m[0] || m[1] || m[2] ? 0xFFu : 0u;
 }
 
-/* The texture map sent for a level and filter (and the luminance copy under a modulate recipe) */
+/* The texture map sent for a level and filter, from cur_maps */
 static void send_texture(int level, int linear)
 {
     pm2_texture m;
-    if (!cur_x)
+    if (!cur_x || !cur_maps)
         return;
     if (level >= cur_x->levels)
         level = cur_x->levels - 1;
-    if (level == sent_level && linear == sent_linear)
+    if (level == sent_level && linear == sent_linear && cur_maps == sent_maps)
         return;
-    m = use_lum ? cur_x->lum[level] : cur_x->lvl[level];
+    m = cur_maps[level];
     m.linear = linear;
     m.wrap_s = wrap_of(cur_t->wrap_s), m.wrap_t = wrap_of(cur_t->wrap_t);
     m.env = chip_env;
     pm2_3d_texture(&m);
-    sent_level = level, sent_linear = linear;
+    sent_level = level, sent_linear = linear, sent_maps = cur_maps;
 }
 
 static void validate(void)
@@ -589,9 +688,10 @@ static void validate(void)
                                              || dgl_gl.blend_dst == GL_DST_ALPHA
                                              || dgl_gl.blend_dst == GL_ONE_MINUS_DST_ALPHA))
         warn_once(9, "destination alpha at 32 bits read as 1 (none of the chip's blends reads it)");
-    if (recipe == R_SCREEN)
-        warn_once(10, "blend ONE, ONE_MINUS_SRC_COLOR by the source's luminance");
     pm2_3d_blend(op_of(recipe) != 0, op_of(recipe));
+    chan_recipe = recipe == R_MOD || recipe == R_MODINV || recipe == R_SCREEN;
+    al_key = recipe == R_84 || recipe == R_81 || recipe == R_ADD_PM || recipe == R_DARKEN || recipe == R_DARKEN_INV
+             || recipe == R_84_INV || chan_recipe;
     /* The texture: GL's environment on the chip's (a recipe may change it) */
     cur_t = t0;
     cur_x = t0 ? prepare(t0) : NULL;
@@ -599,7 +699,8 @@ static void validate(void)
         cur_x = NULL;                   /* (black whatever the texture) */
     e = dgl_tex_env(0);
     cur_env = e->mode;
-    env_white = 0, tex_lut_transform = LT_NONE, use_lum = 0;
+    env_white = 0, tex_lut_transform = LT_NONE, tex_grey = 1;
+    cur_maps = cur_x ? cur_x->lvl : NULL;
     if (cur_x) {
         cur_min = t0->min_filter, cur_mag = t0->mag_filter;
         switch (cur_env) {
@@ -611,12 +712,20 @@ static void validate(void)
             chip_env = PM2_ENV_MODULATE;
             break;
         }
-        if (recipe == R_ADD || recipe == R_ADD_PM || recipe == R_SCREEN) {
-            /* (the source's alpha 0: REPLACE as MODULATE with white vertices of alpha 0) */
+        if (recipe == R_ADD || recipe == R_ADD_PM) {
+            /* (the source's alpha 0: REPLACE as MODULATE with white vertices of alpha 0; SRC_ALPHA, ONE of a texture
+               with alpha from its premultiplied copy) */
             if (chip_env == PM2_ENV_COPY)
                 chip_env = PM2_ENV_MODULATE, env_white = 1;
-            if (recipe != R_ADD && cur_x->has_alpha)
-                warn_once(11, "blend SRC_ALPHA, ONE of a texture with alpha drawn without the texel's alpha");
+            if (recipe == R_ADD_PM && cur_x->has_alpha && cur_x->lut != LK_NONE)
+                tex_lut_transform = LT_PM;      /* (a CI8 copy: premultiplied through the LUT) */
+            else if (recipe == R_ADD_PM && cur_x->has_alpha) {
+                if (pm_copy(t0, cur_x) == 0)
+                    cur_maps = cur_x->pm;
+                else
+                    warn_once(11, "blend SRC_ALPHA, ONE of a texture with alpha drawn without the texel's alpha (no "
+                                  "room for its premultiplied copy)");
+            }
         } else if (recipe == R_DARKEN || recipe == R_DARKEN_INV) {
             if (chip_env == PM2_ENV_DECAL)
                 cur_x = NULL;           /* (DECAL's alpha is the vertex's: drawn untextured) */
@@ -627,36 +736,56 @@ static void validate(void)
         } else if (recipe == R_84_INV) {
             if (cur_x->has_alpha && chip_env != PM2_ENV_DECAL)
                 warn_once(17, "blend ONE_MINUS_SRC_ALPHA, SRC_ALPHA of a texture with alpha: At (1 - Af), not 1 - At Af");
-        } else if (recipe == R_MOD || recipe == R_MODINV) {
-            /* (black texels with 1 - L (or L) as alpha through the LUT: the CI8 copy's, or a luminance copy) */
-            tex_lut_transform = recipe == R_MOD ? LT_MOD : LT_MODINV;
-            if (cur_x->lut == LK_NONE) {
-                if (lum_copy(t0, cur_x) == 0)
-                    use_lum = 1;
+        } else if (chan_recipe) {
+            /* (the texel's value through the LUT, channel by channel: CI8 copies whose index is R, G or B, or one for
+               a grey texture; an alpha texture's colour is the vertices') */
+            tex_lut_transform = recipe == R_MOD ? LT_MOD : recipe == R_MODINV ? LT_MODINV : LT_SCREEN;
+            env_white = cur_env == GL_REPLACE;
+            if (cur_env == GL_DECAL)
+                warn_once(20, "a colour blend (ZERO, SRC_COLOR and the like) of a DECAL texture drawn as MODULATE");
+            if (cur_x->lut == LK_A)
+                cur_x = NULL;
+            else if (cur_x->lut == LK_L || cur_x->lut == LK_I)
+                ;                       /* (its own CI8 maps: grey) */
+            else if (cur_x->grey || lum_only) {
+                if (chan_copy(t0, cur_x, 1) == 0)
+                    cur_maps = cur_x->chan[0];
                 else
                     cur_x = NULL;
-                warn_once(13, "a modulate blend of a colour texture by its luminance");
-            }
+                if (cur_x && !cur_x->grey)
+                    warn_once(13, "a colour blend of a colour texture by its luminance (DGL_PM2_MODULATE=lum)");
+            } else if (chan_copy(t0, cur_x, 3) == 0)
+                cur_maps = cur_x->chan[0], tex_grey = 0;
+            else
+                cur_x = NULL;
+            if (!cur_x && t0)
+                warn_once(21, "a colour blend's texture copies don't fit: drawn untextured");
             chip_env = PM2_ENV_MODULATE;
         }
     }
     if (cur_x) {
-        if (cur_x->lut != LK_NONE || use_lum)
-            lut_load(use_lum ? LK_L : cur_x->lut, tex_lut_transform);
-        sent_level = -1, sent_linear = -1;
+        if (cur_x->lut != LK_NONE || tex_lut_transform)
+            lut_load(chan_recipe ? LK_L : cur_x->lut, tex_lut_transform);
+        sent_level = -1, sent_linear = -1, sent_maps = NULL;
         lod_bias = 0;
+        cur_level = 0, cur_linear = cur_mag == GL_LINEAR;
         send_texture(0, cur_mag == GL_LINEAR);
-    } else
+    } else {
+        sent_maps = NULL;
         pm2_3d_texture(NULL);
+    }
     /* Depth and stencil */
-    if (dgl_gl.depth_test && rg_pm2.depth_bits)
+    writes_on = 0;
+    if (dgl_gl.depth_test && rg_pm2.depth_bits) {
         pm2_3d_depth(1, cf_of(dgl_gl.depth_func), dgl_gl.depth_mask);
-    else
+        writes_on = dgl_gl.depth_mask != 0;
+    } else
         pm2_3d_depth(0, PM2_Z_ALWAYS, 0);
     if (dgl_gl.stencil_test && z15) {
         pm2_3d_stencil_masks((int)(dgl_gl.stencil_mask & 1u), (int)(dgl_gl.stencil_writemask & 1u));
         pm2_3d_stencil(1, cf_of(dgl_gl.stencil_func), dgl_gl.stencil_ref & 1, sop(dgl_gl.stencil_fail),
                        sop(dgl_gl.stencil_zfail), sop(dgl_gl.stencil_zpass));
+        writes_on |= (dgl_gl.stencil_writemask & 1u) != 0;
     } else {
         if (dgl_gl.stencil_test)
             warn_once(14, "the stencil test without a stencil buffer: passes (as GL has it)");
@@ -673,13 +802,12 @@ static void validate(void)
             at_mode = 3;
         else if (f == GL_ALWAYS)
             at_mode = 0;
-        else if (cur_x && (chip_env == PM2_ENV_COPY || chip_env == PM2_ENV_MODULATE) && !tex_lut_transform)
+        else if (cur_x && (chip_env == PM2_ENV_COPY || chip_env == PM2_ENV_MODULATE)
+                 && (tex_lut_transform == LT_NONE || tex_lut_transform == LT_PM))
             at_mode = 1;
         else
             at_mode = 2;
     }
-    alpha_matters = at_mode || recipe == R_84 || recipe == R_81 || recipe == R_ADD_PM || recipe == R_DARKEN
-                    || recipe == R_DARKEN_INV || recipe == R_84_INV;
     pm2_3d_dither(dgl_gl.dither && rg_pm2.bpp == 16);
     fogging = dgl_gl.fog;
     if (fogging && (recipe == R_BLACK || recipe == R_DARKEN || recipe == R_DARKEN_INV || recipe == R_MOD ||
@@ -871,66 +999,236 @@ static int class_at(const planes *P, double px, double py)
     return level << 1 | linear;
 }
 
-/* One piece: its class (level, filter) and alpha decided, the recipe's colours, sent */
+/* A vertex as sent: the recipe's colour and alpha (al), and GL's alpha (ga, the alpha test's) */
+typedef struct { float x, y, z, q, u, v, f, r, g, b, al, ga; } sv;
+
+#define ASTEP (1.0f / 32.0f)            /* flat alpha's slices: within 1/64 of the plane */
+#define MAX_SLICES 32
+
+/* p to q at s (screen-space): texture coordinates perspective-correct, the rest linear as the chip's Gouraud */
+static void svlerp(sv *o, const sv *p, const sv *q, float s)
+{
+    const float qp = p->q * (1.0f - s), qq = q->q * s, qs = qp + qq;
+#define L(f) o->f = p->f + (q->f - p->f) * s
+    L(x); L(y); L(z); L(f); L(r); L(g); L(b); L(al); L(ga);
+#undef L
+    o->q = qs;
+    o->u = qs != 0 ? (p->u * qp + q->u * qq) / qs : p->u + (q->u - p->u) * s;
+    o->v = qs != 0 ? (p->v * qp + q->v * qq) / qs : p->v + (q->v - p->v) * s;
+}
+
+/* A convex polygon of sent vertices with one alpha: the alpha test (the host's on ga, or the chroma test's bounds
+   for it), then its fan */
+static void strip(const sv *p, int n, float al, float ga)
+{
+    pm2_vertex t[3];
+    const int pm = recipe == R_ADD_PM;  /* (SRC_ALPHA, ONE: the colour times the slice's alpha, sent with alpha 0) */
+    const uint32_t a8 = pm ? 0u : ub(al) << 24;
+    int i, k;
+    if (at_mode == 2 && !at_pass(ga))
+        return;
+    if (at_mode == 1 && chroma_for(ga) < 0)
+        return;
+    for (i = 1; i + 1 < n && !pm2_dead; i++) {
+        const sv *v[3];
+        v[0] = &p[0], v[1] = &p[i], v[2] = &p[i + 1];
+        for (k = 0; k < 3; k++) {
+            t[k].x = v[k]->x, t[k].y = v[k]->y, t[k].z = v[k]->z, t[k].q = v[k]->q;
+            t[k].u = v[k]->u, t[k].v = v[k]->v, t[k].f = v[k]->f;
+            t[k].argb = pm ? a8 | ub(v[k]->r * al) << 16 | ub(v[k]->g * al) << 8 | ub(v[k]->b * al)
+                           : a8 | ub(v[k]->r) << 16 | ub(v[k]->g) << 8 | ub(v[k]->b);
+        }
+        (void)pm2_tri(&t[0], &t[1], &t[2]);
+        pieces++;
+    }
+}
+
+/* Edge e-f's point where key = L, from its lower-numbered end (the same bits for both slices that share it) */
+static void cross(sv *o, const sv *t, const float *kv, int e, int f, float L)
+{
+    const int a = e < f ? e : f, b = e < f ? f : e;
+    svlerp(o, &t[a], &t[b], (L - kv[a]) / (kv[b] - kv[a]));
+}
+
+/* A triangle drawn with flat alpha (the chip's): sliced along the key (key 1: the sent alpha, which the blend reads;
+   2: GL's alpha, for the alpha test alone; 0: neither matters) into strips of at most ASTEP, each with its middle */
+static void emit(const sv *t, int key)
+{
+    float kv[3], kmin, kmax, h;
+    int n, j, e;
+    if (!key) {
+        strip(t, 3, t[0].al, (t[0].ga + t[1].ga + t[2].ga) * (1.0f / 3.0f));
+        return;
+    }
+    for (e = 0; e < 3; e++)
+        kv[e] = key == 1 ? t[e].al : t[e].ga;
+    kmin = kv[0] < kv[1] ? kv[0] : kv[1], kmin = kv[2] < kmin ? kv[2] : kmin;
+    kmax = kv[0] > kv[1] ? kv[0] : kv[1], kmax = kv[2] > kmax ? kv[2] : kmax;
+    if (kmax - kmin <= ASTEP) {
+        const float mid = (kmin + kmax) * 0.5f, other = key == 1 ? (t[0].ga + t[1].ga + t[2].ga) * (1.0f / 3.0f)
+                                                                 : (t[0].al + t[1].al + t[2].al) * (1.0f / 3.0f);
+        strip(t, 3, key == 1 ? mid : other, key == 1 ? other : mid);
+        return;
+    }
+    n = (int)ceilf((kmax - kmin) / ASTEP);
+    if (n > MAX_SLICES)
+        n = MAX_SLICES;
+    h = (kmax - kmin) / (float)n;
+    for (j = 0; j < n; j++) {
+        const float lo = kmin + (float)j * h, hi = j == n - 1 ? kmax : kmin + (float)(j + 1) * h;
+        sv poly[9];
+        float osum = 0;
+        int m = 0, i;
+        for (e = 0; e < 3; e++) {
+            const int f = e == 2 ? 0 : e + 1;
+            const float ka = kv[e], kb = kv[f];
+            if (ka >= lo && ka <= hi)
+                poly[m++] = t[e];
+            if (ka < kb) {
+                if (lo > ka && lo < kb) cross(&poly[m++], t, kv, e, f, lo);
+                if (hi > ka && hi < kb) cross(&poly[m++], t, kv, e, f, hi);
+            } else if (ka > kb) {
+                if (hi < ka && hi > kb) cross(&poly[m++], t, kv, e, f, hi);
+                if (lo < ka && lo > kb) cross(&poly[m++], t, kv, e, f, lo);
+            }
+        }
+        if (m < 3)
+            continue;
+        for (i = 0; i < m; i++)
+            osum += key == 1 ? poly[i].ga : poly[i].al;
+        osum /= (float)m;
+        strip(poly, m, key == 1 ? (lo + hi) * 0.5f : osum, key == 1 ? osum : (lo + hi) * 0.5f);
+    }
+}
+
+static float lum_f(float r, float g, float b) { return r * (77.0f / 256) + g * (151.0f / 256) + b * (28.0f / 256); }
+
+/* The recipe's colour and alpha for a vertex (chan: the channel drawn, 0-2, or -1 all; untex: a colour recipe's
+   pass of the vertices' colour alone) */
+static void sent_of(const wv *w, int chan, int untex, sv *o)
+{
+    float r = w->r, g = w->g, b = w->b, al = w->a;
+    const float ck = chan == 0 ? r : chan == 1 ? g : chan == 2 ? b : lum_f(r, g, b);
+    const int tex = cur_x && !untex;
+    switch (recipe) {
+    case R_BLACK: r = g = b = 0; break;
+    case R_ADD:
+        if (env_white) r = g = b = 1;
+        al = 0;
+        break;
+    case R_ADD_PM:                      /* (premultiplied by the slice's alpha in strip(); a texture with alpha
+                                         * from its premultiplied copy; REPLACE: the vertices' alpha doesn't count) */
+        if (env_white)
+            r = g = b = 1, al = 1;
+        break;
+    case R_DARKEN:
+        if (env_white) al = 1;
+        r = g = b = 0;
+        break;
+    case R_DARKEN_INV: r = g = b = 0, al = 1 - al; break;
+    case R_84_INV: al = 1 - al; break;
+    /* the colour recipes, a channel a pass (through the write masks): ZERO, SRC_COLOR as 84 with a black source of
+       alpha 1 - S (the texel's through the LUT); ZERO, ONE_MINUS_SRC_COLOR with alpha S; ONE, ONE_MINUS_SRC_COLOR as 81
+       with alpha S (the LUT's texel S in every channel and alpha) */
+    case R_MOD:
+        r = g = b = 0;
+        al = tex ? 1.0f : 1.0f - ck;
+        break;
+    case R_MODINV:
+        r = g = b = 0;
+        al = tex && env_white ? 1.0f : ck;
+        break;
+    case R_SCREEN:
+        if (tex && env_white)
+            r = g = b = 1, al = 1;
+        else
+            al = ck;
+        break;
+    default: break;
+    }
+    o->x = w->x, o->y = w->y, o->z = w->z, o->q = w->q, o->u = w->u, o->v = w->v, o->f = w->f;
+    o->r = r, o->g = g, o->b = b, o->al = al, o->ga = w->a;
+}
+
+static void pass(const wv *a, const wv *b, const wv *c, int chan, int untex)
+{
+    sv t[3];
+    sent_of(a, chan, untex, &t[0]), sent_of(b, chan, untex, &t[1]), sent_of(c, chan, untex, &t[2]);
+    emit(t, al_key ? 1 : at_mode == 1 || at_mode == 2 ? 2 : 0);
+}
+
+/* The colour recipes: one pass where the source is grey (a grey texture, or none, and grey vertices or REPLACE),
+   else a pass a channel through the SGRAM's write masks (TI 5.10.7); ZERO, SRC_COLOR of a texture under coloured
+   vertices (MODULATE) a second pass a channel for the vertices' colour (dst Tk Ck). Depth and stencil written by
+   the last pass only, so every pass sees what the first did. */
+static void chan_passes(const wv *a, const wv *b, const wv *c)
+{
+    static const uint32_t bits16[3] = { 0xF800u, 0x07E0u, 0x001Fu };
+    static const uint32_t bits32[3] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu };
+    const wv *w[3];
+    const uint32_t mask = write_mask();
+    int list[6][2], np = 0, i, k, grey_v = 1, white = 1, untex_done = 0;
+    w[0] = a, w[1] = b, w[2] = c;
+    for (i = 0; i < 3; i++) {
+        grey_v &= fabsf(w[i]->r - w[i]->g) < 1.0f / 512 && fabsf(w[i]->g - w[i]->b) < 1.0f / 512;
+        white &= w[i]->r > 1 - 1.0f / 512 && w[i]->g > 1 - 1.0f / 512 && w[i]->b > 1 - 1.0f / 512;
+    }
+    if (cur_x && env_white)
+        grey_v = white = 1;             /* (REPLACE: the vertices' colour doesn't count) */
+    if (lum_only || (grey_v && (!cur_x || tex_grey))) {
+        list[np][0] = -1, list[np++][1] = 0;
+        if (recipe == R_MOD && cur_x && !white)
+            list[np][0] = -1, list[np++][1] = 1;
+    } else
+        for (k = 0; k < 3; k++) {
+            if (!(mask & (rg_pm2.bpp == 32 ? bits32[k] : bits16[k])))
+                continue;               /* (a channel GL's colour mask leaves) */
+            list[np][0] = k, list[np++][1] = 0;
+            if (recipe == R_MOD && cur_x && !white)
+                list[np][0] = k, list[np++][1] = 1;
+        }
+    for (i = 0; i < np && !pm2_dead; i++) {
+        const int chan = list[i][0], untex = list[i][1], last = i == np - 1;
+        if (chan >= 0)
+            pm2_3d_write_mask(rg_pm2.bpp == 32 ? bits32[chan] : bits16[chan] * 0x00010001u);
+        if (writes_on && np > 1) {
+            if (dgl_gl.depth_test && rg_pm2.depth_bits)
+                pm2_3d_depth(1, cf_of(dgl_gl.depth_func), last && dgl_gl.depth_mask);
+            if (dgl_gl.stencil_test && z15)
+                pm2_3d_stencil_masks((int)(dgl_gl.stencil_mask & 1u), last && (dgl_gl.stencil_writemask & 1u));
+        }
+        if (cur_x) {
+            if (untex) {
+                if (!untex_done || sent_maps) {
+                    pm2_3d_texture(NULL);
+                    sent_maps = NULL;
+                }
+                untex_done = 1;
+            } else {
+                cur_maps = tex_grey || chan < 0 ? cur_maps : cur_x->chan[chan];
+                send_texture(cur_level, cur_linear);
+            }
+        }
+        pass(a, b, c, chan, untex);
+    }
+    if (np && list[0][0] >= 0)
+        pm2_3d_write_mask(rg_pm2.bpp == 16 ? mask * 0x00010001u : mask);
+}
+
+/* One piece: its class (level, filter) decided, then drawn by the recipe */
 static void draw_piece(const wv *a, const wv *b, const wv *c, int cls)
 {
-    const wv *v[3];
-    pm2_vertex p[3];
-    float am = (a->a + b->a + c->a) * (1.0f / 3.0f);   /* (flat alpha: the corners' mean) */
-    int i;
-    v[0] = a, v[1] = b, v[2] = c;
     if (at_mode == 3)
         return;
-    if (at_mode == 2) {
-        if (!at_pass(am))
-            return;
-    } else if (at_mode == 1 && chroma_for(am) < 0)
-        return;
     if (cur_x && cls >= 0)
-        send_texture(cls >> 1, cls & 1);
-    for (i = 0; i < 3; i++) {
-        float r = v[i]->r, g = v[i]->g, bl = v[i]->b, al = am, l;
-        switch (recipe) {
-        case R_BLACK: r = g = bl = 0; break;
-        case R_ADD:
-            if (env_white) r = g = bl = 1;
-            al = 0;
-            break;
-        case R_ADD_PM:
-            if (env_white)
-                r = g = bl = 1;         /* (REPLACE: the texel's alpha, not drawn: listed) */
-            else
-                r *= am, g *= am, bl *= am;
-            al = 0;
-            break;
-        case R_SCREEN:
-            if (env_white) r = g = bl = 1;
-            al = lum_of(ub(r), ub(g), ub(bl)) / 255.0f;
-            break;
-        case R_DARKEN:
-            if (env_white) al = 1;
-            r = g = bl = 0;
-            break;
-        case R_DARKEN_INV: r = g = bl = 0, al = 1 - am; break;
-        case R_84_INV: al = 1 - am; break;
-        case R_MOD:
-            l = lum_of(ub(r), ub(g), ub(bl)) / 255.0f;
-            al = cur_x ? 1.0f : 1.0f - l;           /* (textured: the LUT's 1 - L; the vertex white) */
-            r = g = bl = 0;
-            break;
-        case R_MODINV:
-            l = lum_of(ub(r), ub(g), ub(bl)) / 255.0f;
-            al = cur_x && cur_env == GL_REPLACE ? 1.0f : l;
-            r = g = bl = 0;
-            break;
-        default: break;
-        }
-        p[i].x = v[i]->x, p[i].y = v[i]->y, p[i].z = v[i]->z, p[i].q = v[i]->q;
-        p[i].u = v[i]->u, p[i].v = v[i]->v, p[i].f = v[i]->f;
-        p[i].argb = ub(al) << 24 | ub(r) << 16 | ub(g) << 8 | ub(bl);
+        cur_level = cls >> 1, cur_linear = cls & 1;
+    if (chan_recipe) {
+        chan_passes(a, b, c);
+        return;
     }
-    (void)pm2_tri(&p[0], &p[1], &p[2]);
-    pieces++;
+    if (cur_x)
+        send_texture(cur_level, cur_linear);
+    pass(a, b, c, -1, 0);
 }
 
 /* The screen-space midpoint (perspective-correct texture coordinates) */
@@ -945,9 +1243,8 @@ static void wmid(wv *o, const wv *a, const wv *b)
     o->r = (a->r + b->r) * 0.5f, o->g = (a->g + b->g) * 0.5f, o->b = (a->b + b->b) * 0.5f, o->a = (a->a + b->a) * 0.5f;
 }
 
-/* A triangle split in four (up to four deep: DGL_PM2_SPLIT) where its corners want different levels or filters, or
-   (three deep) where alpha matters and differs by more than a sixteenth; the deepest pieces drawn with their
-   centroid's class */
+/* A triangle split in four (up to four deep: DGL_PM2_SPLIT) where its corners want different levels or filters; the
+   deepest pieces drawn with their centroid's class */
 static void piece(const wv *a, const wv *b, const wv *c, int depth)
 {
     planes P;
@@ -959,15 +1256,9 @@ static void piece(const wv *a, const wv *b, const wv *c, int depth)
         split = ca != cb || ca != cc;
         cls = ca;
         if (split && depth >= split_depth)
-            cls = class_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0);
+            split = 0, cls = class_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0);
     } else if (cur_x)
         cls = cur_mag == GL_LINEAR;
-    if (!split && alpha_matters) {
-        const float lo = a->a < b->a ? (a->a < c->a ? a->a : c->a) : (b->a < c->a ? b->a : c->a);
-        const float hi = a->a > b->a ? (a->a > c->a ? a->a : c->a) : (b->a > c->a ? b->a : c->a);
-        split = hi - lo > 1.0f / 16.0f && depth < 3;
-    } else if (split && depth >= split_depth)
-        split = 0;
     if (!split) {
         draw_piece(a, b, c, cls);
         return;
@@ -1202,11 +1493,12 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 static void install(void)
 {
-    const char *e = getenv("DGL_PM2_SPLIT");
+    const char *e = getenv("DGL_PM2_SPLIT"), *m = getenv("DGL_PM2_MODULATE");
     valid_ok = 0;
     lut_sig = -1;
     if (e && *e >= '0' && *e <= '4')
         split_depth = *e - '0';
+    lum_only = m && !strcmp(m, "lum");
     if (pm2_3d_begin() != 0)
         warn_once(5, "the 3D state couldn't be sent: nothing will be drawn");
     dgl_sink.begin = tb_begin;
