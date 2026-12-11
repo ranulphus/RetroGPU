@@ -25,6 +25,13 @@ typedef struct {
     int fog, fog_inverted;          /* inverted: 255 = all fog */
     uint32_t fogc;
     int flat;                       /* vertex c's colour */
+    /* chip_span: the chip's span start as the P3 showed it (sis6326.h, tri.c): each row's attributes from the long
+     * edge's values at the first pixel in the scan direction, no sub-pixel step (colour, alpha, fog, V, and the
+     * perspective's w: by the scan direction; U: as if scanning right). chip_bias: the layer's sis_3d_xy_bias (the
+     * chip's coordinates are the vertices' plus it). centre_fix: with chip_span, the layer's sis_3d_span_fix
+     * centring as the layer applies it (what the chip was sent); OpenGL's reference never has it. */
+    int chip_span, centre_fix;
+    double chip_bias;
     int tex, env, lw, lh, levels, mag_linear, min_filter, wrap_u, wrap_v, persp, has_alpha;
     uint32_t *texel[10];            /* each level as ARGB8888, rows of its width */
 } sr_state;

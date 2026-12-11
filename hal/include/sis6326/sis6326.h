@@ -238,9 +238,19 @@ int  sis_3d_sync(uint32_t timeout_us);     /* both engines idle and their queues
 uint32_t sis_3d_status(void);              /* TSTATUS as read now */
 /* The conventions as numbers. sis_3d_xy_bias is added to x and y: -0.5 by default, since the chip samples pixels at
  * whole coordinates (the P3's SISTRI0: OpenGL's centres at halves then match exactly). sis_3d_uv_bias is texels
- * added to u and v (0; SISTRI's texdiag measures it). sis_3d_zmul multiplies z before it is sent: the chip writes
- * Z16 = z x 32768 for z in 0..1 (SISTRI0's zrange says whether 1..2 reaches 65535, i.e. 16 bits with zmul 2) */
+ * added to u and v (0). sis_3d_zmul multiplies z before it is sent (1).
+ * Depth: the chip writes Z16 = z x 32768: 15 bits, 0..7FFFh; z = 1 and above wrap (1.0 wrote 0000, 2.5 4000:
+ * SISTRI0's zrange), so the layer holds z in [0, SIS_3D_Z_MAX], and a cleared Z buffer's far value is
+ * SIS_3D_Z_FAR (sis_3d_z_value(1.0)). */
+#define SIS_3D_DEPTH_BITS 15
+#define SIS_3D_Z_MAX      (32767.0f / 32768.0f)
+#define SIS_3D_Z_FAR      0x7FFFu
+static inline uint16_t sis_3d_z_value(double z) { return (uint16_t)(z <= 0 ? 0 : z >= 1 ? 0x7FFF : (int)(z * 32768.0)); }
 extern float sis_3d_xy_bias, sis_3d_uv_bias, sis_3d_zmul;
+/* 1 (the default): the chip's missing sub-pixel step at each span's start (tri.c) centred: each attribute moved
+ * half its x gradient, which halves the worst error (a texel at 0.6 texels a pixel: 28% of the pixels on the next
+ * texel left as sent, 13% centred); 0: sent as given */
+extern int sis_3d_span_fix;
 /* A texture-only offset in pixels (0, 0): u and v moved by their gradients times it, as if the chip sampled the
  * texture that far from where it samples the colour (SISTRI's texdiag measures it) */
 extern float sis_3d_tex_dx, sis_3d_tex_dy;

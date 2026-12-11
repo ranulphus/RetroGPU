@@ -160,12 +160,13 @@ static void depth_case(uint32_t zat, const char *name)
     sisrun_step("%s: the screen cleared, Z at %06lx = ffff by the CPU%s, three triangles at z 0.5, 0.25, 0.75, LESS "
                 "and written", name, (unsigned long)zat, high ? " (its twin 4 MB down a sentinel)" : "");
     clear_screen();
-    fill_words(zat, (uint32_t)pitch * H, 0xFFFF);
+    fill_words(zat, (uint32_t)pitch * H, SIS_3D_Z_FAR);
     if (high)
         fill_words(zat - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
     sis_3d_zbuf(zat, pitch);
     sis_3d_depth(1, SIS_Z_LESS, 1);
-    sr_clear(0, 0xFFFF);
+    sr_clear(0, SIS_3D_Z_FAR);
+    sr.zscale = 32768;
     sr.ztest = 1, sr.zfunc = SIS_Z_LESS, sr.zwrite = 1;
     for (k = 0; k < 3; k++) {
         to_vertices(tris[k], sv, rv, 0);
@@ -189,8 +190,7 @@ static void depth_case(uint32_t zat, const char *name)
             const double z = tris[k][0].z;
             hx_log("SISTRI0-Z z=%.3f at %d,%d: Z16 %04x (x 65535 = %04x, x 65536 = %04x)", z, px[k][0], px[k][1], zz,
                    (unsigned)(z * 65535), (unsigned)(z * 65536 > 65535 ? 65535 : z * 65536));
-            good += zz != 0xFFFF && (abs(zz - (int)(z * 32768)) <= 2 || abs(zz - (int)(z * 65535)) <= 2 ||
-                                     abs(zz - (int)(z * 65536)) <= 2);
+            good += zz != SIS_3D_Z_FAR && abs(zz - (int)(z * 32768)) <= 2;
         }
         twin_changed = high ? changed_words(zat - 4 * MB, (uint32_t)pitch * H, 0x5A5A) : 0;
         /* (the P3, 2026-12-11: Z at 5 MB lands at 1 MB: a wrap is what's expected now, and a change is news) */

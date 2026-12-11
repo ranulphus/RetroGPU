@@ -18,6 +18,7 @@
 float sis_3d_xy_bias = -0.5f, sis_3d_uv_bias;
 float sis_3d_zmul = 1.0f;
 float sis_3d_tex_dx, sis_3d_tex_dy;
+int sis_3d_span_fix = 1;
 int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
@@ -261,7 +262,8 @@ static uint32_t fbits(float f)
 int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
 {
     const sis_vertex *v[3];
-    float x[3], y[3], area, su[3], sv[3];
+    float x[3], y[3], area, su[3], sv[3], sw[3];
+    uint32_t argb[3], fs[3];
     int s[3], t, i, dir, flat_pos = 0;
     uint32_t prim;
     if (sis_dead || !sis.d3)
@@ -295,20 +297,66 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
                     : SIS_PRIM_GOURAUD);
     if (st.dirty && emit() < 0)
         return -1;
-    {   /* (a texture-only offset in pixels, through the triangle's u and v gradients: SISTRI's texdiag) */
-        float tu[3], tv[3];
-        for (i = 0; i < 3; i++)
+    {
+        /* The attributes as sent. The chip starts each span's attributes from their values at the long edge, at
+         * the first pixel in the scan direction, without the step from the edge to that pixel (the P3's SISTRI,
+         * 2026-12-11: a model of exactly that reproduced every count of texdiag and tridiag): colour, alpha, fog
+         * and V lose dA/dx x (first pixel - edge x), in (-dA/dx, 0] scanning right, [0, dA/dx) scanning left; U
+         * loses as if every span ran right, in (-dU/dx, 0]. One triangle can't cancel a sawtooth, so the layer
+         * centres it (sis_3d_span_fix): each attribute moved half its x gradient the other way, which halves the
+         * worst error. With perspective the chip's linear quantities are u w, v w and w, moved the same way. */
+        const float e1x = x[1] - x[0], e1y = y[1] - y[0], e2x = x[2] - x[0], e2y = y[2] - y[0];
+        const float cA = sis_3d_span_fix ? (dir ? -0.5f : 0.5f) : 0.0f, cU = sis_3d_span_fix ? 0.5f : 0.0f;
+        float tu[3], tv[3], tq[3];
+#define DDX(a) ((((a)[1] - (a)[0]) * e2y - ((a)[2] - (a)[0]) * e1y) / area)
+#define DDY(a) ((e1x * ((a)[2] - (a)[0]) - e2x * ((a)[1] - (a)[0])) / area)
+        for (i = 0; i < 3; i++) {
             tu[i] = v[i]->u + sis_3d_uv_bias / (st.tw > 0 ? st.tw : 1), tv[i] = v[i]->v + sis_3d_uv_bias / (st.th > 0 ? st.th : 1);
-        if (st.tex_on && (sis_3d_tex_dx != 0.0f || sis_3d_tex_dy != 0.0f)) {
-            const float e1x = x[1] - x[0], e1y = y[1] - y[0], e2x = x[2] - x[0], e2y = y[2] - y[0];
-            const float du1 = tu[1] - tu[0], du2 = tu[2] - tu[0], dv1 = tv[1] - tv[0], dv2 = tv[2] - tv[0];
-            const float dudx = (du1 * e2y - du2 * e1y) / area, dudy = (e1x * du2 - e2x * du1) / area;
-            const float dvdx = (dv1 * e2y - dv2 * e1y) / area, dvdy = (e1x * dv2 - e2x * dv1) / area;
+            tq[i] = v[i]->w;
+        }
+        if (st.tex_on && (sis_3d_tex_dx != 0.0f || sis_3d_tex_dy != 0.0f)) {   /* (texdiag's offset in pixels) */
+            const float dudx = DDX(tu), dudy = DDY(tu), dvdx = DDX(tv), dvdy = DDY(tv);
             for (i = 0; i < 3; i++)
                 tu[i] += dudx * sis_3d_tex_dx + dudy * sis_3d_tex_dy, tv[i] += dvdx * sis_3d_tex_dx + dvdy * sis_3d_tex_dy;
         }
+        if (st.tex_on && sis_3d_span_fix) {
+            if (st.persp) {                 /* (u w, v w and w are what the chip steps) */
+                float pu[3], pv[3], dpu, dpv, dq;
+                for (i = 0; i < 3; i++)
+                    pu[i] = tu[i] * tq[i], pv[i] = tv[i] * tq[i];
+                dpu = DDX(pu), dpv = DDX(pv), dq = DDX(tq);
+                for (i = 0; i < 3; i++) {
+                    const float q = tq[i] + cA * dq;
+                    tu[i] = (pu[i] + cU * dpu) / q, tv[i] = (pv[i] + cA * dpv) / q, tq[i] = q;
+                }
+            } else {
+                const float dudx = DDX(tu), dvdx = DDX(tv);
+                for (i = 0; i < 3; i++)
+                    tu[i] += cU * dudx, tv[i] += cA * dvdx;
+            }
+        }
         for (i = 0; i < 3; i++)
-            su[i] = tu[i], sv[i] = tv[i];
+            su[i] = tu[i], sv[i] = tv[i], sw[i] = tq[i];
+        for (i = 0; i < 3; i++)
+            argb[i] = v[i]->argb, fs[i] = v[i]->fs;
+        if (sis_3d_span_fix && !st.flat) {  /* (the colour's four bytes and the fog/specular word's, rounded;
+                                               flat shading takes c's as it is) */
+            int sh;
+            for (sh = 0; sh < 32; sh += 8) {
+                float ca[3], cf[3], dca, dcf;
+                for (i = 0; i < 3; i++)
+                    ca[i] = (float)((v[i]->argb >> sh) & 255u), cf[i] = (float)((v[i]->fs >> sh) & 255u);
+                dca = DDX(ca), dcf = DDX(cf);
+                for (i = 0; i < 3; i++) {
+                    const float a = ca[i] + cA * dca + 0.5f, f = cf[i] + cA * dcf + 0.5f;
+                    const uint32_t ai = a <= 0 ? 0u : a >= 255 ? 255u : (uint32_t)a, fi = f <= 0 ? 0u : f >= 255 ? 255u : (uint32_t)f;
+                    argb[i] = (argb[i] & ~(255u << sh)) | ai << sh;
+                    fs[i] = (fs[i] & ~(255u << sh)) | fi << sh;
+                }
+            }
+        }
+#undef DDX
+#undef DDY
     }
     if (room(2u + 3u * (4u + (st.fog_on || st.spec ? 1u : 0u) + (st.tex_on ? 3u : 0u))) < 0)
         return -1;
@@ -316,16 +364,20 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
     for (i = 0; i < 3; i++) {
         const uint32_t base = SIS_3D_VERTEX(i);
         if (st.fog_on || st.spec)
-            sis_wr32(base + SIS_3D_V_FS, v[i]->fs);
-        sis_wr32(base + SIS_3D_V_Z, fbits(v[i]->z * sis_3d_zmul));
+            sis_wr32(base + SIS_3D_V_FS, fs[i]);
+        {   /* (Z16 = z x 32768, 15 bits; z = 1 and above wrap, so z is held under 1) */
+            float z = v[i]->z * sis_3d_zmul;
+            z = z < 0.0f ? 0.0f : z > SIS_3D_Z_MAX ? SIS_3D_Z_MAX : z;
+            sis_wr32(base + SIS_3D_V_Z, fbits(z));
+        }
         sis_wr32(base + SIS_3D_V_X, fbits(x[i]));
         sis_wr32(base + SIS_3D_V_Y, fbits(y[i]));
         if (st.tex_on) {
             sis_wr32(base + SIS_3D_V_U, fbits(su[i]));
             sis_wr32(base + SIS_3D_V_V, fbits(sv[i]));
-            sis_wr32(base + SIS_3D_V_W, fbits(v[i]->w));
+            sis_wr32(base + SIS_3D_V_W, fbits(sw[i]));
         }
-        sis_wr32(base + SIS_3D_V_ARGB, v[i]->argb);         /* (vertex c's fires the engine) */
+        sis_wr32(base + SIS_3D_V_ARGB, argb[i]);            /* (vertex c's fires the engine) */
     }
     sis_wr8(SIS_3D_TEND, 0xFF);
     sis_3d_last_primset = prim;

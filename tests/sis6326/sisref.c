@@ -20,7 +20,7 @@ int sr_init(int w, int h)
     sr_col = malloc((size_t)w * (size_t)h * 2);
     sr_z = malloc((size_t)w * (size_t)h * 2);
     sr_mask = malloc((size_t)w * (size_t)h);
-    sr.bpp = 16, sr.centre = 0.5, sr.zscale = 65536, sr.dst_alpha = 255;
+    sr.bpp = 16, sr.centre = 0.5, sr.zscale = 65536, sr.dst_alpha = 255, sr.chip_bias = -0.5;
     return sr_col && sr_z && sr_mask ? 0 : -1;
 }
 
@@ -30,7 +30,7 @@ void sr_reset(int bpp)
     const int zscale = sr.zscale;
     memset(&sr, 0, sizeof sr);
     sr.bpp = bpp, sr.centre = centre, sr.zscale = zscale ? zscale : 65536;
-    sr.dst_alpha = 255;
+    sr.dst_alpha = 255, sr.chip_bias = -0.5;
 }
 
 void sr_clear(uint16_t colour, uint16_t z)
@@ -162,6 +162,8 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
 {
     const sr_vertex *v[3] = { a, b, c };
     double area = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
+    double span_xt, span_yt, span_xb, span_yb, eA = 0, eU = 0;
+    int span_dir;
     double dwx[3], dwy[3], q[3], su[3], sv[3];
     const double tw = ldexp(1.0, sr.lw), th = ldexp(1.0, sr.lh);
     int x0, x1, y0, y1, x, y, i;
@@ -178,6 +180,23 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
         q[i] = sr.persp ? v[i]->w : 1.0;
         su[i] = v[i]->u * q[i], sv[i] = v[i]->v * q[i];
     }
+    {   /* the chip's view (as tri.c sorts and picks the direction, in its coordinates) */
+        const sr_vertex *o[3] = { a, b, c }, *t;
+        if (o[1]->y < o[0]->y) t = o[0], o[0] = o[1], o[1] = t;
+        if (o[2]->y < o[1]->y) t = o[1], o[1] = o[2], o[2] = t;
+        if (o[1]->y < o[0]->y) t = o[0], o[0] = o[1], o[1] = t;
+        span_xt = o[0]->x + sr.chip_bias, span_yt = o[0]->y + sr.chip_bias;
+        span_xb = o[2]->x + sr.chip_bias, span_yb = o[2]->y + sr.chip_bias;
+        {
+            const double xm = o[1]->x + sr.chip_bias, ym = o[1]->y + sr.chip_bias;
+            if (xm <= span_xt && xm <= span_xb)
+                span_dir = 1;
+            else if (xm >= span_xt && xm >= span_xb)
+                span_dir = 0;
+            else
+                span_dir = xm - (span_xb + (ym - span_yb) * (span_xt - span_xb) / (span_yt - span_yb)) > 0 ? 0 : 1;
+        }
+    }
     x0 = (int)floor(dmin(a->x, dmin(b->x, c->x))) - 1, x1 = (int)ceil(dmax(a->x, dmax(b->x, c->x))) + 1;
     y0 = (int)floor(dmin(a->y, dmin(b->y, c->y))) - 1, y1 = (int)ceil(dmax(a->y, dmax(b->y, c->y))) + 1;
     if (x0 < 0) x0 = 0;
@@ -188,6 +207,14 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
         for (x = x0; x < x1; x++) {
             const double px = x + sr.centre, py = y + sr.centre;
             double w[3], col[4], z, f, zq;
+            if (x == x0) {                  /* (each row: the long edge's x in the chip's coordinates) */
+                const double yc = py + sr.chip_bias;
+                const double xl = span_xb + (yc - span_yb) * (span_xt - span_xb) / (span_yt - span_yb);
+                /* (the centring is what the layer sent the chip: part of the chip's model, never OpenGL's) */
+                const double cA = sr.centre_fix ? (span_dir ? -0.5 : 0.5) : 0, cU = sr.centre_fix ? 0.5 : 0;
+                eA = sr.chip_span ? cA + xl - (span_dir ? floor(xl) : ceil(xl)) : 0;
+                eU = sr.chip_span ? cU + xl - ceil(xl) : 0;
+            }
             int in = 1, hair = 0;
             const long at = (long)y * sr_w + x;
             for (i = 0; i < 3; i++) {
@@ -200,14 +227,14 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
             if (!in)
                 continue;
             z = w[0] * v[0]->z + w[1] * v[1]->z + w[2] * v[2]->z;
-            f = w[0] * v[0]->f + w[1] * v[1]->f + w[2] * v[2]->f;
+            f = w[0] * v[0]->f + w[1] * v[1]->f + w[2] * v[2]->f + eA * (dwx[0] * v[0]->f + dwx[1] * v[1]->f + dwx[2] * v[2]->f);
             if (sr.flat) {
                 col[0] = c->r, col[1] = c->g, col[2] = c->b, col[3] = c->a;
             } else {
-                col[0] = w[0] * v[0]->r + w[1] * v[1]->r + w[2] * v[2]->r;
-                col[1] = w[0] * v[0]->g + w[1] * v[1]->g + w[2] * v[2]->g;
-                col[2] = w[0] * v[0]->b + w[1] * v[1]->b + w[2] * v[2]->b;
-                col[3] = w[0] * v[0]->a + w[1] * v[1]->a + w[2] * v[2]->a;
+                col[0] = w[0] * v[0]->r + w[1] * v[1]->r + w[2] * v[2]->r + eA * (dwx[0] * v[0]->r + dwx[1] * v[1]->r + dwx[2] * v[2]->r);
+                col[1] = w[0] * v[0]->g + w[1] * v[1]->g + w[2] * v[2]->g + eA * (dwx[0] * v[0]->g + dwx[1] * v[1]->g + dwx[2] * v[2]->g);
+                col[2] = w[0] * v[0]->b + w[1] * v[1]->b + w[2] * v[2]->b + eA * (dwx[0] * v[0]->b + dwx[1] * v[1]->b + dwx[2] * v[2]->b);
+                col[3] = w[0] * v[0]->a + w[1] * v[1]->a + w[2] * v[2]->a + eA * (dwx[0] * v[0]->a + dwx[1] * v[1]->a + dwx[2] * v[2]->a);
             }
             if (sr.tex) {
                 double A = 0, Ax = 0, Ay = 0, B = 0, Bx = 0, By = 0, Q = 0, Qx = 0, Qy = 0, u, vv, t[4], rho2, lambda;
@@ -216,6 +243,7 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                     B += w[i] * sv[i], Bx += dwx[i] * sv[i], By += dwy[i] * sv[i];
                     Q += w[i] * q[i], Qx += dwx[i] * q[i], Qy += dwy[i] * q[i];
                 }
+                A += Ax * eU, B += Bx * eA, Q += Qx * eA;   /* (the chip's span start: u w, v w, w) */
                 u = A / Q, vv = B / Q;
                 {   /* the footprint in level 0's texels */
                     const double ux = (Ax - u * Qx) / Q * tw, uy = (Ay - u * Qy) / Q * tw;
@@ -257,8 +285,8 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                     continue;
             }
             zq = floor(clampd(z, 0, 1) * sr.zscale);
-            if (zq > 65535)
-                zq = 65535;
+            if (zq > (sr.zscale == 32768 ? 32767 : 65535))
+                zq = sr.zscale == 32768 ? 32767 : 65535;
             if (sr.ztest) {
                 if (fabs(zq - sr_z[at]) <= 2)
                     hair = 1;

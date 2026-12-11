@@ -49,6 +49,8 @@ uint32_t sis_rd32(uint32_t off)
     if (off == SIS_3D_STATUS) {
         /* room: often none, else up to 64 entries; the engine always idle */
         uint32_t free = rnd(4) == 0 ? 0 : rnd(65);
+        if ((long)free < budget)            /* (the room never shrinks without writes: the engine only drains) */
+            free = (uint32_t)budget;
         status_reads++;
         zero_room += free == 0;
         budget = (long)free;
@@ -82,8 +84,9 @@ static void check_fire(void)
             CHECK(written & (1u << (i * 8)));
         CHECK(fl(vb + SIS_3D_V_X) == want[i]->x + sis_3d_xy_bias);
         CHECK(fl(vb + SIS_3D_V_Y) == want[i]->y + sis_3d_xy_bias);
-        CHECK(fl(vb + SIS_3D_V_Z) == want[i]->z);
-        CHECK_EQ(r32(vb + SIS_3D_V_ARGB), want[i]->argb);
+        CHECK(fl(vb + SIS_3D_V_Z) == (want[i]->z > SIS_3D_Z_MAX ? SIS_3D_Z_MAX : want[i]->z));
+        if (!sis_3d_span_fix)               /* (with the centring the colours move: span_fix checks them) */
+            CHECK_EQ(r32(vb + SIS_3D_V_ARGB), want[i]->argb);
     }
     {
         const double yt = fl(SIS_3D_VERTEX(top) + SIS_3D_V_Y), ym = fl(SIS_3D_VERTEX(mid) + SIS_3D_V_Y),
@@ -283,6 +286,44 @@ static void state_registers(void)
     sis_3d_xy_bias = 0;
 }
 
+/* The span-start centring: each attribute moved half its x gradient, against the scan direction's error (colours
+ * and V: +0.5 scanning right, -0.5 scanning left; U +0.5 either way) */
+static void span_fix(void)
+{
+    sis_vertex v[3];
+    sis_texture t;
+    int i;
+    memset(v, 0, sizeof v);
+    v[0].x = 0, v[0].y = 0, v[1].x = 100, v[1].y = 0, v[2].x = 0, v[2].y = 100;     /* (scans right: dir 0) */
+    v[0].argb = 0xFF000000u, v[1].argb = 0xFFC80000u, v[2].argb = 0xFF000000u;   /* red 0, 200, 0: 2 a pixel in x */
+    for (i = 0; i < 3; i++)
+        v[i].w = 1, v[i].u = v[i].x / 100.0f, v[i].v = v[i].x / 50.0f;          /* u 0.01, v 0.02 a pixel in x */
+    memset(&t, 0, sizeof t);
+    t.fmt = SIS_TEX_RGB565, t.lw = t.lh = 6, t.levels = 1, t.base = 0x500000;
+    sis_3d_texture(&t);
+    want_tex = 1;
+    sis_3d_span_fix = 1;
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ((r32(SIS_3D_VERTEX(0) + SIS_3D_V_ARGB) >> 16) & 255, 1);
+    CHECK_EQ((r32(SIS_3D_VERTEX(1) + SIS_3D_V_ARGB) >> 16) & 255, 201);
+    CHECK_EQ((r32(SIS_3D_VERTEX(2) + SIS_3D_V_ARGB) >> 16) & 255, 1);
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_U) - 0.005) < 1e-6);
+    CHECK(fabs(fl(SIS_3D_VERTEX(1) + SIS_3D_V_U) - 1.005) < 1e-6);
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_V) - 0.01) < 1e-6);
+    /* mirrored left to right: scans left (dir 1): colours and V -0.5, U still +0.5 */
+    v[1].x = -100, v[1].u = -1.0f, v[1].v = -2.0f;
+    v[0].argb = 0xFF100000u, v[1].argb = 0xFFD80000u, v[2].argb = 0xFF100000u;   /* (red 16, 216: -2 a pixel in x) */
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK(sis_3d_last_primset & SIS_PRIM_DIR_RL);
+    CHECK_EQ((r32(SIS_3D_VERTEX(0) + SIS_3D_V_ARGB) >> 16) & 255, 17);   /* 16 - 0.5 x (-2) */
+    CHECK_EQ((r32(SIS_3D_VERTEX(1) + SIS_3D_V_ARGB) >> 16) & 255, 217);
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_U) - 0.005) < 1e-6);        /* u 0.01 a pixel: +0.5 x 0.01 */
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_V) + 0.01) < 1e-6);         /* v: -0.5 x (+0.02) */
+    sis_3d_span_fix = 0;
+    sis_3d_texture(NULL);
+    want_tex = 0;
+}
+
 static void texture_layout(void)
 {
     sis_texture t;
@@ -326,6 +367,7 @@ int unit_main(void)
     sis.fb = vram, sis.mmio = regs;
     sis.vram_bytes = sis.fb_bytes = 8u << 20;
     sis.mode_bpp = 16;
+    sis_3d_span_fix = 0;                    /* (the slots checked as given; span_fix checks the centring) */
     CHECK_EQ(sis_3d_begin(), 0);
     CHECK_EQ(sr[SIS_SR_3D] & 4, 4);
     CHECK_EQ(sis.d3, 1);
@@ -333,6 +375,7 @@ int unit_main(void)
     triangles();
     state_registers();
     texture_layout();
+    span_fix();
     CHECK(zero_room > 10 && status_reads > 100);
     CHECK_EQ(sis_dead, 0);
     sis_3d_end();

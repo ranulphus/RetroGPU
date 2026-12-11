@@ -5,23 +5,29 @@
  * triangles drawn by the chip and by the reference, the screen compared pixel by pixel (coverage, and the colour
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
- *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=65535|65536|32768] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [texdiag] [texfmt] [tridiag]
+ *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
  *   xyb, uvb  sis_3d_xy_bias (-0.5 by default now: the chip samples at whole pixels), sis_3d_uv_bias (0)
- *   zs, zmul  the reference's Z16 scale (65536 by default) and sis_3d_zmul (1); the chip writes z x 32768
+ *   zs, zmul  the reference's Z16 scale (32768 by default: the chip's, 15 bits) and sis_3d_zmul (1)
  *   k         texels a pixel for every textured case                  15   the 555 destination (mode 110h)
  *   rawblend  the blend codes sent as given (sis_3d_blend_raw), the reference's destination alpha 0: the chip's own
  *             reading of a destination without alpha (the default sends OpenGL's alpha 1 for it)
+ *   prset     TenPRSET on for every case; nofix: sis_3d_span_fix 0 (the layer's centring off)
+ *   glref     the plain and textured cases against OpenGL; by default they are compared with the chip's span model
+ *             (sisref.h chip_span, the P3's 2026-12-11 finding) with the layer's centring, so they test everything
+ *             else; texdiag and tridiag say how far the chip is from OpenGL
  *   texdiag   only the texel diagnostics (td-*): index textures (each texel its own number) drawn REPLACE NEAREST,
- *             the texel each pixel came from against OpenGL's, as counts of (di, dj), and the wrong ones by quarter
- *             of the quad in x and in y, each case drawn seven times: as sent, uvb -0.5 and +0.5 texels, and the
- *             texture alone moved -0.5 and +0.5 pixels in x (sis_3d_tex_dx) and in y (sis_3d_tex_dy);
+ *             the texel each pixel came from against the reference's, as counts of (di, dj), and the wrong ones by
+ *             quarter of the quad in x and in y, each case drawn five ways: "model" (as sent, against the span
+ *             model), "centred" (the layer's centring, against OpenGL), "centred-model", "prset" (TenPRSET on,
+ *             against OpenGL) and "prset-model"; a case passes when both model ways are under 1%;
  *             one factor changed a case (negative or far coordinates, rotation, size, minification, wraps,
  *             perspective). SISTRI-TD lines.
  *   texfmt    only the format checks (tf-*): each format in 8 x 8 blocks, mapped where td-axis is
- *   tridiag   only "random"'s triangles, each alone, its error count beside its shape (SISTRI-TRI lines)
+ *   tridiag   only "random"'s triangles, each alone, its error count beside its shape (SISTRI-TRI lines), the five
+ *             ways texdiag draws (SISTRI-TRIS totals); passes when both model ways are under 1% of the pixels
  *   (with none of the three, every case runs, the td- and tf- ones last)
  *
  * The cases (each an HX-TEST):
@@ -53,7 +59,9 @@
 #define MB (1u << 20)
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
-static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag;
+static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
+static int glref;                       /* 1: the plain cases against OpenGL; 0 (default): against the chip's span
+                                           model with the layer's centring (sisref.h), so they test the rest */
 static const char *only;
 static float kover[2];
 static unsigned seed = 7;
@@ -107,20 +115,22 @@ static void clear(void)
     sis_set_target(0, pitch, bpp);
     sis_set_clip(0, 0, W, H);
     sis_fill(0, 0, W, H, 0);
-    if (zoff < SIS6326_LOW_BYTES) {
+    if (zoff < SIS6326_LOW_BYTES) {         /* (Z far: 7FFF, the chip's z x 32768 under 1) */
         sis_set_target(zoff, pitch, 16);
-        sis_fill(0, 0, W, H, 0xFFFF);
+        sis_fill(0, 0, W, H, SIS_3D_Z_FAR);
     } else {
         volatile uint32_t *z = (volatile uint32_t *)(sis.fb + zoff);
         uint32_t i;
         (void)sis_sync(2000000);
         for (i = 0; i < (uint32_t)pitch * H / 4; i++)
-            z[i] = 0xFFFFFFFFu;
+            z[i] = SIS_3D_Z_FAR << 16 | SIS_3D_Z_FAR;
     }
     (void)sis_sync(2000000);
     sr_reset(bpp);
     sr.dst_alpha = sis_3d_blend_raw ? 0 : 255;
-    sr_clear(0, 0xFFFF);
+    sr.chip_bias = sis_3d_xy_bias;
+    sr.chip_span = !glref, sr.centre_fix = sis_3d_span_fix;
+    sr_clear(0, SIS_3D_Z_FAR);
     sis_3d_texture(NULL);
     sis_3d_depth(0, SIS_Z_ALWAYS, 0);
     sis_3d_blend(0, SIS_BF_ONE, SIS_BF_ZERO);
@@ -558,14 +568,20 @@ static void td_stats(int w, int h, long *pix, long *wrong, long hist[9][9], long
         }
 }
 
-/* The corrections tried for each case: texels on u and v, then pixels for the texture alone, in x and in y */
-static const float sweep[7][3] = { { 0, 0, 0 }, { -0.5f, 0, 0 }, { 0.5f, 0, 0 }, { 0, -0.5f, 0 }, { 0, 0.5f, 0 },
-                                   { 0, 0, -0.5f }, { 0, 0, 0.5f } };
+/* The ways each case is drawn: (span_fix, TenPRSET, the reference's chip_span model). "model": the chip as sent
+ * against the model of its span start (sisref.h): under 1% confirms the model; "centred": the layer's centring
+ * against OpenGL (what's left of the error); "centred-model": the centring against the model with the centring
+ * (the layer's arithmetic); "prset": TenPRSET on against OpenGL (under 1%: the chip's own fix); "prset-model":
+ * TenPRSET on against the model (under 1%: TenPRSET changes nothing) */
+static const struct { const char *name; int fix, prset, model; } ways[5] = {
+    { "model", 0, 0, 1 }, { "centred", 1, 0, 0 }, { "centred-model", 1, 0, 1 }, { "prset", 0, 1, 0 },
+    { "prset-model", 0, 1, 1 } };
+static double way_wrong[5];
 
 static void td_case(const char *name, int lw, int lh, int wrap, int persp, double rot_deg, double k, double u0, double v0)
 {
     const int w = 1 << lw, h = 1 << lh;
-    const float keep = sis_3d_uv_bias, keep_dx = sis_3d_tex_dx, keep_dy = sis_3d_tex_dy;
+    const int keep_fix = sis_3d_span_fix;
     const double rot = rot_deg * 3.14159265358979 / 180.0;
     double best = 2;
     int b, i, best_b = 0;
@@ -581,7 +597,8 @@ static void td_case(const char *name, int lw, int lh, int wrap, int persp, doubl
     t.wrap_u = t.wrap_v = wrap, t.env = SIS_ENV_REPLACE, t.persp = persp;
     hx_log("SISTRI-CASE %s: an index texture %dx%d, wrap %d%s, rotated %.0f, %.2f texels a pixel, from %.2f,%.2f",
            name, w, h, wrap, persp ? ", perspective" : "", rot_deg, k, u0, v0);
-    for (b = 0; b < 7 && !sis_dead; b++) {
+    memset(way_wrong, 0, sizeof way_wrong);
+    for (b = 0; b < 5 && !sis_dead; b++) {
         static const float quad[6][3][2] = {
             { { 150, 90 }, { 450, 92 }, { 152, 370 } }, { { 450, 92 }, { 448, 372 }, { 152, 370 } },
             { { 470, 100 }, { 620, 140 }, { 500, 300 } }, { { 30, 120 }, { 130, 110 }, { 60, 420 } },
@@ -590,10 +607,11 @@ static void td_case(const char *name, int lw, int lh, int wrap, int persp, doubl
         long pix, wrong, far, hist[9][9], bands[2][4][2];
         char top[160] = "";
         int n = 0, tri, j;
-        sisrun_step("%s uvb=%+.1f tdx=%+.1f tdy=%+.1f: %d texels, 6 triangles", name, sweep[b][0], sweep[b][1],
-                    sweep[b][2], w * h);
-        sis_3d_uv_bias = sweep[b][0], sis_3d_tex_dx = sweep[b][1], sis_3d_tex_dy = sweep[b][2];
+        sisrun_step("%s %s: %d texels, 6 triangles", name, ways[b].name, w * h);
+        sis_3d_span_fix = ways[b].fix;
+        sis_3d_extra_enables(ways[b].prset || prset ? SIS_EN_PRSET : 0);
         clear();
+        sr.chip_span = ways[b].model, sr.centre_fix = ways[b].fix;
         if (sis_tex_load(&t, 0, idx16) < 0) {
             hx_test(name, 0, "the texture couldn't be written");
             break;
@@ -629,17 +647,19 @@ static void td_case(const char *name, int lw, int lh, int wrap, int persp, doubl
             n += snprintf(top + n, sizeof top - (size_t)n, " (%+d,%+d):%ld", mi - 4, mj - 4, most);
             hist[mj][mi] = 0;
         }
-        hx_log("SISTRI-TD %s uvb=%+.1f tdx=%+.1f tdy=%+.1f: %ld pixels, %ld wrong (%.2f%%); texel differences "
+        way_wrong[b] = pix ? 100.0 * wrong / pix : 100;
+        hx_log("SISTRI-TD %s %s: %ld pixels, %ld wrong (%.2f%%); texel differences "
                "(di,dj):count%s; %ld further; wrong in the quad by x quarter %ld/%ld/%ld/%ld%%, by y quarter "
-               "%ld/%ld/%ld/%ld%%", name, sweep[b][0], sweep[b][1], sweep[b][2], pix, wrong,
+               "%ld/%ld/%ld/%ld%%", name, ways[b].name, pix, wrong,
                pix ? 100.0 * wrong / pix : 0, top, far, PCT(bands[0][0]), PCT(bands[0][1]), PCT(bands[0][2]),
                PCT(bands[0][3]), PCT(bands[1][0]), PCT(bands[1][1]), PCT(bands[1][2]), PCT(bands[1][3]));
-        if (pix && (double)wrong / pix < best)
-            best = (double)wrong / pix, best_b = b;
     }
-    sis_3d_uv_bias = keep, sis_3d_tex_dx = keep_dx, sis_3d_tex_dy = keep_dy;
-    hx_test(name, best < 0.01, "best uvb=%+.1f tdx=%+.1f tdy=%+.1f: %.2f%% of the pixels on another texel (SISTRI-TD)",
-            sweep[best_b][0], sweep[best_b][1], sweep[best_b][2], 100 * best);
+    sis_3d_span_fix = keep_fix;
+    sis_3d_extra_enables(prset ? SIS_EN_PRSET : 0);
+    hx_test(name, way_wrong[0] < 1 && way_wrong[2] < 1, "model %.2f%%, centred-model %.2f%% (under 1%%: the model and "
+            "the layer's centring hold); against OpenGL: centred %.2f%%, prset %.2f%% (prset-model %.2f%%)",
+            way_wrong[0], way_wrong[2], way_wrong[1], way_wrong[3], way_wrong[4]);
+    (void)best, (void)best_b;
 }
 
 static void texdiag(void)
@@ -725,36 +745,48 @@ static void texfmt(void)
 static void tridiag(void)
 {
     const unsigned keep = seed;
-    long total = 0, bad_tris = 0;
-    int i;
-    seed = 7;
-    for (i = 0; i < ntri && !sis_dead; i++) {
-        sis_vertex v[3];
-        sr_result r;
-        double a, e0, e1, e2, lmax, hmin;
-        clear();
-        random_box();
-        random_vertex(&v[0]), random_vertex(&v[1]), random_vertex(&v[2]);
-        both(&v[0], &v[1], &v[2]);
-        if (sis_3d_sync(2000000) < 0)
-            break;
-        sr_compare(sis.fb, pitch, 1, &r);
-        a = fabs((v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y)) / 2;
-        e0 = hypot(v[1].x - v[0].x, v[1].y - v[0].y), e1 = hypot(v[2].x - v[1].x, v[2].y - v[1].y);
-        e2 = hypot(v[0].x - v[2].x, v[0].y - v[2].y);
-        lmax = e0 > e1 ? (e0 > e2 ? e0 : e2) : (e1 > e2 ? e1 : e2);
-        hmin = lmax > 0 ? 2 * a / lmax : 0;
-        total += r.colour + r.cover;
-        if (r.colour + r.cover) {
-            bad_tris++;
-            hx_log("SISTRI-TRI %d: area %.0f, smallest height %.2f, longest edge %.0f: %ld pixels, coverage %ld, colour "
-                   "%ld off (2/3+ steps %ld/%ld)%s%s", i, a, hmin, lmax, r.drawn, r.cover, r.colour, r.hist[2], r.hist[3],
-                   r.first[0] ? "; first: " : "", r.first);
+    const int keep_fix = sis_3d_span_fix;
+    long total[5] = { 0, 0, 0, 0, 0 }, drawn[5] = { 0, 0, 0, 0, 0 }, bad_tris[5] = { 0, 0, 0, 0, 0 };
+    int i, b;
+    for (b = 0; b < 5 && !sis_dead; b++) {
+        sisrun_step("tridiag %s: random's %d triangles each alone", ways[b].name, ntri);
+        seed = 7;
+        sis_3d_span_fix = ways[b].fix;
+        sis_3d_extra_enables(ways[b].prset || prset ? SIS_EN_PRSET : 0);
+        for (i = 0; i < ntri && !sis_dead; i++) {
+            sis_vertex v[3];
+            sr_result r;
+            double a, e0, e1, e2, lmax, hmin;
+            clear();
+            sr.chip_span = ways[b].model, sr.centre_fix = ways[b].fix;
+            random_box();
+            random_vertex(&v[0]), random_vertex(&v[1]), random_vertex(&v[2]);
+            both(&v[0], &v[1], &v[2]);
+            if (sis_3d_sync(2000000) < 0)
+                break;
+            sr_compare(sis.fb, pitch, 1, &r);
+            a = fabs((v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y)) / 2;
+            e0 = hypot(v[1].x - v[0].x, v[1].y - v[0].y), e1 = hypot(v[2].x - v[1].x, v[2].y - v[1].y);
+            e2 = hypot(v[0].x - v[2].x, v[0].y - v[2].y);
+            lmax = e0 > e1 ? (e0 > e2 ? e0 : e2) : (e1 > e2 ? e1 : e2);
+            hmin = lmax > 0 ? 2 * a / lmax : 0;
+            total[b] += r.colour + r.cover, drawn[b] += r.drawn;
+            if (r.colour + r.cover) {
+                bad_tris[b]++;
+                hx_log("SISTRI-TRI %s %d: area %.0f, smallest height %.2f, longest edge %.0f: %ld pixels, coverage %ld, "
+                       "colour %ld off (2/3+ steps %ld/%ld)%s%s", ways[b].name, i, a, hmin, lmax, r.drawn, r.cover,
+                       r.colour, r.hist[2], r.hist[3], r.first[0] ? "; first: " : "", r.first);
+            }
         }
+        hx_log("SISTRI-TRIS %s: %ld of %d triangles with pixels off, %ld of %ld pixels", ways[b].name, bad_tris[b], ntri,
+               total[b], drawn[b]);
     }
     seed = keep;
-    hx_test("tridiag", 1, "%ld of %d triangles with pixels off, %ld pixels (SISTRI-TRI: their shapes)", bad_tris, ntri,
-            total);
+    sis_3d_span_fix = keep_fix;
+    sis_3d_extra_enables(prset ? SIS_EN_PRSET : 0);
+    hx_test("tridiag", total[0] * 100 < drawn[0] + 1 && total[2] * 100 < drawn[2] + 1,
+            "pixels off: model %ld, centred-model %ld (under 1%%: the model holds for colours); against OpenGL: centred "
+            "%ld, prset %ld (prset-model %ld), of about %ld", total[0], total[2], total[1], total[3], total[4], drawn[0]);
 }
 
 int main(int argc, char **argv)
@@ -776,12 +808,16 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "texdiag")) mode_texdiag = 1;
         else if (!strcmp(argv[i], "texfmt")) mode_texfmt = 1;
         else if (!strcmp(argv[i], "tridiag")) mode_tridiag = 1;
+        else if (!strcmp(argv[i], "prset")) prset = 1;
+        else if (!strcmp(argv[i], "nofix")) sis_3d_span_fix = 0;
+        else if (!strcmp(argv[i], "glref")) glref = 1;
     }
-    if (sr.zscale != 65535 && sr.zscale != 32768)
-        sr.zscale = 65536;
+    if (sr.zscale != 65535 && sr.zscale != 65536)
+        sr.zscale = 32768;                  /* (the chip's: z x 32768, SISTRI0's zrange) */
     sisrun_init(argv, "SISTRI", "SISTRI.TXT");
-    hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f %d bits, Z/textures %s, queue %s%s%s%s%s", ntri,
-           only ? " only=" : "", only ? only : "", sis_3d_xy_bias, sis_3d_uv_bias, sr.zscale, sis_3d_zmul, bpp,
+    hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f span fix %d%s %d bits, Z/textures %s, queue %s%s%s%s%s", ntri,
+           only ? " only=" : "", only ? only : "", sis_3d_xy_bias, sis_3d_uv_bias, sr.zscale, sis_3d_zmul,
+           sis_3d_span_fix, prset ? " prset" : glref ? " glref" : "", bpp,
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
            mode_tridiag ? "; tridiag" : "");
@@ -813,6 +849,8 @@ int main(int argc, char **argv)
     }
     hx_test("3d-on", 1, "sr39=%02x sr3c=%02x sr27=%02x; TSTATUS %08lx", sis_sr_read(SIS_SR_3D),
             sis_sr_read(SIS_SR_TQ_SPLIT), sis_sr_read(SIS_SR_ENGINE), (unsigned long)sis_3d_status());
+    if (prset)
+        sis_3d_extra_enables(SIS_EN_PRSET);
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
     if (mode_texdiag || mode_texfmt || mode_tridiag) {
