@@ -2781,9 +2781,11 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu) &&
         !(dgl_gl.tq_used && (((c->attrib_en & 0x100u) && !dgl_gl.ta.enabled) ||
                              ((c->attrib_en & 0x200u) && !dgl_gl.ta1.enabled))) &&
-        !(dgl_gl.ta.enabled && dgl_gl.ta.size > 3 && !(q4 & 1)) && !(dgl_gl.ta1.enabled && dgl_gl.ta1.size > 3 && !(q4 & 2))) {
+        !((c->attrib_en & 0x100u) && dgl_gl.ta.enabled && dgl_gl.ta.size > 3 && !(q4 & 1)) &&
+        !((c->attrib_en & 0x200u) && dgl_gl.ta1.enabled && dgl_gl.ta1.size > 3 && !(q4 & 2))) {
         /* (D10b: not when a set's current q matters, or an array of four the native copy can't take: the general
-         * path's four floats) */
+         * path's four floats; only the sets the program reads: an array of four left on for set 1 sent Forest's
+         * draws that don't read it the general path's way too, 7,035 of its draws in 100 frames, 2026-12-11) */
         /* (only the attributes the fixed function's engine draws: its slots, kept buffers and streams, Echoes'
          * plants: many small draws from one buffer, local parameters between them) */
         comps[0] = dgl_draw_from_arrays() && dgl_pl_v.size <= 3 ? 3 : 4;     /* (immediate mode's w: tnl_draw's) */
