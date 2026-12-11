@@ -4,7 +4,7 @@
  *
  * - The window: the BIOS's 16-bit (565) mode at the Voodoo's 2048-byte pitch where it fits, so LFB locks go
  *   straight into video memory; else the mode's own pitch with every lock through the core's shadow. Double
- *   buffered. The aux buffer is Z16, of which the chip keeps 15 bits: the Voodoo's 16-bit depth is stored halved,
+ *   buffered. Gamma by the DAC's 24-bit palette for direct colour. The aux buffer is Z16, of which the chip keeps 15 bits: the Voodoo's 16-bit depth is stored halved,
  *   and the LFB's depth access sees it doubled (lfb_access, put back before the next drawing or at lfb_done).
  * - Clears by the 2D engine (a 3D-set 8284 D31 cleared first: sis_ece_flush), flips by the display start, then the
  *   retrace.
@@ -55,11 +55,20 @@ static int have_state;                  /* the 3D state below was sent since the
                                            back) */
 static int z_doubled;                   /* the depth buffer holds the Voodoo's 16-bit values for the LFB */
 /* The vertices' shift beyond the layer's half pixel (sis_3d_xy_bias: the chip samples at whole pixels, the Voodoo at
- * their centres): MGL_SIS6326_BIAS=x,y in 64ths of a pixel tries others; the texture moves back along its
- * gradients by it (the Savage4's way) */
+ * their centres): the option sis_bias=X,Y in 64ths of a pixel; the texture moves back along its gradients by it (the
+ * Savage4's way) */
 static float bias_x, bias_y;
+static int ramp_loaded;                 /* a ramp other than the identity is in the DAC's palette */
 
 static void z_restore(void);
+
+/* The Voodoo's 16-bit depth value in the chip's 15 bits: halved, Z downward; W (a linear 1/w, small far away)
+ * upward, so a far fragment's value stays above a cleared 0 as in the Voodoo's 16 bits (t07's far tips) */
+static int w_mode(void)
+{
+    return mg.st.depth_mode == GR_DEPTHBUFFER_WBUFFER || mg.st.depth_mode == GR_DEPTHBUFFER_WBUFFER_COMPARE_TO_BIAS;
+}
+static unsigned halve(unsigned v, int w) { return w ? (v + 1u) >> 1 : v >> 1; }
 
 /* A stopped engine (a wait ran out: sis_dead): the layer's recovery steps, said; none working, said once */
 static void engine_check(const char *where)
@@ -121,34 +130,17 @@ static void fill16(uint32_t off, int x, int y, int w, int h, uint32_t v)
     sis_fill(x, y, w, h, v);
 }
 
-static int parse_signed(const char **q)
-{
-    int v = 0, neg = 0;
-    if (**q == '-')
-        neg = 1, (*q)++;
-    while (**q >= '0' && **q <= '9')
-        v = v * 10 + (*(*q)++ - '0');
-    return neg ? -v : v;
-}
-
 static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocation_t origin_location,
                        int nColBuffers, int nAuxBuffers)
 {
     rg_open o;
     rg_opened op;
     int tries;
-    {
-        const char *e = mg_getenv("MGL_SIS6326_BIAS");
-        bias_x = bias_y = 0;
-        if (e && *e) {
-            const char *q = e;
-            bias_x = (float)parse_signed(&q) / 64.0f;
-            if (*q == ',') {
-                q++;
-                bias_y = (float)parse_signed(&q) / 64.0f;
-            }
-        }
-    }
+    bias_x = mg_config.sis_bias_set ? (float)mg_config.sis_bias[0] / 64.0f : 0.0f;
+    bias_y = mg_config.sis_bias_set ? (float)mg_config.sis_bias[1] / 64.0f : 0.0f;
+    if (mg_config.sis_bias_set)
+        mg_line("MGL-SIS6326 vertices moved %d,%d 64ths of a pixel (sis_bias)", mg_config.sis_bias[0],
+                mg_config.sis_bias[1]);
     /* The Voodoo's LFB stride first (locks straight into video memory), the mode's own if that doesn't fit */
     for (tries = 0; tries < 2; tries++) {
         memset(&o, 0, sizeof o);
@@ -215,6 +207,14 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
 static void win_close(void)
 {
     z_restore();
+    if (ramp_loaded) {                  /* (the identity back before the text mode, for whatever sets a mode next) */
+        uint8_t id[256];
+        int i;
+        for (i = 0; i < 256; i++)
+            id[i] = (uint8_t)i;
+        sis_gamma_ramp(16, id);
+        ramp_loaded = 0;
+    }
     sync_said("close");
     rg_sis6326_device.close();
     mg.open = 0;
@@ -231,14 +231,17 @@ static int busy(void) { return !sis_dead && !sis_idle(); }
 static int in_vblank(void) { return (sys_inb(0x3DA) & 0x08) != 0; }
 static unsigned vcount(void) { return 0; }
 
+/* Glide's ramp into the DAC's 24-bit palette for direct colour (the layer's sis_gamma_ramp); the identity left as
+ * the BIOS's mode set made it until another was loaded */
 static void set_ramp(const uint8_t ramp[256])
 {
-    int i;
+    int i, identity = 1;
     for (i = 0; i < 256; i++)
-        if (ramp[i] != i) {
-            warn_once(1, "no gamma ramp on the SiS 6326 yet: drawn without");
-            return;
-        }
+        identity &= ramp[i] == i;
+    if (!mg.open || (identity && !ramp_loaded))
+        return;
+    sis_gamma_ramp(16, ramp);
+    ramp_loaded = !identity;
 }
 
 /* ---- The LFB's depth: the chip keeps the Voodoo's 16-bit depth halved (15 bits). Before the core reads or writes
@@ -247,11 +250,12 @@ static void set_ramp(const uint8_t ramp[256])
 
 static void z_scale(int up)
 {
+    const int w = w_mode();
     int x, y;
     for (y = 0; y < mg.rh; y++) {
         volatile uint16_t *z = (volatile uint16_t *)(sis.fb + mg.aux_off) + (uint32_t)y * (uint32_t)mg.pitch_px;
         for (x = 0; x < mg.rw; x++)
-            z[x] = (uint16_t)(up ? (unsigned)z[x] << 1 : (unsigned)z[x] >> 1);
+            z[x] = (uint16_t)(up ? (unsigned)z[x] << 1 : halve(z[x], w));
     }
 }
 
@@ -315,7 +319,7 @@ static void clear(int x0, int y0, int x1, int y1, GrColor_t color, FxU16 depth)
     if (mg.st.color_mask_rgb)
         fill16(mg_buffer_offset(mg.render_buffer), x0, y0, x1 - x0, y1 - y0, mg_argb_to_565(mg_color_to_argb(color)));
     if (mg.has_aux && mg.st.depth_mask && mg.st.depth_mode != GR_DEPTHBUFFER_DISABLE)
-        fill16(mg.aux_off, x0, y0, x1 - x0, y1 - y0, mg_depth_clear_value(depth) >> 1);
+        fill16(mg.aux_off, x0, y0, x1 - x0, y1 - y0, halve(mg_depth_clear_value(depth), w_mode()));
     sync_said("clear");                 /* (the fills done before the 3D engine draws over them) */
 }
 
@@ -752,16 +756,17 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
             sy = mg.height * 16 - sy;
         v[n].x = (float)sx * (1.0f / 16.0f) + bias_x;
         v[n].y = (float)sy * (1.0f / 16.0f) + bias_y;
-        if (wmode)
-            z = mg_wdepth_from_oow(gv->oow, 16);
-        else {
+        if (wmode) {                    /* (1/w as the TNT2's, halved upward: see halve) */
+            z = -mga_floor(-mg_wdepth_from_oow(gv->oow, 16) * 0.5);
+            v[n].z = (float)((z > 32767.0 ? 32767.0 : z) * (1.0 / 32768.0));
+        } else {
             z = gv->ooz + s->depth_bias;
             if (z < 0) z = 0;
             if (z > 65535.0) z = 65535.0;
+            /* (the integer the Voodoo keeps, floor(z + 0.5) as the TNT2 and Savage4 back ends store it, halved: the
+             * chip's Z16 is floor(z x 32768), 15 bits) */
+            v[n].z = (float)((double)mga_ifloor(z + 0.5) * (1.0 / 65536.0));
         }
-        /* (the integer the Voodoo keeps, floor(z + 0.5) as the TNT2 and Savage4 back ends store it, halved: the
-         * chip's Z16 is floor(z x 32768), 15 bits) */
-        v[n].z = (float)((double)mga_ifloor(z + 0.5) * (1.0 / 65536.0));
         switch (p.cf) {
         case 'f': mg_cc_vertex(gv, 1, rgb); break;
         case 'l': mg_cc_local_vertex(gv, 0, rgb); break;

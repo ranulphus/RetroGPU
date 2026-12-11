@@ -24,6 +24,7 @@ static int fast_on;                 /* SR2F D4 set by sis_set_start_fast */
 /* The registers the layer may change, put back at sis_unmap in this order (the queue and the engine first, SR32
  * after SR30/31 since it latches them) */
 static const uint8_t restore_list[] = {
+    0x07,                                   /* (SR07 D2: the DAC's palette for direct colour, sis_gamma_ramp) */
     SIS_SR_ENGINE, SIS_SR_TQ_BASE, SIS_SR_TQ_SPLIT, SIS_SR_TQ_SIZE, SIS_SR_MISC1, SIS_SR_LFB_BASE, SIS_SR_LFB_CTRL,
     SIS_SR_GFX_MODE, SIS_SR_CRT_OVERFLOW, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
     SIS_SR_MISC7, SIS_SR_FB_SIZE, SIS_SR_FLIP_LO, SIS_SR_FLIP_MID, SIS_SR_FLIP_HI, SIS_SR_3D
@@ -183,6 +184,26 @@ int sis_regs_real(void)
     say(sis_virtual_why, (int)sizeof sis_virtual_why, "SR05 %02x after the unlock (card: A1), SR0C %02x (card: not 0): "
         "a virtual VGA's, as in GLOS's machine for an unmarked program", (unsigned long)open, (unsigned long)sr0c);
     return 0;
+}
+
+/* The DAC's 24-bit palette for direct colour: on while SR07 D2 is clear (the data sheet; the P3's BIOS leaves it
+ * clear, SR07 60h in text mode), its data then 8 bits through 3C8h/3C9h. A 5-bit component takes eight entries and a
+ * 6-bit one four, each the ramp at the component widened to 8 bits by repeating its top bits: X.Org's loader's
+ * layout for 15- and 16-bit modes (sis_dac.c, MIT), which holds whichever way the DAC widens a component. SR07 is
+ * put back as found at sis_unmap. */
+void sis_gamma_ramp(int bpp, const uint8_t ramp[256])
+{
+    int e;
+    sis_sr_write(0x07, (uint8_t)(sis_sr_read(0x07) & ~0x04u));
+    sys_outb(0x3C8, 0);
+    for (e = 0; e < 256; e++) {
+        const unsigned c5 = (unsigned)e >> 3, c6 = (unsigned)e >> 2;
+        const uint8_t rb = ramp[(c5 << 3) | (c5 >> 2)];
+        const uint8_t g = bpp == 16 ? ramp[(c6 << 2) | (c6 >> 4)] : rb;
+        sys_outb(0x3C9, rb);
+        sys_outb(0x3C9, g);
+        sys_outb(0x3C9, rb);
+    }
 }
 
 uint32_t sis_vram_size(void)

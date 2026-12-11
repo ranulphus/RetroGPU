@@ -71,6 +71,10 @@
    "savage": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): the chip's float Z encodes the value stored with a mantissa linear in it, where the Voodoo's W code's is linear in 1/w within each octave, so no scale makes them agree (docs/savage.md)"
+   },
+   "sis6326": {
+    "gate": false,
+    "why": "W-buffering in Z16 of which the SiS 6326 keeps 15 bits (a linear 1/w, as the TNT2's, halved upward so far fragments stay above a cleared 0): coarser still far away, 12% of t07 on the P3 (85dd05b)"
    }
   }
  },
@@ -116,6 +120,10 @@
    "nv11": {
     "gate": false,
     "why": "gamma not applied on the NV1x: its safety rules forbid writing the DAC (docs/nv10.md)"
+   },
+   "sis6326": {
+    "gate": false,
+    "why": "the display captured: the P3 has no capture device; the ramp goes into the DAC's 24-bit palette for direct colour (SR07 D2 clear) but isn't seen"
    }
   }
  },
@@ -203,6 +211,10 @@
       ],
       "savage": [
        4
+      ],
+      "sis6326": [
+       12,
+       13
       ]
      },
      "names": [
@@ -231,7 +243,8 @@
       "texel x constant alpha",
       "iterated alpha as grey"
      ],
-     "why_savage": "cell 4 (the texel alone): one column of 55 pixels at a texel boundary takes the neighbouring texel on alternate rows, the chip's coordinate precision resolving a tie the other way (bench E, 2026-12-05)"
+     "why_savage": "cell 4 (the texel alone): one column of 55 pixels at a texel boundary takes the neighbouring texel on alternate rows, the chip's coordinate precision resolving a tie the other way (bench E, 2026-12-05)",
+     "why_sis6326": "cell 12 (TEXTURE_SUB_ITRGB): a subtraction the texture environment hasn't, drawn as the texel; cell 13 (CCRGB_BLEND_ITRGB_ON_TEXALPHA): the constant and the iterated colour blended by the texel's alpha, which no environment takes (DECAL blends the texel's own colour), drawn as the iterated colour; the retail Voodoo's isn't the documented blend either (approximate on the G200, TNT2 and Rage 128)"
     }
    },
    "t13_1.png": {

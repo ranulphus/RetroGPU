@@ -135,6 +135,9 @@ int  sis_set_mode(const sis_mode *m);
 extern int sis_tq_wanted;           /* (1 by default: the queue on after each mode set) */
 extern uint8_t sis_mode_sr21;       /* SR21 as the BIOS's last mode set left it */
 void sis_text_mode(void);
+/* A gamma ramp (entry i: the output for an 8-bit value i, all three guns) into the DAC's palette for direct colour,
+ * laid out for a 15- or 16-bit mode (bpp); SR07 D2 cleared to turn the palette on, put back at sis_unmap */
+void sis_gamma_ramp(int bpp, const uint8_t ramp[256]);
 int  sis_vsync_wait(uint32_t timeout_us);           /* the next vertical retrace's start (3DA bit 3) */
 /* The display start: CR0D, CR0C and SR27[3:0], in dwords (20 bits: the low 4 MB), from the next frame */
 int  sis_set_start(uint32_t byte_off);
