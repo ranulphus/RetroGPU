@@ -268,6 +268,10 @@ void sis_3d_clip(int x0, int y0, int x1, int y1);         /* inclusive-exclusive
 #define SIS_ROP_NOP  0xA
 void sis_3d_rop(int rop);
 void sis_3d_tex_colour(uint32_t rgb);                      /* TTXCR, luminance texels' colour (white by default) */
+/* A rectangle [x0, x1) x [y0, y1) of the target cleared by the 3D engine: colour (argb) if colour, depth z if depth;
+ * the caller's state as it was after. 0, or -1 the engine stopped. (The 2D engine's fills of the depth buffer
+ * between frames of 3D drawing stuck 8284 D31 on the P3: clears while 3D is on go this way.) */
+int  sis_3d_clear(int x0, int y0, int x1, int y1, int colour, uint32_t argb, int depth, float z);
 void sis_3d_depth(int test, int func, int write);          /* SIS_Z_* */
 void sis_3d_blend(int on, int src, int dst);               /* SIS_BF_* */
 void sis_3d_alpha_test(int on, int func, int ref);         /* the fragment's alpha against ref, SIS_Z_*'s codes */

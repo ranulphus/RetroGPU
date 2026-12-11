@@ -26,7 +26,7 @@ int sis_3d_queue_mode = SIS_QM_POLL, sis_3d_idle_before_state, sis_3d_tex_cache 
 static int tq_before_3d;                    /* (the Turbo Queue as sis_3d_begin found it, for sis_3d_end) */
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
 
-static struct {
+static struct tri_state {
     uint32_t zset, zbase, dset, dbase, aset, fog, clip_tb, clip_lr;
     uint32_t tex1, tex2, tex4, texbase[10], texpitch[5], border, texcr;
     uint32_t rop_x;                         /* TROP (DSET 27:24) XOR COPY_PEN's 0xC: zero is COPY_PEN */
@@ -166,6 +166,40 @@ void sis_3d_tex_colour(uint32_t rgb)
 {
     st.texcr = rgb & 0xFFFFFFu;
     st.dirty = 1;
+}
+
+/* A rectangle cleared by the 3D engine (two flat triangles, the state the caller had put back after): colour
+ * written (argb) or kept (ROP NOP), depth written at z (the test ALWAYS) or not. The 2D engine's fills of the
+ * depth buffer between frames of 3D drawing left 8284 D31 stuck on the P3 (GLBENCH, b35c811): clears while 3D is
+ * on go this way. */
+int sis_3d_clear(int x0, int y0, int x1, int y1, int colour, uint32_t argb, int depth, float z)
+{
+    const int rop = colour ? SIS_ROP_COPY : SIS_ROP_NOP;
+    sis_vertex v[4];
+    int rc, i;
+    if (x1 <= x0 || y1 <= y0 || (!colour && !depth))
+        return 0;
+    {
+        const struct tri_state keep = st;
+        st.tex_on = 0, st.blend = 0, st.atest = 0, st.fog_on = 0, st.spec = 0, st.dither = 0, st.flat = 0;
+        st.ztest = depth, st.zwrite = depth;
+        st.zset = (st.zset & ~0x00070000u) | (uint32_t)SIS_Z_ALWAYS << 16;
+        st.dset = (st.dset & ~(15u << 24)) | (uint32_t)rop << 24;
+        st.clip_tb = (uint32_t)(y0 & 0x1FFF) << 13 | (uint32_t)((y1 - 1) & 0x1FFF);
+        st.clip_lr = (uint32_t)(x0 & 0x1FFF) << 13 | (uint32_t)((x1 - 1) & 0x1FFF);
+        st.dirty = 1;
+        memset(v, 0, sizeof v);
+        for (i = 0; i < 4; i++) {
+            v[i].x = (float)(i == 1 || i == 2 ? x1 : x0), v[i].y = (float)(i >= 2 ? y1 : y0);
+            v[i].z = z, v[i].w = 1.0f, v[i].argb = argb, v[i].fs = 0xFF000000u;
+        }
+        rc = sis_tri(&v[0], &v[1], &v[2]);
+        if (rc >= 0)
+            rc = sis_tri(&v[0], &v[2], &v[3]);
+        st = keep;
+        st.dirty = 1;                       /* (the caller's state sent again before its next triangle) */
+    }
+    return rc < 0 ? -1 : 0;
 }
 
 void sis_3d_zbuf(uint32_t off, int pitch_bytes)

@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [qmode=M] [qlimit=N] [tq3d]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [clearmix] [cmframes=N] [qmode=M] [qlimit=N] [tq3d]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -36,6 +36,9 @@
  *             under each queue discipline, the Turbo Queue on and off, the textures low, the cache off
  *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
  *             the same frame every time
+ *   clearmix  only the clears between frames of 3D drawing (cm-2d ... cm-3d: by the 2D engine's fills or the 3D
+ *             engine's rectangle, the device's layout, the buffers swapped), cmframes=N frames each (2000): passes
+ *             when the engine never sticks; stuck, logged (SISTRI-CM) and brought back for the next
  *   qmode     sis_3d_queue_mode: poll (the default: the FIFO's room), drain, sync (idle after each triangle)
  *   qlimit    sis_3d_queue_limit, the most queue units in flight for drain and poll (0: TSTATUS's room)
  *   tq3d      the Turbo Queue kept on while 3D is on (sis_3d_tq; off by default: it lost triangles)
@@ -74,7 +77,7 @@
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
 static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
-static int mode_mipdiag;
+static int mode_mipdiag, mode_clearmix, cm_frames = 2000;
 static const char *save_list;           /* save=CASE[,CASE...]: those cases' frames as <savepfx>nn.PPM */
 static const char *save_pfx = "SISF";   /* savepfx=: up to 6 characters (the numbers go on past files there) */
 static int mode_qdiag;
@@ -1182,6 +1185,118 @@ static void qdiag(void)
     sis_3d_texture(NULL);
 }
 
+/* ---- clearmix: clears between frames of 3D drawing, the way DOS-GL's back end draws (docs/sis6326.md, "The
+ * stuck engine"). GLBENCH on b35c811 left 8284 D31 stuck ("Enhanced Color Expansion Busy") within two frames: its
+ * last command a 2D fill of the depth buffer at 12C000h after 3D drawing. Here the device's layout (colour A at 0,
+ * B at 96000h, Z16 at 12C000h, pitch 1280) and, each frame: the clear (by the 2D engine's fills or the 3D engine's
+ * rectangle, as the variant says), 30 textured triangles Z-tested into the hidden buffer, the engine waited for,
+ * then the hidden buffer shown by the display start and the retrace (the device's swap). A variant passes when
+ * cm_frames frames (cmframes=N, 2000) go by with the engine never stuck; stuck, the frame and the registers are
+ * logged (SISTRI-CM lines), the layer's recovery steps run, and the next variant starts. */
+static void clearmix(void)
+{
+    static const struct { const char *name; int colour2d, z2d, swap, sync_first; uint32_t z_off; } cm[] = {
+        { "cm-2d", 1, 1, 1, 0, 0x12C000u },        /* (the back end's clears on b35c811) */
+        { "cm-2d-noswap", 1, 1, 0, 0, 0x12C000u },
+        { "cm-2d-z1mb", 1, 1, 1, 0, 0x100000u },   /* (SISTRI's own depth buffer's place) */
+        { "cm-2d-sync", 1, 1, 1, 1, 0x12C000u },   /* (both engines waited for, then 1 ms, before the fills) */
+        { "cm-2d-colour", 1, 0, 1, 0, 0x12C000u }, /* (2D colour, the depth by the 3D engine) */
+        { "cm-2d-z", 0, 1, 1, 0, 0x12C000u },      /* (3D colour, the depth by the 2D engine) */
+        { "cm-3d", 0, 0, 1, 0, 0x12C000u } };      /* (both by the 3D engine: the back end's now) */
+    static const uint32_t buf[2] = { 0, 0x96000u };
+    uint16_t *tex = malloc(64 * 64 * 2);
+    sis_texture t;
+    unsigned k;
+    int i;
+    if (!tex) {
+        hx_test("clearmix", 0, "no memory");
+        return;
+    }
+    for (i = 0; i < 64 * 64; i++)
+        tex[i] = (uint16_t)(((i >> 6) ^ i) & 8 ? 0xF81F : 0x07E0) ^ (uint16_t)(i * 37);
+    memset(&t, 0, sizeof t);
+    t.base = toff, t.fmt = SIS_TEX_RGB565, t.lw = t.lh = 6, t.levels = 1, t.mag_linear = 1;
+    t.min_filter = SIS_MIN_LINEAR, t.env = SIS_ENV_MODULATE, t.persp = 1;
+    if (sis_tex_load(&t, 0, tex) < 0) {
+        hx_test("clearmix", 0, "the texture couldn't be written");
+        free(tex);
+        return;
+    }
+    free(tex);
+    for (k = 0; k < sizeof cm / sizeof cm[0]; k++) {
+        int f, shown = 0, stuck = -1;
+        uint32_t t0;
+        sisrun_step("%s: %d frames of a clear (colour by the %s engine, depth by the %s, at %06lx) then 30 "
+                    "triangles%s", cm[k].name, cm_frames, cm[k].colour2d ? "2D" : "3D", cm[k].z2d ? "2D" : "3D",
+                    (unsigned long)cm[k].z_off, cm[k].swap ? ", the buffers swapped" : "");
+        t0 = sys_time_us();
+        for (f = 0; f < cm_frames && stuck < 0; f++) {
+            const uint32_t back = buf[shown ^ 1];
+            sis_3d_target(back, pitch, bpp, W, H);
+            sis_3d_zbuf(cm[k].z_off, pitch);
+            if (cm[k].sync_first) {
+                (void)sis_3d_sync(1000000);
+                sys_delay_us(1000);
+            }
+            if (cm[k].colour2d) {
+                sis_set_target(back, pitch, bpp);
+                sis_set_clip(0, 0, W, H);
+                sis_fill(0, 0, W, H, (uint32_t)(f * 0x0841u) & 0xFFFFu);
+            }
+            if (cm[k].z2d) {
+                sis_set_target(cm[k].z_off, pitch, 16);
+                sis_set_clip(0, 0, W, H);
+                sis_fill(0, 0, W, H, SIS_3D_Z_FAR);
+            }
+            if (cm[k].colour2d || cm[k].z2d)
+                (void)sis_sync(1000000);
+            if (!cm[k].colour2d || !cm[k].z2d)
+                (void)sis_3d_clear(0, 0, W, H, !cm[k].colour2d, 0xFF000000u | (uint32_t)f * 0x010203u, !cm[k].z2d,
+                                   1.0f);
+            sis_3d_depth(1, SIS_Z_LESS, 1);
+            sis_3d_texture(&t);
+            for (i = 0; i < 30; i++) {
+                sis_vertex v[3];
+                int j;
+                random_box();
+                for (j = 0; j < 3; j++) {
+                    random_vertex(&v[j]);
+                    v[j].u = rf(-1, 2), v[j].v = rf(-1, 2), v[j].w = rf(0.3f, 1);
+                }
+                (void)sis_tri(&v[0], &v[1], &v[2]);
+            }
+            sis_3d_texture(NULL);
+            sis_3d_depth(0, SIS_Z_ALWAYS, 0);
+            if (sis_3d_sync(1000000) < 0 || !sis_engine_settled(20000)) {
+                stuck = f;
+                break;
+            }
+            if (cm[k].swap) {
+                shown ^= 1;
+                (void)sis_set_start(buf[shown]);
+                (void)sis_vsync_wait(50000);
+            }
+        }
+        t0 = sys_time_us() - t0;
+        if (stuck >= 0) {
+            sis_engine_state st0;
+            int n;
+            sis_engine_read(&st0);
+            n = sis_recover(NULL);
+            hx_log("SISTRI-CM %s stuck at frame %d (82AA=%04x 8280=%08lx 8284=%08lx TSTATUS=%08lx; %s): %s", cm[k].name,
+                   stuck, st0.cmd, (unsigned long)st0.src, (unsigned long)st0.dst, (unsigned long)st0.tstatus,
+                   sis_dead_why, n > 0 ? sis_recover_steps[n] : "no recovery step worked");
+            hx_test(cm[k].name, 0, "the engine stuck at frame %d of %d (8284 %08lx); %s", stuck, cm_frames,
+                    (unsigned long)st0.dst, n > 0 ? "recovered" : "not recovered");
+            if (n <= 0)
+                break;
+        } else
+            hx_test(cm[k].name, 1, "%d frames, the engine never stuck; %lu ms", cm_frames, (unsigned long)(t0 / 1000));
+        (void)sis_set_start(0);
+    }
+    sis_3d_texture(NULL);
+}
+
 int main(int argc, char **argv)
 {
     sis_mode m;
@@ -1203,6 +1318,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "tridiag")) mode_tridiag = 1;
         else if (!strcmp(argv[i], "mipdiag")) mode_mipdiag = 1;
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
+        else if (!strcmp(argv[i], "clearmix")) mode_clearmix = 1;
+        else if (!strncmp(argv[i], "cmframes=", 9)) cm_frames = atoi(argv[i] + 9);
         else if (!strncmp(argv[i], "savepfx=", 8)) save_pfx = argv[i] + 8;
         else if (!strncmp(argv[i], "qlimit=", 7)) sis_3d_queue_limit = (uint32_t)atol(argv[i] + 7);
         else if (!strcmp(argv[i], "tq3d")) sis_3d_tq = 1;
@@ -1222,7 +1339,8 @@ int main(int argc, char **argv)
            sis_3d_span_fix, prset ? " prset" : glref ? " glref" : "", bpp,
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
-           mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "", mode_qdiag ? "; qdiag" : "",
+           mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "",
+           mode_qdiag ? "; qdiag" : mode_clearmix ? "; clearmix" : "",
            save_list ? "; save=" : "", save_list ? save_list : "", sis_3d_queue_mode,
            (unsigned long)sis_3d_queue_limit, sis_3d_tq);
     if (low)
@@ -1257,8 +1375,10 @@ int main(int argc, char **argv)
         sis_3d_extra_enables(SIS_EN_PRSET);
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
-    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag) {
-        if (mode_qdiag)
+    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix) {
+        if (mode_clearmix)
+            clearmix();
+        if (mode_qdiag && !sis_dead)
             qdiag();
         if (mode_tridiag && !sis_dead)
             tridiag();

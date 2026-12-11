@@ -151,7 +151,8 @@ static int surface(int which, rg_surface *s)
 
 static void draw_buffer(int front) { st.draw_front = front; }
 
-static int idle(void) { return !mapped || sis_idle(); }
+/* (stopped: nothing will finish, so nothing to wait for; the drawing back end brings it back or ends the program) */
+static int idle(void) { return !mapped || sis_dead || sis_idle(); }
 
 static int sync(void)
 {

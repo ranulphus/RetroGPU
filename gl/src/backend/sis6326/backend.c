@@ -24,7 +24,9 @@
  *     written); a partial mask writes every channel (said once);
  *   - perspective-correct texture coordinates always, each triangle's 1/w scaled so the largest is 1 (the chip's
  *     W at most 1, as Utah-GLX keeps it; the divide is unchanged by the scale).
- * Lines and points are drawn as quads. Textures live in the device's heap (the upper 4 MB), evicted oldest first. */
+ * Lines and points are drawn as quads; clears too, by the 3D engine (the 2D engine's fills between frames of 3D
+ * drawing stuck it on the P3). A stopped engine is brought back mid-run by the layer's recovery steps, or the
+ * program ends with the reason. Textures live in the device's heap (the upper 4 MB), evicted oldest first. */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
@@ -529,12 +531,44 @@ static void validate(void)
     valid_tex = t0;
 }
 
+/* ---- A stopped engine ------------------------------------------------------- */
+
+/* The engine stopped (a wait ran out: sis_dead). recover.c's steps, mid-run (the P3: a stuck 8284 D31 came back by
+ * the fourth, at once), said each time, the state sent again; none works: the program ends here with the reason,
+ * as the R300 back end ends on a stuck engine, rather than run on drawing nothing (GLBENCH on b35c811 ran a whole
+ * benchmark so). */
+static unsigned recoveries;
+
+static void engine_check(void)
+{
+    sis_engine_state s;
+    const char *why;
+    int n;
+    if (!sis_dead)
+        return;
+    why = sis_dead_why;
+    sis_engine_read(&s);
+    n = sis_recover(NULL);
+    if (n > 0) {
+        recoveries++;
+        DGL_WARN("DGL-WARN sis6326: the engine stopped (%s; 82AA %04x, 8284 %08lx) and came back by %s (%u so far)",
+                 why, (unsigned)s.cmd, (unsigned long)s.dst, sis_recover_steps[n], recoveries);
+        valid_ok = 0;                   /* (every register sent again) */
+        return;
+    }
+    DGL_ERR("DGL-ERR sis6326: the engine stopped (%s; 82AA %04x, 8280 %08lx, 8284 %08lx, TSTATUS %08lx) and none of the "
+            "recovery steps brought it back; the program ends here. SISRESET.EXE may clear it, else switch the PC off "
+            "and on.", why, (unsigned)s.cmd, (unsigned long)s.src, (unsigned long)s.dst, (unsigned long)s.tstatus);
+    exit(3);
+}
+
 /* ---- Drawing ---------------------------------------------------------------- */
 
 static int tb_begin(void)
 {
     if (!dgl_ctx.active || !rg_sis6326.active)
         return 0;
+    engine_check();
     validate();
     return 1;
 }
@@ -840,28 +874,53 @@ static void install(void)
     dgl_sink.end = tb_end;
 }
 
-/* Clears by the 2D engine on the drawn colour buffer and the depth buffer, in the scissor (the 2D engine waits for
- * the 3D engine before each command; the 3D engine for the fills after them) */
+/* Clears by the 3D engine (sis_3d_clear: a rectangle of two flat triangles) on the drawn colour buffer and the
+ * depth buffer, in the scissor. The 2D engine's fills of the depth buffer between frames of 3D drawing stuck 8284
+ * D31 on the P3 (GLBENCH, b35c811: the engine dead from the second frame, nothing drawn after); with 3D on the 2D
+ * engine isn't used. DGL_SIS6326_CLEAR=2d: the 2D engine's fills as before (to show the hazard; SISTRI clearmix).
+ * 8-bit modes (no 3D there) keep the 2D engine. */
+static int clear_2d(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("DGL_SIS6326_CLEAR");
+        v = e && !strcmp(e, "2d");
+        if (v)
+            DGL_WARN("DGL-WARN sis6326: clears by the 2D engine (DGL_SIS6326_CLEAR=2d)");
+    }
+    return v || rg_sis6326.bpp == 8;
+}
+
 static void clear(GLbitfield mask)
 {
-    int c[4];
+    int c[4], colour, depth;
+    const GLfloat *k = dgl_gl.clear_color;
     if (!dgl_ctx.active || !rg_sis6326.active)
         return;
+    engine_check();
     scissor(0, c);
     if (c[2] <= c[0] || c[3] <= c[1])
         return;
-    if ((mask & GL_COLOR_BUFFER_BIT) && (dgl_gl.color_mask[0] || dgl_gl.color_mask[1] || dgl_gl.color_mask[2])) {
-        const GLfloat *k = dgl_gl.clear_color;
+    colour = (mask & GL_COLOR_BUFFER_BIT) && (dgl_gl.color_mask[0] || dgl_gl.color_mask[1] || dgl_gl.color_mask[2]);
+    depth = rg_sis6326.depth_bits && (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask;
+    if (colour && (!dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2]))
+        warn_once(0, "a partial colour mask writes every channel (the SiS 6326 writes all or none)");
+    if (!clear_2d()) {
+        const double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
+        validate();                     /* (the target: the buffer GL draws into) */
+        (void)sis_3d_clear(c[0], c[1], c[2], c[3], colour,
+                           ub(k[3]) << 24 | ub(k[0]) << 16 | ub(k[1]) << 8 | ub(k[2]), depth, (float)d);
+        return;
+    }
+    if (colour) {
         const uint32_t v = rg_sis6326.bpp == 15 ? (ub(k[0]) >> 3) << 10 | (ub(k[1]) >> 3) << 5 | (ub(k[2]) >> 3)
                          : rg_sis6326.bpp == 8 ? ub(k[0])
                          : (ub(k[0]) >> 3) << 11 | (ub(k[1]) >> 2) << 5 | (ub(k[2]) >> 3);
-        if (!dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2])
-            warn_once(0, "a partial colour mask writes every channel (the SiS 6326 writes all or none)");
         sis_set_target(rg_sis6326_color_off(dgl_ctx.draw_front), rg_sis6326.pitch_bytes, rg_sis6326.bpp);
         sis_set_clip(c[0], c[1], c[2], c[3]);
         sis_fill(c[0], c[1], c[2] - c[0], c[3] - c[1], v);
     }
-    if (rg_sis6326.depth_bits && (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask) {
+    if (depth) {
         const double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
         sis_set_target(rg_sis6326.z_off, rg_sis6326.pitch_bytes, rg_sis6326.bpp);
         sis_set_clip(c[0], c[1], c[2], c[3]);

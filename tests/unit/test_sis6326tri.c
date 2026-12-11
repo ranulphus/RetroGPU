@@ -34,6 +34,7 @@ static uint32_t written;                /* bit per (slot * 8 + register) written
 static int fired, tend_after_fire, writes_after_fire, primsets;
 static const sis_vertex *want[3];       /* the triangle the test sent */
 static int want_flat, want_tex, want_fs, triangles_checked;
+static int skip_fire_checks;            /* (sis_3d_clear's own triangles: checked by clear_3d) */
 
 /* (recover.c's: a stuck ECE bit, cleared by a command with these bits, or never: -1) */
 static int ece_stuck;
@@ -87,6 +88,8 @@ static void check_fire(void)
     const int dir = (prim & SIS_PRIM_DIR_RL) != 0, shade = (int)(prim >> 18) & 7;
     int i, k;
     triangles_checked++;
+    if (skip_fire_checks)
+        return;
     CHECK_EQ(prim & 7u, SIS_PRIM_TRI);
     CHECK_EQ(prim & 0xF00u, SIS_PRIM_FIRE_ARGBC);
     CHECK(top < 3 && mid < 3 && bot < 3 && top != mid && mid != bot && top != bot);
@@ -449,6 +452,53 @@ static void queue_limit(void)
     drain_model = 0, in_flight = 0;
 }
 
+/* sis_3d_clear: two flat triangles over the rectangle, untextured, unblended, the depth test ALWAYS and written,
+ * colour written (ROP COPY) or kept (NOP); the caller's state sent again before its next triangle */
+static void clear_3d(void)
+{
+    sis_vertex v[3];
+    int i;
+    sis_3d_target(0, 1280, 16, 640, 480);
+    sis_3d_blend(1, SIS_BF_SRC_ALPHA, SIS_BF_INV_SRC_ALPHA);
+    sis_3d_fog(1, 0x102030);
+    sis_3d_depth(1, SIS_Z_LESS, 0);
+    skip_fire_checks = 1;
+    i = triangles_checked;
+    CHECK_EQ(sis_3d_clear(10, 20, 110, 220, 1, 0xFF336699u, 1, 0.5f), 0);
+    CHECK_EQ(triangles_checked - i, 2);
+    CHECK_EQ(r32(SIS_3D_ENABLE) & (SIS_EN_TEXMAP | SIS_EN_BLEND | SIS_EN_ATEST | SIS_EN_FOG | SIS_EN_DITHER), 0u);
+    CHECK_EQ(r32(SIS_3D_ENABLE) & (SIS_EN_ZTEST | SIS_EN_ZWRITE), SIS_EN_ZTEST | SIS_EN_ZWRITE);
+    CHECK_EQ((r32(SIS_3D_ZSET) >> 16) & 7u, (uint32_t)SIS_Z_ALWAYS);
+    CHECK_EQ(r32(SIS_3D_DSET) >> 24, (uint32_t)SIS_ROP_COPY);
+    CHECK_EQ(r32(SIS_3D_CLIP_TB), 20u << 13 | 219u);
+    CHECK_EQ(r32(SIS_3D_CLIP_LR), 10u << 13 | 109u);
+    for (i = 0; i < 3; i++) {
+        const uint32_t vb = SIS_3D_VERTEX(i);
+        const float x = fl(vb + SIS_3D_V_X) - sis_3d_xy_bias, y = fl(vb + SIS_3D_V_Y) - sis_3d_xy_bias;
+        CHECK_EQ(r32(vb + SIS_3D_V_ARGB), 0xFF336699u);
+        CHECK(fl(vb + SIS_3D_V_Z) == 0.5f);
+        CHECK((x == 10.0f || x == 110.0f) && (y == 20.0f || y == 220.0f));
+    }
+    CHECK_EQ(sis_3d_clear(0, 0, 640, 480, 0, 0, 1, 1.0f), 0);     /* (depth only: the colour kept) */
+    CHECK_EQ(r32(SIS_3D_DSET) >> 24, (uint32_t)SIS_ROP_NOP);
+    CHECK(fl(SIS_3D_VERTEX(0) + SIS_3D_V_Z) == SIS_3D_Z_MAX);
+    CHECK_EQ(sis_3d_clear(5, 5, 5, 9, 1, 0, 1, 0.0f), 0);         /* (empty: nothing sent) */
+    skip_fire_checks = 0;
+    memset(v, 0, sizeof v);                 /* (the caller's state again) */
+    v[0].x = 0, v[0].y = 0, v[1].x = 50, v[1].y = 0, v[2].x = 0, v[2].y = 50;
+    for (i = 0; i < 3; i++)
+        v[i].w = 1, v[i].argb = 0xFF808080u, v[i].fs = 0xFF000000u;
+    want_fs = 1;
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    want_fs = 0;
+    CHECK_EQ(r32(SIS_3D_ENABLE) & (SIS_EN_BLEND | SIS_EN_FOG | SIS_EN_ZTEST), SIS_EN_BLEND | SIS_EN_FOG | SIS_EN_ZTEST);
+    CHECK_EQ(r32(SIS_3D_ENABLE) & SIS_EN_ZWRITE, 0u);
+    CHECK_EQ((r32(SIS_3D_ZSET) >> 16) & 7u, (uint32_t)SIS_Z_LESS);
+    CHECK_EQ(r32(SIS_3D_DSET) >> 24, (uint32_t)SIS_ROP_COPY);
+    CHECK_EQ(r32(SIS_3D_CLIP_TB), 479u);
+    sis_3d_blend(0, SIS_BF_ONE, SIS_BF_ZERO), sis_3d_fog(0, 0), sis_3d_depth(0, SIS_Z_ALWAYS, 0);
+}
+
 /* The waits' clock (queue.c's sis_wait_over): not read in the first 256 polls, then every 64; a jump forward (IRQ
  * 0's ticks caught up) doesn't end a wait before its polls are done; a real time-out does end it */
 static void wait_clock(void)
@@ -592,6 +642,7 @@ int unit_main(void)
     turbo_queue();
     wait_clock();
     recovery();
+    clear_3d();
     CHECK_EQ(sis_dead, 0);
     sis_3d_end();
     CHECK_EQ(sr[SIS_SR_3D] & 4, 0);
