@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [qmode=M] [qlimit=N]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [qmode=M] [qlimit=N] [tq3d]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -33,11 +33,12 @@
  *             levels, the level (or the blend of two) each of 384 samples shows against the chip's rule (and
  *             OpenGL's), at 16 scales and 12 shapes (SISTRI-MIP lines: the pixels)
  *   qdiag     only the queue check: small triangles (mip-nn's screen, the state before each, Gouraud cells)
- *             under each queue discipline, the Turbo Queue off, the textures low, the cache small or off
+ *             under each queue discipline, the Turbo Queue on and off, the textures low, the cache off
  *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
  *             the same frame every time
- *   qmode     sis_3d_queue_mode: sync (the default: idle after each triangle), drain, poll
- *   qlimit    sis_3d_queue_limit, the most queue units in flight for drain and poll (1024; 0: TSTATUS's room)
+ *   qmode     sis_3d_queue_mode: poll (the default: the FIFO's room), drain, sync (idle after each triangle)
+ *   qlimit    sis_3d_queue_limit, the most queue units in flight for drain and poll (0: TSTATUS's room)
+ *   tq3d      the Turbo Queue kept on while 3D is on (sis_3d_tq; off by default: it lost triangles)
  *   save      the named cases' frames (td- cases: the "model" way's; "all": every case) as <savepfx>nn.PPM
  *             (SISFnn) beside the log, nn the first number with no file, a SISTRI-SAVE line naming each: for a
  *             host replay pixel by pixel
@@ -1041,43 +1042,36 @@ static void mipdiag(void)
     sis_3d_texture(NULL);
 }
 
-/* ---- qdiag: which queue discipline draws small triangles right. ca9e9c7's qdiag: mip-nn's screen (384 small
- * textured triangles) drawn with the queue polled differed from the one drawn a triangle at a time by 3,000 to
- * 97,000 pixels, whatever the depth (256 units in flight too). Here each discipline (sis6326.h SIS_QM_*: sync,
- * drain, poll, at a limit) draws three kinds of screen: "mip" (mip-nn's), "states" (the texture state sent before
- * every triangle, the filter alternating between two that give the same picture) and "gouraud" (no texture, each
- * cell its own colour); and "mip" again with the Turbo Queue off, the textures in the low 4 MB (at 3 MB), the
- * texture cache small or off, and the state sent only from idle. The screen starts grey (QBG), and the 64 KB at 2 MB
- * (where the textures at 6 MB alias in the low 4 MB) magenta, so a wrong pixel says what it is: grey, not drawn;
- * black, a texel of zeros; magenta, a texel read from the low 4 MB; else a wrong colour. Each frame against its
- * kind's first sync frame; its time. SISTRI-Q lines; the frames by save=q-NAME. */
+/* ---- qdiag: which queue discipline draws small triangles right (docs/sis6326.md "The queue"). d8c5618's qdiag on
+ * the P3: with the Turbo Queue on, every discipline letting more than about 64 units into it lost whole triangles,
+ * textured or not; with it off, polling the engine's FIFO was right every time and the fastest (the layer's default
+ * since). Each discipline draws three kinds of screen: "mip" (mip-nn's 384 small textured triangles), "states" (the
+ * texture state before every triangle, the filter alternating between two that give the same picture) and
+ * "gouraud" (no texture, each cell its own colour). The screen starts grey (QBG), and the 64 KB at 2 MB (where the
+ * textures at 6 MB alias in the low 4 MB) magenta, so a wrong pixel says what it is: grey, not drawn; black, a
+ * texel of zeros; magenta, a texel read from the low 4 MB; else a wrong colour. Each frame against its kind's first
+ * sync frame; its time. SISTRI-Q lines; the frames by save=q-NAME. "-tq": the Turbo Queue on (sis_3d_tq). */
 #define QBG 0x4208u                     /* (grey: no level's colour, no cell's) */
 #define QALIAS 0xF81Fu
 static void qdiag(void)
 {
     enum { MIP, STATES, GOURAUD };
-    static const struct { const char *name; int kind, mode; uint32_t limit; int notq, low, cache, idle_state, reps; } q[] = {
+    static const struct { const char *name; int kind, mode; uint32_t limit; int tq, low, cache, idle_state, reps; } q[] = {
         { "sync", MIP, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
         { "poll", MIP, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
-        { "poll-1024", MIP, SIS_QM_POLL, 1024, 0, 0, 2, 0, 2 },
         { "drain", MIP, SIS_QM_DRAIN, 0, 0, 0, 2, 0, 2 },
-        { "drain-1024", MIP, SIS_QM_DRAIN, 1024, 0, 0, 2, 0, 2 },
-        { "drain-256", MIP, SIS_QM_DRAIN, 256, 0, 0, 2, 0, 2 },
-        { "drain-64", MIP, SIS_QM_DRAIN, 64, 0, 0, 2, 0, 2 },
-        { "poll-notq", MIP, SIS_QM_POLL, 0, 1, 0, 2, 0, 2 },
-        { "sync-notq", MIP, SIS_QM_SYNC, 0, 1, 0, 2, 0, 1 },
-        { "poll-low", MIP, SIS_QM_POLL, 0, 0, 1, 2, 0, 2 },
-        { "sync-low", MIP, SIS_QM_SYNC, 0, 0, 1, 2, 0, 1 },
-        { "poll-smallcache", MIP, SIS_QM_POLL, 0, 0, 0, 1, 0, 2 },
-        { "poll-nocache", MIP, SIS_QM_POLL, 0, 0, 0, 0, 0, 2 },
+        { "sync-tq", MIP, SIS_QM_SYNC, 0, 1, 0, 2, 0, 1 },
+        { "drain-64-tq", MIP, SIS_QM_DRAIN, 64, 1, 0, 2, 0, 2 },
+        { "poll-1024-tq", MIP, SIS_QM_POLL, 1024, 1, 0, 2, 0, 2 },
+        { "poll-low", MIP, SIS_QM_POLL, 0, 0, 1, 2, 0, 1 },
+        { "poll-nocache", MIP, SIS_QM_POLL, 0, 0, 0, 0, 0, 1 },
         { "states-sync", STATES, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
         { "states-poll", STATES, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
-        { "states-poll-idle", STATES, SIS_QM_POLL, 0, 0, 0, 2, 1, 2 },
-        { "states-drain-256", STATES, SIS_QM_DRAIN, 256, 0, 0, 2, 0, 2 },
+        { "states-poll-tq", STATES, SIS_QM_POLL, 0, 1, 0, 2, 0, 1 },
         { "gouraud-sync", GOURAUD, SIS_QM_SYNC, 0, 0, 0, 2, 0, 2 },
         { "gouraud-poll", GOURAUD, SIS_QM_POLL, 0, 0, 0, 2, 0, 2 },
-        { "gouraud-drain", GOURAUD, SIS_QM_DRAIN, 0, 0, 0, 2, 0, 2 } };
-    const int keep_mode = sis_3d_queue_mode, keep_cache = sis_3d_tex_cache;
+        { "gouraud-poll-tq", GOURAUD, SIS_QM_POLL, 0, 1, 0, 2, 0, 1 } };
+    const int keep_mode = sis_3d_queue_mode, keep_cache = sis_3d_tex_cache, keep_tq = sis.tq;
     const uint32_t keep_limit = sis_3d_queue_limit;
     uint16_t *truth[3] = { NULL, NULL, NULL }, *row;
     char good[300] = "", bad[300] = "";
@@ -1111,12 +1105,12 @@ static void qdiag(void)
             sisrun_step("qdiag %s %d: %s, queue mode %d, limit %lu%s%s%s%s", q[k].name, r + 1,
                         q[k].kind == MIP ? "mip-nn's screen" : q[k].kind == STATES ? "the state before each triangle"
                                                                                   : "Gouraud cells",
-                        q[k].mode, (unsigned long)q[k].limit, q[k].notq ? ", no Turbo Queue" : "",
+                        q[k].mode, (unsigned long)q[k].limit, q[k].tq ? ", the Turbo Queue on" : "",
                         q[k].low ? ", textures at 3 MB" : "", q[k].cache < 2 ? (q[k].cache ? ", small cache" : ", no cache") : "",
                         q[k].idle_state ? ", idle before the state" : "");
-            if (q[k].notq) {                /* (the queue off: its room read again) */
+            if (q[k].tq != sis.tq && sis_tq_wanted) {   /* (the Turbo Queue as named: its room read again) */
                 (void)sis_sync(2000000);
-                (void)sis_tq(0);
+                (void)sis_tq(q[k].tq);
                 (void)sis_sync(2000000);
                 sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
             }
@@ -1130,9 +1124,9 @@ static void qdiag(void)
             t0 = sys_time_us() - t0;
             sis_3d_queue_mode = keep_mode, sis_3d_queue_limit = keep_limit, sis_3d_tex_cache = keep_cache;
             sis_3d_idle_before_state = 0;
-            if (q[k].notq) {
+            if (sis.tq != keep_tq) {
                 (void)sis_sync(2000000);
-                (void)sis_tq(1);
+                (void)sis_tq(keep_tq);
                 (void)sis_sync(2000000);
                 sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
                 sis_3d_texture(NULL);       /* (the state sent again) */
@@ -1173,8 +1167,8 @@ static void qdiag(void)
         if (worst || !same) {
             if (nb < (int)sizeof bad - 40)
                 nb += snprintf(bad + nb, sizeof bad - (size_t)nb, " %s:%ld", q[k].name, worst);
-            if (q[k].mode == keep_mode && (keep_mode != SIS_QM_POLL || q[k].limit == keep_limit) && !q[k].notq &&
-                !q[k].low && q[k].cache == keep_cache && !q[k].idle_state)
+            if (q[k].mode == keep_mode && q[k].limit == keep_limit && q[k].tq == keep_tq && !q[k].low &&
+                q[k].cache == keep_cache && !q[k].idle_state)
                 default_ok = 0;
         } else if (ng < (int)sizeof good - 30)
             ng += snprintf(good + ng, sizeof good - (size_t)ng, " %s", q[k].name);
@@ -1211,6 +1205,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
         else if (!strncmp(argv[i], "savepfx=", 8)) save_pfx = argv[i] + 8;
         else if (!strncmp(argv[i], "qlimit=", 7)) sis_3d_queue_limit = (uint32_t)atol(argv[i] + 7);
+        else if (!strcmp(argv[i], "tq3d")) sis_3d_tq = 1;
         else if (!strncmp(argv[i], "qmode=", 6)) sis_3d_queue_mode = !strcmp(argv[i] + 6, "poll") ? SIS_QM_POLL :
                                                                    !strcmp(argv[i] + 6, "drain") ? SIS_QM_DRAIN : SIS_QM_SYNC;
         else if (!strncmp(argv[i], "save=", 5)) save_list = argv[i] + 5;
@@ -1222,14 +1217,14 @@ int main(int argc, char **argv)
         sr.zscale = 32768;                  /* (the chip's: z x 32768, SISTRI0's zrange) */
     sisrun_init(argv, "SISTRI", "SISTRI.TXT");
     hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f span fix %d%s %d bits, Z/textures %s, queue "
-           "%s%s%s%s%s%s%s%s%s; queue mode %d (0 poll, 1 drain, 2 sync), limit %lu", ntri,
+           "%s%s%s%s%s%s%s%s%s; queue mode %d (0 poll, 1 drain, 2 sync), limit %lu, Turbo Queue for 3D %d", ntri,
            only ? " only=" : "", only ? only : "", sis_3d_xy_bias, sis_3d_uv_bias, sr.zscale, sis_3d_zmul,
            sis_3d_span_fix, prset ? " prset" : glref ? " glref" : "", bpp,
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
            mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "", mode_qdiag ? "; qdiag" : "",
            save_list ? "; save=" : "", save_list ? save_list : "", sis_3d_queue_mode,
-           (unsigned long)sis_3d_queue_limit);
+           (unsigned long)sis_3d_queue_limit, sis_3d_tq);
     if (low)
         toff = 2 * MB;
     if (sisrun_open() < 0)

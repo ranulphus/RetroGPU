@@ -412,8 +412,34 @@ static void queue_limit(void)
         CHECK_EQ(state_sent_busy, 0);
     }
     sis_3d_idle_before_state = 0;
-    sis_3d_queue_mode = SIS_QM_SYNC, sis_3d_queue_limit = 1024;
+    sis_3d_queue_mode = SIS_QM_POLL, sis_3d_queue_limit = 0;
     drain_model = 0, in_flight = 0;
+}
+
+/* The Turbo Queue off while 3D is on (sis_3d_tq 0), back as it was after; kept with sis_3d_tq 1 */
+static void turbo_queue(void)
+{
+    sis_3d_end();
+    sis.tq = 1;
+    CHECK_EQ(sis_3d_begin(), 0);
+    CHECK_EQ(sis.tq, 0);
+    CHECK_EQ(sr[SIS_SR_ENGINE] & 0x80, 0);
+    sis_3d_end();
+    CHECK_EQ(sis.tq, 1);
+    CHECK_EQ(sr[SIS_SR_ENGINE] & 0x80, 0x80);
+    sis_3d_tq = 1;
+    CHECK_EQ(sis_3d_begin(), 0);
+    CHECK_EQ(sis.tq, 1);
+    CHECK_EQ(sr[SIS_SR_TQ_SPLIT] & 3, 3);
+    sis_3d_end();
+    CHECK_EQ(sis.tq, 1);
+    sis_3d_tq = 0;
+    (void)sis_tq(0);
+    CHECK_EQ(sis_3d_begin(), 0);
+    CHECK_EQ(sis.tq, 0);
+    sis_3d_end();
+    CHECK_EQ(sis.tq, 0);
+    CHECK_EQ(sis_3d_begin(), 0);
 }
 
 static void texture_layout(void)
@@ -470,6 +496,7 @@ int unit_main(void)
     span_fix();
     CHECK(zero_room > 10 && status_reads > 100);
     queue_limit();
+    turbo_queue();
     CHECK_EQ(sis_dead, 0);
     sis_3d_end();
     CHECK_EQ(sr[SIS_SR_3D] & 4, 0);

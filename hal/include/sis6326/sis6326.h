@@ -267,21 +267,24 @@ extern int sis_3d_blend_raw;
 /* What the last sis_tri sent (for the host tests and the probes' logs) */
 extern uint32_t sis_3d_last_primset;
 extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
-/* The 3D queue's discipline (sis_3d_queue_mode):
- *   SIS_QM_SYNC (the default): the engine idle after every triangle. The P3 (ca9e9c7's qdiag): the only way that
- *     drew mipdiag's 384 small textured triangles the same every time; X.Org found the same of the 6326's 2D
- *     queue ("not syncing and waiting for a suitable queue length instead does not work").
+/* The 3D queue. The P3 (d8c5618's qdiag, docs/sis6326.md "The queue"): with the Turbo Queue on, every discipline
+ * that let more than about 64 units into it lost whole triangles, textured or not (X.Org found the same of the
+ * 6326's 2D queue). So sis_3d_begin turns the Turbo Queue off while 3D is on (sis_3d_tq 0, the default; 1 keeps
+ * it) and the layer polls the engine's own FIFO (32 units): right every time, and the fastest right way (40 ms a
+ * mipdiag screen against sync's 49). sis_3d_end puts the Turbo Queue back as it found it, for 2D.
+ * sis_3d_queue_mode:
+ *   SIS_QM_POLL (the default): what TSTATUS says, less a reserve keeping no more than sis_3d_queue_limit units in
+ *     flight (0, the default: the FIFO's whole room).
  *   SIS_QM_DRAIN: from idle, writes until sis_3d_queue_limit units (or TSTATUS's room) are spent, then waits for
- *     idle; TSTATUS is never read while the engine works.
- *   SIS_QM_POLL: what TSTATUS says, less a reserve keeping no more than sis_3d_queue_limit units in flight (0: to
- *     the last unit); ca9e9c7's default (1024), not repeatable.
- * TSTATUS D[27:16] is the room in 8-byte units (3776 at idle with the split at 3, 32 without the Turbo Queue); the
+ *     idle; with the Turbo Queue on, right at a limit of 64.
+ *   SIS_QM_SYNC: the engine idle after every triangle; right either way.
+ * TSTATUS D[27:16] is the room in 8-byte units (32 without the Turbo Queue, 3776 with it and the split at 3); the
  * layer counts one unit a register write. sis_3d_queue_low: the least room read (for the probes);
  * sis_3d_queue_idle: the room read at sis_3d_begin (set it again after the queue changes).
  * sis_3d_idle_before_state: 1 waits for idle before the state registers are sent (0). sis_3d_tex_cache: the
  * texture cache, 2 large (TenCACHE and TenLCH, Utah-GLX's; the default), 1 small, 0 off. */
 enum { SIS_QM_POLL, SIS_QM_DRAIN, SIS_QM_SYNC };
-extern int sis_3d_queue_mode, sis_3d_idle_before_state, sis_3d_tex_cache;
+extern int sis_3d_queue_mode, sis_3d_idle_before_state, sis_3d_tex_cache, sis_3d_tq;
 extern uint32_t sis_3d_queue_limit, sis_3d_queue_low, sis_3d_queue_idle;
 
 /* tex.c: textures in video memory as Utah-GLX laid them out: each level linear, rows at their pitch (the row's
