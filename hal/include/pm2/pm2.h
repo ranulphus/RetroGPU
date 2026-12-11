@@ -64,6 +64,18 @@ void    pm2_sr_write(uint8_t index, uint8_t value);
 uint8_t pm2_gr_read(uint8_t index);
 void    pm2_gr_write(uint8_t index, uint8_t value);
 
+/* ---- wait.c: the bounded waits' clock (the SiS 6326 lane's lesson, docs/sis6326.md, 2026-12-11). Under GLOS each
+   sys_time_us (DJGPP's uclock: PIT port reads between cli and sti, each trapped) costs tens of microseconds, and its
+   time can leap when the timer ticks GLOS held back during a BIOS call arrive at once. So a wait polls 256 times
+   before it reads the clock, then reads it every 64 polls, and gives up only when the clock says the time is over
+   AND min_polls polls have run (each poll a PCI read or more: enough of them that the time really passed). Use:
+   pm2_wait w = { 0, 0, 0 }; while (!done()) if (pm2_wait_over(&w, timeout_us, n)) give up. */
+typedef struct { uint32_t polls, t0, elapsed; } pm2_wait;
+int  pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls);
+#define PM2_POLLS_PER_US    4u      /* min_polls a microsecond of the bound: a poll of one register */
+#define PM2_DAC_POLLS_PER_US 1u     /* ... of a RAMDAC indexed register (a write and six reads) */
+extern uint32_t pm2_wait_polls, pm2_wait_clocks;    /* counted since the start (the probes print them) */
+
 /* ---- fifo.c: the input FIFO, the Sync */
 int  pm2_fifo_wait(unsigned n);     /* room for n words (n <= 256), waited for up to 1 s: 0, or -1 (dead) */
 /* DMACount 0, FilterMode passing Sync, Sync, then the output FIFO read (only while it holds words) until the Sync
@@ -141,35 +153,57 @@ int  pm2_restore_clock(const struct pm2_state *s, uint8_t mnp[3]);
 /* A mode set and its restore as lists of writes, built first and then run as built: what a probe prints is what
    the layer writes. */
 enum { PM2_W_STEP, PM2_W_R0, PM2_W_DAC, PM2_W_SR, PM2_W_GR, PM2_W_PALETTE, PM2_W_LOCK, PM2_W_VRAM, PM2_W_SYNC,
-       PM2_W_BIOS };
+       PM2_W_BIOS, PM2_W_DAC_MASK, PM2_W_GP };
 struct pm2_write {
     uint8_t kind;                   /* PM2_W_ */
-    uint16_t reg;                   /* region 0's offset, the RAMDAC's or the VGA's index */
+    uint16_t reg;                   /* region 0's offset, the RAMDAC's or the VGA's index, a graphics register's */
     uint32_t value;                 /* the value; PALETTE: 8/16/32 the mode's, 0 the one found; LOCK: the time
-                                       allowed (us); BIOS: INT 10h's AX */
+                                       allowed (us); BIOS: INT 10h's AX; DAC_MASK: mask << 8 | bits, the register
+                                       read and only the mask's bits changed; GP: through the FIFO (skipped when
+                                       the engine is dead) */
     const char *name;
 };
-#define PM2_MAX_WRITES 64
+#define PM2_MAX_WRITES 72
+/* The RAMDAC's DACPowerDown (misc control bit 0, TI's HRM 3.6.17): its outputs off, the syncs still running. Both
+   display paths (the SVGA's and the GP's timing generator) go through the RAMDAC, so it blanks the screen across a
+   hand-over: the mode set from its first write until the screen is cleared, the restore from its start until the
+   BIOS's mode set has returned (the owner saw garbage for a moment at each restore before, 2026-12-11). */
+#define PM2_MC_DAC_POWER_DOWN 0x01u
 int  pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *found, struct pm2_write *w, int max);
 int  pm2_restore_writes(const struct pm2_state *found, int bios, struct pm2_write *w, int max);
 
 /* The mode set: the card's state read and kept (with all of video memory: the SVGA's fonts and text live in it) at
-   the first set, the list run, the PLL's lock checked (none in 100 ms: everything put back, -1), then the 2D
-   engine's state (pm2_engine_init). found: the state a caller read and printed (NULL: read now). 0, or -1. */
+   the first set, the list run (blanked), the PLL's lock checked (none in 100 ms: everything put back, -1), then the
+   2D engine's state (pm2_engine_init), the screen cleared black by the engine, and the RAMDAC's output back on.
+   found: the state a caller read and printed (NULL: read now). 0, or -1. */
 int  pm2_set_mode(unsigned w, unsigned h, unsigned bpp);
 int  pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *found);
-/* Back to the state found: the restore list (video memory written back first, the BIOS's mode number | 80h last
-   when bios is 1: memory kept), the registers compared with what was found before the BIOS's call. Nothing when
-   no mode is set; safe from an exit or fault hook. */
+/* Back to the state found: the engine checked (pm2_close), then the restore list, blanked throughout: video memory
+   written back first (the mode's masks still on), the clock and the RAMDAC before the timing, the VGA last, the
+   registers compared with what was found before the BIOS's mode number | 80h (memory kept; when bios is 1), the
+   RAMDAC's output on again after that call returns. Nothing when no mode is set; safe from an exit or fault hook. */
 void pm2_text_mode(void);
 void pm2_text_mode_ex(int bios);
 int  pm2_in_mode(void);
 const struct pm2_mode *pm2_current(void);
 const struct pm2_state *pm2_found(void);
-/* After pm2_text_mode: how many restored registers read back other than found (the first few named in why) */
+/* After pm2_text_mode: how many restored registers read back other than found (the first few named in why). What
+   can't be compared is left out, each for its reason (docs/permedia2.md, "The restore's check"): pixel clock A
+   (write-only: TI's HRM, and it reads 0 on bench E), its PLL's lock checked instead; the RAMDAC's misc control bit 0
+   until the unblank, checked after it. */
 int  pm2_restore_mismatches(char *why, int n);
 extern uint32_t pm2_lock_us;        /* how long the last PLL lock took (0xFFFFFFFF: never) */
 extern uint32_t pm2_vram_saved;     /* bytes of video memory kept at the first set */
+/* The engine as the restore found it (a device's close must leave it idle: the SiS 6326 lane's lesson): dead (a
+   wait had run out before), the Sync's result, idle (no DMA, the FIFO as empty as at pm2_map, the GP not active),
+   and the registers that say so */
+struct pm2_close_state {
+    int checked, dead, synced, idle;
+    uint32_t in_fifo_space, fifo_discon, dma_count, error_flags;
+};
+extern struct pm2_close_state pm2_close;
+/* The RAMDAC's misc control as the BIOS's mode set left it, read before the unblank (did the BIOS write it?) */
+extern uint8_t pm2_bios_misc;
 
 /* The display: the start by the CPU (ScreenBase, 8-byte units, taken at the end of vertical blank; pending
    meanwhile) or through the pipeline (SuspendUntilFrameBlank: the GP's frame-buffer work before it finished,

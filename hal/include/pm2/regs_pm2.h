@@ -39,7 +39,9 @@
                                                    reboots the memory) */
 #define PM2_R0_BYPASS_MASK      0x1100u         /* bits the CPU may change through the apertures (undefined at
                                                    reset: bench E's reads 69adf30e) */
-#define PM2_R0_FB_WRITE_MASK    0x1140u         /* the memory controller's mask for the GP's writes */
+#define PM2_R0_FB_WRITE_MASK    0x1140u         /* the memory controller's mask for the GP's writes: read only
+                                                   here (TI's HRM 3.3.6: "can only be modified through the
+                                                   framebuffer write unit"), set by FBHardwareWriteMask */
 #define PM2_R0_COUNT            0x1180u
 /* ---- The GP's FIFO interface (0x2000): a read takes a word out of the output FIFO, so the layer reads it only
    in pm2_sync, and only when OutFIFOWords says a word is there */
@@ -82,8 +84,9 @@
 #define PM2_R0_DAC_CURSOR_YH    0x4078u
 
 /* The RAMDAC's indexed registers */
-#define PM2_DAC_CURSOR_CONTROL  0x06u           /* bits 1-0 mode (0 off, 2 XGA), 3-2 the RAM's top address bits,
-                                                   6 64x64 */
+#define PM2_DAC_CURSOR_CONTROL  0x06u           /* bits 1-0 mode (0 off, 2 XGA), 3-2 the RAM's top address bits
+                                                   (carried into by the shared write address: each 256 palette
+                                                   entries written add one), 6 64x64 */
 #define   PM2_CURSOR_XGA          0x02u
 #define   PM2_CURSOR_64           0x40u
 #define PM2_DAC_COLOR_MODE      0x18u

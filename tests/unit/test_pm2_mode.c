@@ -2,9 +2,13 @@
  * (X.Org's search: 25.175 MHz to M 197 N 14 P 3, the nearest of every M, N and P in its ranges, the refusals); DMT's
  * 640x480, 800x600 and 1024x768 at 60 Hz in X.Org's units at 8, 16 and 32 bits; TI's worked 640x480x16 and
  * 800x600x32 75 Hz values (the vertical ones and the strides, the units' choice being X's); the limits; and the
- * mode set and its restore on a card of registers: the order (ScreenBase after HgEnd, the PLL's M N P, SR05 before
- * ChipConfig going in and after it coming back, video memory back before the masks), every register as found
- * afterwards, the BIOS's call last, and a PLL that never locks putting everything back. */
+ * mode set and its restore on a card of registers with bench E's quirks (FBWriteMask read only at 1140h, set by the
+ * GP's FBHardwareWriteMask; the cursor control's bits 3-2 carried into by each 256 palette entries written; the
+ * pixel clocks write-only, reading 0): the order (ScreenBase after HgEnd, the PLL's M N P, SR05 before ChipConfig
+ * going in and after it coming back; coming back, video memory first, the clock and the RAMDAC before the timing,
+ * the cursor control after the palette), the RAMDAC's output off from the restore's start until after the BIOS's
+ * call and during a mode set until the screen is cleared, every register as found afterwards, the engine's state at
+ * the restore, a PLL that never locks putting everything back; and the waits' clock (wait.c). */
 #include "unit.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -30,11 +34,28 @@ static void note(uint32_t v)
         order[norder++] = v;
 }
 
+static int restoring;                           /* 1 from the restore's start to the BIOS's return */
+static int unblanked_writes;                    /* writes made then with the RAMDAC's output on */
+static int bios_pos = -1, cleared_pos = -1;
+
+static void blank_check(void)
+{
+    if (restoring && !(dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN))
+        unblanked_writes++;
+}
+
 static uint32_t pm2_rd(uint32_t off) { return r0[(off & 0xFFFFu) >> 2]; }
 static void pm2_wr(uint32_t off, uint32_t v)
 {
     note(off);
-    r0[(off & 0xFFFFu) >> 2] = v;
+    if (off < 0x8000u)                          /* (the GP's registers change nothing on the screen) */
+        blank_check();
+    if (off == PM2_R0_FB_WRITE_MASK)            /* (read only: TI's HRM 3.3.6) */
+        return;
+    if (off == PM2_FB_HARD_WRITE_MASK)          /* (the GP's: the memory controller's copy follows) */
+        r0[PM2_R0_FB_WRITE_MASK >> 2] = v;
+    if (off < 0x8000u)
+        r0[(off & 0xFFFFu) >> 2] = v;
 }
 
 pm2_chip pm2;
@@ -44,33 +65,63 @@ uint8_t pm2_dac_read(uint8_t index)
 {
     if (index == PM2_DAC_PIXCLK_STATUS)
         return pll_locks ? 0xF4 : 0xE4;
+    if (index >= PM2_DAC_PIXCLK_A_M && index <= PM2_DAC_PIXCLK_A_M + 8)
+        return 0;                               /* (write-only: bench E reads 00) */
     return dac[index];
 }
 void pm2_dac_write(uint8_t index, uint8_t value)
 {
     note(0x80000000u | index);
+    if (index != PM2_DAC_MISC_CONTROL)
+        blank_check();
     dac[index] = value;
 }
 void pm2_palette_read(uint8_t rgb[768]) { memcpy(rgb, pal, 768); }
-void pm2_palette_write(const uint8_t rgb[768]) { memcpy(pal, rgb, 768); }
+void pm2_palette_write(const uint8_t rgb[768])
+{
+    blank_check();
+    memcpy(pal, rgb, 768);
+    /* (256 entries: the shared write address wraps once, carrying into the cursor control's bits 3-2) */
+    dac[PM2_DAC_CURSOR_CONTROL] = (uint8_t)((dac[PM2_DAC_CURSOR_CONTROL] & ~0x0Cu)
+                                            | ((dac[PM2_DAC_CURSOR_CONTROL] + 4u) & 0x0Cu));
+}
 uint8_t pm2_sr_read(uint8_t index) { return sr[index]; }
 void pm2_sr_write(uint8_t index, uint8_t value)
 {
     note(0x40000000u | index);
+    blank_check();
     sr[index] = value;
 }
 uint8_t pm2_gr_read(uint8_t index) { return gr[index]; }
 void pm2_gr_write(uint8_t index, uint8_t value) { gr[index] = value; }
-int pm2_sync(uint32_t timeout_us) { (void)timeout_us; return 0; }
-int pm2_fifo_wait(unsigned n) { (void)n; return 0; }
+static int syncs;
+int pm2_sync(uint32_t timeout_us) { (void)timeout_us; syncs++; return pm2_dead ? -1 : 0; }
+int pm2_fifo_wait(unsigned n) { (void)n; return pm2_dead ? -1 : 0; }
 void pm2_engine_init(void) { engine_inits++; }
-uint32_t sys_time_us(void) { return now_us += 7; }
+void pm2_set_clip(int x0, int y0, int x1, int y1) { (void)x0, (void)y0, (void)x1, (void)y1; }
+static int clear_w, clear_h, clear_blank;
+void pm2_fill(int x, int y, int w, int h, uint32_t value)
+{
+    (void)x, (void)y, (void)value;
+    clear_w = w, clear_h = h, cleared_pos = norder;
+    clear_blank = (dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN) != 0;
+}
+static uint32_t clock_reads, clock_jump;
+uint32_t sys_time_us(void) { clock_reads++; now_us += 7 + clock_jump; clock_jump = 0; return now_us; }
 void sys_delay_us(uint32_t us) { now_us += us; }
 void *sys_real_ptr(uint16_t seg, uint16_t off) { (void)seg, (void)off; return &bda_mode; }
+static int bios_writes_misc = -1;               /* (a BIOS that writes RAMDAC 1Eh in its mode set: the value) */
+static int bios_saw_blank;
 int sys_rm_int(uint8_t intno, sys_rmregs *r)
 {
-    if (intno == 0x10)
+    if (intno == 0x10) {
         bios_ax = r->eax;
+        bios_pos = norder;
+        bios_saw_blank = (dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN) != 0;
+        if (bios_writes_misc >= 0)
+            dac[PM2_DAC_MISC_CONTROL] = (uint8_t)bios_writes_misc;
+        restoring = 0;
+    }
     return 0;
 }
 void *sys_alloc(uint32_t bytes) { return calloc(1, bytes); }
@@ -332,6 +383,9 @@ static void card(void)
     r0[PM2_R0_DAC_CURSOR_XL >> 2] = 0xD3;
     r0[PM2_R0_DAC_CURSOR_XH >> 2] = 0x04;
     dac[PM2_DAC_PIXCLK_A_M] = 0x1C, dac[PM2_DAC_PIXCLK_A_N] = 0x02, dac[PM2_DAC_PIXCLK_A_P] = 0x0B;
+    dac[PM2_DAC_CURSOR_CONTROL] = 0x08;         /* (pm2mode-1's: the RAM address bits 3-2 at 2) */
+    r0[PM2_R0_IN_FIFO_SPACE >> 2] = 258;        /* (bench E's room at idle) */
+    pm2.fifo_idle = 258;
     sr[PM2_SR_VGA_CONTROL] = 0x4B;
     for (i = 0; i < 768; i++)
         pal[i] = (uint8_t)((i * 7) & 0x3F);
@@ -344,6 +398,10 @@ static void card(void)
     norder = nsteps = 0;
     pm2_dead = 0;
     pm2_trace = on_step;
+    restoring = unblanked_writes = 0;
+    bios_pos = cleared_pos = -1;
+    bios_writes_misc = -1;
+    clear_w = clear_h = 0;
 }
 
 static int fb_intact(void)
@@ -360,7 +418,7 @@ static void test_set_restore(void)
     static uint32_t before[0x10000 / 4];
     static uint8_t pal_before[768];
     char why[200];
-    int i, vram, masks;
+    int i, vram, masks, unblank;
     card();
     memcpy(before, r0, sizeof before);
     memcpy(pal_before, pal, sizeof pal);
@@ -373,7 +431,7 @@ static void test_set_restore(void)
     CHECK_EQ(r0[PM2_R0_VIDEO_CONTROL >> 2], 0x10029);
     CHECK_EQ(r0[PM2_R0_VCLK_CTL >> 2], 0x40);
     CHECK_EQ(r0[PM2_R0_BYPASS_MASK >> 2], 0xFFFFFFFFu);
-    CHECK_EQ(r0[PM2_R0_FB_WRITE_MASK >> 2], 0xFFFFFFFFu);
+    CHECK_EQ(pos(PM2_R0_FB_WRITE_MASK), -1);    /* (read only: never written directly) */
     CHECK_EQ(r0[PM2_R0_HTOTAL >> 2], 199);
     CHECK_EQ(r0[PM2_R0_SCREEN_STRIDE >> 2], 160);
     CHECK_EQ(r0[PM2_R0_SCREEN_BASE >> 2], 0);
@@ -381,55 +439,160 @@ static void test_set_restore(void)
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_N], 0x0E);
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_P], 0x0B);
     CHECK_EQ(dac[PM2_DAC_COLOR_MODE], 0xB6);
-    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x0E);
+    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x0E);  /* (the output on again) */
     CHECK_EQ(pal[3 * 255 + 1], 255);            /* (the 16-bit palette: green 63 << 2 | 3 spread to 255) */
     CHECK(pos(PM2_R0_SCREEN_BASE) > pos(PM2_R0_HG_END));
     CHECK(pos(0x80000000u | PM2_DAC_PIXCLK_A_M) < pos(0x80000000u | PM2_DAC_PIXCLK_A_N));
     CHECK(pos(0x80000000u | PM2_DAC_PIXCLK_A_N) < pos(0x80000000u | PM2_DAC_PIXCLK_A_P));
     CHECK(pos(0x40000000u | PM2_SR_VGA_CONTROL) < pos(PM2_R0_CHIP_CONFIG));
     CHECK(pos(PM2_R0_CHIP_CONFIG) > last_pos(PM2_R0_VIDEO_CONTROL));
+    /* blank from the first write (before any timing) until the screen is cleared, on after it */
+    CHECK(step_pos("blank") >= 0 && step_pos("blank") < pos(PM2_R0_APERTURE_ONE));
+    CHECK(pos(0x80000000u | PM2_DAC_MISC_CONTROL) < pos(PM2_R0_VIDEO_CONTROL));
+    CHECK_EQ(clear_w, 640);
+    CHECK_EQ(clear_h, 480);
+    CHECK_EQ(clear_blank, 1);
+    CHECK(last_pos(0x80000000u | PM2_DAC_MISC_CONTROL) > cleared_pos);
+    CHECK(step_pos("unblank") > pos(PM2_R0_CHIP_CONFIG));
     /* the restore */
     memset((void *)pm2.fb, 0x5A, 640 * 480 * 2);
+    r0[PM2_R0_FB_WRITE_MASK >> 2] = 0xFFFFFFFFu;    /* (what pm2_engine_init's FBHardwareWriteMask left) */
     norder = nsteps = 0;
+    restoring = 1;
     pm2_text_mode();
+    restoring = 0;
     CHECK_EQ(pm2_in_mode(), 0);
     CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 0);
+    CHECK_EQ(pm2_close.checked, 1);
+    CHECK_EQ(pm2_close.idle, 1);
+    CHECK(step_pos("engine-idle") >= 0);
     for (i = 0; i < (int)(sizeof before / 4); i++)
         if (i != (PM2_R0_DAC_READ_ADDR >> 2))       /* (moved by the palette's reads) */
             CHECK_EQ(r0[i], before[i]);
+    CHECK_EQ(r0[PM2_R0_FB_WRITE_MASK >> 2], 0x7fff33fdu);  /* (through the GP's FBHardwareWriteMask) */
     CHECK_EQ(memcmp(pal, pal_before, sizeof pal), 0);
     CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
-    CHECK_EQ(dac[PM2_DAC_PIXCLK_A_M], 0x1C);
+    CHECK_EQ(dac[PM2_DAC_PIXCLK_A_M], 0x1C);    /* (TI's power-on clock: the clocks read 0, write-only) */
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_N], 0x02);
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_P], 0x0B);
     CHECK_EQ(dac[PM2_DAC_COLOR_MODE], 0x00);
-    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);
+    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);  /* (the output on again) */
+    CHECK_EQ(dac[PM2_DAC_CURSOR_CONTROL], 0x08);    /* (as found, though the palette's writes carried into it) */
     CHECK(fb_intact());
     CHECK_EQ(bios_ax, 0x0083);
+    /* blank from the restore's first write to the BIOS's return, the output on after it */
+    CHECK_EQ(unblanked_writes, 0);
+    CHECK_EQ(bios_saw_blank, 1);
+    unblank = last_pos(0x80000000u | PM2_DAC_MISC_CONTROL);
+    CHECK(bios_pos >= 0 && unblank > bios_pos);
+    CHECK(step_pos("blank") >= 0 && step_pos("blank") < step_pos("vram"));
     vram = step_pos("vram"), masks = last_pos(PM2_R0_BYPASS_MASK);
     CHECK(vram >= 0 && masks > vram);           /* (video memory back while the CPU's writes were all through) */
+    /* the clock and the RAMDAC before the timing, the VGA after */
+    CHECK(pos(0x80000000u | PM2_DAC_PIXCLK_A_M) < pos(PM2_R0_VIDEO_CONTROL));
+    CHECK(pos(0x80000000u | PM2_DAC_COLOR_MODE) < pos(PM2_R0_VIDEO_CONTROL));
+    CHECK(pos(PM2_R0_VIDEO_CONTROL) < pos(PM2_R0_CHIP_CONFIG));
     CHECK(pos(PM2_R0_CHIP_CONFIG) < pos(0x40000000u | PM2_SR_VGA_CONTROL));
+    CHECK(step_pos("vram") < step_pos("clock"));
+    CHECK(last_pos(0x80000000u | PM2_DAC_CURSOR_CONTROL) > step_pos("palette"));
+    CHECK(pos(PM2_FB_HARD_WRITE_MASK) >= 0 && pos(PM2_FB_HARD_WRITE_MASK) < step_pos("blank"));
     CHECK(step_pos("bios") > masks);
     CHECK(pos(PM2_R0_SCREEN_BASE) > pos(PM2_R0_HG_END));
     pm2_text_mode();                            /* (twice: nothing) */
     CHECK_EQ(pm2_in_mode(), 0);
+
+    /* a BIOS that writes RAMDAC 1Eh itself: its value kept, bit 0 as found */
+    card();
+    CHECK_EQ(pm2_set_mode(640, 480, 8), 0);
+    bios_writes_misc = 0x01;                    /* (still powered down by the BIOS) */
+    restoring = 1;
+    pm2_text_mode();
+    CHECK_EQ(pm2_bios_misc, 0x01);
+    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);
+    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 0);
+
+    /* no BIOS call: still blank through the restore, on at its end */
+    card();
+    CHECK_EQ(pm2_set_mode(640, 480, 8), 0);
+    norder = nsteps = 0;
+    bios_ax = 0;
+    restoring = 1;
+    pm2_text_mode_ex(0);
+    CHECK_EQ(bios_ax, 0);
+    CHECK_EQ(unblanked_writes, 0);
+    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);
+    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 0);
+    restoring = 0;
+
+    /* the restore's PLL doesn't lock: said, not compared as a value */
+    card();
+    CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
+    pll_locks = 0;
+    pm2_text_mode();
+    pll_locks = 1;
+    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 1);
+    CHECK(strstr(why, "ClockA-unlocked") != NULL);
+
+    /* the engine busy at the restore: said */
+    card();
+    CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
+    r0[PM2_R0_FIFO_DISCON >> 2] = 0x80000000u;  /* (the GP active) */
+    pm2_text_mode();
+    CHECK_EQ(pm2_close.idle, 0);
+    CHECK(step_pos("engine-not-idle") >= 0);
+
+    /* the engine dead: FBWriteMask can't be put back, and says so */
+    card();
+    CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
+    r0[PM2_R0_FB_WRITE_MASK >> 2] = 0xFFFFFFFFu;
+    pm2_dead = 1;
+    pm2_text_mode();
+    CHECK_EQ(pm2_close.dead, 1);
+    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 1);
+    CHECK(strstr(why, "FBWriteMask(the engine dead") != NULL);
+    pm2_dead = 0;
 
     /* a PLL that never locks: stopped, everything put back */
     card();
     memcpy(before, r0, sizeof before);
     bios_ax = 0;
     pll_locks = 0;
+    engine_inits = 0;
     CHECK_EQ(pm2_set_mode(800, 600, 8), -1);
     pll_locks = 1;
     CHECK_EQ(pm2_in_mode(), 0);
-    CHECK_EQ(engine_inits, 1);
+    CHECK_EQ(engine_inits, 0);
     CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x26);
     CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
     CHECK_EQ(r0[PM2_R0_BYPASS_MASK >> 2], 0x69adf30e);
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_M], 0x1C);
+    CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);  /* (on again after the BIOS's call) */
     CHECK_EQ(bios_ax, 0x0083);
     CHECK(step_pos("pll-unlocked") >= 0);
     CHECK(step_pos("switch") < 0);              /* (stopped before the hand-over) */
+}
+
+/* wait.c: no clock read in the first 256 polls, then one every 64; a jump forward (IRQ 0's ticks caught up) doesn't
+   end a wait before its polls are done; a real time-out does end it */
+static void test_wait_clock(void)
+{
+    pm2_wait w = { 0, 0, 0 };
+    uint32_t i, reads0 = clock_reads;
+    for (i = 0; i < 255; i++)
+        CHECK_EQ(pm2_wait_over(&w, 1000, 4000), 0);
+    CHECK_EQ(clock_reads, reads0);
+    CHECK_EQ(pm2_wait_over(&w, 1000, 4000), 0);            /* (the 256th: the clock started) */
+    CHECK_EQ(clock_reads, reads0 + 1);
+    clock_jump = 600000;                                    /* (600 ms at once) */
+    for (i = 0; i < 1000; i++)
+        CHECK_EQ(pm2_wait_over(&w, 1000, 4000), 0);         /* (the time over, but only 1256 polls) */
+    CHECK(clock_reads - reads0 <= 1 + 1000 / 64 + 1);
+    for (i = 0; i < 2743; i++)
+        CHECK_EQ(pm2_wait_over(&w, 1000, 4000), 0);
+    for (i = 0; i < 64 && !pm2_wait_over(&w, 1000, 4000); i++)
+        ;
+    CHECK(i < 64);                                          /* (4000 polls and the time over: done) */
+    CHECK(w.polls >= 4000 && w.elapsed >= 1000);
 }
 
 static void test_lists(void)
@@ -460,5 +623,6 @@ int unit_main(void)
     test_limits();
     test_lists();
     test_set_restore();
+    test_wait_clock();
     return 0;
 }

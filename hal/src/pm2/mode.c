@@ -229,11 +229,13 @@ static const char *const vtg_names[12] = { "ScreenBase", "ScreenStride", "HTotal
 int pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *s, struct pm2_write *w, int max)
 {
     int n = 0;
+    ADD(PM2_W_STEP, 0, 0, "blank");
+    ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | PM2_MC_DAC_POWER_DOWN,
+        "RAMDAC 1Eh DACPowerDown set: the output off until the screen is cleared");
     ADD(PM2_W_STEP, 0, 0, "memory");
     ADD(PM2_W_R0, PM2_R0_APERTURE_ONE, 0, "ApertureOne (standard)");
     ADD(PM2_W_R0, PM2_R0_APERTURE_TWO, 0, "ApertureTwo (standard: the frame buffer's)");
     ADD(PM2_W_R0, PM2_R0_BYPASS_MASK, 0xFFFFFFFFu, "BypassWriteMask (the CPU's writes all through)");
-    ADD(PM2_W_R0, PM2_R0_FB_WRITE_MASK, 0xFFFFFFFFu, "FBWriteMask");
     ADD(PM2_W_STEP, 0, 0, "timing");
     ADD(PM2_W_R0, PM2_R0_VIDEO_CONTROL, 0, "VideoControl (the GP's video off meanwhile)");
     ADD(PM2_W_R0, PM2_R0_HG_END, m->hg_end, "HgEnd");
@@ -255,7 +257,8 @@ int pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *s, struct 
     ADD(PM2_W_LOCK, PM2_DAC_PIXCLK_STATUS, 100000u, "RAMDAC 29h: the PLL locked within 100 ms, else all put back");
     ADD(PM2_W_STEP, 0, 0, "ramdac");
     ADD(PM2_W_DAC, PM2_DAC_CURSOR_CONTROL, 0, "RAMDAC 06h cursor control (off)");
-    ADD(PM2_W_DAC, PM2_DAC_MISC_CONTROL, m->misc_control, "RAMDAC 1Eh misc control (8-bit palette, sync polarities)");
+    ADD(PM2_W_DAC, PM2_DAC_MISC_CONTROL, (uint32_t)m->misc_control | PM2_MC_DAC_POWER_DOWN,
+        "RAMDAC 1Eh misc control (8-bit palette, sync polarities; still blank)");
     ADD(PM2_W_DAC, PM2_DAC_MODE_CONTROL, m->mode_control, "RAMDAC 19h mode control (front buffer)");
     ADD(PM2_W_DAC, PM2_DAC_COLOR_MODE, m->colour_mode, "RAMDAC 18h colour mode");
     ADD(PM2_W_R0, PM2_R0_DAC_PIXEL_MASK, 0xFF, "RAMDAC pixel mask");
@@ -270,6 +273,14 @@ int pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *s, struct 
     return n <= max ? n : -1;
 }
 
+/* The restore, blanked from its start to the BIOS's return. Its order (2026-12-11, the owner's report of a moment
+   of garbage at every restore): the Sync and the GP's own register first (FBWriteMask is the memory controller's
+   copy of FBHardwareWriteMask: TI's HRM 3.3.6, "can only be modified through the framebuffer write unit"; a write
+   at 1140h is lost); the RAMDAC's output off; video memory back while the mode's BypassWriteMask (all ones) is still
+   on (the found mask, 69ADF30Eh, would drop bits); then the clock and the RAMDAC, the palette, the cursor control
+   after the palette (its bits 3-2 are the cursor RAM's address bits 9-8, carried into by the shared write address:
+   a palette of 256 entries moves them by one, PM2MODE's 00 -> 04 and 08 -> 0C); then the timing; the VGA last;
+   the BIOS's mode; the output on. */
 int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w, int max)
 {
     uint8_t clk[3];
@@ -277,31 +288,26 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     (void)pm2_restore_clock(s, clk);
     ADD(PM2_W_STEP, 0, 0, "sync");
     ADD(PM2_W_SYNC, 0, 100000u, "Sync (skipped if the engine is dead)");
-    ADD(PM2_W_STEP, 0, 0, "cursor");
+    ADD(PM2_W_GP, PM2_FB_HARD_WRITE_MASK, s->fb_write_mask,
+        "FBHardwareWriteMask through the FIFO: FBWriteMask (1140h) as found");
+    ADD(PM2_W_SYNC, 0, 100000u, "Sync: the mask taken");
+    ADD(PM2_W_STEP, 0, 0, "blank");
+    ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | PM2_MC_DAC_POWER_DOWN,
+        "RAMDAC 1Eh DACPowerDown set: the output off until the BIOS's mode set has returned");
     ADD(PM2_W_DAC, PM2_DAC_CURSOR_CONTROL, 0, "RAMDAC 06h cursor control (off meanwhile)");
     ADD(PM2_W_STEP, 0, 0, "vram");
-    ADD(PM2_W_VRAM, 0, 1, "video memory written back (the masks and apertures still the mode's)");
-    ADD(PM2_W_STEP, 0, 0, "vga");
-    ADD(PM2_W_R0, PM2_R0_CHIP_CONFIG, s->chip_config, "ChipConfig (the SVGA on again)");
-    ADD(PM2_W_SR, PM2_SR_VGA_CONTROL, s->sr05, "SR05 (the VGA's display)");
-    ADD(PM2_W_GR, PM2_GR_MODE640, s->gr09, "GR09");
-    ADD(PM2_W_STEP, 0, 0, "timing");
-    ADD(PM2_W_R0, PM2_R0_VIDEO_CONTROL, s->vtg[11], "VideoControl");
-    ADD(PM2_W_R0, PM2_R0_HG_END, s->vtg[3], "HgEnd");
-    for (i = 0; i < 11; i++)
-        if (i != 3)
-            ADD(PM2_W_R0, PM2_R0_SCREEN_BASE + 8u * (uint32_t)i, s->vtg[i], vtg_names[i]);
-    ADD(PM2_W_R0, PM2_R0_VCLK_CTL, s->vclk_ctl, "VClkCtl");
+    ADD(PM2_W_VRAM, 0, 1, "video memory written back (blank; the mode's masks and apertures still on)");
     ADD(PM2_W_STEP, 0, 0, "clock");
+    ADD(PM2_W_R0, PM2_R0_VCLK_CTL, s->vclk_ctl, "VClkCtl");
     ADD(PM2_W_DAC, PM2_DAC_PIXCLK_A_M, clk[0], "RAMDAC 20h pixel clock A: M");
     ADD(PM2_W_DAC, PM2_DAC_PIXCLK_A_N, clk[1], "RAMDAC 21h pixel clock A: N");
     ADD(PM2_W_DAC, PM2_DAC_PIXCLK_A_P, clk[2], "RAMDAC 22h pixel clock A: P");
-    ADD(PM2_W_LOCK, PM2_DAC_PIXCLK_STATUS, 100000u, "RAMDAC 29h: the PLL's lock (reported)");
+    ADD(PM2_W_LOCK, PM2_DAC_PIXCLK_STATUS, 100000u, "RAMDAC 29h: the PLL's lock (checked: the clock is write-only)");
     ADD(PM2_W_STEP, 0, 0, "ramdac");
-    ADD(PM2_W_DAC, PM2_DAC_MISC_CONTROL, s->misc_control, "RAMDAC 1Eh misc control");
+    ADD(PM2_W_DAC, PM2_DAC_MISC_CONTROL, (uint32_t)s->misc_control | PM2_MC_DAC_POWER_DOWN,
+        "RAMDAC 1Eh misc control (as found, still blank)");
     ADD(PM2_W_DAC, PM2_DAC_MODE_CONTROL, s->mode_control, "RAMDAC 19h mode control");
     ADD(PM2_W_DAC, PM2_DAC_COLOR_MODE, s->colour_mode, "RAMDAC 18h colour mode");
-    ADD(PM2_W_DAC, PM2_DAC_CURSOR_CONTROL, s->cursor_control, "RAMDAC 06h cursor control");
     ADD(PM2_W_R0, PM2_R0_DAC_CURSOR_XL, s->cursor_pos[0], "RAMDAC cursor X low");
     ADD(PM2_W_R0, PM2_R0_DAC_CURSOR_XH, s->cursor_pos[1], "RAMDAC cursor X high");
     ADD(PM2_W_R0, PM2_R0_DAC_CURSOR_YL, s->cursor_pos[2], "RAMDAC cursor Y low");
@@ -309,16 +315,30 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     ADD(PM2_W_R0, PM2_R0_DAC_PIXEL_MASK, s->dac_pixel_mask, "RAMDAC pixel mask");
     ADD(PM2_W_STEP, 0, 0, "palette");
     ADD(PM2_W_PALETTE, 0, 0, "the palette found (768 bytes, 6-bit as read)");
+    ADD(PM2_W_DAC, PM2_DAC_CURSOR_CONTROL, s->cursor_control,
+        "RAMDAC 06h cursor control (after the palette, whose 256 entries carry into its bits 3-2)");
+    ADD(PM2_W_STEP, 0, 0, "timing");
+    ADD(PM2_W_R0, PM2_R0_VIDEO_CONTROL, s->vtg[11], "VideoControl");
+    ADD(PM2_W_R0, PM2_R0_HG_END, s->vtg[3], "HgEnd");
+    for (i = 0; i < 11; i++)
+        if (i != 3)
+            ADD(PM2_W_R0, PM2_R0_SCREEN_BASE + 8u * (uint32_t)i, s->vtg[i], vtg_names[i]);
+    ADD(PM2_W_STEP, 0, 0, "vga");
+    ADD(PM2_W_R0, PM2_R0_CHIP_CONFIG, s->chip_config, "ChipConfig (the SVGA on again)");
+    ADD(PM2_W_SR, PM2_SR_VGA_CONTROL, s->sr05, "SR05 (the VGA's display)");
+    ADD(PM2_W_GR, PM2_GR_MODE640, s->gr09, "GR09");
     ADD(PM2_W_STEP, 0, 0, "memory");
     ADD(PM2_W_R0, PM2_R0_APERTURE_ONE, s->aperture_one, "ApertureOne");
     ADD(PM2_W_R0, PM2_R0_APERTURE_TWO, s->aperture_two, "ApertureTwo");
     ADD(PM2_W_R0, PM2_R0_BYPASS_MASK, s->bypass_mask, "BypassWriteMask");
-    ADD(PM2_W_R0, PM2_R0_FB_WRITE_MASK, s->fb_write_mask, "FBWriteMask");
     ADD(PM2_W_R0, PM2_R0_DAC_WRITE_ADDR, s->dac_write_addr, "RAMDAC write address (the VGA DAC's index)");
     if (bios) {
         ADD(PM2_W_STEP, 0, 0, "bios");
         ADD(PM2_W_BIOS, 0, 0x0080u | s->bios_mode, "INT 10h AH=00h, the BIOS's mode | 80h (memory kept)");
     }
+    ADD(PM2_W_STEP, 0, 0, "unblank");
+    ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | (s->misc_control & PM2_MC_DAC_POWER_DOWN),
+        "RAMDAC 1Eh DACPowerDown as found: the output on (the BIOS's other bits kept)");
     return n <= max ? n : -1;
 }
 #undef ADD
@@ -330,7 +350,9 @@ static struct pm2_mode cur;
 static uint8_t *vram_copy;
 uint32_t pm2_vram_saved;
 uint32_t pm2_lock_us = 0xFFFFFFFFu;
-static int mismatches;
+struct pm2_close_state pm2_close;
+uint8_t pm2_bios_misc;
+static int mismatches, last_locked;
 static char mismatch_text[200];
 
 static void trace(const char *step, uint32_t a, uint32_t b)
@@ -341,10 +363,11 @@ static void trace(const char *step, uint32_t a, uint32_t b)
 
 static int lock_wait(uint32_t timeout_us)
 {
-    uint32_t t0 = sys_time_us();
+    pm2_wait w = { 0, 0, 0 };
+    const uint32_t t0 = sys_time_us();
     sys_delay_us(1000u);                        /* (the old lock's state first gone) */
     while (!(pm2_dac_read(PM2_DAC_PIXCLK_STATUS) & PM2_PLL_LOCKED))
-        if (sys_time_us() - t0 >= timeout_us) {
+        if (pm2_wait_over(&w, timeout_us, PM2_DAC_POLLS_PER_US * timeout_us)) {
             pm2_lock_us = 0xFFFFFFFFu;
             return -1;
         }
@@ -357,6 +380,7 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
 {
     static uint8_t pal[768];
     sys_rmregs r;
+    uint8_t was;
     int i;
     for (i = from; i < to; i++)
         switch (w[i].kind) {
@@ -369,11 +393,22 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
         case PM2_W_DAC:
             pm2_dac_write((uint8_t)w[i].reg, (uint8_t)w[i].value);
             break;
+        case PM2_W_DAC_MASK:
+            was = pm2_dac_read((uint8_t)w[i].reg);
+            pm2_dac_write((uint8_t)w[i].reg, (uint8_t)((was & ~(w[i].value >> 8)) | (w[i].value & (w[i].value >> 8))));
+            trace("dac-mask", was, pm2_dac_read((uint8_t)w[i].reg));
+            break;
         case PM2_W_SR:
             pm2_sr_write((uint8_t)w[i].reg, (uint8_t)w[i].value);
             break;
         case PM2_W_GR:
             pm2_gr_write((uint8_t)w[i].reg, (uint8_t)w[i].value);
+            break;
+        case PM2_W_GP:
+            if (!pm2_dead && pm2_fifo_wait(1) == 0)
+                pm2_wr(w[i].reg, w[i].value);
+            else
+                trace("gp-skipped (the engine is dead)", w[i].reg, w[i].value);
             break;
         case PM2_W_PALETTE:
             if (w[i].value)
@@ -383,7 +418,8 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
             pm2_palette_write(pal);
             break;
         case PM2_W_LOCK:
-            if (lock_wait(w[i].value) < 0) {
+            last_locked = lock_wait(w[i].value) == 0;
+            if (!last_locked) {
                 trace("pll-unlocked", w[i].value, pm2_dac_read(PM2_DAC_PIXCLK_STATUS));
                 if (stop_unlocked)
                     return -1;
@@ -402,6 +438,8 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
             memset(&r, 0, sizeof r);
             r.eax = w[i].value;
             (void)sys_rm_int(0x10, &r);
+            pm2_bios_misc = pm2_dac_read(PM2_DAC_MISC_CONTROL);
+            trace("bios-returned: RAMDAC 1Eh", pm2_bios_misc, 0);
             break;
         }
     return 0;
@@ -460,6 +498,14 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
     }
     trace("engine", 0, 0);
     pm2_engine_init();
+    if (!pm2_dead) {                            /* (the screen black before it is shown: block fills) */
+        trace("clear", m->pitch_px, m->height);
+        pm2_set_clip(0, 0, (int)m->width, (int)m->height);
+        pm2_fill(0, 0, (int)m->width, (int)m->height, 0);
+        (void)pm2_sync(1000000u);
+    }
+    trace("unblank", 0, 0);
+    pm2_dac_write(PM2_DAC_MISC_CONTROL, m->misc_control);
     return pm2_dead ? -1 : 0;
 }
 
@@ -493,8 +539,11 @@ static void differ(const char *name, uint32_t was, uint32_t now)
     }
 }
 
-/* What the restore wrote, read back (before the BIOS's call, which may change things of its own) */
-static void compare(const uint8_t clk[3])
+/* What the restore wrote, read back (before the BIOS's call, which may change things of its own). Left out, each
+   for its reason: pixel clock A, write-only (TI's HRM 3.6.18-20: "Write"; bench E reads 00 whatever was written),
+   its lock checked instead (RAMDAC 29h bit 4 within 100 ms); misc control's bit 0, still set (blank) until the
+   unblank, which is checked after it. */
+static void compare(void)
 {
     static struct pm2_state now;
     int i;
@@ -505,7 +554,7 @@ static void compare(const uint8_t clk[3])
     SAME(aperture_one, "ApertureOne");
     SAME(aperture_two, "ApertureTwo");
     SAME(bypass_mask, "BypassWriteMask");
-    SAME(fb_write_mask, "FBWriteMask");
+    SAME(fb_write_mask, pm2_dead ? "FBWriteMask(the engine dead: not put back)" : "FBWriteMask");
     SAME(chip_config, "ChipConfig");
     SAME(vclk_ctl, "VClkCtl");
     for (i = 0; i < 11; i++)
@@ -517,39 +566,67 @@ static void compare(const uint8_t clk[3])
     SAME(cursor_control, "DAC06");
     SAME(colour_mode, "DAC18");
     SAME(mode_control, "DAC19");
-    SAME(misc_control, "DAC1E");
+    if ((now.misc_control ^ found.misc_control) & ~PM2_MC_DAC_POWER_DOWN)
+        differ("DAC1E", found.misc_control, now.misc_control);
     SAME(sr05, "SR05");
     SAME(gr09, "GR09");
     for (i = 0; i < 4; i++)
         if (now.cursor_pos[i] != found.cursor_pos[i])
             differ("CursorPos", found.cursor_pos[i], now.cursor_pos[i]);
-    for (i = 0; i < 3; i++)
-        if (now.clk[i] != clk[i])
-            differ("ClockA", clk[i], now.clk[i]);
+    if (!last_locked)
+        differ("ClockA-unlocked", PM2_PLL_LOCKED, now.pixclk_status);
     if (memcmp(now.palette, found.palette, sizeof now.palette) != 0)
         differ("Palette", 0, 0);
 #undef SAME
 }
 
+/* The engine as the restore finds it: a Sync, then a look (the SiS 6326 lane's lesson: a close must leave the
+   engine idle, and say so if it can't) */
+static void close_check(void)
+{
+    memset(&pm2_close, 0, sizeof pm2_close);
+    pm2_close.checked = 1;
+    pm2_close.dead = pm2_dead;
+    if (!pm2_dead)
+        pm2_close.synced = pm2_sync(100000u) == 0;
+    pm2_close.in_fifo_space = pm2_rd(PM2_R0_IN_FIFO_SPACE);
+    pm2_close.fifo_discon = pm2_rd(PM2_R0_FIFO_DISCON);
+    pm2_close.dma_count = pm2_rd(PM2_R0_DMA_COUNT);
+    pm2_close.error_flags = pm2_rd(PM2_R0_ERROR_FLAGS);
+    pm2_close.idle = !pm2_dead && pm2_close.synced && !(pm2_close.dma_count & 0xFFFFu)
+                     && pm2_close.in_fifo_space >= pm2.fifo_idle && !(pm2_close.fifo_discon & 0x80000000u);
+    trace(pm2_close.idle ? "engine-idle" : "engine-not-idle", pm2_close.in_fifo_space, pm2_close.fifo_discon);
+}
+
 void pm2_text_mode_ex(int bios)
 {
     struct pm2_write w[PM2_MAX_WRITES];
-    uint8_t clk[3];
+    uint8_t misc;
     int n, b;
     if (!in_mode || !pm2.r0)
         return;
     in_mode = 0;                                /* (once: the exit and fault hooks may call it again) */
+    close_check();
     n = pm2_restore_writes(&found, bios, w, PM2_MAX_WRITES);
     if (n < 0)
         return;
     for (b = 0; b < n && w[b].kind != PM2_W_BIOS; b++)
         ;
-    while (b > 0 && w[b - 1].kind == PM2_W_STEP)    /* (the "bios" step announced with its call) */
+    if (b == n)                                 /* (no BIOS call: compare before the unblank) */
+        for (b = 0; b < n && !(w[b].kind == PM2_W_STEP && !strcmp(w[b].name, "unblank")); b++)
+            ;
+    while (b > 0 && w[b - 1].kind == PM2_W_STEP)    /* (the step announced with its call) */
         b--;
+    last_locked = 1;
     run(w, 0, b, 0);
-    (void)pm2_restore_clock(&found, clk);
-    compare(clk);
+    compare();
+    /* (the compare read the palette back: if reads carry into the cursor control's bits 3-2 as writes do, TI's
+       HRM 5.7 "the same procedure", it is put back once more) */
+    pm2_dac_write(PM2_DAC_CURSOR_CONTROL, found.cursor_control);
     run(w, b, n, 0);
+    misc = pm2_dac_read(PM2_DAC_MISC_CONTROL);
+    if ((misc ^ found.misc_control) & PM2_MC_DAC_POWER_DOWN)
+        differ("DAC1E-unblank", found.misc_control, misc);
 }
 
 void pm2_text_mode(void) { pm2_text_mode_ex(1); }
@@ -587,14 +664,15 @@ int pm2_queued_pending(void) { return (pm2_rd(PM2_R0_VIDEO_CONTROL) & PM2_VC_GP_
 
 int pm2_vsync_wait(uint32_t timeout_us)
 {
-    const uint32_t t0 = sys_time_us(), vb = cur.vb_end;
+    pm2_wait w = { 0, 0, 0 };
+    const uint32_t vb = cur.vb_end;
     if (!in_mode || !vb)
         return -1;
     while ((pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu) < vb)  /* (out of this blank first) */
-        if (sys_time_us() - t0 >= timeout_us)
+        if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * timeout_us))
             return -1;
     while ((pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu) >= vb)
-        if (sys_time_us() - t0 >= timeout_us)
+        if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * timeout_us))
             return -1;
     return 0;
 }

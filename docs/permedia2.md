@@ -107,7 +107,7 @@ mode, as X.Org's `pm2_dac.c` and NetBSD's `pm2fb` do, with the standard VESA tim
 GLOS's desktop takes only VBE modes with a linear frame buffer, so on this card alone it has none (text console and
 SSH); GLOS's own-modes path could take PM1's mode set later.
 
-## PM1: the layer, its modes and 2D (written 2026-12-11, not yet run)
+## PM1: the layer, its modes and 2D (written 2026-12-11; run the same day, below)
 
 PM0 settled the first question: the BIOS's VBE has no linear modes, so the layer sets its modes itself, as X.Org's
 `pm2_dac.c` does. Everything here is built and host-tested; the card has not run any of it yet.
@@ -170,7 +170,8 @@ list): first the state is read (every register below, the RAMDAC's indexed ones,
 SR05, GR09, the BIOS's mode) and all 4 MB of video memory copied (the SVGA keeps its text and fonts there), then:
 
 1. *memory:* ApertureOne = 0, ApertureTwo = 0 (standard views), BypassWriteMask = FFFFFFFFh (bench E's reads
-   69ADF30Eh: the CPU's writes through the apertures would otherwise lose bits), FBWriteMask = FFFFFFFFh;
+   69ADF30Eh: the CPU's writes through the apertures would otherwise lose bits); FBWriteMask is the GP's
+   (FBHardwareWriteMask, all ones, at the engine's set-up: a write at 1140h is lost, below);
 2. *timing:* VideoControl = 0, HgEnd, ScreenBase = 0 (after HgEnd: TI), ScreenStride, HTotal, HbEnd, HsStart, HsEnd,
    VTotal, VbEnd, VsStart, VsEnd;
 3. *clock:* VClkCtl = found & ~3 (clock A, the RAMDAC's recovery time kept), RAMDAC 20h = M, 21h = N, 22h = P | 8;
@@ -184,13 +185,11 @@ SR05, GR09, the BIOS's mode) and all 4 MB of video memory copied (the SVGA keeps
 Then the 2D engine's state through the FIFO (X.Org's `Permedia2InitializeEngine`, only the registers TI lists for the
 Permedia 2) and a Sync. MemConfig, MemControl, the memory clock and clocks B and C are never written.
 
-**The restore** (`pm2_restore_writes`, printed too): a Sync (unless the engine is dead); the cursor off; video memory
-written back (while the masks and apertures are still the mode's); ChipConfig, SR05, GR09 as found; VideoControl, HgEnd,
-then ScreenBase and the other timing registers, VClkCtl as found; clock A (as read back if it reads as a running PLL:
-the enable set, 10-150 MHz; else TI's power-on 1Ch 02h 0Bh, 25.06 MHz), its lock reported; RAMDAC 1Eh, 19h, 18h, 06h,
-the cursor position, the pixel mask; the palette found (6-bit); the apertures and both masks; the RAMDAC's write
-address (the VGA DAC's index); everything read back and compared with what was found; then INT 10h with the BIOS's
-mode | 80h (memory kept), unless `nobios`. The exit, Ctrl-Break and fault hooks of every probe run the same restore.
+**The restore** (`pm2_restore_writes`, printed too) was first written as a Sync, the cursor off, video memory, the
+VGA's registers, the timing, the clock, the RAMDAC, the palette, the masks, the check, then INT 10h with the BIOS's
+mode | 80h (memory kept), unless `nobios`. Its order changed after the first runs ("PM1 on the card", below: blank
+throughout, the clock and the RAMDAC before the timing, the VGA last). The exit, Ctrl-Break and fault hooks of every
+probe run the same restore.
 
 ### The display and the cursor
 
@@ -248,3 +247,102 @@ call alone, so nothing goes through INT 10h while the SVGA is off.
   Color register against FBSourceData for images, block fills with MemConfig's single-cycle block writes off.
 
 Results follow after the bench runs.
+
+## PM1 on the card (the tualatin, 2026-12-11, 7308273, the owner watching)
+
+| Probe | Result |
+|---|---|
+| `PM2MODE 640x480x16@60` | the layer's own mode: the PLL (C5 0E 0B, 25.18 MHz) locked in 1 ms; LineCount gives a 16,678 µs frame (the mode's 16,683); the bars right (the missing right border was the monitor's trim) |
+| `PM2FLIP` | all three paths steady: ScreenBase then BypassPending, pending ~6.7 ms on average; ScreenBase in the blank, 31 µs; SuspendUntilFrameBlank through the FIFO, likewise (its data in ScreenBase's 8-byte units) |
+| `PM2CURS` | right: the colours in TI's order (red first), the clip at the edges working |
+| `PM2TWOD 8 16 32` | 30 PASS: every 2D way byte-exact against `sw2d.c`, ErrorFlags 0 throughout |
+
+The horizontal timing is in 4-pixel units as computed (640x480x16: HTotal C7h, HbEnd 28h, HsStart 4, HsEnd 1Ch).
+Logs: `out/bench/tualatin/{pm2mode-1,pm2mode-2,pm2flip-1,pm2curs-1,pm2twod-1}-*/files/*.TXT`.
+
+### The restore's check, and what it found
+
+Every probe's `restore` test failed, on the same registers. None was a register left wrong by accident; each is
+now either put back exactly or checked another way.
+
+- **RAMDAC 06h (cursor control): found 08, read 0C (first run); found 00, read 04 (every later run).** Bits 3-2 are
+  the cursor RAM's address bits 9-8 (TI's HRM 3.6.13, 5.7). The RAM's write address register is the palette's
+  write address, and the HRM says its increment "is also carried through" into those bits. Writing the palette's
+  256 entries wraps the address once, so it adds one there: 4 in the register. The restore wrote 06h before the
+  palette. **Fix:** 06h is written after the palette, and once more after the check's own palette reads (TI says
+  reads use "the same procedure"). It is compared exactly. The cursor's load already sets those bits itself.
+- **Pixel clock A (RAMDAC 20h-22h): written 1C 02 0B, read 00 00 00.** TI marks the nine clock registers "Write"
+  (HRM 3.6.18-3.6.26), and on bench E they read 00 whatever was written (PM2MODE's state line: A, B and C all 00).
+  The comparison was a false failure. **Fix:** they are not compared. The restore's PLL lock (RAMDAC 29h bit 4,
+  waited for up to 100 ms) is checked instead and fails the test as `ClockA-unlocked`. Since the read-back is
+  never a running PLL, the restore always writes TI's power-on clock A (25.06 MHz); the BIOS's mode set after it
+  brings the text mode's own clock.
+- **FBWriteMask (1140h): found 7FFF33FD, read FFFFFFFF (the first run after power-on only).** TI's HRM 3.3.6:
+  FramebufferWriteMask "can be read from the bypass, but can only be modified through framebuffer write unit in the
+  graphics core". Its reset value is undefined (7FFF33FD was the power-on garbage). `pm2_engine_init` writes the
+  GP's FBHardwareWriteMask = FFFFFFFF through the FIFO, which is what set it. The restore's direct write at 1140h
+  was ignored, and so was the mode set's (removed). Every later run found FFFFFFFF, so only that first run
+  showed it. **Fix:** the restore writes FBHardwareWriteMask = the value found, through the FIFO, then a Sync, as
+  its first step. If the engine is dead it can't, and the check says `FBWriteMask(the engine dead: not put back)`.
+
+### The garbage at each restore, and the blank
+
+The owner saw garbled graphics or static for a moment as each probe went back to text mode. The old order explains
+it:
+- video memory was written back while the GP still displayed 640x480x16, so the text mode's planes and fonts
+  showed as 16-bit pixels for the length of the 4 MB copy;
+- then the VGA was switched on while the RAMDAC was still in 565 GUI colour mode and clock A still the mode's.
+
+**What the restore does now** (`pm2_restore_writes`; PM2MODE prints it), blank from its start until the BIOS's mode
+set has returned:
+
+1. **sync:** a Sync; FBHardwareWriteMask as found through the FIFO; a Sync.
+2. **blank:** RAMDAC 1Eh bit 0, DACPowerDown (HRM 3.6.17), set by a read-modify-write; the cursor off. Both
+   display paths (the SVGA's and the GP's timing generator) go out through the RAMDAC, so this one bit blanks across
+   the hand-over. The syncs keep running, so the monitor stays locked to 640x480 until the VGA's timing takes over.
+3. **vram:** video memory written back, invisible now. It goes while the mode's BypassWriteMask (all ones) is still
+   on: the found mask (69ADF30Eh) would drop bits. Through the standard aperture it is raw memory, so it doesn't
+   matter which path displays. The BIOS's mode 3 | 80h keeps memory and reloads only the font, so the DOS screen's
+   text comes back from this copy.
+4. **clock:** VClkCtl, clock A, its lock.
+5. **ramdac:** 1Eh as found with bit 0 still set, 19h, 18h (the VGA's colour mode), the cursor position, the pixel
+   mask; then the palette; then 06h.
+6. **timing:** VideoControl as found (0: the GP's video off), then the timing registers.
+7. **vga:** ChipConfig, SR05, GR09.
+8. **memory:** the apertures, BypassWriteMask, the RAMDAC's write address; then the check (`compare`).
+9. **bios:** INT 10h with the BIOS's mode | 80h. Then 1Eh is read and logged (`bios-returned: RAMDAC 1Eh`, and in
+   the `restore` line) to show whether the BIOS writes it.
+10. **unblank:** 1Eh bit 0 as found, the BIOS's other bits kept; checked (`DAC1E-unblank`).
+
+The mode set is blanked the same way: 1Eh bit 0 set first, kept through its RAMDAC writes, and cleared after the
+engine has cleared the screen black (block fills). So the text mode's memory is never shown as pixels on the way
+in either. Each step is a `<NAME>-STEP` line (`blank`, `dac-mask` with 1Eh before and after, `unblank`).
+
+**To watch on the next tualatin session:** each probe's switch back to text mode should go dark, then straight to
+the DOS screen, with no garbage; the way in should be dark until the probe's first picture. If garbage still shows,
+DACPowerDown doesn't blank on this board: the logs' `dac-mask` lines say whether the bit stuck.
+
+### The waits (the SiS 6326 lane's lesson)
+
+The P3's SiS runs showed that a wait reading the clock after every poll is slow under GLOS. Each DJGPP `uclock()`
+traps on its PIT reads, `cli` and `sti`, costing tens of µs. Its time can also leap when the ticks GLOS held back
+during a BIOS call arrive at once, which ends a wait early. Every wait in the layer now goes through `pm2_wait_over`
+(`wait.c`):
+- 256 polls before the clock is read at all, then one read every 64 polls;
+- over only when the clock says the time is over **and** enough polls have run that it really is: 4 a µs of the
+  bound for one register (InFIFOSpace, OutFIFOWords, DMACount, LineCount, ResetStatus), 1 a µs for a RAMDAC indexed
+  read (the PLL's lock).
+
+This covers the FIFO's room, the Sync (the DMA count and the output FIFO), the PLL's lock, the retrace, the RAMDAC's
+room and the reset check at `pm2_map`. `pm2_line_sample` still reads the clock at every sample, because measuring
+time is its purpose. The host test (`test_pm2_mode`'s `test_wait_clock`) checks the three rules: no clock read in
+the first 256 polls; a 600 ms jump doesn't end a wait; a real time-out does. The probes print `<NAME>-WAITS` (polls
+and clock reads) at the end.
+
+### The engine at close
+
+The restore now checks the engine before anything else (`pm2_close`): a Sync, then DMACount 0, InFIFOSpace back to
+its idle room (258 on bench E) and FIFODiscon's GP-active bit clear. A `<NAME>-STEP engine-idle` or
+`engine-not-idle` line gives InFIFOSpace and FIFODiscon. Every probe's `engine-idle` test passes only when the
+engine was idle, and its line gives the registers and whether the engine was already dead. A dead engine is still
+restored by its direct registers. Only FBWriteMask, which needs the FIFO, can't be.

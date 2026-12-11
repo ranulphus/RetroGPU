@@ -41,14 +41,15 @@ int pm2_find(void)
 
 int pm2_map(void)
 {
-    uint32_t mcf, t0;
+    pm2_wait w = { 0, 0, 0 };
+    uint32_t mcf;
     if (!pm2.r0_phys || !pm2.fb_phys || !(pm2.pci_command & 0x0002))     /* (memory decoding as the BIOS left it) */
         return -1;
     pm2.r0 = (volatile uint32_t *)sys_map_phys(pm2.r0_phys, PM2_R0_MAP_BYTES);
     if (!pm2.r0)
         return -1;
-    t0 = sys_time_us();                         /* (a software reset under way: the chip not to be used yet) */
-    while ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u) && sys_time_us() - t0 < 10000u)
+    while ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u)    /* (a software reset under way: not to be used yet) */
+           && !pm2_wait_over(&w, 10000u, PM2_POLLS_PER_US * 10000u))
         ;
     mcf = pm2_rd(PM2_R0_MEM_CONFIG);
     if ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u) || mcf == 0xFFFFFFFFu) {
@@ -80,11 +81,10 @@ void pm2_unmap(void)
    bounded wait here, none once the engine is dead (the RAMDAC's own registers don't go through the FIFO). */
 static void dac_room(void)
 {
-    uint32_t t0;
-    if (pm2_dead || pm2_rd(PM2_R0_IN_FIFO_SPACE) != 0)
+    pm2_wait w = { 0, 0, 0 };
+    if (pm2_dead)
         return;
-    t0 = sys_time_us();
-    while (pm2_rd(PM2_R0_IN_FIFO_SPACE) == 0 && sys_time_us() - t0 < 2000u)
+    while (pm2_rd(PM2_R0_IN_FIFO_SPACE) == 0 && !pm2_wait_over(&w, 2000u, PM2_POLLS_PER_US * 2000u))
         ;
 }
 

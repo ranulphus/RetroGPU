@@ -179,7 +179,7 @@ DJ_SRC_PM2PROBE := tests/pm2/pm2probe.c
 # start, 2D through the rectangle primitive, the RAMDAC's cursor. PM2MODE (one mode, colour bars, the PLL and
 # timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
 # (watched).
-PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
+PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
             hal/src/mode/timing.c
 build/djgpp/libpm2.a: $(PM2_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@

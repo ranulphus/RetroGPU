@@ -87,7 +87,8 @@ static void print_plan(const struct pm2_mode *m)
 
 static void print_writes(const char *tag, const struct pm2_write *w, int n)
 {
-    static const char *const kind[] = { "step", "r0", "dac", "sr", "gr", "palette", "lock", "vram", "sync", "bios" };
+    static const char *const kind[] = { "step", "r0", "dac", "sr", "gr", "palette", "lock", "vram", "sync", "bios",
+                                        "dacmask", "gp" };
     int i;
     for (i = 0; i < n; i++)
         if (w[i].kind == PM2_W_STEP)
@@ -223,7 +224,8 @@ int main(int argc, char **argv)
     say("PM2MODE-WRITE the mode set, in order (video memory, %lu KB, kept first):",
         (unsigned long)(pm2.vram_bytes >> 10));
     print_writes("PM2MODE-WRITE", wset, nset);
-    say("PM2MODE-WRITE then the 2D engine's state through the FIFO (pm2_engine_init) and a Sync");
+    say("PM2MODE-WRITE then the 2D engine's state through the FIFO (pm2_engine_init) and a Sync, the screen cleared "
+        "black by the engine, and RAMDAC 1Eh = %02x (the output on)", m.misc_control);
     say("PM2MODE-RESTORE at the end, in order:");
     print_writes("PM2MODE-RESTORE", wrest, nrest);
     check("plan", 1, "%ux%ux%u@%u: PLL %02x %02x %02x, %lu Hz", w, h, bpp, m.hz, m.pll.m, m.pll.n,

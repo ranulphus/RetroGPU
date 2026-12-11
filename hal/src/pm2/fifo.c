@@ -4,7 +4,8 @@
  * no write needs it, and a stuck engine then costs lost writes, never a held PCI bus. The Sync is TI's (and X.Org's
  * Permedia2Sync, NetBSD's pm2fb_flush_engine): FilterMode passing the Sync tag, Sync, the output FIFO read until the
  * tag comes back, every read only when OutFIFOWords says a word is there (a read of the empty output FIFO is the
- * hazard PM0 kept away from). Every wait bounded; one that runs out marks the engine dead. */
+ * hazard PM0 kept away from). Every wait bounded (wait.c's clock: polls first, the clock seldom, both must say
+ * the time is over); one that runs out marks the engine dead. */
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
@@ -23,14 +24,11 @@ static void stuck(const char *what, uint32_t a)
 
 int pm2_fifo_wait(unsigned n)
 {
-    uint32_t t0;
+    pm2_wait w = { 0, 0, 0 };
     if (pm2_dead || !pm2.r0)
         return -1;
-    if (pm2_rd(PM2_R0_IN_FIFO_SPACE) >= n)
-        return 0;
-    t0 = sys_time_us();
     while (pm2_rd(PM2_R0_IN_FIFO_SPACE) < n)
-        if (sys_time_us() - t0 >= FIFO_TIMEOUT_US) {
+        if (pm2_wait_over(&w, FIFO_TIMEOUT_US, PM2_POLLS_PER_US * FIFO_TIMEOUT_US)) {
             stuck("fifo-stuck", n);
             return -1;
         }
@@ -39,13 +37,13 @@ int pm2_fifo_wait(unsigned n)
 
 int pm2_sync(uint32_t timeout_us)
 {
-    uint32_t t0, w;
+    pm2_wait w = { 0, 0, 0 };
+    uint32_t v;
     unsigned extra = 0;
     if (pm2_dead || !pm2.r0)
         return -1;
-    t0 = sys_time_us();
     while (pm2_rd(PM2_R0_DMA_COUNT) & 0xFFFFu)
-        if (sys_time_us() - t0 >= timeout_us) {
+        if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * timeout_us)) {
             stuck("sync-dma", pm2_rd(PM2_R0_DMA_COUNT));
             return -1;
         }
@@ -55,12 +53,12 @@ int pm2_sync(uint32_t timeout_us)
     pm2_wr(PM2_SYNC, 0);
     for (;;) {
         while (pm2_rd(PM2_R0_OUT_FIFO_WORDS) == 0)
-            if (sys_time_us() - t0 >= timeout_us) {
+            if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * timeout_us)) {
                 stuck("sync-timeout", extra);
                 return -1;
             }
-        w = pm2.r0[PM2_R0_OUT_FIFO >> 2];       /* (OutFIFOWords said a word is there) */
-        if (w == PM2_SYNC_TAG)
+        v = pm2.r0[PM2_R0_OUT_FIFO >> 2];       /* (OutFIFOWords said a word is there) */
+        if (v == PM2_SYNC_TAG)
             break;
         if (++extra > 4096u) {                  /* (a stream that isn't ours: give up) */
             stuck("sync-flood", extra);

@@ -142,11 +142,20 @@ static void pm2u_end(int bios)
     char why[200];
     int n;
     if (pm2_in_mode()) {
-        say("%s-STEP restore (the state found, video memory, then %s)", pm2u_name,
-            bios ? "the BIOS's own mode number | 80h" : "no BIOS call");
+        say("%s-STEP restore (blank: the engine checked, video memory, the clock and RAMDAC, the timing, the VGA, "
+            "then %s; unblank)", pm2u_name, bios ? "the BIOS's own mode number | 80h" : "no BIOS call");
         pm2_text_mode_ex(bios);
         n = pm2_restore_mismatches(why, sizeof why);
-        check("restore", n == 0, "%d registers read back other than found%s%s", n, n ? ": " : "", n ? why : "");
+        check("engine-idle", pm2_close.idle, "at the restore: %s; InFIFOSpace %lu (idle %lu), FIFODiscon %08lx, "
+              "DMACount %08lx, ErrorFlags %08lx", pm2_close.dead ? "the engine already dead" : pm2_close.synced ?
+              "the Sync came back" : "the Sync failed", (unsigned long)pm2_close.in_fifo_space,
+              (unsigned long)pm2.fifo_idle, (unsigned long)pm2_close.fifo_discon,
+              (unsigned long)pm2_close.dma_count, (unsigned long)pm2_close.error_flags);
+        check("restore", n == 0, "%d registers read back other than found%s%s (pixel clock A write-only: its lock "
+              "checked; the BIOS left RAMDAC 1Eh %02x before the unblank)", n, n ? ": " : "", n ? why : "",
+              pm2_bios_misc);
+        say("%s-WAITS %lu polls, %lu clock reads", pm2u_name, (unsigned long)pm2_wait_polls,
+            (unsigned long)pm2_wait_clocks);
     }
     pm2_unmap();
 }
