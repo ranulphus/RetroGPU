@@ -52,15 +52,40 @@ void sisrun_step(const char *fmt, ...)
     hx_log("%s-STEP %d %s", sisrun_prog, ++nstep, buf);
 }
 
+/* What the last mode search found, and why (sis_vbe_diag) */
+static void vbe_line(const char *when)
+{
+    const sis_vbe_diag_t *d = &sis_vbe_diag;
+    hx_log("%s-VBE %s: %s; 4F00 AX=%04x sig=\"%.4s\" ver=%x.%x list at %04x:%04x, %d modes; 4F01 failed %d (first "
+           "%03x AX=%04x), not graphics+LFB %d, other depths %d, usable %d%s%s", sisrun_prog, when,
+           d->bios_state ? "the BIOS's own SR05/SR0B/SR27 for the calls" : "nothing changed yet", d->ax_4f00, d->sig,
+           d->version >> 8, d->version & 0xFF, d->list_seg, d->list_off, d->listed, d->info_failed,
+           d->first_fail_mode, d->first_fail_ax, d->not_lfb, d->other_depth, d->usable, d->why ? ": " : "",
+           d->why ? d->why : "");
+}
+
+static void engine_line(const char *when)
+{
+    hx_log("%s-ENGINE %s: 82AA=%04x 82A8=%04x 8280=%08lx 8284=%08lx (sr06=%02x sr0b=%02x sr27=%02x)%s", sisrun_prog,
+           when, sis_rd16(SIS_2D_CMD), sis_rd16(SIS_2D_QSTATUS), (unsigned long)sis_rd32(SIS_2D_SRC),
+           (unsigned long)sis_rd32(SIS_2D_DST), sis_sr_read(SIS_SR_GFX_MODE), sis_sr_read(SIS_SR_MISC1),
+           sis_sr_read(SIS_SR_ENGINE), sis_dead ? " -- the engine stopped: " : "", sis_dead ? sis_dead_why : "");
+}
+
 int sisrun_open(void)
 {
     const uint8_t *s = sis_found_sr;
-    sisrun_step("find the 6326 on PCI, open SR05, the MMIO window on (SR0B D[6:5]=3, SR27 D6), map BAR0 and BAR1");
+    sis_mode m[64];
+    sisrun_step("find the 6326 on PCI");
     if (sis_find() < 0) {
         hx_test("map", 0, "no SiS 6326 (1039:6326) on PCI");
         hx_done(1);
         return -1;
     }
+    sisrun_step("list the VBE modes (4F00, 4F01 each) before anything is changed");
+    (void)sis_list_modes(m, 64);
+    vbe_line("before the layer opens the chip");
+    sisrun_step("open SR05, the MMIO window on (SR0B D[6:5]=3, SR27 D6), map BAR0 and BAR1");
     if (sis_map() < 0) {
         hx_test("map", 0, "6326 at %d:%d: BAR0 %08lx or BAR1 %08lx not mapped", sis.bus, sis.dev,
                 (unsigned long)sis.fb_phys, (unsigned long)sis.mmio_phys);
@@ -80,9 +105,7 @@ int sisrun_open(void)
     hx_log("%s-FOUND sr05=%02x sr06=%02x sr0a=%02x sr0b=%02x sr0c=%02x sr20=%02x sr21=%02x sr27=%02x sr2c=%02x "
            "sr2f=%02x sr32=%02x sr38=%02x sr3c=%02x sr3d=%02x", sisrun_prog, s[0x05], s[0x06], s[0x0A], s[0x0B],
            s[0x0C], s[0x20], s[0x21], s[0x27], s[0x2C], s[0x2F], s[0x32], s[0x38], s[0x3C], s[0x3D]);
-    hx_log("%s-ENGINE idle 82AA=%04x 82A8=%04x 8284 D31=%lu (MMIO on: sr0b=%02x sr27=%02x)", sisrun_prog,
-           sis_rd16(SIS_2D_CMD), sis_rd16(SIS_2D_QSTATUS), (unsigned long)(sis_rd32(SIS_2D_DST) >> 31),
-           sis_sr_read(SIS_SR_MISC1), sis_sr_read(SIS_SR_ENGINE));
+    engine_line("in text mode, the window on (the P3 read ffff here: it may decode only in a graphics mode)");
     return 0;
 }
 
@@ -93,9 +116,11 @@ int sisrun_mode(int w, int h, int bpp, sis_mode *m)
     sisrun_step("find a %dx%dx%d VBE mode and set it (4F02 with the LFB bit), the layer's registers after it%s", w, h,
                 bpp, sis_tq_wanted ? ", the Turbo Queue on" : "");
     if (sis_find_mode(w, h, bpp, m) < 0) {
+        vbe_line("the mode search");
         hx_test(n, 0, "no %dx%dx%d mode with a linear frame buffer", w, h, bpp);
         return -1;
     }
+    vbe_line("the mode search");
     if (sis_set_mode(m) < 0) {
         hx_test(n, 0, "mode %03x: 4F02 failed", m->mode);
         return -1;
@@ -104,6 +129,7 @@ int sisrun_mode(int w, int h, int bpp, sis_mode *m)
             "queue %s", m->mode, m->pitch_bytes, sis_sr_read(SIS_SR_GFX_MODE), sis_sr_read(SIS_SR_MISC1),
             sis_sr_read(SIS_SR_LFB_BASE), sis_sr_read(SIS_SR_LFB_CTRL), sis_sr_read(SIS_SR_ENGINE),
             sis_sr_read(SIS_SR_TQ_BASE), sis_sr_read(SIS_SR_TQ_SPLIT), sis.tq ? "on" : "off");
+    engine_line("after the mode set");
     return 0;
 }
 

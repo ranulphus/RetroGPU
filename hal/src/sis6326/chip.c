@@ -198,11 +198,8 @@ void sis_unmap(void)
     size_t i;
     if (sis.mode_bpp)
         sis_text_mode();
-    else if (sis.mmio && !sis_dead) {
-        (void)sis_sync(SIS_WAIT_US);
-        if (sis.tq)
-            (void)sis_tq(0);
-    }
+    else if (sis.tq)
+        (void)sis_tq(0);
     if (sis.fb)
         sys_unmap_phys(sis.fb, sis.fb_bytes);
     if (sis.mmio)
@@ -240,46 +237,101 @@ void sis_unmap(void)
 
 static uint8_t *vbuf;
 static uint16_t vseg;
+sis_vbe_diag_t sis_vbe_diag;
+
+/* INT 10h with the BIOS's own state: while the layer has the chip, the engine idled, then SR05's lock, SR0B's MMIO
+ * window and SR27's queue and engine bits as found for the call, and the layer's put back after it (the P3's first
+ * SISTWOD, 2026-12-11: with SR05 open, SR0B = 64h and SR27 = 70h no mode came back, where SISPROBE, its VBE calls
+ * made as the BIOS left the chip, listed 44). -1 when the DPMI host's call itself fails. */
+static int bios_int10(sys_rmregs *r)
+{
+    const int own = kept;
+    uint8_t s0b = 0, s27 = 0;
+    int rc;
+    if (own) {
+        if (sis.mmio && sis.mode_bpp && !sis_dead)
+            (void)sis_sync(SIS_WAIT_US);
+        s0b = sis_sr_read(SIS_SR_MISC1), s27 = sis_sr_read(SIS_SR_ENGINE);
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((s27 & 0x3F) | (sis_found_sr[SIS_SR_ENGINE] & 0xC0)));
+        sis_sr_write(SIS_SR_MISC1, (uint8_t)((s0b & ~0x60) | (sis_found_sr[SIS_SR_MISC1] & 0x60)));
+        sis_sr_write(SIS_SR_LOCK, sis_found_sr[SIS_SR_LOCK] == 0xA1 ? 0x86 : 0x00);
+    }
+    rc = sys_rm_int(0x10, r);
+    if (own) {
+        unlock();
+        sis_sr_write(SIS_SR_MISC1, (uint8_t)((sis_sr_read(SIS_SR_MISC1) & ~0x60) | (s0b & 0x60)));
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & 0x3F) | (s27 & 0xC0)));
+    }
+    return rc;
+}
 
 static int vbe(sys_rmregs *r)
 {
-    if (sys_rm_int(0x10, r) < 0)
+    if (bios_int10(r) < 0)
         return -1;
     return (r->eax & 0xFFFF) == 0x004F ? 0 : -1;
 }
 
 int sis_list_modes(sis_mode *out, int max)
 {
+    sis_vbe_diag_t *d = &sis_vbe_diag;
     sys_rmregs r;
     uint16_t list[200];
     const uint16_t *ml;
-    int n = 0, i, k = 0;
-    if (!vbuf && !(vbuf = (uint8_t *)sys_dos_alloc(1024, &vseg)))
+    int n = 0, i, k = 0, rc;
+    memset(d, 0, sizeof *d);
+    d->bios_state = kept;
+    if (!vbuf && !(vbuf = (uint8_t *)sys_dos_alloc(1024, &vseg))) {
+        d->why = "no DOS memory for the VBE blocks";
         return 0;
+    }
     memset(vbuf, 0, 512);
     memcpy(vbuf, "VBE2", 4);
     memset(&r, 0, sizeof r);
     r.eax = 0x4F00, r.es = vseg, r.edi = 0;
-    if (vbe(&r) < 0 || memcmp(vbuf, "VESA", 4) != 0)
+    rc = bios_int10(&r);
+    d->ax_4f00 = (uint16_t)r.eax;
+    memcpy(d->sig, vbuf, 4);
+    d->version = (uint16_t)(vbuf[4] | (vbuf[5] << 8));
+    d->list_seg = (uint16_t)(vbuf[16] | (vbuf[17] << 8)), d->list_off = (uint16_t)(vbuf[14] | (vbuf[15] << 8));
+    if (rc < 0) {
+        d->why = "the DPMI host's INT 10h call failed";
         return 0;
-    ml = (const uint16_t *)sys_real_ptr((uint16_t)(vbuf[16] | (vbuf[17] << 8)), (uint16_t)(vbuf[14] | (vbuf[15] << 8)));
+    }
+    if (d->ax_4f00 != 0x004F || memcmp(vbuf, "VESA", 4) != 0) {
+        d->why = d->ax_4f00 != 0x004F ? "4F00 didn't return 004F" : "4F00's block isn't signed VESA";
+        return 0;
+    }
+    ml = (const uint16_t *)sys_real_ptr(d->list_seg, d->list_off);
     for (i = 0; ml && i < 200 && ml[i] != 0xFFFF; i++)
         list[n++] = ml[i];
+    d->listed = n;
+    if (!n)
+        d->why = "4F00's mode list is empty";
     for (i = 0; i < n && k < max; i++) {
         uint8_t *mi = vbuf + 512;
         int bpp;
         memset(mi, 0, 256);
         memset(&r, 0, sizeof r);
         r.eax = 0x4F01, r.ecx = list[i], r.es = vseg, r.edi = 512;
+        if (vbe(&r) < 0) {
+            if (!d->info_failed++)
+                d->first_fail_mode = list[i], d->first_fail_ax = (uint16_t)r.eax;
+            continue;
+        }
         /* (supported, graphics, a linear frame buffer; packed 8 bits, or direct colour 15/16 bits: 15 when a 16-bit
            mode has 5 green bits; the engine has no 32-bit 2D, and 24-bit packed only some of it) */
-        if (vbe(&r) < 0 || (mi[0] & 0x91) != 0x91)
+        if ((mi[0] & 0x91) != 0x91) {
+            d->not_lfb++;
             continue;
+        }
         bpp = mi[25];
         if (bpp == 16 && mi[27] == 6 && mi[0x21] == 5)
             bpp = 15;
-        if (!((bpp == 8 && mi[27] == 4) || ((bpp == 15 || bpp == 16) && mi[27] == 6)))
+        if (!((bpp == 8 && mi[27] == 4) || ((bpp == 15 || bpp == 16) && mi[27] == 6))) {
+            d->other_depth++;
             continue;
+        }
         out[k].mode = list[i];
         out[k].width = (uint16_t)(mi[18] | (mi[19] << 8));
         out[k].height = (uint16_t)(mi[20] | (mi[21] << 8));
@@ -287,6 +339,9 @@ int sis_list_modes(sis_mode *out, int max)
         out[k].pitch_bytes = (uint16_t)(mi[16] | (mi[17] << 8));
         k++;
     }
+    d->usable = k;
+    if (n && !k)
+        d->why = "no listed mode is a usable one";
     return k;
 }
 
@@ -319,7 +374,7 @@ static void window_check(void)
 int sis_set_mode(const sis_mode *m)
 {
     sys_rmregs r;
-    if (sis.mmio && !sis_dead)
+    if (sis.mmio && sis.mode_bpp && !sis_dead)
         (void)sis_sync(SIS_WAIT_US);
     if (sis.tq)
         (void)sis_tq(0);
@@ -338,6 +393,12 @@ int sis_set_mode(const sis_mode *m)
         sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)((sis_mode_sr21 & 0x1F) | 0x80));
     sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) & ~0x40));     /* (the cursor off) */
     sis.mode_bpp = m->bpp, sis.mode_pitch = m->pitch_bytes;
+    /* (a window that doesn't decode reads all ones: nothing is sent into it, and the probes say so) */
+    if (sis.mmio && !sis_dead && sis_rd16(SIS_2D_CMD) == 0xFFFF && sis_rd16(SIS_2D_QSTATUS) == 0xFFFF) {
+        sis_dead = 1;
+        sis_dead_why = "the MMIO window reads ffff after the mode set (not decoding)";
+        sis_dead_status = 0xFFFF;
+    }
     if (sis_tq_wanted && sis.mmio && !sis_dead)
         (void)sis_tq(1);
     return 0;
@@ -346,7 +407,7 @@ int sis_set_mode(const sis_mode *m)
 void sis_text_mode(void)
 {
     sys_rmregs r;
-    if (sis.mmio && !sis_dead)
+    if (sis.mmio && sis.mode_bpp && !sis_dead)
         (void)sis_sync(SIS_WAIT_US);
     if (sis.tq)
         (void)sis_tq(0);
@@ -358,7 +419,7 @@ void sis_text_mode(void)
     sis.upper = 0;
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
-    sys_rm_int(0x10, &r);
+    bios_int10(&r);
     unlock();                                   /* (the BIOS's set may close them) */
     engine_regs_on(0);                          /* (the MMIO window kept open while mapped: sis_unmap restores it) */
     sis.mode_bpp = 0, sis.mode_pitch = 0;

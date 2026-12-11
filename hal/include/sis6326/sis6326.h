@@ -80,10 +80,28 @@ typedef struct {
     uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 */
 } sis_mode;
 int  sis_list_modes(sis_mode *out, int max);
+/* Why the last sis_list_modes found what it did (the probes log it) */
+typedef struct {
+    int      bios_state;            /* 1: the calls ran with SR05, SR0B's window and SR27 D7/D6 as found */
+    uint16_t ax_4f00;               /* 4F00's AX (004F: done) */
+    char     sig[5];                /* the info block's first four bytes ("VESA") */
+    uint16_t version;
+    uint16_t list_seg, list_off;    /* the mode list's real-mode pointer */
+    int      listed;                /* modes in the list */
+    int      info_failed;           /* 4F01 calls that didn't return 004F; the first one's mode and AX */
+    uint16_t first_fail_mode, first_fail_ax;
+    int      not_lfb;               /* attributes without supported + graphics + linear frame buffer */
+    int      other_depth;           /* memory models and depths the layer doesn't take */
+    int      usable;
+    const char *why;                /* NULL, or what went wrong */
+} sis_vbe_diag_t;
+extern sis_vbe_diag_t sis_vbe_diag;
 int  sis_find_mode(int w, int h, int bpp, sis_mode *out);
 /* The BIOS's set (4F02 with the linear frame buffer), then the layer's registers again: SR05, the MMIO window, the
  * engine's registers and the logical width (SR27), the linear window checked against BAR0 (SR06 D7, SR20/21), the
- * 8 MB window if it was open, the Turbo Queue if sis_tq_wanted. 0 or -1. */
+ * 8 MB window if it was open, the Turbo Queue if sis_tq_wanted. 0 or -1. Every BIOS call the layer makes (4F00,
+ * 4F01, 4F02, mode 3) runs with SR05's lock, SR0B's window and SR27 D7/D6 as found, the layer's put back after it.
+ * An MMIO window that reads ffff after the set stops the engine (sis_dead, sis_dead_why says so). */
 int  sis_set_mode(const sis_mode *m);
 extern int sis_tq_wanted;           /* (1 by default: the queue on after each mode set) */
 extern uint8_t sis_mode_sr21;       /* SR21 as the BIOS's last mode set left it */
@@ -106,7 +124,8 @@ int  sis_open_upper(void);          /* the window on and checked: 1, or 0 (put b
 /* queue.c: the Turbo Queue, the idle waits and the command issue */
 int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C all 2D, SR27 D7; after an idle wait */
 int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 and 8284 D31 clear) */
-int  sis_sync(uint32_t timeout_us); /* 0 when idle; -1 on time-out (sis_dead set) */
+int  sis_sync(uint32_t timeout_us); /* 0 when idle (at once before the layer has set a mode); -1 on time-out
+                                       (sis_dead set) */
 /* The 2D engine's general registers for one command, written in X.Org's order, the command word last (a 16-bit
  * write), then a dummy read. Widths in bytes and heights in rows, as counts: the issue writes them less one (unless
  * SIS_Q_WIDTH_FULL). Addresses as given: the primitives keep them under 4 MB (SIS8MB passes others). */

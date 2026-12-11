@@ -185,6 +185,8 @@ DJ_SRC_SISTWOD := tests/sis6326/sistwod.c tests/sis6326/sisrun.c tests/hal/sw2d.
 DJ_SRC_SISFLIP := tests/sis6326/sisflip.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 DJ_SRC_SISCURS := tests/sis6326/siscurs.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 DJ_SRC_SIS8MB := tests/sis6326/sis8mb.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+# (SISMMIO: where the 2D registers answer, through each MMIO window SR0B selects, SR27 D6 off and on; reads only)
+DJ_SRC_SISMMIO := tests/sis6326/sismmio.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -309,6 +311,7 @@ build/djgpp/SISTWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SISFLIP.EXE: tests/sis6326/sisflip.c $(SIS_RUN)
 build/djgpp/SISCURS.EXE: tests/sis6326/siscurs.c $(SIS_RUN)
 build/djgpp/SIS8MB.EXE: tests/sis6326/sis8mb.c $(SIS_RUN)
+build/djgpp/SISMMIO.EXE: tests/sis6326/sismmio.c $(SIS_RUN)
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a

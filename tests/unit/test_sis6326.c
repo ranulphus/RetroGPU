@@ -372,6 +372,7 @@ int unit_main(void)
     if (!vram || !shadow)
         return 1;
     sis.fb = vram, sis.mmio = regs;
+    sis.mode_bpp = 16;                          /* (the layer waits on and drives the engine only after a mode set) */
     sis.vram_bytes = sis.fb_bytes = VRAM_BYTES;
     queue_setup();
     depth(1, 0);

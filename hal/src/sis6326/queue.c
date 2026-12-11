@@ -25,16 +25,18 @@ static int busy_now(void)
 
 int sis_idle(void)
 {
-    if (!sis.mmio)
+    if (!sis.mmio || !sis.mode_bpp)
         return 1;
     return !sis_dead && !busy_now();
 }
 
-/* Idle twice in a row (a command between the queue and the engine reads idle for a moment on some chips) */
+/* Idle twice in a row (a command between the queue and the engine reads idle for a moment on some chips). Before
+ * the layer has set a mode the engine has had nothing to do (and in text mode the MMIO window may not decode: the
+ * P3's first run read ffff there), so there is nothing to wait for. */
 static int wait_idle(uint32_t timeout_us, const char *why)
 {
     uint32_t t0;
-    if (!sis.mmio)
+    if (!sis.mmio || !sis.mode_bpp)
         return 0;
     if (sis_dead)
         return -1;
@@ -85,7 +87,7 @@ int sis_tq(int on)
 int sis_2d_issue(const sis_2d_regs *r)
 {
     uint32_t w;
-    if (sis_dead || !sis.mmio || !r->wbytes || !r->h)
+    if (sis_dead || !sis.mmio || !sis.mode_bpp || !r->wbytes || !r->h)
         return -1;
     if (!((sis_2d_quirks & SIS_Q_QUEUED) && sis.tq) && wait_idle(SIS_WAIT_US, "before a command") < 0)
         return -1;
