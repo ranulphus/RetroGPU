@@ -27,11 +27,16 @@ typedef struct {
     int flat;                       /* vertex c's colour */
     /* chip_span: the chip's span start as the P3 showed it (sis6326.h, tri.c): each row's attributes from the long
      * edge's values at the first pixel in the scan direction, no sub-pixel step (colour, alpha, fog, V, and the
-     * perspective's w: by the scan direction; U: as if scanning right). chip_bias: the layer's sis_3d_xy_bias (the
-     * chip's coordinates are the vertices' plus it). centre_fix: with chip_span, the layer's sis_3d_span_fix
-     * centring as the layer applies it (what the chip was sent); OpenGL's reference never has it. */
+     * perspective's w: by the scan direction; U (u w): from the side where it grows, whichever way the span runs, so
+     * always low by up to |dU/dx|). chip_bias: the layer's sis_3d_xy_bias (the chip's coordinates are the vertices'
+     * plus it). centre_fix: with chip_span, the layer's sis_3d_span_fix centring: 1 as the layer sends it (colour and
+     * fog bytes rounded and clamped), 2 unrounded (for fitting); OpenGL's reference never has it. */
     int chip_span, centre_fix;
     double chip_bias;
+    /* (fitting the chip's level of detail, SISTRI mipdiag: lod_rule the footprint's measure, 0 OpenGL's (the longer
+     * of the x and y steps), 1 the longer sum |du| + |dv|, 2 the largest single step, 3 the area's root, 4 x's step,
+     * 5 y's, 6 the shorter; lod_sel a bias on lambda, 0 none, 1 -0.5, 2 +0.5, 3 -1, 4 +1) */
+    int lod_rule, lod_sel;
     int tex, env, lw, lh, levels, mag_linear, min_filter, wrap_u, wrap_v, persp, has_alpha;
     uint32_t *texel[10];            /* each level as ARGB8888, rows of its width */
 } sr_state;

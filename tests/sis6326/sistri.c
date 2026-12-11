@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [save=CASE[,CASE...]|save=all]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
  *   xyb, uvb  sis_3d_xy_bias (-0.5 by default now: the chip samples at whole pixels), sis_3d_uv_bias (0)
@@ -28,7 +28,12 @@
  *   texfmt    only the format checks (tf-*): each format in 8 x 8 blocks, mapped where td-axis is
  *   tridiag   only "random"'s triangles, each alone, its error count beside its shape (SISTRI-TRI lines), the five
  *             ways texdiag draws (SISTRI-TRIS totals); passes when both model ways are under 1% of the pixels
- *   (with none of the three, every case runs, the td- and tf- ones last)
+ *   mipdiag   only the level-of-detail checks (mip-2 ... mip-5, one a mipmap filter code): flat levels, the level
+ *             (or the blend of two) each of 384 samples shows against OpenGL's, at 16 scales and 12 shapes
+ *             (SISTRI-MIP lines: the pixels, for fitting the chip's rule on the host)
+ *   save      the named cases' frames (td- cases: the "model" way's; "all": every case) as SISFnn.PPM beside the
+ *             log, a SISTRI-SAVE line naming each: for a host replay pixel by pixel
+ *   (with none of the four, every case runs, the td-, tf- and mip- ones last)
  *
  * The cases (each an HX-TEST):
  *   random, mesh (shared edges: every pixel once), flat (vertex c's colour), zbuf (LESS, written),
@@ -60,6 +65,9 @@
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
 static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
+static int mode_mipdiag;
+static const char *save_list;           /* save=CASE[,CASE...]: those cases' frames as SISFnn.PPM */
+static void save_frame(const char *name);
 static int glref;                       /* 1: the plain cases against OpenGL; 0 (default): against the chip's span
                                            model with the layer's centring (sisref.h), so they test the rest */
 static const char *only;
@@ -148,6 +156,7 @@ static int compare(const char *name, double max_frac, int tol)
         return 0;
     }
     sr_compare(sis.fb, pitch, tol, &r);
+    save_frame(name);
     ok = r.expected == 0 ? r.cover == 0
                          : r.drawn > 0 && r.cover <= max_frac * r.drawn && r.colour <= max_frac * r.drawn;
     hx_test(name, ok, "%ld drawn (%ld expected); coverage %ld, colour %ld off (steps 1/2/3+: %ld/%ld/%ld)%s%s", r.drawn,
@@ -529,6 +538,45 @@ static uint32_t expand565(uint16_t p)
     return 0xFF000000u | (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
 }
 
+/* save=: the chip's frame as it stands, widened to 8 bits a channel (565 or 555 back by the top bits), in
+ * <HX_OUT or C:\OUT>\SISFnn.PPM, a SISTRI-SAVE line naming it; for a host replay pixel by pixel (the reference
+ * with the same arguments draws the same triangles) */
+static void save_frame(const char *name)
+{
+    static uint8_t *rgb;
+    static int saved;
+    const size_t n = strlen(name);
+    const char *p = save_list;
+    char file[16];
+    int x, y, hit = 0;
+    while (p && *p && !hit) {
+        const char *e = strchr(p, ',');
+        const size_t l = e ? (size_t)(e - p) : strlen(p);
+        hit = (l == n && !strncmp(p, name, n)) || (l == 3 && !strncmp(p, "all", 3));
+        p = e ? e + 1 : p + l;
+    }
+    if (!hit || saved >= 99 || sis_dead)
+        return;
+    if (!rgb && !(rgb = malloc((size_t)W * H * 3)))
+        return;
+    (void)sis_3d_sync(4000000);
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            const uint16_t px = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+            uint8_t *o = rgb + ((size_t)y * W + (size_t)x) * 3;
+            if (bpp == 15) {
+                const unsigned r = (px >> 10) & 31, g = (px >> 5) & 31, b = px & 31;
+                o[0] = (uint8_t)(r << 3 | r >> 2), o[1] = (uint8_t)(g << 3 | g >> 2), o[2] = (uint8_t)(b << 3 | b >> 2);
+            } else {
+                const uint32_t c = expand565(px);
+                o[0] = (uint8_t)(c >> 16), o[1] = (uint8_t)(c >> 8), o[2] = (uint8_t)c;
+            }
+        }
+    snprintf(file, sizeof file, "SISF%02d", ++saved);
+    if (hx_save_ppm(file, W, H, rgb) == 0)
+        hx_log("SISTRI-SAVE %s %s.PPM", name, file);
+}
+
 #define PCT(b) ((b)[0] ? (b)[1] * 100 / (b)[0] : 0l)
 
 /* ... and, inside the quad (150..450 x 90..370), the pixels and the wrong ones by quarter of x and of y: a drift
@@ -635,6 +683,8 @@ static void td_case(const char *name, int lw, int lh, int wrap, int persp, doubl
         if (sis_3d_sync(4000000) < 0)
             break;
         td_stats(w, h, &pix, &wrong, hist, &far, bands);
+        if (b == 0)
+            save_frame(name);               /* (the model way's: the chip as sent, no centring) */
         for (i = 0; i < 6; i++) {           /* the six commonest differences */
             long most = 0;
             int mi = 0, mj = 0, di, dj;
@@ -677,6 +727,13 @@ static void texdiag(void)
     td_case("td-mirror", 6, 6, SIS_WRAP_MIRROR, 0, 0, 0.6, 0.1, 0.1);
     td_case("td-clamp", 6, 6, SIS_WRAP_CLAMP, 0, 0, 0.6, -0.3, -0.3);
     td_case("td-persp", 6, 6, SIS_WRAP_REPEAT, 1, 0, 0.6, 0.1, 0.1);
+    /* u falling along x (the 80f3fa8 run: U is then taken from the other side): each sign of du/dx and dv/dx */
+    td_case("td-rot180", 6, 6, SIS_WRAP_REPEAT, 0, 180, 0.6, 8.0, 8.0);
+    td_case("td-rot150", 6, 6, SIS_WRAP_REPEAT, 0, 150, 0.6, 8.0, 8.0);
+    td_case("td-rot240", 6, 6, SIS_WRAP_REPEAT, 0, 240, 0.6, 8.0, 8.0);
+    td_case("td-rot300", 6, 6, SIS_WRAP_REPEAT, 0, 300, 0.6, 8.0, 8.0);
+    td_case("td-rot200-k2", 6, 6, SIS_WRAP_REPEAT, 0, 200, 2.0, 8.0, 8.0);
+    td_case("td-persp-rot180", 6, 6, SIS_WRAP_REPEAT, 1, 180, 0.6, 8.0, 8.0);
 }
 
 /* ---- texfmt: each format with texels in 8 x 8 blocks of one random colour, mapped as td-axis (positive, along
@@ -789,6 +846,112 @@ static void tridiag(void)
             "%ld, prset %ld (prset-model %ld), of about %ld", total[0], total[2], total[1], total[3], total[4], drawn[0]);
 }
 
+/* ---- mipdiag: the level of detail. A 128x128 565 texture whose eight levels are flat: level d green 32 d, red
+ * 248 on odd levels and 0 on even ones, blue 128, so a pixel's green says the level and its red how far towards
+ * the next (in 31sts). 16 x 12 cells of two triangles each: 16 scales k (level-0 texels a pixel along the longer
+ * axis: OpenGL's lambda log2 k, from -0.5 to 4 by quarters) by 12 shapes (rotated, and x and y scaled apart), for
+ * each of the four mipmap filter codes. The pixel at each triangle's centre logged in hex (SISTRI-MIP lines, a row
+ * of cells a line), the chip's lambda decoded and set against OpenGL's (HX-TEST mip-N). */
+static const float mip_k[16] = { 0.71f, 1.0f, 1.19f, 1.41f, 1.68f, 2.0f, 2.38f, 2.83f, 3.36f, 4.0f, 4.76f, 5.66f, 6.73f,
+                                 8.0f, 11.31f, 16.0f };
+static const struct { float rot, sx, sy; } mip_shape[12] = {
+    { 0, 1, 1 }, { 15, 1, 1 }, { 30, 1, 1 }, { 45, 1, 1 }, { 0, 1, 0.5f }, { 0, 0.5f, 1 }, { 0, 1, 0.25f },
+    { 0, 0.25f, 1 }, { 45, 1, 0.5f }, { 45, 0.5f, 1 }, { 30, 1, 0.5f }, { 60, 0.5f, 1 } };
+
+static double mip_lambda(uint16_t px, int *frac)
+{
+    const int r5 = px >> 11, g6 = (px >> 5) & 63, d = g6 >> 3;
+    const double fr = (d & 1) ? 1 - r5 / 31.0 : r5 / 31.0;
+    *frac = r5 > 0 && r5 < 31;
+    return d + fr;
+}
+
+static void mipdiag(void)
+{
+    static const int codes[4] = { SIS_MIN_NEAREST_MIP_NEAREST, SIS_MIN_NEAREST_MIP_LINEAR, SIS_MIN_LINEAR_MIP_NEAREST,
+                                  SIS_MIN_LINEAR_MIP_LINEAR };
+    sis_texture t;
+    uint16_t *lv;
+    int f, d, i, row, col;
+    if (!(lv = malloc(128 * 128 * 2)))
+        return;
+    memset(&t, 0, sizeof t);
+    t.base = toff, t.fmt = SIS_TEX_RGB565, t.lw = t.lh = 7, t.levels = 8, t.wrap_u = t.wrap_v = SIS_WRAP_REPEAT;
+    t.env = SIS_ENV_REPLACE;
+    for (d = 0; d < 8; d++) {
+        const uint16_t c = (uint16_t)(((d & 1) ? 31u : 0u) << 11 | (uint32_t)(8 * d) << 5 | 16u);
+        for (i = 0; i < (128 >> d) * (128 >> d); i++)
+            lv[i] = c;
+        if (sis_tex_load(&t, d, lv) < 0) {
+            hx_test("mipdiag", 0, "the levels couldn't be written");
+            free(lv);
+            return;
+        }
+    }
+    free(lv);
+    for (f = 0; f < 4 && !sis_dead; f++) {
+        const int code = codes[f];
+        const int nearest = code == SIS_MIN_NEAREST_MIP_NEAREST || code == SIS_MIN_LINEAR_MIP_NEAREST;
+        char name[16], top[200] = "";
+        int fit = 0, blends = 0, n = 0;
+        snprintf(name, sizeof name, "mip-%d", code);
+        sisrun_step("%s: 16 x 12 cells, two triangles each, filter code %d", name, code);
+        clear();
+        t.min_filter = code;
+        sis_3d_texture(&t);
+        for (row = 0; row < 12; row++)
+            for (col = 0; col < 16; col++) {
+                const double k = mip_k[col], th = mip_shape[row].rot * 3.14159265358979 / 180.0;
+                const double ax = k * mip_shape[row].sx, ay = k * mip_shape[row].sy;
+                static const float tri[2][3][2] = { { { 1, 1 }, { 39, 1 }, { 1, 39 } }, { { 39, 1 }, { 39, 39 }, { 1, 39 } } };
+                int h, j;
+                for (h = 0; h < 2; h++) {
+                    sis_vertex v[3];
+                    for (j = 0; j < 3; j++) {
+                        const double dx = tri[h][j][0], dy = tri[h][j][1];
+                        memset(&v[j], 0, sizeof v[j]);
+                        v[j].x = (float)(col * 40 + dx), v[j].y = (float)(row * 40 + dy), v[j].z = 0.5f, v[j].w = 1;
+                        v[j].argb = 0xFFFFFFFFu, v[j].fs = 0xFF000000u;
+                        v[j].u = (float)((0.3 + ax * cos(th) * dx - ay * sin(th) * dy) / 128.0);
+                        v[j].v = (float)((0.3 + ax * sin(th) * dx + ay * cos(th) * dy) / 128.0);
+                    }
+                    (void)sis_tri(&v[0], &v[1], &v[2]);
+                }
+            }
+        if (sis_3d_sync(4000000) < 0)
+            break;
+        for (row = 0; row < 12; row++) {
+            char line[200];
+            int m = 0;
+            for (col = 0; col < 16; col++) {
+                const double lgl = log(mip_k[col]) / log(2.0);
+                int h;
+                for (h = 0; h < 2; h++) {
+                    const int x = col * 40 + (h ? 27 : 13), y = row * 40 + (h ? 27 : 13);
+                    const uint16_t px = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+                    int fr;
+                    const double lc = mip_lambda(px, &fr);
+                    blends += fr;
+                    if (nearest) {
+                        const int want = lgl <= 0.5 ? 0 : (int)ceil(lgl + 0.5) - 1;
+                        fit += !fr && (int)lc == (want > 7 ? 7 : want);
+                    } else
+                        fit += fabs(lc - (lgl < 0 ? 0 : lgl > 7 ? 7 : lgl)) <= 0.1;
+                    if (row == 0 && !h)
+                        n += snprintf(top + n, sizeof top - (size_t)n, " %.2f", lc);
+                    m += snprintf(line + m, sizeof line - (size_t)m, "%s%04x", h ? "/" : " ", px);
+                }
+            }
+            hx_log("SISTRI-MIP %s row %d (rot %.0f, x %.2f, y %.2f):%s", name, row, mip_shape[row].rot,
+                   mip_shape[row].sx, mip_shape[row].sy, line);
+        }
+        save_frame(name);
+        hx_test(name, fit == 384, "%d of 384 samples as OpenGL's %s; %d between two levels; row 0's lambda by k "
+                "(OpenGL's -0.5 to 4 by quarters):%s", fit, nearest ? "level" : "lambda (within 0.1)", blends, top);
+    }
+    sis_3d_texture(NULL);
+}
+
 int main(int argc, char **argv)
 {
     sis_mode m;
@@ -808,6 +971,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "texdiag")) mode_texdiag = 1;
         else if (!strcmp(argv[i], "texfmt")) mode_texfmt = 1;
         else if (!strcmp(argv[i], "tridiag")) mode_tridiag = 1;
+        else if (!strcmp(argv[i], "mipdiag")) mode_mipdiag = 1;
+        else if (!strncmp(argv[i], "save=", 5)) save_list = argv[i] + 5;
         else if (!strcmp(argv[i], "prset")) prset = 1;
         else if (!strcmp(argv[i], "nofix")) sis_3d_span_fix = 0;
         else if (!strcmp(argv[i], "glref")) glref = 1;
@@ -815,12 +980,14 @@ int main(int argc, char **argv)
     if (sr.zscale != 65535 && sr.zscale != 65536)
         sr.zscale = 32768;                  /* (the chip's: z x 32768, SISTRI0's zrange) */
     sisrun_init(argv, "SISTRI", "SISTRI.TXT");
-    hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f span fix %d%s %d bits, Z/textures %s, queue %s%s%s%s%s", ntri,
+    hx_log("SISTRI-ARGS n=%d%s%s xyb=%.3f uvb=%.3f zs=%d zmul=%.3f span fix %d%s %d bits, Z/textures %s, queue "
+           "%s%s%s%s%s%s%s%s", ntri,
            only ? " only=" : "", only ? only : "", sis_3d_xy_bias, sis_3d_uv_bias, sr.zscale, sis_3d_zmul,
            sis_3d_span_fix, prset ? " prset" : glref ? " glref" : "", bpp,
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
-           mode_tridiag ? "; tridiag" : "");
+           mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "", save_list ? "; save=" : "",
+           save_list ? save_list : "");
     if (low)
         toff = 2 * MB;
     if (sisrun_open() < 0)
@@ -853,13 +1020,15 @@ int main(int argc, char **argv)
         sis_3d_extra_enables(SIS_EN_PRSET);
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
-    if (mode_texdiag || mode_texfmt || mode_tridiag) {
+    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag) {
         if (mode_tridiag)
             tridiag();
         if (mode_texdiag && !sis_dead)
             texdiag();
         if (mode_texfmt && !sis_dead)
             texfmt();
+        if (mode_mipdiag && !sis_dead)
+            mipdiag();
     } else {
         plain_cases();
         if (!sis_dead)
@@ -868,6 +1037,8 @@ int main(int argc, char **argv)
             texdiag();                      /* (only= names a td- case to run one: texdiag runs them all) */
         if (!sis_dead)
             texfmt();
+        if (!sis_dead)
+            mipdiag();
     }
     hx_log("SISTRI-COUNT %lu triangles, %lu queue waits", (unsigned long)sis_3d_triangles,
            (unsigned long)sis_3d_queue_waits);

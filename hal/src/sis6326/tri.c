@@ -13,6 +13,7 @@
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
 #include <string.h>
+#include <math.h>
 
 /* (the P3, 2026-12-11: the chip samples pixels at whole coordinates, so OpenGL's centres need -0.5) */
 float sis_3d_xy_bias = -0.5f, sis_3d_uv_bias;
@@ -302,9 +303,11 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
          * the first pixel in the scan direction, without the step from the edge to that pixel (the P3's SISTRI,
          * 2026-12-11: a model of exactly that reproduced every count of texdiag and tridiag): colour, alpha, fog
          * and V lose dA/dx x (first pixel - edge x), in (-dA/dx, 0] scanning right, [0, dA/dx) scanning left; U
-         * loses as if every span ran right, in (-dU/dx, 0]. One triangle can't cancel a sawtooth, so the layer
-         * centres it (sis_3d_span_fix): each attribute moved half its x gradient the other way, which halves the
-         * worst error. With perspective the chip's linear quantities are u w, v w and w, moved the same way. */
+         * (u w with perspective) is low by up to |dU/dx| whichever way the span runs, as if it were taken from the
+         * side where it grows (the 80f3fa8 run: SISTRI's random rotations, every tex- count within 1% of that).
+         * One triangle can't cancel a sawtooth, so the layer centres it (sis_3d_span_fix): each attribute moved
+         * half its x gradient the other way (U raised by half of |dU/dx|), which halves the worst error. With
+         * perspective the chip's linear quantities are u w, v w and w, moved the same way. */
         const float e1x = x[1] - x[0], e1y = y[1] - y[0], e2x = x[2] - x[0], e2y = y[2] - y[0];
         const float cA = sis_3d_span_fix ? (dir ? -0.5f : 0.5f) : 0.0f, cU = sis_3d_span_fix ? 0.5f : 0.0f;
         float tu[3], tv[3], tq[3];
@@ -327,12 +330,12 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
                 dpu = DDX(pu), dpv = DDX(pv), dq = DDX(tq);
                 for (i = 0; i < 3; i++) {
                     const float q = tq[i] + cA * dq;
-                    tu[i] = (pu[i] + cU * dpu) / q, tv[i] = (pv[i] + cA * dpv) / q, tq[i] = q;
+                    tu[i] = (pu[i] + cU * fabsf(dpu)) / q, tv[i] = (pv[i] + cA * dpv) / q, tq[i] = q;
                 }
             } else {
                 const float dudx = DDX(tu), dvdx = DDX(tv);
                 for (i = 0; i < 3; i++)
-                    tu[i] += cU * dudx, tv[i] += cA * dvdx;
+                    tu[i] += cU * fabsf(dudx), tv[i] += cA * dvdx;
             }
         }
         for (i = 0; i < 3; i++)

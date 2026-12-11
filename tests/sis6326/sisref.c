@@ -158,12 +158,16 @@ static double factor(int code, int is_src, const double s[4], const double d[4],
     }
 }
 
+static double *chanp(sr_vertex *p, int k) { return k == 0 ? &p->r : k == 1 ? &p->g : k == 2 ? &p->b : k == 3 ? &p->a : &p->f; }
+static double chan(const sr_vertex *p, int k) { return *chanp((sr_vertex *)p, k); }
+
 void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
 {
     const sr_vertex *v[3] = { a, b, c };
     double area = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
-    double span_xt, span_yt, span_xb, span_yb, eA = 0, eU = 0;
-    int span_dir;
+    double span_xt, span_yt, span_xb, span_yb, span_xl = 0, eA = 0, eC = 0, eU = 0;
+    int span_dir, bytes_centred = 0;
+    sr_vertex cv[3];
     double dwx[3], dwy[3], q[3], su[3], sv[3];
     const double tw = ldexp(1.0, sr.lw), th = ldexp(1.0, sr.lh);
     int x0, x1, y0, y1, x, y, i;
@@ -197,6 +201,23 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                 span_dir = xm - (span_xb + (ym - span_yb) * (span_xt - span_xb) / (span_yt - span_yb)) > 0 ? 0 : 1;
         }
     }
+    if (sr.chip_span && sr.centre_fix == 1 && !sr.flat) {
+        /* (the layer sends the centred colour and fog as bytes, rounded and clamped: the chip interpolates those) */
+        const double cA = span_dir ? -0.5 : 0.5;
+        int k;
+        for (i = 0; i < 3; i++)
+            cv[i] = *v[i];
+        for (k = 0; k < 5; k++) {
+            double d = 0;
+            for (i = 0; i < 3; i++)
+                d += dwx[i] * chan(v[i], k);
+            for (i = 0; i < 3; i++)
+                *chanp(&cv[i], k) = clampd(floor(chan(v[i], k) + cA * d + 0.5), 0, 255);
+        }
+        for (i = 0; i < 3; i++)
+            v[i] = &cv[i];
+        bytes_centred = 1;
+    }
     x0 = (int)floor(dmin(a->x, dmin(b->x, c->x))) - 1, x1 = (int)ceil(dmax(a->x, dmax(b->x, c->x))) + 1;
     y0 = (int)floor(dmin(a->y, dmin(b->y, c->y))) - 1, y1 = (int)ceil(dmax(a->y, dmax(b->y, c->y))) + 1;
     if (x0 < 0) x0 = 0;
@@ -209,11 +230,11 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
             double w[3], col[4], z, f, zq;
             if (x == x0) {                  /* (each row: the long edge's x in the chip's coordinates) */
                 const double yc = py + sr.chip_bias;
-                const double xl = span_xb + (yc - span_yb) * (span_xt - span_xb) / (span_yt - span_yb);
                 /* (the centring is what the layer sent the chip: part of the chip's model, never OpenGL's) */
-                const double cA = sr.centre_fix ? (span_dir ? -0.5 : 0.5) : 0, cU = sr.centre_fix ? 0.5 : 0;
-                eA = sr.chip_span ? cA + xl - (span_dir ? floor(xl) : ceil(xl)) : 0;
-                eU = sr.chip_span ? cU + xl - ceil(xl) : 0;
+                const double cA = sr.centre_fix ? (span_dir ? -0.5 : 0.5) : 0;
+                span_xl = span_xb + (yc - span_yb) * (span_xt - span_xb) / (span_yt - span_yb);
+                eA = sr.chip_span ? cA + span_xl - (span_dir ? floor(span_xl) : ceil(span_xl)) : 0;
+                eC = sr.chip_span && bytes_centred ? eA - cA : eA;
             }
             int in = 1, hair = 0;
             const long at = (long)y * sr_w + x;
@@ -227,14 +248,14 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
             if (!in)
                 continue;
             z = w[0] * v[0]->z + w[1] * v[1]->z + w[2] * v[2]->z;
-            f = w[0] * v[0]->f + w[1] * v[1]->f + w[2] * v[2]->f + eA * (dwx[0] * v[0]->f + dwx[1] * v[1]->f + dwx[2] * v[2]->f);
+            f = w[0] * v[0]->f + w[1] * v[1]->f + w[2] * v[2]->f + eC * (dwx[0] * v[0]->f + dwx[1] * v[1]->f + dwx[2] * v[2]->f);
             if (sr.flat) {
                 col[0] = c->r, col[1] = c->g, col[2] = c->b, col[3] = c->a;
             } else {
-                col[0] = w[0] * v[0]->r + w[1] * v[1]->r + w[2] * v[2]->r + eA * (dwx[0] * v[0]->r + dwx[1] * v[1]->r + dwx[2] * v[2]->r);
-                col[1] = w[0] * v[0]->g + w[1] * v[1]->g + w[2] * v[2]->g + eA * (dwx[0] * v[0]->g + dwx[1] * v[1]->g + dwx[2] * v[2]->g);
-                col[2] = w[0] * v[0]->b + w[1] * v[1]->b + w[2] * v[2]->b + eA * (dwx[0] * v[0]->b + dwx[1] * v[1]->b + dwx[2] * v[2]->b);
-                col[3] = w[0] * v[0]->a + w[1] * v[1]->a + w[2] * v[2]->a + eA * (dwx[0] * v[0]->a + dwx[1] * v[1]->a + dwx[2] * v[2]->a);
+                col[0] = w[0] * v[0]->r + w[1] * v[1]->r + w[2] * v[2]->r + eC * (dwx[0] * v[0]->r + dwx[1] * v[1]->r + dwx[2] * v[2]->r);
+                col[1] = w[0] * v[0]->g + w[1] * v[1]->g + w[2] * v[2]->g + eC * (dwx[0] * v[0]->g + dwx[1] * v[1]->g + dwx[2] * v[2]->g);
+                col[2] = w[0] * v[0]->b + w[1] * v[1]->b + w[2] * v[2]->b + eC * (dwx[0] * v[0]->b + dwx[1] * v[1]->b + dwx[2] * v[2]->b);
+                col[3] = w[0] * v[0]->a + w[1] * v[1]->a + w[2] * v[2]->a + eC * (dwx[0] * v[0]->a + dwx[1] * v[1]->a + dwx[2] * v[2]->a);
             }
             if (sr.tex) {
                 double A = 0, Ax = 0, Ay = 0, B = 0, Bx = 0, By = 0, Q = 0, Qx = 0, Qy = 0, u, vv, t[4], rho2, lambda;
@@ -243,13 +264,32 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                     B += w[i] * sv[i], Bx += dwx[i] * sv[i], By += dwy[i] * sv[i];
                     Q += w[i] * q[i], Qx += dwx[i] * q[i], Qy += dwy[i] * q[i];
                 }
+                if (sr.chip_span) {             /* U: from the side where u w grows (eU per triangle, by Ax) */
+                    const double cU = sr.centre_fix ? (Ax >= 0 ? 0.5 : -0.5) : 0;
+                    eU = cU + span_xl - (Ax >= 0 ? ceil(span_xl) : floor(span_xl));
+                }
                 A += Ax * eU, B += Bx * eA, Q += Qx * eA;   /* (the chip's span start: u w, v w, w) */
                 u = A / Q, vv = B / Q;
                 {   /* the footprint in level 0's texels */
                     const double ux = (Ax - u * Qx) / Q * tw, uy = (Ay - u * Qy) / Q * tw;
                     const double vx = (Bx - vv * Qx) / Q * th, vy = (By - vv * Qy) / Q * th;
+                    if (sr.lod_rule == 1)
+                        rho2 = dmax(fabs(ux) + fabs(vx), fabs(uy) + fabs(vy)), rho2 *= rho2;
+                    else if (sr.lod_rule == 2)
+                        rho2 = dmax(dmax(fabs(ux), fabs(vx)), dmax(fabs(uy), fabs(vy))), rho2 *= rho2;
+                    else if (sr.lod_rule == 3)
+                        rho2 = fabs(ux * vy - uy * vx);
+                    else if (sr.lod_rule == 4)
+                        rho2 = ux * ux + vx * vx;
+                    else if (sr.lod_rule == 5)
+                        rho2 = uy * uy + vy * vy;
+                    else if (sr.lod_rule == 6)
+                        rho2 = dmin(ux * ux + vx * vx, uy * uy + vy * vy);
+                    else
                     rho2 = dmax(ux * ux + vx * vx, uy * uy + vy * vy);
                     lambda = rho2 > 0 ? 0.5 * log(rho2) / log(2.0) : -16;
+                    if (sr.lod_sel)
+                        lambda += sr.lod_sel == 1 ? -0.5 : sr.lod_sel == 2 ? 0.5 : sr.lod_sel == 3 ? -1 : 1;
                 }
                 filter(u, vv, lambda, t);
                 if (!sr.has_alpha)

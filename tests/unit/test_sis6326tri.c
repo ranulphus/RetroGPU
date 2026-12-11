@@ -287,7 +287,7 @@ static void state_registers(void)
 }
 
 /* The span-start centring: each attribute moved half its x gradient, against the scan direction's error (colours
- * and V: +0.5 scanning right, -0.5 scanning left; U +0.5 either way) */
+ * and V: +0.5 scanning right, -0.5 scanning left; U raised by half of |dU/dx| either way) */
 static void span_fix(void)
 {
     sis_vertex v[3];
@@ -319,6 +319,17 @@ static void span_fix(void)
     CHECK_EQ((r32(SIS_3D_VERTEX(1) + SIS_3D_V_ARGB) >> 16) & 255, 217);
     CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_U) - 0.005) < 1e-6);        /* u 0.01 a pixel: +0.5 x 0.01 */
     CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_V) + 0.01) < 1e-6);         /* v: -0.5 x (+0.02) */
+    /* u falling along x: U still raised by half of |dU/dx|, either way the span runs */
+    v[0].u = 1.0f, v[1].u = 2.0f, v[2].u = 1.0f;                                  /* (dir 1, x -100: -0.01 a pixel) */
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_U) - 1.005) < 1e-6);
+    CHECK(fabs(fl(SIS_3D_VERTEX(1) + SIS_3D_V_U) - 2.005) < 1e-6);
+    v[1].x = 100;                                                                 /* (dir 0, +0.01 a pixel) */
+    v[0].u = 1.0f, v[1].u = 0.0f, v[2].u = 1.0f;                                  /* (u -0.01 a pixel) */
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK(!(sis_3d_last_primset & SIS_PRIM_DIR_RL));
+    CHECK(fabs(fl(SIS_3D_VERTEX(0) + SIS_3D_V_U) - 1.005) < 1e-6);
+    CHECK(fabs(fl(SIS_3D_VERTEX(1) + SIS_3D_V_U) - 0.005) < 1e-6);
     sis_3d_span_fix = 0;
     sis_3d_texture(NULL);
     want_tex = 0;
