@@ -736,3 +736,61 @@ The guard: if ChipConfig's VGA bit is clear at open, the card was left mid-sessi
   before the VBE call, so the teletype returned.
 - **Watch:** a GLOS desktop whose own VBE mode turns ChipConfig's VGA bit off would be refused the same way in
   the system VM. Bench E's GLOS should show whether its VBE modes keep the bit.
+
+## Toy Town at 0.5 fps: the texture heap (df5e1b7's GLBENCH run, 2026-12-11)
+
+The run: Canyon 7.57 fps (3,032 triangles a frame, ~97 K pieces a second). Toy Town about 0.5-0.8 fps: ~24 K pieces
+and ~0.96 M FIFO words a second, against Canyon's 97 K and 3.4 M, with as many polls (~450 K a second) as Canyon's.
+The chip was waiting, not busy: the host was uploading.
+
+**Toy Town's textures don't fit a 4 MB card's heap.** GTOWN.PAK holds 35 images:
+- the base textures: 2.9 MB at 16 bits with their mipmaps (HOUSE and CIVIC are 512 x 512, 682 KB each);
+- 21 lightmap pages: 1.66 MB at RGB565.
+
+A single street-level view uses grass, road, pave, house, civic, roof and the props atlas: 2.1 MB before any page,
+in a heap of ~2.2 MB at 640x480x16. On one texture unit each page is drawn by DST_COLOR, ZERO. df5e1b7 gave each
+page its plain copy (2 bytes a texel) **and** three CI8 channel copies (3 bytes): 5 bytes a texel, 320 KB a
+256 x 256 page. Eviction was oldest first. With a frame's textures over the heap, oldest-first evicts each texture
+just before it is drawn again, so **every bind uploaded**: the CPU's conversion, a Sync and the PCI writes, several
+MB a frame.
+
+The changes (`backend.c`):
+1. **Frame-aware eviction.** Cold textures go first, oldest first: those not drawn in this frame or the last. A
+   frame is a swap (front_is_a), or a depth clear when single-buffered. When every resident texture is in use, the
+   most recently used goes instead. A frame's cyclic use then reloads about what doesn't fit, not everything.
+   - The host test: six 32 KB textures in a 160 KB heap, drawn in turn, reload at most 3 a frame (oldest-first
+     reloads 6).
+   - Once a frame's textures fit, nothing reloads.
+2. **No plain copy for a colour blend's source.** A texture drawn only by ZERO, SRC_COLOR and the like (a
+   lightmap pass) gets its channel copies alone. The plain copy is made the first time it's drawn otherwise.
+3. **Luminance where the heap is short.** The channel copies are made only if they fit with cold textures evicted
+   alone; else the luminance copy (one byte a texel) is made and kept so, with a `DGL-WARN pm2` line once. The test
+   counts `lum_falls`.
+   - The coordinator's question: is luminance acceptable as the default for lightmaps when the heap is short? Yes,
+     as the fallback under pressure: a thrashing heap costs ~10x the frame rate, monochrome light costs colour.
+     Not as the default when there is room.
+   - It's listed among the approximations. Toy Town's dusk lightmaps lose their warmth that way.
+4. **Smaller levels where the heap is short.** A mipmapped texture that wouldn't fit with cold textures evicted
+   alone leaves out its top levels, as GL_TEXTURE_BASE_LEVEL would, down to 128 on its longer side at the least.
+   HOUSE and CIVIC go from 682 KB to 170 KB each. The level choice per piece follows, because lambda is measured in
+   the stored base's texels. `DGL-WARN pm2` says it once.
+5. **A draw's colour passes batched.** The pieces of one draw (up to 128) are kept and drawn a pass at a time:
+   each pass's write mask and texture go once per draw, not once per triangle.
+   - The passes' products commute, so the result is GL's.
+   - Where depth or stencil is written, each piece is drawn whole first: only its last pass writes, and a later
+     piece sees the earlier one's depth.
+6. **A `DGL-PM2TEX` line once a second** beside DGL-STAT: frames, uploads, upload_kb, evictions, colour_passes,
+   lum_falls, pieces. The next run says what's left.
+
+**The fog warning** (`fog with a darkening or modulating blend not drawn`). Toy Town's lightmap pass in a fogged
+cell is DST_COLOR, ZERO under **white** fog ("its fog white", t_town.c): GL fogs the source towards white, so the
+haze shows through. That pass is now drawn: GL's dst × (f S + 1 − f) is dst × (1 − f (1 − S)), so the fog factor
+multiplies the pass's alpha (84, black source) and the chip's fog stays off. ZERO, ONE_MINUS_SRC_COLOR under black
+fog is folded the same way. Other fog colours under a colour blend still aren't built (said once).
+- ZERO, ZERO, ZERO, ONE_MINUS_SRC_ALPHA and ZERO, SRC_ALPHA no longer warn: their source colour is multiplied by
+  zero, so fog changes nothing.
+- The host test checks all three fogged cases against GL's result.
+
+**Found by the host test meanwhile.** Slices cut a shared edge from its end with the lesser x (then y), so a
+neighbouring triangle (whose vertices come in another order) cuts it at the same bits. Before, it was the
+lower-numbered vertex.

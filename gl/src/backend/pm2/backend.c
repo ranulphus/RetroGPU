@@ -37,6 +37,7 @@
 #include "pm2/tri.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/sys.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,10 @@ typedef struct {
     int      ifc;                       /* GL's base format (DGL_IF_*) */
     int      has_alpha;                 /* texels with alpha below 1 */
     int      grey;                      /* every texel's R, G and B equal */
+    int      plain;                     /* lvl's maps made and written (a colour blend's source needs none) */
+    int      skip;                      /* GL's levels left out at the top (the heap short): lvl[0] is GL's skip */
+    int      lum_kept;                  /* its colour-blend copy made by the luminance for want of room: kept so */
+    unsigned used;                      /* the frame it was last drawn with */
     /* the colour recipes' CI8 copies through the LUT: the index R, G and B (chans 3), or the luminance (chans 1) */
     uint32_t chan_block;
     int      chans;
@@ -72,7 +77,8 @@ enum { LT_NONE, LT_MOD, LT_MODINV, LT_SCREEN, LT_PM };      /* (LT_PM: the base 
 /* how a level is written: as it is, one channel's or the luminance's CI8 index, premultiplied */
 enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM };
 
-static unsigned stamp;
+static unsigned stamp, frame;           /* (frame: a count of the device's swaps, or of depth clears single-buffered) */
+static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls;
 static uint32_t tris, pieces, lines_, points_;
 static int warned[24];
 
@@ -169,26 +175,48 @@ static void block_drop(uint32_t b)
     }
 }
 
-static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
+/* Room for size bytes, textures evicted as needed. Cold ones first (not drawn with in this frame or the last),
+   oldest first; when every resident texture is in use (the frame's textures don't all fit), the most recently used
+   instead: a frame's cyclic use then reloads about what doesn't fit, not everything (oldest-first would evict each
+   texture just before it is needed again). soft: only cold ones; -1 if that isn't enough. */
+static int room(uint32_t size, uint32_t *block, const dgl_texture *keep, int soft)
 {
     while (dgl_vram_alloc(size, block) != 0) {
-        dgl_texture *old = NULL, *u;
+        dgl_texture *cold = NULL, *hot = NULL, *u;
         int i, n = dgl_texture_count();
         if (dgl_vram_retired()) {
             (void)pm2_3d_sync();
             dgl_vram_sync_done();
             continue;
         }
-        for (i = 0; i < n; i++)
-            if ((u = dgl_texture_nth(i)) && u->be && u != keep &&
-                (!old || ((xtex *)u->be)->stamp < ((xtex *)old->be)->stamp))
-                old = u;
-        if (!old)
+        for (i = 0; i < n; i++) {
+            const xtex *x;
+            if (!(u = dgl_texture_nth(i)) || !u->be || u == keep)
+                continue;
+            x = (const xtex *)u->be;
+            if (x->used + 1 < frame) {
+                if (!cold || x->stamp < ((const xtex *)cold->be)->stamp)
+                    cold = u;
+            } else if (!hot || x->stamp > ((const xtex *)hot->be)->stamp)
+                hot = u;
+        }
+        if (!cold && (soft || !hot))
             return -1;
-        tex_drop(old);
+        tex_drop(cold ? cold : hot);
         dgl_texc.evictions++;
+        evicts_++;
     }
     return 0;
+}
+
+/* Whether size bytes fit with cold textures evicted alone (the room given back at once) */
+static int fits_soft(uint32_t size, const dgl_texture *keep)
+{
+    uint32_t b;
+    if (room(size, &b, keep, 1) != 0)
+        return 0;
+    dgl_vram_free(b);
+    return 1;
 }
 
 /* The levels laid out from base: each map at a 64-byte boundary */
@@ -290,18 +318,61 @@ static int fmt16_of(dgl_texture *t, int n, const dgl_palette *pal)
     return cls == DGL_ALPHA_OPAQUE ? PM2_TF_565 : cls == DGL_ALPHA_BINARY ? PM2_TF_5551 : PM2_TF_4444;
 }
 
-/* The texture's copy, made or made again when its levels changed. NULL: draw untextured. */
-static xtex *prepare(dgl_texture *t)
+/* lvl's maps made and written (a block, the levels from GL's skip on) */
+static int ensure_plain(dgl_texture *t, xtex *x)
+{
+    const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
+    pm2_texture probe[MAX_LEVELS];
+    uint32_t size;
+    int i, fmt = x->lvl[0].fmt;
+    if (x->plain)
+        return 0;
+    size = lay_out(probe, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
+    if (room(size + 64u, &x->block, t, 0) != 0 && fmt == PM2_TF_8888) {
+        /* (the heap can't hold it at 32 bits, as t27's 1024 x 512 frame at 640x480x32: at 16, by its alpha) */
+        fmt = fmt16_of(t, x->levels, pal);
+        size = lay_out(probe, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
+        if (room(size + 64u, &x->block, t, 0) != 0)
+            return x->block = 0, -1;
+        warn_once(18, "a texture stored at 16 bits a texel: the heap couldn't hold it at 32");
+    } else if (!x->block)
+        return -1;
+    (void)lay_out(x->lvl, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, (x->block + 63u) & ~63u);
+    for (i = 0; i < x->levels; i++) {
+        const dgl_level *l = &t->level[i + x->skip];
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i + x->skip, pal, &ex);
+        if (src)
+            upload_level(&x->lvl[i], src, l->w, l->h, x->lut, UP_PLAIN);
+        x->lvl[i].lut = x->lut != LK_NONE;
+        free(ex);
+    }
+    dgl_level_rgba_done();
+    x->plain = 1;
+    uploads_++, upload_kb += size >> 10;
+    dgl_texc.uploads++;
+    dgl_texc.upload_bytes += size;
+    return 0;
+}
+
+/* The texture's copy, made or made again when its levels changed (its maps laid out; lvl's written unless only a
+   colour blend draws with it: chan). Where the heap is short (the chain wouldn't fit with cold textures evicted
+   alone) a mipmapped texture leaves out its top levels, down to 128 on its longer side at the least. NULL: draw
+   untextured. */
+static xtex *prepare(dgl_texture *t, int chan)
 {
     PROF_SCOPE(PROF_D_TEX);
     xtex *x = (xtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
     pm2_texture probe[MAX_LEVELS];
-    uint32_t size;
-    int fmt, lut, n, i, lw, lh, ok;
+    int fmt, lut, n, i, lw, lh, skip = 0;
     if (x && !t->dirty && !pal && (x->mm || !mipmapped(t->min_filter))) {
-        x->stamp = ++stamp;
+        x->stamp = ++stamp, x->used = frame;
+        if ((!chan || x->lut != LK_NONE) && !x->plain && ensure_plain(t, x) != 0) {
+            warn_once(2, "out of texture memory: a texture drawn untextured");
+            return NULL;
+        }
         return x;
     }
     if (!DGL_LEVEL_DEFINED(l0))
@@ -334,57 +405,50 @@ static xtex *prepare(dgl_texture *t)
             tex_drop(&tmp);
         }
     }
+    /* (the heap short: the top levels left out, as GL_TEXTURE_BASE_LEVEL would, while the rest wouldn't fit) */
+    while (n - skip > 1 && (lw - skip > 7 || lh - skip > 7)
+           && !fits_soft(lay_out(probe, n - skip, chan && lut == LK_NONE ? PM2_TF_CI8 : fmt, lw - skip > 0 ? lw - skip : 0,
+                                 lh - skip > 0 ? lh - skip : 0, 0) * (chan && lut == LK_NONE ? 3u : 1u) + 64u, NULL))
+        skip++;
+    if (skip)
+        warn_once(22, "the texture heap is short: mipmapped textures drawn from a smaller level (their top left out)");
     x = (xtex *)calloc(1, sizeof *x);
     if (!x)
         return NULL;
-    size = lay_out(probe, n, fmt, lw, lh, 0);
-    ok = room(size + 64u, &x->block, t) == 0;
-    if (!ok && fmt == PM2_TF_8888) {
-        /* (the heap can't hold it at 32 bits, as t27's 1024 x 512 frame at 640x480x32: at 16, by its alpha) */
-        fmt = fmt16_of(t, n, pal);
-        size = lay_out(probe, n, fmt, lw, lh, 0);
-        ok = room(size + 64u, &x->block, t) == 0;
-        if (ok)
-            warn_once(18, "a texture stored at 16 bits a texel: the heap couldn't hold it at 32");
-    }
-    if (!ok) {
-        free(x);
-        warn_once(2, "out of texture memory: a texture drawn untextured");
-        return NULL;
-    }
-    (void)lay_out(x->lvl, n, fmt, lw, lh, (x->block + 63u) & ~63u);
+    x->levels = n - skip, x->skip = skip;
+    (void)lay_out(x->lvl, x->levels, fmt, lw - skip > 0 ? lw - skip : 0, lh - skip > 0 ? lh - skip : 0, 0);
     x->has_alpha = 0, x->grey = 1;
-    for (i = 0; i < n; i++) {
-        const dgl_level *l = &t->level[i];
+    for (i = 0; i < x->levels; i++) {
+        const dgl_level *l = &t->level[i + skip];
         unsigned char *ex;
-        const uint8_t *src = level_src(t, i, pal, &ex);
+        const uint8_t *src = level_src(t, i + skip, pal, &ex);
         if (src) {
             long k;
             if (i == 0)
                 x->has_alpha = dgl_alpha_class(src, (long)l->w * l->h) != DGL_ALPHA_OPAQUE;
             for (k = 0; k < (long)l->w * l->h && x->grey; k++)
                 x->grey = src[4 * k] == src[4 * k + 1] && src[4 * k + 1] == src[4 * k + 2];
-            upload_level(&x->lvl[i], src, l->w, l->h, lut, UP_PLAIN);
         }
         free(ex);
     }
     dgl_level_rgba_done();
-    for (i = 0; i < n; i++)
-        x->lvl[i].lut = lut != LK_NONE;
-    x->levels = n;
     x->mm = mipmapped(t->min_filter);
     x->lut = lut;
     x->ifc = pal ? DGL_IF_RGBA : l0->ifc;
-    x->stamp = ++stamp;
+    x->stamp = ++stamp, x->used = frame;
     t->be = x;
     t->dirty = 0;
-    dgl_texc.uploads++;
-    dgl_texc.upload_bytes += size;
+    if ((!chan || lut != LK_NONE) && ensure_plain(t, x) != 0) {
+        tex_drop(t);
+        warn_once(2, "out of texture memory: a texture drawn untextured");
+        return NULL;
+    }
     return x;
 }
 
-/* The colour recipes' CI8 copies: want 3, one a channel (the index R, G, B); 1, the luminance. -1: no room. */
-static int chan_copy(dgl_texture *t, xtex *x, int want)
+/* The colour recipes' CI8 copies: want 3, one a channel (the index R, G, B); 1, the luminance. -1: no room (soft:
+   with cold textures evicted alone). */
+static int chan_copy(dgl_texture *t, xtex *x, int want, int soft)
 {
     const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
     pm2_texture probe[MAX_LEVELS];
@@ -395,7 +459,7 @@ static int chan_copy(dgl_texture *t, xtex *x, int want)
     block_drop(x->chan_block);
     x->chan_block = 0, x->chans = 0;
     one = lay_out(probe, x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, 0);
-    if (room(one * (uint32_t)want + 64u, &x->chan_block, t) != 0) {
+    if (room(one * (uint32_t)want + 64u, &x->chan_block, t, soft) != 0) {
         x->chan_block = 0;
         return -1;
     }
@@ -403,14 +467,15 @@ static int chan_copy(dgl_texture *t, xtex *x, int want)
     for (k = 0; k < want; k++)
         (void)lay_out(x->chan[k], x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, base + (uint32_t)k * one);
     for (i = 0; i < x->levels; i++) {
-        const dgl_level *l = &t->level[i];
+        const dgl_level *l = &t->level[i + x->skip];
         unsigned char *ex;
-        const uint8_t *src = level_src(t, i, pal, &ex);
+        const uint8_t *src = level_src(t, i + x->skip, pal, &ex);
         for (k = 0; k < want && src; k++)
             upload_level(&x->chan[k][i], src, l->w, l->h, LK_NONE, want == 3 ? UP_R + k : UP_LUM);
         free(ex);
     }
     dgl_level_rgba_done();
+    uploads_++, upload_kb += (one * (uint32_t)want) >> 10;
     for (k = 0; k < want; k++)
         for (i = 0; i < x->levels; i++)
             x->chan[k][i].lut = 1;
@@ -428,15 +493,15 @@ static int pm_copy(dgl_texture *t, xtex *x)
     if (x->pm_block)
         return 0;
     size = lay_out(probe, x->levels, x->lvl[0].fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
-    if (room(size + 64u, &x->pm_block, t) != 0) {
+    if (room(size + 64u, &x->pm_block, t, 0) != 0) {
         x->pm_block = 0;
         return -1;
     }
     (void)lay_out(x->pm, x->levels, x->lvl[0].fmt, x->lvl[0].lw, x->lvl[0].lh, (x->pm_block + 63u) & ~63u);
     for (i = 0; i < x->levels; i++) {
-        const dgl_level *l = &t->level[i];
+        const dgl_level *l = &t->level[i + x->skip];
         unsigned char *ex;
-        const uint8_t *src = level_src(t, i, pal, &ex);
+        const uint8_t *src = level_src(t, i + x->skip, pal, &ex);
         if (src)
             upload_level(&x->pm[i], src, l->w, l->h, x->lut, UP_PM);
         x->pm[i].lut = x->lvl[i].lut;
@@ -539,7 +604,7 @@ static uint32_t op_of(int r)
 
 /* ---- State ------------------------------------------------------------------ */
 
-static int fogging, skip_all, recipe, z15;
+static int fogging, fog_alpha, skip_all, recipe, z15;  /* (fog_alpha: fog folded into a colour blend's alpha) */
 static int al_key;                      /* the blend reads the source's alpha: pieces sliced flat by it */
 static int chan_recipe;                 /* a colour recipe (ZERO, SRC_COLOR and the like): channel by channel */
 static int lum_only;                    /* DGL_PM2_MODULATE=lum: colour recipes by the luminance, one pass */
@@ -694,7 +759,7 @@ static void validate(void)
              || recipe == R_84_INV || chan_recipe;
     /* The texture: GL's environment on the chip's (a recipe may change it) */
     cur_t = t0;
-    cur_x = t0 ? prepare(t0) : NULL;
+    cur_x = t0 ? prepare(t0, chan_recipe) : NULL;
     if (recipe == R_BLACK)
         cur_x = NULL;                   /* (black whatever the texture) */
     e = dgl_tex_env(0);
@@ -747,16 +812,20 @@ static void validate(void)
                 cur_x = NULL;
             else if (cur_x->lut == LK_L || cur_x->lut == LK_I)
                 ;                       /* (its own CI8 maps: grey) */
-            else if (cur_x->grey || lum_only) {
-                if (chan_copy(t0, cur_x, 1) == 0)
+            else if (cur_x->grey || lum_only || cur_x->lum_kept) {
+                if (chan_copy(t0, cur_x, 1, 0) == 0)
                     cur_maps = cur_x->chan[0];
                 else
                     cur_x = NULL;
-                if (cur_x && !cur_x->grey)
+                if (cur_x && !cur_x->grey && lum_only)
                     warn_once(13, "a colour blend of a colour texture by its luminance (DGL_PM2_MODULATE=lum)");
-            } else if (chan_copy(t0, cur_x, 3) == 0)
+            } else if (chan_copy(t0, cur_x, 3, 1) == 0)
                 cur_maps = cur_x->chan[0], tex_grey = 0;
-            else
+            else if (chan_copy(t0, cur_x, 1, 0) == 0) {
+                /* (the heap short: three bytes a texel would evict what this frame draws with) */
+                cur_maps = cur_x->chan[0], cur_x->lum_kept = 1, lum_falls++;
+                warn_once(23, "the texture heap is short: a colour blend's texture (a lightmap) by its luminance");
+            } else
                 cur_x = NULL;
             if (!cur_x && t0)
                 warn_once(21, "a colour blend's texture copies don't fit: drawn untextured");
@@ -809,13 +878,25 @@ static void validate(void)
             at_mode = 2;
     }
     pm2_3d_dither(dgl_gl.dither && rg_pm2.bpp == 16);
-    fogging = dgl_gl.fog;
-    if (fogging && (recipe == R_BLACK || recipe == R_DARKEN || recipe == R_DARKEN_INV || recipe == R_MOD ||
-                    recipe == R_MODINV)) {
-        fogging = 0;                    /* (the black source isn't fogged: GL fogs before blending) */
-        warn_once(15, "fog with a darkening or modulating blend not drawn");
+    fogging = dgl_gl.fog, fog_alpha = 0;
+    if (fogging && (recipe == R_BLACK || recipe == R_DARKEN || recipe == R_DARKEN_INV))
+        fogging = 0;                    /* (the source's colour is multiplied by ZERO: fog changes nothing) */
+    else if (fogging && (recipe == R_MOD || recipe == R_MODINV)) {
+        /* GL fogs the source before the blend: S' = f S + (1 - f) F. ZERO, SRC_COLOR under white fog (a lightmap
+           pass hazed, as Toy Town's) is dst (1 - f (1 - S)), and ZERO, ONE_MINUS_SRC_COLOR under black fog dst
+           (1 - f S): f multiplies the pass's alpha, the chip's fog off. Other fog colours aren't built. */
+        const GLfloat *fc = dgl_gl.fog_color;
+        if (recipe == R_MOD ? fc[0] >= 0.999f && fc[1] >= 0.999f && fc[2] >= 0.999f
+                            : fc[0] <= 0.001f && fc[1] <= 0.001f && fc[2] <= 0.001f)
+            fog_alpha = 1;
+        else {
+            fogging = 0;
+            warn_once(15, "fog with a modulating blend not drawn (white fog under ZERO, SRC_COLOR and black under ZERO, "
+                          "ONE_MINUS_SRC_COLOR are)");
+        }
     }
-    pm2_3d_fog(fogging, ub(dgl_gl.fog_color[0]) << 16 | ub(dgl_gl.fog_color[1]) << 8 | ub(dgl_gl.fog_color[2]));
+    pm2_3d_fog(fogging && !fog_alpha,
+               ub(dgl_gl.fog_color[0]) << 16 | ub(dgl_gl.fog_color[1]) << 8 | ub(dgl_gl.fog_color[2]));
     dgl_gl.dirty &= ~(DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP);
     valid_ok = 1;
     valid_tex = t0;
@@ -901,16 +982,28 @@ static void engine_check(void)
 /* A window-space vertex with GL's colour (floats), before the recipe's change */
 typedef struct { float x, y, z, q, u, v, f, r, g, b, a; } wv;
 
+static void chan_flush(void);
+
+/* A new frame for the texture heap's eviction (room): the device swapped (double-buffered) */
+static int last_front = -1;
+static void frame_tick(void)
+{
+    if (rg_pm2.front_is_a != last_front)
+        last_front = rg_pm2.front_is_a, frame++;
+}
+
 static int tb_begin(void)
 {
+    chan_flush();                       /* (before any state changes: the last draw's kept pieces) */
     if (!dgl_ctx.active || !rg_pm2.active)
         return 0;
+    frame_tick();
     engine_check();
     validate();
     return 1;
 }
 
-static void tb_end(void) { }
+static void tb_end(void) { chan_flush(); }
 
 static float fog_factor(float d)
 {
@@ -1043,10 +1136,12 @@ static void strip(const sv *p, int n, float al, float ga)
     }
 }
 
-/* Edge e-f's point where key = L, from its lower-numbered end (the same bits for both slices that share it) */
+/* Edge e-f's point where key = L, from its end with the lesser x (then y): the same bits for every slice that
+   shares the edge, in this triangle or its neighbour across it (whose vertices come in another order) */
 static void cross(sv *o, const sv *t, const float *kv, int e, int f, float L)
 {
-    const int a = e < f ? e : f, b = e < f ? f : e;
+    const int first = t[e].x < t[f].x || (t[e].x == t[f].x && t[e].y < t[f].y);
+    const int a = first ? e : f, b = first ? f : e;
     svlerp(o, &t[a], &t[b], (L - kv[a]) / (kv[b] - kv[a]));
 }
 
@@ -1133,10 +1228,14 @@ static void sent_of(const wv *w, int chan, int untex, sv *o)
     case R_MOD:
         r = g = b = 0;
         al = tex ? 1.0f : 1.0f - ck;
+        if (fog_alpha)
+            al *= w->f;                 /* (white fog: dst (1 - f (1 - S))) */
         break;
     case R_MODINV:
         r = g = b = 0;
         al = tex && env_white ? 1.0f : ck;
+        if (fog_alpha)
+            al *= w->f;                 /* (black fog: dst (1 - f S)) */
         break;
     case R_SCREEN:
         if (tex && env_white)
@@ -1159,20 +1258,29 @@ static void pass(const wv *a, const wv *b, const wv *c, int chan, int untex)
 
 /* The colour recipes: one pass where the source is grey (a grey texture, or none, and grey vertices or REPLACE),
    else a pass a channel through the SGRAM's write masks (TI 5.10.7); ZERO, SRC_COLOR of a texture under coloured
-   vertices (MODULATE) a second pass a channel for the vertices' colour (dst Tk Ck). Depth and stencil written by
-   the last pass only, so every pass sees what the first did. */
-static void chan_passes(const wv *a, const wv *b, const wv *c)
+   vertices (MODULATE) a second pass a channel for the vertices' colour (dst Tk Ck). A draw's pieces are kept
+   (cb) and drawn a pass at a time, so a pass's mask and texture are sent once for the lot, not once a piece:
+   the passes' products commute (as ONE, ONE_MINUS_SRC_COLOR's do), so the order is GL's result. Where depth or
+   stencil is written each piece is drawn whole first (only its last pass writes, so every pass sees what the
+   first did, and a later piece the earlier one's depth). */
+#define CBATCH 128
+static struct { wv v[3]; int cls; } cb[CBATCH];
+static int ncb;
+
+static void chan_flush(void)
 {
     static const uint32_t bits16[3] = { 0xF800u, 0x07E0u, 0x001Fu };
     static const uint32_t bits32[3] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu };
-    const wv *w[3];
     const uint32_t mask = write_mask();
-    int list[6][2], np = 0, i, k, grey_v = 1, white = 1, untex_done = 0;
-    w[0] = a, w[1] = b, w[2] = c;
-    for (i = 0; i < 3; i++) {
-        grey_v &= fabsf(w[i]->r - w[i]->g) < 1.0f / 512 && fabsf(w[i]->g - w[i]->b) < 1.0f / 512;
-        white &= w[i]->r > 1 - 1.0f / 512 && w[i]->g > 1 - 1.0f / 512 && w[i]->b > 1 - 1.0f / 512;
-    }
+    int list[6][2], np = 0, i, j, k, grey_v = 1, white = 1;
+    if (!ncb)
+        return;
+    for (j = 0; j < ncb; j++)
+        for (i = 0; i < 3; i++) {
+            const wv *w = &cb[j].v[i];
+            grey_v &= fabsf(w->r - w->g) < 1.0f / 512 && fabsf(w->g - w->b) < 1.0f / 512;
+            white &= w->r > 1 - 1.0f / 512 && w->g > 1 - 1.0f / 512 && w->b > 1 - 1.0f / 512;
+        }
     if (cur_x && env_white)
         grey_v = white = 1;             /* (REPLACE: the vertices' colour doesn't count) */
     if (lum_only || (grey_v && (!cur_x || tex_grey))) {
@@ -1197,22 +1305,24 @@ static void chan_passes(const wv *a, const wv *b, const wv *c)
             if (dgl_gl.stencil_test && z15)
                 pm2_3d_stencil_masks((int)(dgl_gl.stencil_mask & 1u), last && (dgl_gl.stencil_writemask & 1u));
         }
-        if (cur_x) {
-            if (untex) {
-                if (!untex_done || sent_maps) {
-                    pm2_3d_texture(NULL);
-                    sent_maps = NULL;
-                }
-                untex_done = 1;
-            } else {
-                cur_maps = tex_grey || chan < 0 ? cur_maps : cur_x->chan[chan];
+        if (cur_x && untex && sent_maps) {
+            pm2_3d_texture(NULL);
+            sent_maps = NULL;
+        } else if (cur_x && !untex)
+            cur_maps = tex_grey || chan < 0 ? cur_maps : cur_x->chan[chan];
+        for (j = 0; j < ncb && !pm2_dead; j++) {
+            if (cur_x && !untex) {
+                if (cb[j].cls >= 0)
+                    cur_level = cb[j].cls >> 1, cur_linear = cb[j].cls & 1;
                 send_texture(cur_level, cur_linear);
             }
+            pass(&cb[j].v[0], &cb[j].v[1], &cb[j].v[2], chan, untex);
         }
-        pass(a, b, c, chan, untex);
+        chan_draws++;
     }
     if (np && list[0][0] >= 0)
         pm2_3d_write_mask(rg_pm2.bpp == 16 ? mask * 0x00010001u : mask);
+    ncb = 0;
 }
 
 /* One piece: its class (level, filter) decided, then drawn by the recipe */
@@ -1220,12 +1330,17 @@ static void draw_piece(const wv *a, const wv *b, const wv *c, int cls)
 {
     if (at_mode == 3)
         return;
-    if (cur_x && cls >= 0)
-        cur_level = cls >> 1, cur_linear = cls & 1;
     if (chan_recipe) {
-        chan_passes(a, b, c);
+        if (ncb == CBATCH)
+            chan_flush();
+        cb[ncb].v[0] = *a, cb[ncb].v[1] = *b, cb[ncb].v[2] = *c, cb[ncb].cls = cur_x ? cls : -1;
+        ncb++;
+        if (writes_on)
+            chan_flush();
         return;
     }
+    if (cur_x && cls >= 0)
+        cur_level = cls >> 1, cur_linear = cls & 1;
     if (cur_x)
         send_texture(cur_level, cur_linear);
     pass(a, b, c, -1, 0);
@@ -1517,8 +1632,12 @@ static void clear(GLbitfield mask)
     int c[4], colour, depth, stencil;
     const GLfloat *k = dgl_gl.clear_color;
     uint32_t pixel, zmask = 0, z = 0;
+    chan_flush();
     if (!dgl_ctx.active || !rg_pm2.active)
         return;
+    frame_tick();
+    if (!rg_pm2.double_buffer && (mask & GL_DEPTH_BUFFER_BIT))
+        frame++;                        /* (single-buffered: a depth clear starts a frame) */
     engine_check();
     validate();                         /* (the target: the buffer GL draws into) */
     scissor(0, c);
@@ -1566,7 +1685,7 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
     return 0;                                   /* (made again whole at its next use) */
 }
 
-static void tex_free(dgl_texture *t) { tex_drop(t); }
+static void tex_free(dgl_texture *t) { chan_flush(); tex_drop(t); }
 
 static int tex_info(const dgl_texture *t, int rgba[4])
 {
@@ -1601,7 +1720,20 @@ static void stats(dgl_be_stats *s)
     memset(s, 0, sizeof *s);
     s->tris_offloaded = tris;
     s->mem_used = dgl_vram_used();
-    (void)pieces, (void)lines_, (void)points_;
+    (void)lines_, (void)points_;
+    {
+        /* (DGL-STAT's once a second: the heap's traffic since then) */
+        static uint32_t t_last, f0, u0, k0, e0, c0, l0, p0;
+        const uint32_t now = sys_time_us();
+        if (now - t_last >= 900000u) {
+            DGL_ERR("DGL-PM2TEX frames=%lu uploads=%lu upload_kb=%lu evictions=%lu colour_passes=%lu lum_falls=%lu "
+                    "pieces=%lu (since the last)", (unsigned long)(frame - f0), (unsigned long)(uploads_ - u0),
+                    (unsigned long)(upload_kb - k0), (unsigned long)(evicts_ - e0), (unsigned long)(chan_draws - c0),
+                    (unsigned long)(lum_falls - l0), (unsigned long)(pieces - p0));
+            t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
+            p0 = pieces;
+        }
+    }
 }
 
 const dgl_backend dgl_pm2_backend = {

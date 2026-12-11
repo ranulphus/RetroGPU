@@ -55,8 +55,11 @@ const dgl_palette *dgl_palette_for(const dgl_texture *t) { (void)t; return NULL;
 const unsigned char *dgl_palette_texel(const dgl_palette *p, unsigned i) { return p->rgba + 4 * i; }
 int dgl_poly_general(const GLint *ids, int n, GLint provoking) { (void)ids, (void)n, (void)provoking; return 0; }
 const dgl_texenv *dgl_tex_env(int unit) { (void)unit; return &env; }
-int dgl_texture_count(void) { return 1; }
-dgl_texture *dgl_texture_nth(int i) { return i == 0 ? bound : NULL; }
+static dgl_texture *all[8];             /* the textures the heap may evict (dgl_texture_nth) */
+static int nall;
+int dgl_texture_count(void) { return nall; }
+dgl_texture *dgl_texture_nth(int i) { return i >= 0 && i < nall ? all[i] : NULL; }
+uint32_t sys_time_us(void) { return 0; }
 dgl_texture *dgl_unit_texture(int unit) { (void)unit; return bound; }
 
 /* The model chip */
@@ -234,6 +237,7 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
 
 /* ---- The cases ------------------------------------------------------------------------------------------------- */
 typedef struct { float x, y, r, g, b, a, s, t; } gv;     /* window coordinates, GL's colour and coordinates */
+static float fog_d[3];                  /* with dgl_gl.fog: the vertices' eye distances (linear fog 0 to 10) */
 
 static void background(void)
 {
@@ -270,6 +274,7 @@ static void texture(int ifc, GLint ifmt, int kind)
     gltex.min_filter = gltex.mag_filter = GL_NEAREST, gltex.wrap_s = gltex.wrap_t = GL_REPEAT;
     gltex.dirty = 1;
     bound = &gltex;
+    all[0] = &gltex, nall = 1;
 }
 
 static void gl_texel(float u, float v, float *t)
@@ -315,15 +320,16 @@ static float draw(const gv *g, GLenum src, GLenum dst, GLenum mode, int textured
         memset(&c[i], 0, sizeof c[i]);
         c[i].x = g[i].x / W * 2 - 1, c[i].y = 1 - g[i].y / H * 2, c[i].z = 0, c[i].w = 1;
         c[i].r = g[i].r, c[i].g = g[i].g, c[i].b = g[i].b, c[i].a = g[i].a, c[i].s = g[i].s, c[i].t = g[i].t;
-        c[i].eye_d = 1;
+        c[i].eye_d = dgl_gl.fog ? fog_d[i] : 1;
     }
     npasses_masked = 0, ndepth = 0;
     CHECK(tb_begin());
     tb_triangle(&c[0], &c[1], &c[2], &c[2]);
+    tb_end();
     *twice = 0;
     for (py = 0; py < H; py++)
         for (px = 0; px < W; px++) {
-            float x[3], y[3], wt[3], s[4] = { 0, 0, 0, 0 }, u = 0, v = 0, d[3], k;
+            float x[3], y[3], wt[3], s[4] = { 0, 0, 0, 0 }, u = 0, v = 0, d[3], k, fogf;
             int j;
             for (i = 0; i < 3; i++)
                 x[i] = g[i].x, y[i] = g[i].y;
@@ -331,9 +337,17 @@ static float draw(const gv *g, GLenum src, GLenum dst, GLenum mode, int textured
                 (*twice)++;
             if (!weights(x, y, (float)px + 0.5f, (float)py + 0.5f, wt))
                 continue;
+            if (getenv("PM2BE_WHERE") && dgl_gl.fog && cover[py][px] < npass)
+                fprintf(stderr, "  (%d,%d) covered %d times of %d\n", px, py, cover[py][px], npass);
             for (i = 0; i < 3; i++) {
                 s[0] += wt[i] * g[i].r * 255, s[1] += wt[i] * g[i].g * 255, s[2] += wt[i] * g[i].b * 255;
                 s[3] += wt[i] * g[i].a * 255, u += wt[i] * g[i].s, v += wt[i] * g[i].t;
+            }
+            {
+                float fd = 0;
+                for (i = 0; i < 3; i++)
+                    fd += wt[i] * fog_d[i];
+                fogf = dgl_gl.fog ? (10.0f - fd) / 10.0f : 1.0f;
             }
             if (textured) {
                 float t[4];
@@ -347,6 +361,9 @@ static float draw(const gv *g, GLenum src, GLenum dst, GLenum mode, int textured
                     for (j = 0; j < 4; j++)
                         s[j] = s[j] * t[j] / 255;
             }
+            if (dgl_gl.fog)                     /* (GL fogs the source before blending) */
+                for (j = 0; j < 3; j++)
+                    s[j] = fogf * s[j] + (1 - fogf) * dgl_gl.fog_color[j] * 255;
             if (at_on && fabsf(s[3] / 255 - at_ref_gl) < 1.0f / 32)
                 continue;               /* (within a slice of the reference: either way) */
             for (j = 0; j < 3; j++) {
@@ -375,9 +392,143 @@ static const gv tri_a[3] = {
     { 60, 10, 0.3f, 0.9f, 0.2f, 1.0f, 1.0f, 0.0f },
     { 20, 58, 0.2f, 0.4f, 1.0f, 0.5f, 0.3f, 1.0f },
 };
+static const gv tri_odd[3] = {         /* (tri_a off the pixel grid: no centre on an edge or a split's midpoint) */
+    { 4.137f, 6.291f, 1.0f, 0.2f, 0.3f, 0.0f, 0.0f, 0.0f },
+    { 60.213f, 10.377f, 0.3f, 0.9f, 0.2f, 1.0f, 1.0f, 0.0f },
+    { 20.419f, 58.173f, 0.2f, 0.4f, 1.0f, 0.5f, 0.3f, 1.0f },
+};
 static const gv tri_white[3] = {
     { 4, 6, 1, 1, 1, 0.2f, 0.0f, 0.0f }, { 60, 10, 1, 1, 1, 1.0f, 1.0f, 0.0f }, { 20, 58, 1, 1, 1, 0.6f, 0.3f, 1.0f },
 };
+
+/* ---- The heap: what a frame's textures cost when they don't all fit -------------------------------------------- */
+static dgl_texture heap_tex[8];
+
+/* A w x h RGB texture (mipmapped: its whole chain), grey or coloured, its levels GL's copies */
+static void heap_texture(dgl_texture *t, int w, int h, int mip, int grey)
+{
+    int l = 0;
+    memset(t, 0, sizeof *t);
+    for (;;) {
+        dgl_level *L = &t->level[l];
+        int i;
+        L->w = w, L->h = h, L->ifc = DGL_IF_RGB, L->ifmt = GL_RGB;
+        L->rgba = (unsigned char *)malloc((size_t)w * h * 4);
+        for (i = 0; i < w * h; i++) {
+            unsigned char *p = L->rgba + 4 * i;
+            p[0] = (unsigned char)(i * 7), p[1] = grey ? p[0] : (unsigned char)(i * 3), p[2] = grey ? p[0] : 99;
+            p[3] = 255;
+        }
+        if (!mip || (w == 1 && h == 1))
+            break;
+        w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1, l++;
+    }
+    t->max_level = l;
+    t->min_filter = mip ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR, t->mag_filter = GL_LINEAR;
+    t->wrap_s = t->wrap_t = GL_REPEAT;
+    t->dirty = 1;
+}
+
+static void heap_free(dgl_texture *t)
+{
+    int l;
+    tex_drop(t);
+    for (l = 0; l < DGL_MAX_LEVELS; l++)
+        free(t->level[l].rgba), t->level[l].rgba = NULL;
+}
+
+/* One frame: each of n textures drawn once with (blend: a lightmap's DST_COLOR, ZERO pass for the odd ones) */
+static void heap_frame(int n, int lightmaps)
+{
+    static const gv small[3] = { { 2, 2, 1, 1, 1, 1, 0, 0 }, { 6, 2, 1, 1, 1, 1, 1, 0 }, { 2, 6, 1, 1, 1, 1, 0, 1 } };
+    dgl_cvtx c[3];
+    int k, i;
+    rg_pm2.front_is_a ^= 1;             /* (a swap) */
+    for (k = 0; k < n; k++) {
+        const int lm = lightmaps && (k & 1);
+        bound = &heap_tex[k];
+        dgl_gl.texture_2d = 1;
+        dgl_gl.blend = lm;
+        dgl_gl.blend_src = lm ? GL_DST_COLOR : GL_ONE, dgl_gl.blend_dst = GL_ZERO;
+        env.mode = lm ? GL_REPLACE : GL_MODULATE;
+        dgl_gl.dirty = ~0u;
+        for (i = 0; i < 3; i++) {
+            memset(&c[i], 0, sizeof c[i]);
+            c[i].x = small[i].x / W * 2 - 1, c[i].y = 1 - small[i].y / H * 2, c[i].w = 1;
+            c[i].r = c[i].g = c[i].b = c[i].a = 1, c[i].s = small[i].s, c[i].t = small[i].t, c[i].eye_d = 1;
+        }
+        CHECK(tb_begin());
+        tb_triangle(&c[0], &c[1], &c[2], &c[2]);
+        tb_end();
+    }
+}
+
+static void heap_cases(void)
+{
+    uint32_t u0;
+    int k, f;
+    dgl_gl.depth_test = 0;
+    /* Six 128 x 128 textures (32 KB each at 565) in a 160 KB heap, drawn in turn every frame: oldest-first would
+       upload all six each frame; the frame-aware choice reloads what doesn't fit */
+    for (k = 0; k < 6; k++)
+        heap_texture(&heap_tex[k], 128, 128, 0, 0);
+    nall = 6;
+    for (k = 0; k < 6; k++)
+        all[k] = &heap_tex[k];
+    tex_reset(4096, 4096 + 160u * 1024u);
+    for (f = 0; f < 3; f++)
+        heap_frame(6, 0);
+    u0 = uploads_;
+    for (f = 0; f < 4; f++)
+        heap_frame(6, 0);
+    CHECK((uploads_ - u0) <= 4 * 3);    /* (four fit: two a frame at best; oldest-first, all six) */
+    if ((uploads_ - u0) > 12) fprintf(stderr, "heap: %lu uploads in 4 frames of 6 textures\n", (unsigned long)(uploads_ - u0));
+    /* Nothing reloaded once the frame's textures fit */
+    tex_reset(4096, 4096 + 256u * 1024u);
+    for (f = 0; f < 2; f++)
+        heap_frame(6, 0);
+    u0 = uploads_;
+    heap_frame(6, 0);
+    CHECK(uploads_ - u0 == 0);
+    for (k = 0; k < 6; k++)
+        heap_free(&heap_tex[k]);
+
+    /* Coloured lightmaps (the odd ones, DST_COLOR, ZERO: no plain copy, three CI8 channels: 48 KB) beside bases (32
+       KB) in 140 KB: the channels would evict what the frame draws with, so a lightmap's copy is its luminance (16
+       KB), kept so; then nothing reloads */
+    for (k = 0; k < 4; k++)
+        heap_texture(&heap_tex[k], 128, 128, 0, 0);
+    nall = 4;
+    for (k = 0; k < 4; k++)
+        all[k] = &heap_tex[k];
+    tex_reset(4096, 4096 + 140u * 1024u);
+    lum_falls = 0;
+    for (f = 0; f < 3; f++)
+        heap_frame(4, 1);
+    CHECK(lum_falls >= 1);
+    CHECK(((xtex *)heap_tex[1].be) != NULL && !((xtex *)heap_tex[1].be)->plain);
+    u0 = uploads_;
+    heap_frame(4, 1);
+    CHECK(uploads_ - u0 == 0);
+    for (k = 0; k < 4; k++)
+        heap_free(&heap_tex[k]);
+
+    /* A mipmapped 256 x 256 (170 KB at 565) where a frame's other texture leaves 120 KB: drawn from its 128 x 128 */
+    heap_texture(&heap_tex[0], 128, 128, 0, 0);
+    heap_texture(&heap_tex[1], 256, 256, 1, 0);
+    nall = 2, all[0] = &heap_tex[0], all[1] = &heap_tex[1];
+    tex_reset(4096, 4096 + 160u * 1024u);
+    for (f = 0; f < 3; f++)
+        heap_frame(2, 0);
+    CHECK(heap_tex[1].be && ((xtex *)heap_tex[1].be)->skip == 1);
+    CHECK(heap_tex[1].be && ((xtex *)heap_tex[1].be)->lvl[0].lw == 7);
+    u0 = uploads_;
+    heap_frame(2, 0);
+    CHECK(uploads_ - u0 == 0);
+    heap_free(&heap_tex[0]), heap_free(&heap_tex[1]);
+    nall = 0;
+    bound = NULL;
+}
 
 void unit_run(void)
 {
@@ -468,6 +619,25 @@ void unit_run(void)
     CHECK(e <= 5.0f);
     if (e > 5.0f) fprintf(stderr, "textured 84: worst %.1f\n", (double)e);
 
+    /* Fog under the colour blends: white fog folded into ZERO, SRC_COLOR's alpha (a hazed lightmap pass), black fog
+       into ZERO, ONE_MINUS_SRC_COLOR's; the chip's fog off for them */
+    dgl_gl.fog = 1, dgl_gl.fog_mode = GL_LINEAR, dgl_gl.fog_start = 0, dgl_gl.fog_end = 10;
+    fog_d[0] = 1, fog_d[1] = 9, fog_d[2] = 5;
+    dgl_gl.fog_color[0] = dgl_gl.fog_color[1] = dgl_gl.fog_color[2] = 1;
+    bound = NULL;
+    e = draw(tri_odd, GL_ZERO, GL_SRC_COLOR, GL_MODULATE, 0, 3, &twice);
+    CHECK(e <= 6.0f);
+    if (e > 6.0f) fprintf(stderr, "white fog, ZERO, SRC_COLOR: worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_white, GL_DST_COLOR, GL_ZERO, GL_REPLACE, 1, 3, &twice);
+    CHECK(e <= 6.0f);
+    if (e > 6.0f) fprintf(stderr, "white fog, textured DST_COLOR, ZERO: worst %.1f\n", (double)e);
+    dgl_gl.fog_color[0] = dgl_gl.fog_color[1] = dgl_gl.fog_color[2] = 0;
+    e = draw(tri_white, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
+    CHECK(e <= 6.0f);
+    if (e > 6.0f) fprintf(stderr, "black fog, textured ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    dgl_gl.fog = 0;
+
     /* Depth written by a pass set's last pass only */
     dgl_gl.depth_test = 1, dgl_gl.depth_func = GL_LEQUAL, dgl_gl.depth_mask = 1;
     texture(DGL_IF_RGB, GL_RGB8, 0);
@@ -476,4 +646,5 @@ void unit_run(void)
     CHECK(ndepth >= 4 && depth_log[ndepth - 1] == 1 && depth_log[ndepth - 2] == 0 && depth_log[ndepth - 3] == 0);
     dgl_gl.depth_test = 0;
     tex_drop(&gltex);
+    heap_cases();
 }
