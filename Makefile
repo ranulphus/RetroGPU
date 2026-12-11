@@ -31,7 +31,7 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
               hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
               hal/src/rg/sis6326.c hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c \
-              hal/src/sis6326/cursor.c hal/src/sis6326/tri.c hal/src/sis6326/tex.c
+              hal/src/sis6326/cursor.c hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/recover.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -180,7 +180,7 @@ DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
 # and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits), SISFLIP and SISCURS (watched), SIS8MB (the
 # upper 4 MB through the 8 MB window, the engine and the display at and past 4 MB).
 SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c \
-                hal/src/sis6326/tri.c hal/src/sis6326/tex.c
+                hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/recover.c
 build/djgpp/libsis6326.a: $(SIS6326_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -195,6 +195,9 @@ DJ_SRC_SISMMIO := tests/sis6326/sismmio.c tests/sis6326/sisrun.c build/djgpp/lib
 # and STRI, which are the Savage4's.
 DJ_SRC_SISTRI0 := tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 DJ_SRC_SISTRI := tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+# SISRESET: an engine found stuck (docs/sis6326.md, "The stuck engine"): its state read, recover.c's steps tried in
+# turn until it reads idle, each logged; everything else put back as found.
+DJ_SRC_SISRESET := tests/sis6326/sisreset.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -322,6 +325,7 @@ build/djgpp/SIS8MB.EXE: tests/sis6326/sis8mb.c $(SIS_RUN)
 build/djgpp/SISMMIO.EXE: tests/sis6326/sismmio.c $(SIS_RUN)
 build/djgpp/SISTRI0.EXE: tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
 build/djgpp/SISTRI.EXE: tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
+build/djgpp/SISRESET.EXE: tests/sis6326/sisreset.c $(SIS_RUN)
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a

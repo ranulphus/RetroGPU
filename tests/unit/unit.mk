@@ -40,7 +40,7 @@ UNIT_test_tribuf := hal/src/rg/tribuf.c
 UNIT_test_sis6326 := hal/src/sis6326/engine2d.c hal/src/sis6326/queue.c hal/src/sis6326/cursor.c tests/hal/sw2d.c
 UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
 # (its 3D set-up: the vertex slots, the sort and the direction bit, the queue's room, the state and texture layout)
-UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/queue.c
+UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/queue.c hal/src/sis6326/recover.c
 UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
 # (the 3D probes' OpenGL reference itself: coverage once, texels, wraps, Z, blending, fog)
 UNIT_test_sisref := tests/sis6326/sisref.c

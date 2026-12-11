@@ -11,6 +11,8 @@
 
 sis_chip sis;
 int sis_tq_wanted = 1;
+sis_engine_state sis_stuck_state;
+int sis_found_3d_on;
 uint8_t sis_mode_sr21;
 uint8_t sis_found_sr[64];
 int sis_restore_ok;
@@ -231,6 +233,10 @@ int sis_map(void)
         for (i = 0; i < 64; i++)
             if (i != SIS_SR_LOCK)
                 sis_found_sr[i] = sis_sr_read((uint8_t)i);
+        /* (3D on as found: only a program that ended without turning it off leaves it so; put back off, so one
+           such program's state doesn't pass from each program to the next) */
+        sis_found_3d_on = (sis_found_sr[SIS_SR_3D] & 0x04) != 0;
+        sis_found_sr[SIS_SR_3D] &= (uint8_t)~0x04;
         kept = 1;
     } else
         unlock();
@@ -466,8 +472,26 @@ int sis_set_mode(const sis_mode *m)
         sis_dead_why = "the MMIO window reads ffff after the mode set (not decoding)";
         sis_dead_status = 0xFFFF;
     }
-    if (sis_tq_wanted && sis.mmio && !sis_dead && (!sis.d3 || sis_3d_tq))    /* (3D keeps it off: tri.c) */
-        (void)sis_tq(1);
+    /* An engine busy before any command of ours: an earlier program left it so (the P3, df75fa1). Tried to bring
+       back (recover.c), else stopped with a plain reason rather than the next wait's. */
+    sis_found_stuck = 0, sis_recovered_by = NULL;
+    if (sis.mmio && !sis_dead && !sis_engine_settled(100000)) {
+        sis_engine_read(&sis_stuck_state);
+        sis_found_stuck = 1;
+        if (sis_auto_recover) {
+            if (sis_recover(NULL) > 0)
+                sis_found_stuck = 2;
+            else {
+                sis_dead = 1;
+                sis_dead_why = "already stuck when this program set its mode (an earlier program left it so): "
+                               "SISRESET, or a power cycle";
+                sis_dead_status = sis_stuck_state.cmd, sis_dead_dst = sis_stuck_state.dst;
+                sis_dead_tstatus = sis_stuck_state.tstatus, sis_dead_polls = 0, sis_dead_us = 0;
+            }
+        }
+    }
+    if (sis_tq_wanted && sis.mmio && !sis_dead && sis_found_stuck != 1 && (!sis.d3 || sis_3d_tq))
+        (void)sis_tq(1);                    /* (3D keeps it off: tri.c) */
     return 0;
 }
 

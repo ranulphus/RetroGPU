@@ -89,7 +89,8 @@ void     sis_pci_write32(int bus, int dev, int fn, int reg, uint32_t v);
 /* Whether another PCI function's memory BAR or ROM, or a bridge's memory window, lies in [lo, hi): 1 (who names
  * it), else 0. BARs are not sized: a BAR claims from its base. */
 int  sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes);
-extern uint8_t sis_found_sr[64];    /* SR00-3F as sis_map found them */
+extern uint8_t sis_found_sr[64];    /* SR00-3F as sis_map found them (SR39 D2, the 3D engine, kept off) */
+extern int sis_found_3d_on;         /* SR39 D2 was on as found (an earlier program left 3D on): put back off */
 
 typedef struct {
     uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 */
@@ -135,6 +136,24 @@ int  sis_window_8mb(int on);
  * twin aliases the lower, -1 neither (the upper reads back something else). The two dwords are the layer's. */
 int  sis_upper_check(void);
 int  sis_open_upper(void);          /* the window on and checked: 1, or 0 (put back) */
+
+/* recover.c: an engine found stuck (the P3, df75fa1: 8284 D31, "Enhanced Color Expansion Busy", set and staying
+ * set across programs, its other busy bits clear). sis_engine_read reads 82AA, 8280, 8284 and TSTATUS as they are;
+ * sis_engine_settled(polls) says whether it reads idle twice running within that many polls. sis_recover tries
+ * SIS_RECOVER_STEPS steps, safest first (sis_recover_steps names them), each until the engine reads idle: the
+ * step that brought it back (sis_dead cleared), 0 idle already, -1 none did; log (may be NULL) hears each.
+ * sis_set_mode checks the engine straight after the BIOS's set: found stuck, it tries them (sis_auto_recover, 1 by
+ * default) and sets sis_found_stuck (1 stuck still: sis_dead says so plainly; 2 stuck and brought back by
+ * sis_recovered_by), with sis_stuck_state as read. */
+typedef struct { uint16_t cmd; uint32_t src, dst, tstatus; int idle; } sis_engine_state;
+#define SIS_RECOVER_STEPS 8
+void sis_engine_read(sis_engine_state *s);
+int  sis_engine_settled(uint32_t polls);
+int  sis_recover(void (*log)(int n, const sis_engine_state *before, const sis_engine_state *after, int idle));
+extern const char *const sis_recover_steps[SIS_RECOVER_STEPS + 1];
+extern int sis_auto_recover, sis_found_stuck;
+extern const char *sis_recovered_by;
+extern sis_engine_state sis_stuck_state;
 
 /* queue.c: the Turbo Queue, the idle waits and the command issue */
 int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C's split, SR27 D7; after an idle wait */

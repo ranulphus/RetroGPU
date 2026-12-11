@@ -274,8 +274,20 @@ static int open_screen(const rg_open *o, rg_opened *out)
         rg_set_error("VBE mode %03x failed", cur_mode.mode);
         return -1;                          /* (the caller closes: the screen goes back) */
     }
+    if (sis_found_3d_on)
+        RG_WARN("DGL-SIS6326 the 3D engine was on before this program (an earlier one left it so): put back off at "
+                "the end");
+    if (sis_found_stuck == 2)               /* (an earlier program's leaving, brought back: recover.c) */
+        RG_WARN("DGL-SIS6326 the 2D engine was stuck before this program used it (82AA %04x, 8284 %08lx): it came "
+                "back by %s", (unsigned)sis_stuck_state.cmd, (unsigned long)sis_stuck_state.dst, sis_recovered_by);
     if (sis_dead) {
-        dead_error();
+        if (sis_found_stuck == 1)
+            rg_set_error("the SiS 6326's 2D engine was already stuck before this program used it (82AA %04x, 8284 "
+                         "%08lx): an earlier program left it so, and none of the layer's recovery steps brought it "
+                         "back; SISRESET.EXE may, else the PC needs a power cycle", (unsigned)sis_stuck_state.cmd,
+                         (unsigned long)sis_stuck_state.dst);
+        else
+            dead_error();
         return -1;
     }
     if (st.pitch_bytes != cur_mode.pitch_bytes && sis_set_pitch(st.pitch_bytes) != 0) {
@@ -335,12 +347,35 @@ static int open_screen(const rg_open *o, rg_opened *out)
 
 /* Every way out: 3D off, the cursor hidden, then the layer's own way back (the engine idled, the BIOS's text mode,
  * every register it changed as found) */
+/* recover.c's steps, each said */
+static void recover_line(int n, const sis_engine_state *b, const sis_engine_state *a, int idle)
+{
+    RG_WARN("DGL-SIS6326 recovery step %d, %s: 8284 %08lx -> %08lx, 82AA %04x -> %04x: %s", n, sis_recover_steps[n],
+            (unsigned long)b->dst, (unsigned long)a->dst, (unsigned)b->cmd, (unsigned)a->cmd,
+            idle ? "idle" : "still busy");
+}
+
 static void close_dev(void)
 {
     if (!graphics)
         return;
     graphics = 0;
     st.active = 0;
+    if (mapped && sis.mode_bpp && (sis_dead || !sis_engine_settled(200000))) {
+        /* (never leave the next program a stuck engine without trying: recover.c; said either way) */
+        sis_engine_state s;
+        int n;
+        sis_engine_read(&s);
+        RG_WARN("DGL-SIS6326 the engine is stuck at close (%s; 82AA %04x, 8280 %08lx, 8284 %08lx, TSTATUS %08lx): "
+                "trying the recovery steps", sis_dead ? sis_dead_why : "busy", (unsigned)s.cmd, (unsigned long)s.src,
+                (unsigned long)s.dst, (unsigned long)s.tstatus);
+        n = sis_recover(recover_line);
+        if (n >= 0)
+            RG_WARN("DGL-SIS6326 the engine came back by %s", sis_recover_steps[n]);
+        else
+            RG_WARN("DGL-SIS6326 the engine stays stuck: the next program will find it so (SISRESET, or a power "
+                    "cycle)");
+    }
     if (mapped) {
         sis_3d_end();
         if (!sis_dead)

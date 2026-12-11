@@ -102,9 +102,11 @@ int sisrun_open(void)
         hx_log("%s-MAP only the low %lu KB mapped: %s", sisrun_prog, (unsigned long)(sis.fb_bytes >> 10),
                *who ? who : "the card's size");
     }
-    hx_log("%s-FOUND sr05=%02x sr06=%02x sr0a=%02x sr0b=%02x sr0c=%02x sr20=%02x sr21=%02x sr27=%02x sr2c=%02x "
-           "sr2f=%02x sr32=%02x sr38=%02x sr3c=%02x sr3d=%02x", sisrun_prog, s[0x05], s[0x06], s[0x0A], s[0x0B],
-           s[0x0C], s[0x20], s[0x21], s[0x27], s[0x2C], s[0x2F], s[0x32], s[0x38], s[0x3C], s[0x3D]);
+    hx_log("%s-FOUND sr00=%02x sr05=%02x sr06=%02x sr0a=%02x sr0b=%02x sr0c=%02x sr20=%02x sr21=%02x sr27=%02x "
+           "sr2c=%02x sr2f=%02x sr32=%02x sr38=%02x sr39=%02x%s sr3c=%02x sr3d=%02x", sisrun_prog, s[0x00], s[0x05],
+           s[0x06], s[0x0A], s[0x0B], s[0x0C], s[0x20], s[0x21], s[0x27], s[0x2C], s[0x2F], s[0x32], s[0x38],
+           s[0x39] | (sis_found_3d_on ? 4 : 0), sis_found_3d_on ? " (3D left on: put back off)" : "", s[0x3C],
+           s[0x3D]);
     engine_line("in text mode, the window on (the P3 read ffff here: it may decode only in a graphics mode)");
     return 0;
 }
@@ -129,6 +131,11 @@ int sisrun_mode(int w, int h, int bpp, sis_mode *m)
             "queue %s", m->mode, m->pitch_bytes, sis_sr_read(SIS_SR_GFX_MODE), sis_sr_read(SIS_SR_MISC1),
             sis_sr_read(SIS_SR_LFB_BASE), sis_sr_read(SIS_SR_LFB_CTRL), sis_sr_read(SIS_SR_ENGINE),
             sis_sr_read(SIS_SR_TQ_BASE), sis_sr_read(SIS_SR_TQ_SPLIT), sis.tq ? "on" : "off");
+    if (sis_found_stuck)                    /* (an earlier program's leaving: recover.c) */
+        hx_log("%s-STUCK the engine was busy after the mode set, before any command (82AA=%04x 8280=%08lx 8284=%08lx "
+               "TSTATUS=%08lx): %s", sisrun_prog, sis_stuck_state.cmd, (unsigned long)sis_stuck_state.src,
+               (unsigned long)sis_stuck_state.dst, (unsigned long)sis_stuck_state.tstatus,
+               sis_found_stuck == 2 ? sis_recovered_by : sis_auto_recover ? "no step brought it back" : "not tried");
     engine_line("after the mode set");
     return 0;
 }

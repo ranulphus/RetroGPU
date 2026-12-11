@@ -66,7 +66,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \
               src/sis6326/chip.c src/sis6326/queue.c src/sis6326/engine2d.c src/sis6326/cursor.c src/sis6326/tri.c \
-              src/sis6326/tex.c src/rg/sis6326.c \
+              src/sis6326/tex.c src/sis6326/recover.c src/rg/sis6326.c \
               src/rg/mem.c src/rg/vbe_soft.c src/soft/raster.c src/soft/texture.c port/djgpp.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
