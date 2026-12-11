@@ -17,10 +17,14 @@ const char *sis_dead_why = "";
 uint16_t sis_dead_status;
 unsigned sis_2d_quirks;
 uint32_t sis_2d_commands;
+int sis_tq_split;
+uint32_t sis_queue_credits;             /* entries tri.c knows free in the shared queue (a 2D command spends some) */
 
+/* The 2D engine busy, or (with 3D on) the 3D engine busy or its queue not empty (TSTATUS D1) */
 static int busy_now(void)
 {
-    return (sis_rd16(SIS_2D_CMD) & SIS_CMD_BUSY) != 0 || (sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY) != 0;
+    return (sis_rd16(SIS_2D_CMD) & SIS_CMD_BUSY) != 0 || (sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY) != 0 ||
+           (sis.d3 && !(sis_rd32(SIS_3D_STATUS) & SIS_3D_STATUS_IDLEQE));
 }
 
 int sis_idle(void)
@@ -72,7 +76,7 @@ int sis_tq(int on)
         return -1;
     if (on) {
         sis_sr_write(SIS_SR_TQ_BASE, (uint8_t)(SIS_TQ_OFF >> 15));
-        sis_sr_write(SIS_SR_TQ_SPLIT, (uint8_t)(sis_sr_read(SIS_SR_TQ_SPLIT) & 0xFC));
+        sis_sr_write(SIS_SR_TQ_SPLIT, (uint8_t)((sis_sr_read(SIS_SR_TQ_SPLIT) & 0xFC) | (sis_tq_split & 3)));
         if (queue_30k(sis.revision))
             sis_sr_write(SIS_SR_TQ_SIZE, (uint8_t)(sis_sr_read(SIS_SR_TQ_SIZE) & 0x7F));
         sis_sr_write(SIS_SR_ENGINE, (uint8_t)(sis_sr_read(SIS_SR_ENGINE) | 0xC0));
@@ -101,5 +105,6 @@ int sis_2d_issue(const sis_2d_regs *r)
     sis_wr16(SIS_2D_CMD, r->cmd);
     (void)sis_rd32(SIS_2D_QSTATUS);             /* (X.Org's sisSETCMD: a read after the command word) */
     sis_2d_commands++;
+    sis_queue_credits = 0;
     return 0;
 }

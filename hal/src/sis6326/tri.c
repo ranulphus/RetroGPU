@@ -1,0 +1,300 @@
+/* tri.c - the SiS 6326's 3D engine by register writes (docs/sis6326.md, SI2). Facts from Utah-GLX's sis6326 driver
+ * (sis6326tri.c's set-up and write order, sis6326state.c's state registers, sis6326regs.h; MIT), register meanings
+ * from SiS's data sheet (a private reference); see ~/bench-archive/sis6326-src/notes/sis6326.md §5.
+ *
+ * A triangle: TPRIMSET (which slot is the top, middle and bottom vertex, the scan direction, Gouraud or flat from a
+ * slot, the fire on vertex c's ARGB), then each slot's FS, Z, X, Y, U, V, W and ARGB, vertex c's ARGB last (it fires
+ * the engine), then TEND. The host's whole share of the set-up is the sort by y and the direction bit: right to left
+ * when the middle vertex lies on or left of the top-bottom edge (Utah-GLX's test). The state registers go before the
+ * next triangle whenever they changed. Every register write is counted against the 3D queue's room, read from
+ * TSTATUS (D[27:16], 8-byte entries; one entry a write assumed, which is the safe reading); each wait is bounded and
+ * one that runs out stops the engine (sis_dead). */
+#include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
+#include "mga/sys.h"
+#include <string.h>
+
+float sis_3d_xy_bias, sis_3d_uv_bias;
+uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
+extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
+
+static struct {
+    uint32_t zset, zbase, dset, dbase, aset, misc2, fog, clip_tb, clip_lr;
+    uint32_t tex1, tex2, tex4, texbase[10], texpitch[5], border;
+    int ztest, zwrite, atest, blend, fog_on, spec, dither, flat, tex_on, persp, extra;
+    int dirty, clear_cache;
+    float tw, th;                           /* the texture's size, for sis_3d_uv_bias */
+} st;
+
+static int stop(const char *why)
+{
+    sis_dead = 1;
+    sis_dead_why = why;
+    sis_dead_status = (uint16_t)(sis_rd32(SIS_3D_STATUS) >> 16);
+    return -1;
+}
+
+/* Room for n writes in the 3D queue (bounded) */
+static int room(uint32_t n)
+{
+    uint32_t t0;
+    int waited = 0;
+    if (sis_dead)
+        return -1;
+    if (sis_queue_credits >= n) {
+        sis_queue_credits -= n;
+        return 0;
+    }
+    t0 = sys_time_us();
+    for (;;) {
+        sis_queue_credits = SIS_3D_STATUS_FREE(sis_rd32(SIS_3D_STATUS));
+        if (sis_queue_credits >= n) {
+            sis_queue_credits -= n;
+            return 0;
+        }
+        if (!waited++)
+            sis_3d_queue_waits++;
+        if (sys_time_us() - t0 >= SIS_WAIT_US)
+            return stop("the 3D queue never had room");
+    }
+}
+
+uint32_t sis_3d_status(void) { return sis.mmio && sis.mode_bpp ? sis_rd32(SIS_3D_STATUS) : 0; }
+
+int sis_3d_sync(uint32_t timeout_us) { return sis_sync(timeout_us); }
+
+int sis_3d_begin(void)
+{
+    const int tq = sis.tq;
+    if (!sis.mmio || !sis.mode_bpp || sis_dead)
+        return -1;
+    if (sis_sync(SIS_WAIT_US) < 0)
+        return -1;
+    if (tq)
+        (void)sis_tq(0);
+    sis_tq_split = 3;                       /* (Utah-GLX's: 2D 4 KB, 3D 28 KB) */
+    sis_sr_write(SIS_SR_3D, (uint8_t)(sis_sr_read(SIS_SR_3D) | 0x04));
+    sis.d3 = 1;
+    if (tq)
+        (void)sis_tq(1);
+    sis_queue_credits = 0;
+    memset(&st, 0, sizeof st);
+    st.misc2 = (uint32_t)SIS_BF_INV_SRC_ALPHA << 28 | (uint32_t)SIS_BF_SRC_ALPHA << 24;    /* (Utah-GLX's default) */
+    st.dirty = 1;
+    return 0;
+}
+
+void sis_3d_end(void)
+{
+    const int tq = sis.tq;
+    if (!sis.d3)
+        return;
+    (void)sis_sync(SIS_WAIT_US);
+    if (tq)
+        (void)sis_tq(0);
+    sis_sr_write(SIS_SR_3D, (uint8_t)((sis_sr_read(SIS_SR_3D) & ~0x04) | (sis_found_sr[SIS_SR_3D] & 0x04)));
+    sis.d3 = 0;
+    sis_tq_split = 0;
+    if (tq)
+        (void)sis_tq(1);
+}
+
+void sis_3d_target(uint32_t off, int pitch_bytes, int bpp, int w, int h)
+{
+    st.dset = SIS_DSET_COPY_PEN | (bpp == 16 ? SIS_DSET_565 : bpp == 15 ? SIS_DSET_555 : SIS_DSET_8) |
+              ((uint32_t)pitch_bytes & 0x3FFFu);
+    st.dbase = off & 0x7FFFFFu;
+    st.clip_tb = 0u << 13 | (uint32_t)((h - 1) & 0x1FFF);
+    st.clip_lr = 0u << 13 | (uint32_t)((w - 1) & 0x1FFF);
+    st.dirty = 1;
+}
+
+void sis_3d_zbuf(uint32_t off, int pitch_bytes)
+{
+    st.zbase = off & 0x7FFFFFu;
+    st.zset = (st.zset & 0x00070000u) | SIS_ZSET_Z16 | ((uint32_t)pitch_bytes & 0x3FFFu);
+    st.dirty = 1;
+}
+
+void sis_3d_depth(int test, int func, int write)
+{
+    st.ztest = test, st.zwrite = write;
+    st.zset = (st.zset & ~0x00070000u) | ((uint32_t)func & 7u) << 16;
+    st.dirty = 1;
+}
+
+void sis_3d_blend(int on, int src, int dst)
+{
+    st.blend = on;
+    st.misc2 = ((uint32_t)dst & 15u) << 28 | ((uint32_t)src & 15u) << 24;
+    st.dirty = 1;
+}
+
+/* The alpha test needs no alpha buffer: the format field says A8, the pitch 0 (the buffer stays off) */
+void sis_3d_alpha_test(int on, int func, int ref)
+{
+    st.atest = on;
+    st.aset = SIS_ASET_A8 | ((uint32_t)func & 7u) << 24 | ((uint32_t)ref & 0xFFu) << 16;
+    st.dirty = 1;
+}
+
+void sis_3d_fog(int on, uint32_t rgb)
+{
+    st.fog_on = on;
+    st.fog = 1u << 24 | (rgb & 0xFFFFFFu);          /* TFOGMD 1: by the vertices' factors */
+    st.dirty = 1;
+}
+
+void sis_3d_specular(int on) { st.spec = on, st.dirty = 1; }
+void sis_3d_dither(int on) { st.dither = on, st.dirty = 1; }
+void sis_3d_flat(int on) { st.flat = on; }
+void sis_3d_extra_enables(uint32_t bits) { st.extra = (int)bits, st.dirty = 1; }
+void sis_3d_tex_written(void) { st.clear_cache = 1, st.dirty = 1; }
+
+void sis_3d_texture(const sis_texture *t)
+{
+    static const uint32_t wraps_u[3] = { SIS_TEX1_WRAP_U, SIS_TEX1_MIRROR_U, SIS_TEX1_CLAMP_U };
+    static const uint32_t wraps_v[3] = { SIS_TEX1_WRAP_V, SIS_TEX1_MIRROR_V, SIS_TEX1_CLAMP_V };
+    static const uint32_t envs[3] = { 0u, 2u << 26 | 2u << 24, 4u << 26 | 1u << 24 };
+    int n, last;
+    st.dirty = 1;
+    st.tex_on = t != NULL;
+    if (!t)
+        return;
+    last = t->levels > 0 ? t->levels - 1 : 0;
+    st.persp = t->persp;
+    /* (the level count as Utah-GLX wrote it whatever the levels: max(log2 w, log2 h)) */
+    st.tex1 = (uint32_t)(t->fmt & 0xFF) << 24 | wraps_u[t->wrap_u % 3] | wraps_v[t->wrap_v % 3] |
+              (uint32_t)(t->lw > t->lh ? t->lw : t->lh) << 8 | (t->mag_linear ? SIS_TEX1_MAG_LINEAR : 0u) |
+              ((uint32_t)t->min_filter & 7u);
+    st.tex2 = envs[t->env % 3];
+    st.tex4 = (uint32_t)t->lw << 28 | (uint32_t)t->lh << 24;
+    st.border = t->border;
+    for (n = 0; n < 10; n++) {             /* (levels past the last repeat it: never read without mipmaps) */
+        const int l = n < last ? n : last;
+        const uint32_t code = sis_tex_pitch_code(sis_tex_pitch(t, l));
+        st.texbase[n] = (t->base + sis_tex_level_offset(t, l)) & 0x7FFFFFu;
+        if (n & 1)
+            st.texpitch[n / 2] = (st.texpitch[n / 2] & 0x07FF0000u) | code;
+        else
+            st.texpitch[n / 2] = code << 16;
+    }
+    st.tw = (float)(1 << t->lw), st.th = (float)(1 << t->lh);
+}
+
+static uint32_t enables(void)
+{
+    uint32_t e = (uint32_t)st.extra;
+    if (st.ztest) e |= SIS_EN_ZTEST;
+    if (st.zwrite) e |= SIS_EN_ZWRITE;
+    if (st.atest) e |= SIS_EN_ATEST;
+    if (st.blend) e |= SIS_EN_BLEND;
+    if (st.fog_on) e |= SIS_EN_FOG;
+    if (st.spec) e |= SIS_EN_SPECULAR;
+    if (st.dither) e |= SIS_EN_DITHER;
+    if (st.tex_on) {
+        e |= SIS_EN_TEXMAP | SIS_EN_TEXCACHE | SIS_EN_LARGECACHE;
+        if (st.persp) e |= SIS_EN_TEXPERSP;
+    }
+    return e;
+}
+
+/* The state registers, as Utah-GLX's sis6326DDUpdateState sends them (the texture's first) */
+static int emit(void)
+{
+    int n;
+    if (room(st.tex_on ? 32 : 12) < 0)
+        return -1;
+    if (st.tex_on) {
+        sis_wr32(SIS_3D_TEX1, st.tex1 | (st.clear_cache ? SIS_TEX1_CLEAR_CACHE : 0u));
+        sis_wr32(SIS_3D_TEX2, st.tex2);
+        sis_wr32(SIS_3D_TEX3, 0);
+        for (n = 0; n < 10; n++)
+            sis_wr32(SIS_3D_TEXBASE(n), st.texbase[n]);
+        for (n = 0; n < 5; n++)
+            sis_wr32(SIS_3D_TEXPITCH(2 * n), st.texpitch[n]);
+        sis_wr32(SIS_3D_TEX4, st.tex4);
+        sis_wr32(SIS_3D_TEXBORDER, st.border);
+        st.clear_cache = 0;
+    }
+    sis_wr32(SIS_3D_ZSET, st.zset);
+    sis_wr32(SIS_3D_ZBASE, st.zbase);
+    sis_wr32(SIS_3D_ASET, st.aset);
+    sis_wr32(SIS_3D_MISC1, 0);
+    sis_wr32(SIS_3D_MISC2, st.misc2);
+    sis_wr32(SIS_3D_FOG, st.fog);
+    sis_wr32(SIS_3D_ENABLE, enables());
+    sis_wr32(SIS_3D_DSET, st.dset);
+    sis_wr32(SIS_3D_DBASE, st.dbase);
+    sis_wr32(SIS_3D_CLIP_TB, st.clip_tb);
+    sis_wr32(SIS_3D_CLIP_LR, st.clip_lr);
+    st.dirty = 0;
+    return 0;
+}
+
+static uint32_t fbits(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
+{
+    const sis_vertex *v[3];
+    float x[3], y[3], area;
+    int s[3], t, i, dir, flat_pos = 0;
+    uint32_t prim;
+    if (sis_dead || !sis.d3)
+        return -1;
+    v[0] = a, v[1] = b, v[2] = c;
+    for (i = 0; i < 3; i++)
+        x[i] = v[i]->x + sis_3d_xy_bias, y[i] = v[i]->y + sis_3d_xy_bias;
+    area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+    if (!(area > 0.0f || area < 0.0f))
+        return 1;                           /* (no area, or not a number) */
+    /* The slots by y, smallest (the top) first; ties keep the slots' order */
+    s[0] = 0, s[1] = 1, s[2] = 2;
+    if (y[s[1]] < y[s[0]]) t = s[0], s[0] = s[1], s[1] = t;
+    if (y[s[2]] < y[s[1]]) t = s[1], s[1] = s[2], s[2] = t;
+    if (y[s[1]] < y[s[0]]) t = s[0], s[0] = s[1], s[1] = t;
+    {   /* Utah-GLX's direction: right to left when the middle lies on or left of the top-bottom edge */
+        const float xt = x[s[0]], xm = x[s[1]], xb = x[s[2]], yt = y[s[0]], ym = y[s[1]], yb = y[s[2]];
+        if (xm <= xt && xm <= xb)
+            dir = 1;
+        else if (xm >= xt && xm >= xb)
+            dir = 0;
+        else
+            dir = xm - (xb + (ym - yb) * (xt - xb) / (yt - yb)) > 0.0f ? 0 : 1;
+    }
+    for (i = 0; i < 3; i++)
+        if (s[i] == 2)
+            flat_pos = i;                   /* (flat: vertex c's colour, from wherever c sorted) */
+    prim = SIS_PRIM_TRI | SIS_PRIM_FIRE_ARGBC | SIS_PRIM_TOP(s[0]) | SIS_PRIM_MID(s[1]) | SIS_PRIM_BOT(s[2]) |
+           (dir ? SIS_PRIM_DIR_RL : 0u) |
+           (st.flat ? (flat_pos == 0 ? SIS_PRIM_FLAT_TOP : flat_pos == 1 ? SIS_PRIM_FLAT_MID : SIS_PRIM_FLAT_BOT)
+                    : SIS_PRIM_GOURAUD);
+    if (st.dirty && emit() < 0)
+        return -1;
+    if (room(2u + 3u * (4u + (st.fog_on || st.spec ? 1u : 0u) + (st.tex_on ? 3u : 0u))) < 0)
+        return -1;
+    sis_wr32(SIS_3D_PRIMSET, prim);
+    for (i = 0; i < 3; i++) {
+        const uint32_t base = SIS_3D_VERTEX(i);
+        if (st.fog_on || st.spec)
+            sis_wr32(base + SIS_3D_V_FS, v[i]->fs);
+        sis_wr32(base + SIS_3D_V_Z, fbits(v[i]->z));
+        sis_wr32(base + SIS_3D_V_X, fbits(x[i]));
+        sis_wr32(base + SIS_3D_V_Y, fbits(y[i]));
+        if (st.tex_on) {
+            sis_wr32(base + SIS_3D_V_U, fbits(v[i]->u + sis_3d_uv_bias / st.tw));
+            sis_wr32(base + SIS_3D_V_V, fbits(v[i]->v + sis_3d_uv_bias / st.th));
+            sis_wr32(base + SIS_3D_V_W, fbits(v[i]->w));
+        }
+        sis_wr32(base + SIS_3D_V_ARGB, v[i]->argb);         /* (vertex c's fires the engine) */
+    }
+    sis_wr8(SIS_3D_TEND, 0xFF);
+    sis_3d_last_primset = prim;
+    sis_3d_triangles++;
+    return 0;
+}

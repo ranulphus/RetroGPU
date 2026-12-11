@@ -77,6 +77,104 @@
 #define SIS_CMD_BUSY            0x4000u /* (read) the engine busy or the hardware queue not empty */
 #define SIS_CMD_QEMPTY          0x8000u /* (read) the hardware queue empty */
 
+/* The 3D engine (BAR1 + offset; every register a dword but TEND; the research notes §5.2) */
+#define SIS_SR_3D               0x39    /* D2: the 3D engine on */
+#define SIS_3D_VERTEX(n)        (0x8800u + 0x20u * (unsigned)(n))  /* vertex slots a, b, c (0, 1, 2) */
+#define SIS_3D_V_FS             0x00u   /* fog factor 31:24, specular RGB 23:0 */
+#define SIS_3D_V_Z              0x04u   /* floats from here, ARGB as bytes */
+#define SIS_3D_V_X              0x08u
+#define SIS_3D_V_Y              0x0Cu
+#define SIS_3D_V_ARGB           0x10u
+#define SIS_3D_V_U              0x14u
+#define SIS_3D_V_V              0x18u
+#define SIS_3D_V_W              0x1Cu
+#define SIS_3D_PRIMSET          0x89F8u /* TPRIMSET */
+#define SIS_3D_STATUS           0x89FCu /* read: TSTATUS; write: TFIRE */
+#define SIS_3D_ENABLE           0x8A00u
+#define SIS_3D_ZSET             0x8A04u
+#define SIS_3D_ZBASE            0x8A08u
+#define SIS_3D_ASET             0x8A0Cu
+#define SIS_3D_ABASE            0x8A10u
+#define SIS_3D_DSET             0x8A14u
+#define SIS_3D_DBASE            0x8A18u
+#define SIS_3D_LINE             0x8A1Cu
+#define SIS_3D_FOG              0x8A20u
+#define SIS_3D_MISC1            0x8A24u
+#define SIS_3D_MISC2            0x8A28u /* blend: destination 31:28, source 27:24 */
+#define SIS_3D_MISC3            0x8A2Cu
+#define SIS_3D_CLIP_TB          0x8A30u /* top 25:13, bottom 12:0 */
+#define SIS_3D_CLIP_LR          0x8A34u /* left 25:13, right 12:0 */
+#define SIS_3D_TEX1             0x8A38u
+#define SIS_3D_TEX2             0x8A3Cu
+#define SIS_3D_TEX3             0x8A40u
+#define SIS_3D_TEXBASE(n)       (0x8A44u + 4u * (unsigned)(n))     /* levels 0-9 */
+#define SIS_3D_TEXPITCH(n)      (0x8A6Cu + 4u * ((unsigned)(n) / 2u))  /* even level 26:16, odd 10:0 */
+#define SIS_3D_TEX4             0x8A80u /* log2 width 31:28, log2 height 27:24 */
+#define SIS_3D_TEXC0            0x8A84u
+#define SIS_3D_TEXC1            0x8A88u
+#define SIS_3D_TEXCR            0x8A8Cu
+#define SIS_3D_TEXBORDER        0x8A90u
+#define SIS_3D_TEND             0x8AFFu /* a byte: the end of a primitive list */
+
+#define SIS_3D_STATUS_IDLEQE    0x00000002u     /* (TSTATUS) the engine idle and its queue empty */
+#define SIS_3D_STATUS_IDLE      0x00000001u
+#define SIS_3D_STATUS_FREE(s)   (((s) >> 16) & 0xFFFu)  /* the 3D queue's room, in 8 bytes */
+
+/* TPRIMSET */
+#define SIS_PRIM_POINT          0x00000000u
+#define SIS_PRIM_LINE           0x00000001u
+#define SIS_PRIM_TRI            0x00000002u
+#define SIS_PRIM_DIR_RL         0x00000080u     /* scan right to left (the long edge on the right) */
+#define SIS_PRIM_FIRE_ARGBC     0x00000500u     /* fired by the write of vertex c's ARGB */
+#define SIS_PRIM_BOT(slot)      ((uint32_t)(slot) << 12)
+#define SIS_PRIM_MID(slot)      ((uint32_t)(slot) << 14)
+#define SIS_PRIM_TOP(slot)      ((uint32_t)(slot) << 16)
+#define SIS_PRIM_FLAT_TOP       0x00040000u
+#define SIS_PRIM_FLAT_MID       0x00080000u
+#define SIS_PRIM_FLAT_BOT       0x000C0000u
+#define SIS_PRIM_GOURAUD        0x00100000u
+
+/* The enables (8A00) */
+#define SIS_EN_ZWRITE           0x00200000u
+#define SIS_EN_ZTEST            0x00100000u
+#define SIS_EN_AWRITE           0x00040000u
+#define SIS_EN_ATEST            0x00020000u
+#define SIS_EN_ABUF             0x00010000u
+#define SIS_EN_PRSET            0x00000800u     /* "primitive set-up enable": neither driver sets it */
+#define SIS_EN_TEXMAP           0x00000400u
+#define SIS_EN_TEXPERSP         0x00000200u
+#define SIS_EN_TEXTRANSP        0x00000100u
+#define SIS_EN_TEXCACHE         0x00000080u
+#define SIS_EN_LARGECACHE       0x00000020u
+#define SIS_EN_SPECULAR         0x00000010u
+#define SIS_EN_FOG              0x00000008u
+#define SIS_EN_BLEND            0x00000004u
+#define SIS_EN_TRANSP           0x00000002u
+#define SIS_EN_DITHER           0x00000001u
+
+/* The destination (8A14): ROP2 27:24 (COPY_PEN Ch), format 22:16, pitch 13:0 */
+#define SIS_DSET_COPY_PEN       0x0C000000u
+#define SIS_DSET_8              0x00000000u     /* "index or RGB 8bpp": no sub-codes in the data sheet */
+#define SIS_DSET_555            0x00100000u
+#define SIS_DSET_565            0x00110000u
+#define SIS_DSET_1555           0x00120000u
+#define SIS_DSET_4444           0x00130000u
+#define SIS_DSET_8888           0x00330000u
+#define SIS_ZSET_Z16            0x00100000u
+#define SIS_ASET_A8             0x30000000u
+
+/* Texture setting 1 (8A38) */
+#define SIS_TEX1_WRAP_U         0x00010000u
+#define SIS_TEX1_WRAP_V         0x00020000u
+#define SIS_TEX1_MIRROR_U       0x00040000u
+#define SIS_TEX1_MIRROR_V       0x00080000u
+#define SIS_TEX1_CLAMP_U        0x00100000u
+#define SIS_TEX1_CLAMP_V        0x00200000u
+#define SIS_TEX1_CTB_SMOOTH     0x00400000u
+#define SIS_TEX1_CTB_OUTSIDE    0x00800000u
+#define SIS_TEX1_CLEAR_CACHE    0x00000010u
+#define SIS_TEX1_MAG_LINEAR     0x00000008u
+
 #define SIS_ROP_S               0xCCu   /* source copy */
 #define SIS_ROP_P               0xF0u   /* pattern copy */
 #define SIS_ROP_D               0xAAu   /* the destination kept */

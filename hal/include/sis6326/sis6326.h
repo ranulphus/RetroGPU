@@ -31,6 +31,7 @@ typedef struct {
     int      upper;                 /* 1 while SR21 D7 is set (the CPU's window over 8 MB: sis_window_8mb) */
     int      tq;                    /* 1 while the Turbo Queue is on */
     int      mode_bpp, mode_pitch;  /* the mode the layer set (0: none) */
+    int      d3;                    /* 1 while the layer has the 3D engine on (SR39 D2): its idle counts too */
     volatile uint8_t *fb;
     volatile uint8_t *mmio;
 } sis_chip;
@@ -48,11 +49,13 @@ uint32_t sis_rd32(uint32_t off);
 uint16_t sis_rd16(uint32_t off);
 void sis_wr32(uint32_t off, uint32_t v);
 void sis_wr16(uint32_t off, uint16_t v);
+void sis_wr8(uint32_t off, uint8_t v);
 #else
 static inline uint32_t sis_rd32(uint32_t off) { return *(volatile uint32_t *)(sis.mmio + off); }
 static inline uint16_t sis_rd16(uint32_t off) { return *(volatile uint16_t *)(sis.mmio + off); }
 static inline void sis_wr32(uint32_t off, uint32_t v) { *(volatile uint32_t *)(sis.mmio + off) = v; }
 static inline void sis_wr16(uint32_t off, uint16_t v) { *(volatile uint16_t *)(sis.mmio + off) = v; }
+static inline void sis_wr8(uint32_t off, uint8_t v) { *(volatile uint8_t *)(sis.mmio + off) = v; }
 #endif
 
 /* chip.c */
@@ -122,8 +125,11 @@ int  sis_upper_check(void);
 int  sis_open_upper(void);          /* the window on and checked: 1, or 0 (put back) */
 
 /* queue.c: the Turbo Queue, the idle waits and the command issue */
-int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C all 2D, SR27 D7; after an idle wait */
-int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 and 8284 D31 clear) */
+int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C's split, SR27 D7; after an idle wait */
+extern int sis_tq_split;            /* SR3C D[1:0] the queue's 2D/3D split: 0 all 2D (X.Org's), 3 2D 4 KB and 3D
+                                       28 KB (Utah-GLX's; sis_3d_begin sets it) */
+int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 and 8284 D31 clear; with 3D on,
+                                       TSTATUS D1 set) */
 int  sis_sync(uint32_t timeout_us); /* 0 when idle (at once before the layer has set a mode); -1 on time-out
                                        (sis_dead set) */
 /* The 2D engine's general registers for one command, written in X.Org's order, the command word last (a 16-bit
@@ -163,6 +169,90 @@ extern int sis_mono_pad;
 int  sis_mono_row_bytes(int w);
 void sis_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, unsigned flags);
 void sis_image(int x, int y, int w, int h, const void *px, int stride);
+
+/* tri.c: the 3D engine by register writes (SI2; the research notes' §5, Utah-GLX's sis6326tri.c and
+ * sis6326state.c). Vertices go into the chip's three slots as floats; the host sorts them by y (top, middle,
+ * bottom: TPRIMSET's FROM fields) and says which way to scan (TDRAWDIR: right to left when the middle vertex lies on
+ * or left of the top-bottom edge); the chip does the rest of the set-up. Each write is counted against the 3D
+ * queue's room (TSTATUS D[27:16], 8 bytes an entry, one entry a write assumed) and every wait is bounded: one that
+ * runs out stops the engine (sis_dead). State is kept here and sent before the next triangle when it changed. */
+typedef struct {
+    float x, y, z;                  /* window: pixels from the top left (y down), z 0..1 (Z16 by the chip) */
+    float w;                        /* 1/w (Direct3D's RHW, at most 1: Utah-GLX clamps it), for perspective */
+    uint32_t argb;                  /* the colour, A 31:24 */
+    uint32_t fs;                    /* the fog factor 31:24 (255 none, by Direct3D's rule) and specular RGB 23:0 */
+    float u, v;                     /* the texture coordinates, normalised (1 = the level 0's width, height) */
+} sis_vertex;
+
+enum { SIS_Z_NEVER, SIS_Z_LESS, SIS_Z_EQUAL, SIS_Z_LEQUAL, SIS_Z_GREATER, SIS_Z_NOTEQUAL, SIS_Z_GEQUAL, SIS_Z_ALWAYS };
+/* (the alpha test takes the same eight codes) */
+enum { SIS_BF_ZERO = 0, SIS_BF_ONE = 1, SIS_BF_SRC_COLOR = 2, SIS_BF_INV_SRC_COLOR = 3, SIS_BF_SRC_ALPHA = 4,
+       SIS_BF_INV_SRC_ALPHA = 5, SIS_BF_DST_ALPHA = 6, SIS_BF_INV_DST_ALPHA = 7, SIS_BF_DST_COLOR = 8,
+       SIS_BF_INV_DST_COLOR = 9, SIS_BF_SRC_ALPHA_SAT = 10, SIS_BF_BOTH_SRC_ALPHA = 11,
+       SIS_BF_BOTH_INV_SRC_ALPHA = 12 };    /* the chip's codes: destination 0-7, source 0, 1, 4-12 */
+
+typedef struct {
+    uint32_t base;                  /* level 0's first texel, anywhere in the 8 MB (64-byte aligned) */
+    int fmt;                        /* SIS_TEX_*: the chip's texel format byte (TTXFM) */
+    int lw, lh;                     /* log2 of level 0's width and height, 0-9 (non-square allowed) */
+    int levels;                     /* 1 without mipmaps; up to max(lw, lh) + 1 */
+    int mag_linear;                 /* magnification: 0 NEAREST, 1 LINEAR */
+    int min_filter;                 /* SIS_MIN_*: GL's six (the chip's codes 0-5) */
+    int wrap_u, wrap_v;             /* SIS_WRAP_* */
+    int env;                        /* SIS_ENV_* */
+    int persp;                      /* perspective correction (TenTXPP) */
+    uint32_t border;                /* ARGB (TTXCTB): unused by the wraps the layer sets */
+} sis_texture;
+enum { SIS_TEX_RGB555 = 0x50, SIS_TEX_RGB565 = 0x51, SIS_TEX_ARGB1555 = 0x52, SIS_TEX_ARGB4444 = 0x53,
+       SIS_TEX_ARGB8888 = 0x73, SIS_TEX_L8 = 0x33, SIS_TEX_AL44 = 0x38, SIS_TEX_AL88 = 0x3C };
+enum { SIS_MIN_NEAREST, SIS_MIN_LINEAR, SIS_MIN_NEAREST_MIP_NEAREST, SIS_MIN_NEAREST_MIP_LINEAR,
+       SIS_MIN_LINEAR_MIP_NEAREST, SIS_MIN_LINEAR_MIP_LINEAR };
+enum { SIS_WRAP_REPEAT, SIS_WRAP_MIRROR, SIS_WRAP_CLAMP };
+/* The environments (TTXBLCMD << 26 | TTXBLAMD << 24, Utah-GLX's): REPLACE Ct, At; MODULATE Ct·Cf, At·Af; DECAL
+ * (1 - At)·Cf + At·Ct, Af */
+enum { SIS_ENV_REPLACE, SIS_ENV_MODULATE, SIS_ENV_DECAL };
+
+/* 3D on: SR39 D2, the queue's split for 3D (the Turbo Queue off and on again around it). 0, or -1 (no mode). */
+int  sis_3d_begin(void);
+void sis_3d_end(void);              /* both engines idled, SR39 D2 as found, the split back to 2D's */
+/* The colour buffer: off and pitch_bytes (14 bits) anywhere in the 8 MB; bpp 16 (565), 15 (555) or 8 (the data
+ * sheet's "index or RGB 8bpp", format 00: no sub-codes given); the clip (inclusive, Utah-GLX's) to w x h */
+void sis_3d_target(uint32_t off, int pitch_bytes, int bpp, int w, int h);
+void sis_3d_zbuf(uint32_t off, int pitch_bytes);           /* Z16 there */
+void sis_3d_depth(int test, int func, int write);          /* SIS_Z_* */
+void sis_3d_blend(int on, int src, int dst);               /* SIS_BF_* */
+void sis_3d_alpha_test(int on, int func, int ref);         /* the fragment's alpha against ref, SIS_Z_*'s codes */
+void sis_3d_fog(int on, uint32_t rgb);                     /* by the vertices' fog factors (TFOGMD 1) */
+void sis_3d_specular(int on);                              /* the vertices' FS RGB added */
+void sis_3d_dither(int on);
+void sis_3d_flat(int on);                                  /* flat: vertex c's colour (the third given) */
+void sis_3d_texture(const sis_texture *t);                 /* NULL: off */
+void sis_3d_tex_written(void);                             /* texels changed: the cache cleared at the next send */
+void sis_3d_extra_enables(uint32_t bits);                  /* (probes: enables ORed in, e.g. SIS_EN_PRSET) */
+/* One triangle, any order and winding: 0 sent, 1 skipped (no area), -1 the engine stopped */
+int  sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c);
+int  sis_3d_sync(uint32_t timeout_us);     /* both engines idle and their queues empty: 0, or -1 (sis_dead) */
+uint32_t sis_3d_status(void);              /* TSTATUS as read now */
+/* The open conventions as numbers, for the probes to try: added to x and y (pixel centres: 0 sends the caller's
+ * window coordinates as Utah-GLX did; -0.5 is Mesa's 6326 code's), and texels added to u and v */
+extern float sis_3d_xy_bias, sis_3d_uv_bias;
+/* What the last sis_tri sent (for the host tests and the probes' logs) */
+extern uint32_t sis_3d_last_primset;
+extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
+
+/* tex.c: textures in video memory as Utah-GLX laid them out: each level linear, rows at their pitch (the row's
+ * bytes, at least 4), levels one after another at 32-byte alignment; the pitch control (TTXnPCTL) as log2 of the
+ * row's dwords in bits 10:7 (Utah-GLX's "trial and error" formulas, which all fit that) */
+int      sis_tex_texel_bytes(int fmt);
+int      sis_tex_level_w(const sis_texture *t, int level);
+int      sis_tex_level_h(const sis_texture *t, int level);
+int      sis_tex_pitch(const sis_texture *t, int level);   /* bytes */
+uint32_t sis_tex_pitch_code(int pitch_bytes);
+uint32_t sis_tex_level_offset(const sis_texture *t, int level);   /* from base */
+uint32_t sis_tex_bytes(const sis_texture *t);
+/* A level's texels (rows of its width, packed, little-endian texels) into video memory by the CPU (through the
+ * 8 MB window above 4 MB); then sis_3d_tex_written. 0, or -1 (not mapped there). */
+int      sis_tex_load(const sis_texture *t, int level, const void *texels);
 
 /* cursor.c: the hardware cursor, 64 x 64, the ViRGE layer's meaning: AND and XOR masks, rows of 8 bytes, the
  * leftmost pixel in bit 7 (AND 0: colour 0 for XOR 0, colour 1 for XOR 1; AND 1: the screen, inverted for XOR 1).

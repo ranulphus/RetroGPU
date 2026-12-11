@@ -177,7 +177,8 @@ DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
 # SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor),
 # and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits), SISFLIP and SISCURS (watched), SIS8MB (the
 # upper 4 MB through the 8 MB window, the engine and the display at and past 4 MB).
-SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c
+SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c \
+                hal/src/sis6326/tri.c hal/src/sis6326/tex.c
 build/djgpp/libsis6326.a: $(SIS6326_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^

@@ -39,6 +39,9 @@ UNIT_test_tribuf := hal/src/rg/tribuf.c
 # (the SiS 6326 layer's 2D and cursor image against a model of its engine: the layer's registers go to the test)
 UNIT_test_sis6326 := hal/src/sis6326/engine2d.c hal/src/sis6326/queue.c hal/src/sis6326/cursor.c tests/hal/sw2d.c
 UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
+# (its 3D set-up: the vertex slots, the sort and the direction bit, the queue's room, the state and texture layout)
+UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/queue.c
+UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c

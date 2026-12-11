@@ -24,7 +24,7 @@ static int fast_on;                 /* SR2F D4 set by sis_set_start_fast */
 static const uint8_t restore_list[] = {
     SIS_SR_ENGINE, SIS_SR_TQ_BASE, SIS_SR_TQ_SPLIT, SIS_SR_TQ_SIZE, SIS_SR_MISC1, SIS_SR_LFB_BASE, SIS_SR_LFB_CTRL,
     SIS_SR_GFX_MODE, SIS_SR_CRT_OVERFLOW, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-    SIS_SR_MISC7, SIS_SR_FB_SIZE, SIS_SR_FLIP_LO, SIS_SR_FLIP_MID, SIS_SR_FLIP_HI
+    SIS_SR_MISC7, SIS_SR_FB_SIZE, SIS_SR_FLIP_LO, SIS_SR_FLIP_MID, SIS_SR_FLIP_HI, SIS_SR_3D
 };
 
 uint8_t sis_sr_read(uint8_t index) { sys_outb(0x3C4, index); return sys_inb(0x3C5); }
@@ -188,7 +188,7 @@ int sis_map(void)
     }
     /* (no write-combining here: SI6 checks the card with it first) */
     sis_dead = 0;
-    sis.tq = 0, sis.upper = 0, sis.mode_bpp = 0;
+    sis.tq = 0, sis.upper = 0, sis.mode_bpp = 0, sis.d3 = 0;
     return 0;
 }
 
@@ -392,6 +392,8 @@ int sis_set_mode(const sis_mode *m)
     if (sis.upper)
         sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)((sis_mode_sr21 & 0x1F) | 0x80));
     sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) & ~0x40));     /* (the cursor off) */
+    if (sis.d3)                                 /* (3D kept on across the BIOS's set) */
+        sis_sr_write(SIS_SR_3D, (uint8_t)(sis_sr_read(SIS_SR_3D) | 0x04));
     sis.mode_bpp = m->bpp, sis.mode_pitch = m->pitch_bytes;
     /* (a window that doesn't decode reads all ones: nothing is sent into it, and the probes say so) */
     if (sis.mmio && !sis_dead && sis_rd16(SIS_2D_CMD) == 0xFFFF && sis_rd16(SIS_2D_QSTATUS) == 0xFFFF) {
@@ -414,6 +416,8 @@ void sis_text_mode(void)
     if (fast_on)
         sis_fast_flip_off();
     sis_sr_write(SIS_SR_GFX_MODE, (uint8_t)(sis_sr_read(SIS_SR_GFX_MODE) & ~0x40));
+    if (sis.d3)
+        sis_3d_end();
     if (sis.upper)
         sis_sr_write(SIS_SR_LFB_CTRL, sis_mode_sr21);
     sis.upper = 0;

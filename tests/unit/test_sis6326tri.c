@@ -1,0 +1,331 @@
+/* test_sis6326tri.c - the SiS 6326 layer's 3D set-up (hal/src/sis6326/tri.c, tex.c) against a model of the chip's
+ * register interface as the sources describe it (docs/sis6326.md, SI2): the three vertex slots, TPRIMSET's top,
+ * middle and bottom slots and its direction bit, the fire on vertex c's ARGB, TEND after each triangle, and the 3D
+ * queue's room (TSTATUS D[27:16]). Checked for every triangle:
+ *   - the slots hold the vertices given (plus sis_3d_xy_bias), each register the state needs written;
+ *   - top, middle and bottom are a permutation of the slots, in y order;
+ *   - the direction bit says which side of the top-bottom edge the middle vertex lies (right to left when on or left
+ *     of it, Utah-GLX's rule);
+ *   - flat shading names the position vertex c sorted to;
+ *   - vertex c's ARGB is the last vertex write, TEND follows it;
+ *   - no more writes than the room TSTATUS last gave (the model's room is random, often none);
+ * and the state registers (enables, Z, destination, blend, fog, the texture's format, levels, bases and pitch
+ * codes) as the calls set them. Then the texture layout against Utah-GLX's pitch formulas and its 32-byte level
+ * alignment. This checks the layer against the sources' reading of the chip, not the chip: SISTRI0 and SISTRI do. */
+#include "unit.h"
+#include "sis6326/sis6326.h"
+#include "sis6326/regs_sis6326.h"
+#include "mga/sys.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+sis_chip sis;
+uint8_t sis_found_sr[64];
+static uint8_t regs[0x10000], sr[64], *vram;
+static uint32_t now_us, rng = 99;
+static long budget;                     /* writes allowed since the last TSTATUS read */
+static int status_reads, zero_room;
+static uint32_t written;                /* bit per (slot * 8 + register) written since the last PRIMSET */
+static int fired, tend_after_fire, writes_after_fire, primsets;
+static const sis_vertex *want[3];       /* the triangle the test sent */
+static int want_flat, want_tex, want_fs, triangles_checked;
+
+uint32_t sys_time_us(void) { return now_us += 7; }
+uint8_t sis_sr_read(uint8_t i) { return sr[i & 63]; }
+void sis_sr_write(uint8_t i, uint8_t v) { sr[i & 63] = v; }
+
+static uint32_t rnd(uint32_t n)
+{
+    rng = rng * 1103515245u + 12345u;
+    return n ? (rng >> 8) % n : 0;
+}
+
+static uint32_t r32(uint32_t off) { uint32_t v; memcpy(&v, regs + off, 4); return v; }
+static float fl(uint32_t off) { float f; memcpy(&f, regs + off, 4); return f; }
+
+uint32_t sis_rd32(uint32_t off)
+{
+    if (off == SIS_3D_STATUS) {
+        /* room: often none, else up to 64 entries; the engine always idle */
+        uint32_t free = rnd(4) == 0 ? 0 : rnd(65);
+        status_reads++;
+        zero_room += free == 0;
+        budget = (long)free;
+        return free << 16 | SIS_3D_STATUS_IDLEQE | SIS_3D_STATUS_IDLE;
+    }
+    return r32(off);
+}
+
+uint16_t sis_rd16(uint32_t off) { return off == SIS_2D_CMD ? SIS_CMD_QEMPTY : (uint16_t)r32(off); }
+
+static void check_fire(void)
+{
+    const uint32_t prim = r32(SIS_3D_PRIMSET);
+    const int top = (int)(prim >> 16) & 3, mid = (int)(prim >> 14) & 3, bot = (int)(prim >> 12) & 3;
+    const int dir = (prim & SIS_PRIM_DIR_RL) != 0, shade = (int)(prim >> 18) & 7;
+    int i, k;
+    triangles_checked++;
+    CHECK_EQ(prim & 7u, SIS_PRIM_TRI);
+    CHECK_EQ(prim & 0xF00u, SIS_PRIM_FIRE_ARGBC);
+    CHECK(top < 3 && mid < 3 && bot < 3 && top != mid && mid != bot && top != bot);
+    if (!(top < 3 && mid < 3 && bot < 3))
+        return;
+    for (i = 0; i < 3; i++) {
+        const uint32_t vb = SIS_3D_VERTEX(i);
+        static const uint32_t need[] = { SIS_3D_V_Z, SIS_3D_V_X, SIS_3D_V_Y, SIS_3D_V_ARGB };
+        for (k = 0; k < 4; k++)
+            CHECK(written & (1u << (i * 8 + need[k] / 4)));
+        if (want_tex)
+            CHECK((written >> (i * 8 + 5) & 7u) == 7u);
+        if (want_fs)
+            CHECK(written & (1u << (i * 8)));
+        CHECK(fl(vb + SIS_3D_V_X) == want[i]->x + sis_3d_xy_bias);
+        CHECK(fl(vb + SIS_3D_V_Y) == want[i]->y + sis_3d_xy_bias);
+        CHECK(fl(vb + SIS_3D_V_Z) == want[i]->z);
+        CHECK_EQ(r32(vb + SIS_3D_V_ARGB), want[i]->argb);
+    }
+    {
+        const double yt = fl(SIS_3D_VERTEX(top) + SIS_3D_V_Y), ym = fl(SIS_3D_VERTEX(mid) + SIS_3D_V_Y),
+                     yb = fl(SIS_3D_VERTEX(bot) + SIS_3D_V_Y);
+        const double xt = fl(SIS_3D_VERTEX(top) + SIS_3D_V_X), xm = fl(SIS_3D_VERTEX(mid) + SIS_3D_V_X),
+                     xb = fl(SIS_3D_VERTEX(bot) + SIS_3D_V_X);
+        double side;
+        CHECK(yt <= ym && ym <= yb);
+        /* the middle against the top-bottom edge at its y (> 0: right of it) */
+        side = xm - (xb + (ym - yb) * (xt - xb) / (yt - yb));
+        if (fabs(side) > 1e-3)
+            CHECK_EQ(dir, side > 0 ? 0 : 1);
+    }
+    if (want_flat) {
+        const int pos = top == 2 ? 1 : mid == 2 ? 2 : 3;
+        CHECK_EQ(shade, pos);
+    } else
+        CHECK_EQ(shade, 4);
+}
+
+void sis_wr32(uint32_t off, uint32_t v)
+{
+    if (off >= 0x8800u) {
+        budget--;
+        CHECK(budget >= 0);
+    }
+    memcpy(regs + off, &v, 4);
+    if (off == SIS_3D_PRIMSET) {
+        CHECK(primsets == 0 || tend_after_fire);
+        primsets++;
+        written = 0, fired = 0, tend_after_fire = 0, writes_after_fire = 0;
+    } else if (off >= SIS_3D_VERTEX(0) && off < SIS_3D_VERTEX(3)) {
+        const uint32_t rel = off - SIS_3D_VERTEX(0);
+        writes_after_fire += fired;
+        written |= 1u << ((rel / 0x20u) * 8 + (rel % 0x20u) / 4);
+        if (off == SIS_3D_VERTEX(2) + SIS_3D_V_ARGB) {
+            fired = 1;
+            check_fire();
+        }
+    }
+}
+
+void sis_wr16(uint32_t off, uint16_t v) { memcpy(regs + off, &v, 2); }
+
+void sis_wr8(uint32_t off, uint8_t v)
+{
+    budget--;
+    CHECK(budget >= 0);
+    regs[off] = v;
+    if (off == SIS_3D_TEND) {
+        CHECK(fired && !writes_after_fire);
+        CHECK_EQ(v, 0xFF);
+        tend_after_fire = 1;
+    }
+}
+
+static float rf(float lo, float hi) { return lo + (hi - lo) * (float)rnd(100001) / 100000.0f; }
+
+static int send(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
+{
+    want[0] = a, want[1] = b, want[2] = c;
+    return sis_tri(a, b, c);
+}
+
+static void random_vertex(sis_vertex *v)
+{
+    v->x = rf(-10, 650), v->y = rf(-10, 490), v->z = rf(0, 1), v->w = rf(0.25f, 1);
+    v->argb = rnd(0x7FFFFFFF) * 2u + rnd(2), v->fs = rnd(0x7FFFFFFF);
+    v->u = rf(-2, 2), v->v = rf(-2, 2);
+}
+
+static void triangles(void)
+{
+    sis_vertex v[3];
+    int i, k, sent = 0, skipped = 0, before;
+    /* every order and both windings of a triangle with the middle right of the long edge, and one with it left;
+       flat-topped and flat-bottomed ones (two y's equal) */
+    static const float shapes[][6] = {
+        { 100, 100, 300, 200, 150, 400 },   /* middle right */
+        { 300, 100, 100, 220, 260, 400 },   /* middle left */
+        { 100, 100, 300, 100, 200, 300 },   /* flat top */
+        { 200, 100, 100, 300, 300, 300 },   /* flat bottom */
+        { 10.25f, 20.75f, 10.5f, 300.125f, 11, 150 },   /* thin, nearly vertical */
+    };
+    static const int perm[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    for (k = 0; k < (int)(sizeof shapes / sizeof shapes[0]); k++)
+        for (i = 0; i < 6; i++) {
+            int j;
+            for (j = 0; j < 3; j++) {
+                random_vertex(&v[j]);
+                v[j].x = shapes[k][2 * perm[i][j]], v[j].y = shapes[k][2 * perm[i][j] + 1];
+            }
+            CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+        }
+    /* no area: three on a line, two the same, all the same */
+    random_vertex(&v[0]), random_vertex(&v[1]), random_vertex(&v[2]);
+    v[0].x = 10, v[0].y = 10, v[1].x = 20, v[1].y = 20, v[2].x = 40, v[2].y = 40;
+    before = triangles_checked;
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 1);
+    v[2] = v[1];
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 1);
+    CHECK_EQ(triangles_checked, before);
+    for (i = 0; i < 3000; i++) {
+        random_vertex(&v[0]), random_vertex(&v[1]), random_vertex(&v[2]);
+        if (i % 7 == 0)
+            v[1].y = v[0].y;                    /* (ties) */
+        if (send(&v[0], &v[1], &v[2]) == 0)
+            sent++;
+        else
+            skipped++;
+    }
+    CHECK(sent > 2900);
+}
+
+static void state_registers(void)
+{
+    sis_vertex v[3];
+    sis_texture t;
+    int i;
+    random_vertex(&v[0]), random_vertex(&v[1]), random_vertex(&v[2]);
+    v[0].x = 10, v[0].y = 10, v[1].x = 100, v[1].y = 20, v[2].x = 30, v[2].y = 90;
+    sis_3d_target(0x100000, 1280, 16, 640, 480);
+    sis_3d_zbuf(0x400000, 1280);
+    sis_3d_depth(1, SIS_Z_LEQUAL, 1);
+    sis_3d_blend(1, SIS_BF_SRC_ALPHA, SIS_BF_INV_SRC_ALPHA);
+    sis_3d_fog(1, 0x123456);
+    sis_3d_alpha_test(1, SIS_Z_GREATER, 0x80);
+    want_fs = 1;
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ(r32(SIS_3D_DSET), SIS_DSET_COPY_PEN | SIS_DSET_565 | 1280u);
+    CHECK_EQ(r32(SIS_3D_DBASE), 0x100000u);
+    CHECK_EQ(r32(SIS_3D_ZSET), SIS_ZSET_Z16 | 3u << 16 | 1280u);
+    CHECK_EQ(r32(SIS_3D_ZBASE), 0x400000u);
+    CHECK_EQ(r32(SIS_3D_MISC2), 5u << 28 | 4u << 24);
+    CHECK_EQ(r32(SIS_3D_FOG), 1u << 24 | 0x123456u);
+    CHECK_EQ(r32(SIS_3D_ASET), SIS_ASET_A8 | 4u << 24 | 0x80u << 16);
+    CHECK_EQ(r32(SIS_3D_CLIP_TB), 479u);
+    CHECK_EQ(r32(SIS_3D_CLIP_LR), 639u);
+    CHECK_EQ(r32(SIS_3D_ENABLE), SIS_EN_ZTEST | SIS_EN_ZWRITE | SIS_EN_ATEST | SIS_EN_BLEND | SIS_EN_FOG);
+    sis_3d_fog(0, 0), sis_3d_alpha_test(0, 0, 0), sis_3d_blend(0, 1, 0);
+    want_fs = 0;
+
+    /* a 64 x 32 RGB565 texture with mipmaps (7 levels) at 5 MB, LINEAR_MIPMAP_LINEAR, mirrored in u */
+    memset(&t, 0, sizeof t);
+    t.base = 0x500000, t.fmt = SIS_TEX_RGB565, t.lw = 6, t.lh = 5, t.levels = 7;
+    t.mag_linear = 1, t.min_filter = SIS_MIN_LINEAR_MIP_LINEAR, t.wrap_u = SIS_WRAP_MIRROR, t.wrap_v = SIS_WRAP_REPEAT;
+    t.env = SIS_ENV_MODULATE, t.persp = 1;
+    sis_3d_texture(&t);
+    sis_3d_tex_written();
+    want_tex = 1;
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ(r32(SIS_3D_TEX1), 0x51u << 24 | SIS_TEX1_MIRROR_U | SIS_TEX1_WRAP_V | 6u << 8 | SIS_TEX1_MAG_LINEAR |
+                               SIS_TEX1_CLEAR_CACHE | 5u);
+    CHECK_EQ(r32(SIS_3D_TEX2), 2u << 26 | 2u << 24);
+    CHECK_EQ(r32(SIS_3D_TEX4), 6u << 28 | 5u << 24);
+    CHECK_EQ(r32(SIS_3D_ENABLE), SIS_EN_ZTEST | SIS_EN_ZWRITE | SIS_EN_TEXMAP | SIS_EN_TEXCACHE | SIS_EN_LARGECACHE |
+                                 SIS_EN_TEXPERSP);
+    for (i = 0; i < 10; i++) {
+        const int l = i < 6 ? i : 6;
+        const int w = 64 >> l, pitch = w * 2 < 4 ? 4 : w * 2;
+        uint32_t code = 0;
+        while ((4u << code) < (uint32_t)pitch) code++;
+        CHECK_EQ(r32(SIS_3D_TEXBASE(i)), 0x500000u + sis_tex_level_offset(&t, l));
+        CHECK_EQ((r32(SIS_3D_TEXPITCH(i)) >> (i & 1 ? 0 : 16)) & 0x7FFu, code << 7);
+        /* Utah-GLX's formula for 16-bit texels: 128 x (log2 w - 1), where that isn't negative */
+        if (6 - l >= 1)
+            CHECK_EQ(code << 7, 128u * (uint32_t)(6 - l - 1));
+    }
+    {   /* the cache cleared once only */
+        CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(r32(SIS_3D_TEX1) & SIS_TEX1_CLEAR_CACHE, SIS_TEX1_CLEAR_CACHE);   /* (not sent again: unchanged) */
+        sis_3d_depth(0, 0, 0);
+        CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(r32(SIS_3D_TEX1) & SIS_TEX1_CLEAR_CACHE, 0u);
+    }
+    /* flat shading: vertex c's position in the sort */
+    sis_3d_texture(NULL), want_tex = 0;
+    sis_3d_flat(1), want_flat = 1;
+    triangles();
+    sis_3d_flat(0), want_flat = 0;
+    /* a bias on x and y */
+    sis_3d_xy_bias = -0.5f;
+    triangles();
+    sis_3d_xy_bias = 0;
+}
+
+static void texture_layout(void)
+{
+    sis_texture t;
+    int lw, l;
+    static uint8_t texels[512 * 512 * 4];
+    memset(&t, 0, sizeof t);
+    for (lw = 0; lw <= 9; lw++) {
+        t.fmt = SIS_TEX_L8, t.lw = lw, t.lh = lw > 2 ? lw - 2 : 0, t.levels = lw + 1;
+        for (l = 0; l < t.levels; l++) {
+            const int w = sis_tex_level_w(&t, l);
+            CHECK_EQ(sis_tex_level_offset(&t, l) % 32u, 0u);
+            CHECK(sis_tex_pitch(&t, l) >= 4 && sis_tex_pitch(&t, l) >= w);
+            if (lw - l >= 2)                    /* Utah-GLX's 8-bit formula: 128 x (log2 w - 2) */
+                CHECK_EQ(sis_tex_pitch_code(sis_tex_pitch(&t, l)), 128u * (uint32_t)(lw - l - 2));
+            if (l)
+                CHECK(sis_tex_level_offset(&t, l) >= sis_tex_level_offset(&t, l - 1) +
+                      (uint32_t)sis_tex_pitch(&t, l - 1) * (uint32_t)sis_tex_level_h(&t, l - 1));
+        }
+    }
+    /* a load: rows at the level's pitch, padding zero, through the 8 MB */
+    memset(&t, 0, sizeof t);
+    t.base = 0x600040, t.fmt = SIS_TEX_ARGB4444, t.lw = 3, t.lh = 1, t.levels = 4;
+    for (l = 0; l < 64; l++)
+        texels[l] = (uint8_t)(l + 1);
+    memset(vram + 0x600000, 0xEE, 4096);
+    CHECK_EQ(sis_tex_load(&t, 0, texels), 0);
+    CHECK_EQ(memcmp(vram + 0x600040, texels, 16), 0);              /* 8 texels x 2 bytes, pitch 16 */
+    CHECK_EQ(memcmp(vram + 0x600050, texels + 16, 16), 0);
+    CHECK_EQ(sis_tex_load(&t, 3, texels), 0);                       /* 1 x 1: a row padded to 4 bytes */
+    CHECK_EQ(vram[0x600040 + sis_tex_level_offset(&t, 3)], 1);
+    CHECK_EQ(vram[0x600040 + sis_tex_level_offset(&t, 3) + 2], 0);
+    t.base = 0x7FFFF0;
+    CHECK(sis_tex_load(&t, 0, texels) < 0);                         /* (past the 8 MB) */
+}
+
+int unit_main(void)
+{
+    vram = calloc(1, 8u << 20);
+    if (!vram)
+        return 1;
+    sis.fb = vram, sis.mmio = regs;
+    sis.vram_bytes = sis.fb_bytes = 8u << 20;
+    sis.mode_bpp = 16;
+    CHECK_EQ(sis_3d_begin(), 0);
+    CHECK_EQ(sr[SIS_SR_3D] & 4, 4);
+    CHECK_EQ(sis.d3, 1);
+    sis_3d_target(0, 1280, 16, 640, 480);
+    triangles();
+    state_registers();
+    texture_layout();
+    CHECK(zero_room > 10 && status_reads > 100);
+    CHECK_EQ(sis_dead, 0);
+    sis_3d_end();
+    CHECK_EQ(sr[SIS_SR_3D] & 4, 0);
+    printf("%d triangles checked, %d TSTATUS reads (%d with no room), %lu queue waits\n", triangles_checked,
+           status_reads, zero_room, (unsigned long)sis_3d_queue_waits);
+    free(vram);
+    return 0;
+}
