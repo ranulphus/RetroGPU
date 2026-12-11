@@ -76,6 +76,43 @@ static int tex_store(int ifc, GLint ifmt)
     return dgl_mga_tw32(ifmt) ? DGL_ST_RGB8 : DGL_ST_RGB565R;
 }
 
+/* The window's depths, GL's rows up (glReadPixels of GL_DEPTH_COMPONENT, depth copies; Return to Castle Wolfenstein's
+ * flares read one each, RB_TestFlare). The depth buffer is linear at rg_mga.z_off, rows top down at the colour's pitch
+ * (pitch_px), each value read back as emit.c's zmax wrote it: Z16 over 65535; Z24 (the G400 family at 32 bits) the
+ * word's top 24 bits over 2^24 - 1, the stencil in its low byte; Z32 (the G200 at 32 bits) over 2^32 - 1. Read
+ * through the aperture after a sync (the WARPs' and the DMA rings' work drawn, the read cache flushed). DGL_COLD:
+ * after all other code, so that no drawing function moves (GLQuake's speed on the G400 moves with layout alone); and
+ * no floating-point constant, which GCC would put in this file's .text among the hot code: the scale is the
+ * integer 2^bits - 1, converted where it is used. */
+static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
+{
+    const uint32_t zbytes = rg_mga.zbits >= 24 ? 4u : 2u;
+    const int shift = rg_mga.zbits == 24 ? 8 : 0, bits = zbytes == 2 ? 16 : rg_mga.zbits == 24 ? 24 : 32;
+    uint32_t zmax = 0xFFFFFFFFu >> (32 - bits);
+    double scale;
+    int r, c;
+    __asm__("" : "+r"(zmax));                   /* (its three values unknown to GCC: no constants for them) */
+    scale = (double)zmax;
+    dgl_sync();                                 /* (the callers' too: cheap when idle) */
+    DGL_GPU_QUIET();                            /* (the CPU's work from here) */
+    for (r = 0; r < h; r++) {
+        const int sy = rg_mga.height - 1 - (y + r);
+        const volatile uint8_t *row = NULL;
+        if ((r & 15) == 15)
+            dgl_yield_maybe(0);                 /* (a whole window read back takes a while: the sound's turn) */
+        if (rg_mga.z_off && sy >= 0 && sy < rg_mga.height)
+            row = mga_fb + rg_mga.z_off + (uint32_t)sy * (uint32_t)rg_mga.pitch_px * zbytes;
+        for (c = 0; c < w; c++) {
+            const int sx = x + c;
+            float v = 0;
+            if (row && sx >= 0 && sx < rg_mga.width)
+                v = (float)((zbytes == 2 ? ((const volatile uint16_t *)row)[sx]
+                                         : ((const volatile uint32_t *)row)[sx] >> shift) / scale);
+            out[(size_t)r * w + c] = v;
+        }
+    }
+}
+
 const dgl_backend dgl_mga_backend = {
     .name = "mga",
     .dev = &rg_mga_device,
@@ -89,6 +126,7 @@ const dgl_backend dgl_mga_backend = {
     .tex_reset = dgl_mga_tex_reset,
     .tex_store = tex_store,
     .stats = stats,
+    .read_depth = read_depth,
 #ifdef MGA_PROF
     .prof_micro = prof_micro,
 #endif

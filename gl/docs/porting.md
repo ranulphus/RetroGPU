@@ -284,6 +284,7 @@ longer blocks the larger modes; `DGL_VRAM_KB` states the size for
 | Lighting, accumulation | Not implemented (normals accepted and ignored) |
 | Stencil | 8 bits at 32-bit colour on the G400 to G550 (Z24 with stencil, X5a.3), the Rage 128 and the Radeon, and the software renderer; elsewhere none (`GL_STENCIL_BITS` 0; the NV cards' back ends draw one at 32 bits, but their device doesn't report it yet): the stencil state is kept and the test always passes, as GL specifies for a zero-bit buffer |
 | Colour buffers | `glDrawBuffer` and `glReadBuffer` choose the front or back buffer; `GL_FRONT_AND_BACK` draws into the back buffer only |
+| Depth reads | `glReadPixels` of `GL_DEPTH_COMPONENT` (as `GL_FLOAT`, `GL_UNSIGNED_INT`, `GL_UNSIGNED_SHORT` or `GL_UNSIGNED_BYTE`) reads the window's depth buffer as it holds it, once the engine has drawn everything queued: Z16, Z24's top 24 bits (the G400 to G550 at 32 bits) or the G200's Z32 (conformance t80). The CPU reads each value from VRAM: a few pixels a frame (a light flare's test, as Return to Castle Wolfenstein's) cost little, a whole frame much. Also on the software renderer and the nv30 and r300 back ends (`gl/docs/dx9.md`); elsewhere `GL_INVALID_OPERATION` |
 | Polygon offset | `GL_POLYGON_OFFSET_FILL` only (point and line offset are accepted and ignored) |
 | Display lists | `GL_COMPILE` and `GL_COMPILE_AND_EXECUTE` capture draw calls and immediate-mode blocks only; other calls made while compiling take effect immediately; no nesting |
 | Polygon mode | Fill only |
