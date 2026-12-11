@@ -107,6 +107,9 @@ int sisrun_open(void)
            s[0x06], s[0x0A], s[0x0B], s[0x0C], s[0x20], s[0x21], s[0x27], s[0x2C], s[0x2F], s[0x32], s[0x38],
            s[0x39] | (sis_found_3d_on ? 4 : 0), sis_found_3d_on ? " (3D left on: put back off)" : "", s[0x3C],
            s[0x3D]);
+    if (sis_found_fixed[0])
+        hx_log("%s-LEFTOVERS an earlier program's registers set as the BIOS's text mode has them: %s", sisrun_prog,
+               sis_found_fixed);
     engine_line("in text mode, the window on (the P3 read ffff here: it may decode only in a graphics mode)");
     return 0;
 }

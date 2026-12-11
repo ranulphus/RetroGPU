@@ -36,8 +36,8 @@ static const sis_vertex *want[3];       /* the triangle the test sent */
 static int want_flat, want_tex, want_fs, triangles_checked;
 static int skip_fire_checks;            /* (sis_3d_clear's own triangles: checked by clear_3d) */
 
-/* (recover.c's: a stuck ECE bit, cleared by a command with these bits, or never: -1) */
-static int ece_stuck;
+/* (recover.c's: a stuck busy bit (82AB D6), cleared by a command with these bits, or never: -1; 8284 D31 set) */
+static int busy_stuck, ece_stuck;
 static int ece_clear_bits = -1;
 static uint32_t clock_reads, clock_jump;     /* (the waits' clock: reads counted; a jump forward on the next read) */
 uint32_t sys_time_us(void) { clock_reads++; now_us += 7 + clock_jump; clock_jump = 0; return now_us; }
@@ -78,7 +78,12 @@ uint32_t sis_rd32(uint32_t off)
     return r32(off);
 }
 
-uint16_t sis_rd16(uint32_t off) { return off == SIS_2D_CMD ? SIS_CMD_QEMPTY : (uint16_t)r32(off); }
+uint16_t sis_rd16(uint32_t off)
+{
+    if (off == SIS_2D_CMD)
+        return (uint16_t)(SIS_CMD_QEMPTY | (busy_stuck ? SIS_CMD_BUSY : 0u));
+    return (uint16_t)r32(off);
+}
 void sys_delay_us(uint32_t us) { now_us += us; }
 
 static void check_fire(void)
@@ -158,8 +163,10 @@ void sis_wr32(uint32_t off, uint32_t v)
 void sis_wr16(uint32_t off, uint16_t v)
 {
     memcpy(regs + off, &v, 2);
-    if (off == SIS_2D_CMD && ece_stuck && ece_clear_bits >= 0 && (v & ece_clear_bits) == ece_clear_bits)
-        ece_stuck = 0;
+    if (off == SIS_2D_CMD && busy_stuck && ece_clear_bits >= 0 && (v & ece_clear_bits) == ece_clear_bits)
+        busy_stuck = 0;
+    if (off == SIS_2D_CMD && (v & SIS_CMD_ECE))
+        ece_stuck = 0;                      /* (an expansion clears 8284 D31: the P3's step 4) */
 }
 
 void sis_wr8(uint32_t off, uint8_t v)
@@ -426,7 +433,7 @@ static void queue_limit(void)
             }
             if (i % 50 == 0)
                 sis_3d_blend(i % 100 == 0, SIS_BF_ONE, SIS_BF_ZERO);     /* (the state now and then) */
-            CHECK_EQ(sis_tri(&v[0], &v[1], &v[2]), 0);
+            CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);    /* (send: want[] the vertices checked) */
             if (q[k].mode == SIS_QM_SYNC)
                 CHECK_EQ(in_flight, 0);
         }
@@ -444,7 +451,7 @@ static void queue_limit(void)
         }
         sis_3d_blend(i & 1, SIS_BF_ONE, SIS_BF_ZERO);
         state_sent_busy = 0;
-        CHECK_EQ(sis_tri(&v[0], &v[1], &v[2]), 0);
+        CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);    /* (send: want[] the vertices checked) */
         CHECK_EQ(state_sent_busy, 0);
     }
     sis_3d_idle_before_state = 0;
@@ -530,33 +537,56 @@ static void heard(int n, const sis_engine_state *b, const sis_engine_state *a, i
     (void)b, (void)a;
     steps_heard++;
     CHECK_EQ(n, steps_heard);
-    CHECK_EQ(idle, !ece_stuck);
+    CHECK_EQ(idle, !busy_stuck);
 }
 
 static void recovery(void)
 {
     const uint8_t sr39 = sr[SIS_SR_3D], sr27 = sr[SIS_SR_ENGINE], sr2c = sr[SIS_SR_TQ_BASE], sr00 = sr[0];
     sis_engine_state s;
-    ece_stuck = 0;
+    uint32_t stray0;
+    busy_stuck = 0, ece_stuck = 0, sis_ece_pending = 0;
     CHECK_EQ(sis_recover(heard), 0);                        /* (idle: nothing tried) */
     CHECK_EQ(steps_heard, 0);
-    ece_stuck = 1, ece_clear_bits = SIS_CMD_ECE, steps_heard = 0, sis_dead = 1;
+    /* 8284 D31 set with no expansion of ours out (3D drawing sets it: the P3, 380ea39): idle, counted, left alone */
+    ece_stuck = 1, stray0 = sis_ece_stray;
     sis_engine_read(&s);
-    CHECK(!s.idle && (s.dst & SIS_2D_ECE_BUSY));
+    CHECK(s.idle && (s.dst & SIS_2D_ECE_BUSY));
+    CHECK(sis_ece_stray > stray0);
+    CHECK_EQ(sis_sync(1000), 0);
+    /* ... but while an expansion of ours is out it counts, until it reads clear */
+    sis_ece_pending = 1;
+    sis_engine_read(&s);
+    CHECK(!s.idle);
+    ece_stuck = 0;
+    sis_engine_read(&s);
+    CHECK(s.idle);
+    CHECK_EQ(sis_ece_pending, 0);
+    /* D31 left set (3D drawing): sis_ece_flush clears it by an expansion; not set: nothing done */
+    ece_stuck = 1, stray0 = sis_ece_flushes;
+    CHECK_EQ(sis_ece_flush(), 1);
+    CHECK_EQ(ece_stuck, 0);
+    CHECK_EQ(sis_ece_flushes, stray0 + 1);
+    CHECK_EQ(sis_ece_flush(), 0);
+    CHECK_EQ(sis_ece_pending, 0);
+    /* a busy bit stuck: the steps until a command with the bits clears it */
+    busy_stuck = 1, ece_clear_bits = SIS_CMD_ECE, steps_heard = 0, sis_dead = 1;
+    sis_engine_read(&s);
+    CHECK(!s.idle);
     CHECK_EQ(sis_recover(heard), 4);                        /* (cleared by the expansion) */
     CHECK_EQ(steps_heard, 4);
     CHECK_EQ(sis_dead, 0);
     CHECK_EQ(r32(SIS_2D_DST), SIS_STAGING_OFF + 0xFF00u);   /* (in the staging area, off screen) */
-    ece_stuck = 1, ece_clear_bits = 0, steps_heard = 0;     /* (any command clears it: the fill does) */
+    busy_stuck = 1, ece_clear_bits = 0, steps_heard = 0;    /* (any command clears it: the fill does) */
     CHECK_EQ(sis_recover(heard), 3);
-    ece_stuck = 1, ece_clear_bits = -1, steps_heard = 0;    /* (never) */
+    busy_stuck = 1, ece_clear_bits = -1, steps_heard = 0;   /* (never) */
     CHECK_EQ(sis_recover(heard), -1);
     CHECK_EQ(steps_heard, SIS_RECOVER_STEPS);
     CHECK_EQ(sr[SIS_SR_3D], sr39);                          /* (each step's registers as found) */
     CHECK_EQ(sr[SIS_SR_ENGINE], sr27 | 0x40);
     CHECK_EQ(sr[SIS_SR_TQ_BASE], sr2c);
     CHECK_EQ(sr[0], sr00 | 0x03);
-    ece_stuck = 0, steps_heard = 0;
+    busy_stuck = 0, steps_heard = 0, sis_dead = 0, sis_ece_pending = 0;
 }
 
 /* The Turbo Queue off while 3D is on (sis_3d_tq 0), back as it was after; kept with sis_3d_tq 1 */

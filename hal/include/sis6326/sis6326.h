@@ -91,6 +91,10 @@ void     sis_pci_write32(int bus, int dev, int fn, int reg, uint32_t v);
 int  sis_range_claimed(uint32_t lo, uint32_t hi, char *who, int who_bytes);
 extern uint8_t sis_found_sr[64];    /* SR00-3F as sis_map found them (SR39 D2, the 3D engine, kept off) */
 extern int sis_found_3d_on;         /* SR39 D2 was on as found (an earlier program left 3D on): put back off */
+/* In text mode, what a killed program left (SR05 open, SR27, SR2C, SR3C, SR39 D2, SR2F D4, SR0B D[6:5]/D0, SR06
+ * D[7:6] other than the BIOS's text mode has them) set to the BIOS's text-mode values at sis_map, before any BIOS
+ * call, and put back so at sis_unmap; "" when nothing was */
+extern char sis_found_fixed[128];
 
 typedef struct {
     uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 */
@@ -159,8 +163,18 @@ extern sis_engine_state sis_stuck_state;
 int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C's split, SR27 D7; after an idle wait */
 extern int sis_tq_split;            /* SR3C D[1:0] the queue's 2D/3D split: 0 all 2D (X.Org's), 3 2D 4 KB and 3D
                                        28 KB (Utah-GLX's; sis_3d_begin sets it) */
-int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 and 8284 D31 clear; with 3D on,
-                                       TSTATUS D1 set) */
+int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 clear, 8284 D31 clear while an expansion
+                                       of ours is out; with 3D on, TSTATUS D1 set) */
+int  sis_busy_now(void);            /* (its opposite, read once: queue.c's rule) */
+/* 8284 D31 ("Enhanced Color Expansion Busy") counts only while an expansion of ours is out: 3D drawing sets it with no
+ * 2D command at all (the P3, 380ea39's GLBENCH), and only an expansion clears it. sis_ece_stray counts the reads that
+ * found it set otherwise (ignored). */
+extern int sis_ece_pending;
+extern uint32_t sis_ece_stray;
+/* (recover.c) 8284 D31 left set cleared by an 8-pixel expansion in the staging area, waited for: 1 done, 0 not set,
+ * -1 the engine stopped; sis_ece_flushes counts them. Before 2D work that follows 3D drawing. */
+int  sis_ece_flush(void);
+extern uint32_t sis_ece_flushes;
 int  sis_sync(uint32_t timeout_us); /* 0 when idle (at once before the layer has set a mode); -1 on time-out
                                        (sis_dead set) */
 /* The 2D engine's general registers for one command, written in X.Org's order, the command word last (a 16-bit

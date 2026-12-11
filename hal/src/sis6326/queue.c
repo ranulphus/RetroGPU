@@ -21,12 +21,29 @@ uint32_t sis_2d_commands;
 int sis_tq_split;
 uint32_t sis_queue_credits;             /* entries tri.c knows free in the shared queue (a 2D command spends some) */
 
-/* The 2D engine busy, or (with 3D on) the 3D engine busy or its queue not empty (TSTATUS D1) */
-static int busy_now(void)
+/* The 2D engine busy (82AB D6: the engine or its queue), or an enhanced colour expansion of ours not finished
+ * (8284 D31), or (with 3D on) the 3D engine busy or its queue not empty (TSTATUS D1).
+ *
+ * 8284 D31 counts only while one of our expansions is out (sis_ece_pending), as X.Org reads it only right after its
+ * own. The P3 (380ea39's GLBENCH): 3D drawing sets it with no 2D command at all, 82AB idle and the queue empty, and
+ * only an expansion clears it; read as busy, every wait ran out (518 "recoveries" in one run), and from one program to
+ * the next. Seen set otherwise it is counted (sis_ece_stray) and left alone. */
+int sis_ece_pending;
+uint32_t sis_ece_stray;
+
+int sis_busy_now(void)
 {
-    return (sis_rd16(SIS_2D_CMD) & SIS_CMD_BUSY) != 0 || (sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY) != 0 ||
-           (sis.d3 && !(sis_rd32(SIS_3D_STATUS) & SIS_3D_STATUS_IDLEQE));
+    if (sis_rd16(SIS_2D_CMD) & SIS_CMD_BUSY)
+        return 1;
+    if (sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY) {
+        if (sis_ece_pending)
+            return 1;
+        sis_ece_stray++;
+    } else
+        sis_ece_pending = 0;
+    return sis.d3 && !(sis_rd32(SIS_3D_STATUS) & SIS_3D_STATUS_IDLEQE);
 }
+#define busy_now sis_busy_now
 
 int sis_idle(void)
 {
@@ -139,6 +156,8 @@ int sis_2d_issue(const sis_2d_regs *r)
     sis_wr32(SIS_2D_BG, (uint32_t)r->bgrop << 24 | (r->bg & 0xFFFFFFu));
     sis_wr16(SIS_2D_CMD, r->cmd);
     (void)sis_rd32(SIS_2D_QSTATUS);             /* (X.Org's sisSETCMD: a read after the command word) */
+    if (r->cmd & (SIS_CMD_ECE | SIS_CMD_FONTEXP))
+        sis_ece_pending = 1;                    /* (8284 D31 counts until it reads clear) */
     sis_2d_commands++;
     sis_queue_credits = 0;
     return 0;

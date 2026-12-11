@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [clearmix] [cmframes=N] [qmode=M] [qlimit=N] [tq3d]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [clearmix] [cmframes=N] [heapcheck] [qmode=M] [qlimit=N] [tq3d]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -36,6 +36,8 @@
  *             under each queue discipline, the Turbo Queue on and off, the textures low, the cache off
  *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
  *             the same frame every time
+ *   heapcheck only the upper 4 MB's uploads (heap-NNNNNN): textures written there as DOS-GL's back end writes them,
+ *             their low-4 MB twins checked unchanged (also run last in a full run)
  *   clearmix  only the clears between frames of 3D drawing (cm-2d ... cm-3d: by the 2D engine's fills or the 3D
  *             engine's rectangle, the device's layout, the buffers swapped), cmframes=N frames each (2000): passes
  *             when the engine never sticks; stuck, logged (SISTRI-CM) and brought back for the next
@@ -77,7 +79,7 @@
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
 static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
-static int mode_mipdiag, mode_clearmix, cm_frames = 2000;
+static int mode_mipdiag, mode_clearmix, mode_heapcheck, cm_frames = 2000;
 static const char *save_list;           /* save=CASE[,CASE...]: those cases' frames as <savepfx>nn.PPM */
 static const char *save_pfx = "SISF";   /* savepfx=: up to 6 characters (the numbers go on past files there) */
 static int mode_qdiag;
@@ -1185,6 +1187,56 @@ static void qdiag(void)
     sis_3d_texture(NULL);
 }
 
+/* ---- heapcheck: textures into the upper 4 MB the way DOS-GL's back end writes them (sis_tex_load: the CPU through
+ * the 8 MB window; no texture goes through the 2D engine, which wraps at 4 MB: SIS8MB), each at an address whose
+ * low-4 MB twin (4 MB down) holds a known pattern first: the twin unchanged and the texture read back right. The
+ * twins: the screen, the device's depth buffer (12C000h, the address in 380ea39's 8284), 2 MB, under the staging. */
+static void heapcheck(void)
+{
+    static const uint32_t at[4] = { 0x480000u, 0x52C000u, 0x600000u, 0x7C0000u };
+    uint16_t *tex = malloc(128 * 128 * 2);
+    unsigned k;
+    int i;
+    if (!tex) {
+        hx_test("heapcheck", 0, "no memory");
+        return;
+    }
+    if (sis.fb_bytes < 8u * MB) {
+        hx_test("heapcheck", 0, "only %lu KB mapped: no upper 4 MB", (unsigned long)(sis.fb_bytes >> 10));
+        free(tex);
+        return;
+    }
+    for (k = 0; k < 4; k++) {
+        const uint32_t twin = at[k] - 4u * MB;
+        volatile uint16_t *lo = (volatile uint16_t *)(sis.fb + twin), *hi = (volatile uint16_t *)(sis.fb + at[k]);
+        sis_texture t;
+        char name[24];
+        long twin_bad = 0, tex_bad = 0;
+        snprintf(name, sizeof name, "heap-%06lx", (unsigned long)at[k]);
+        sisrun_step("%s: a 128x128 565 texture there by sis_tex_load, its twin at %06lx checked", name,
+                    (unsigned long)twin);
+        (void)sis_3d_sync(1000000);
+        for (i = 0; i < 128 * 128; i++) {
+            lo[i] = (uint16_t)(0xA55A ^ (unsigned)i);
+            tex[i] = (uint16_t)(0x1234 + (unsigned)i * 7u + k);
+        }
+        memset(&t, 0, sizeof t);
+        t.base = at[k], t.fmt = SIS_TEX_RGB565, t.lw = t.lh = 7, t.levels = 1;
+        if (sis_tex_load(&t, 0, tex) < 0) {
+            hx_test(name, 0, "sis_tex_load refused %06lx", (unsigned long)at[k]);
+            continue;
+        }
+        for (i = 0; i < 128 * 128; i++) {
+            twin_bad += lo[i] != (uint16_t)(0xA55A ^ (unsigned)i);
+            tex_bad += hi[i] != tex[i];
+        }
+        hx_test(name, !twin_bad && !tex_bad, "the twin at %06lx %s (%ld of 16384 changed); the texture %s (%ld wrong)",
+                (unsigned long)twin, twin_bad ? "CHANGED" : "unchanged", twin_bad, tex_bad ? "wrong" : "right", tex_bad);
+    }
+    free(tex);
+    sis_3d_tex_written();
+}
+
 /* ---- clearmix: clears between frames of 3D drawing, the way DOS-GL's back end draws (docs/sis6326.md, "The
  * stuck engine"). GLBENCH on b35c811 left 8284 D31 stuck ("Enhanced Color Expansion Busy") within two frames: its
  * last command a 2D fill of the depth buffer at 12C000h after 3D drawing. Here the device's layout (colour A at 0,
@@ -1319,6 +1371,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "mipdiag")) mode_mipdiag = 1;
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
         else if (!strcmp(argv[i], "clearmix")) mode_clearmix = 1;
+        else if (!strcmp(argv[i], "heapcheck")) mode_heapcheck = 1;
         else if (!strncmp(argv[i], "cmframes=", 9)) cm_frames = atoi(argv[i] + 9);
         else if (!strncmp(argv[i], "savepfx=", 8)) save_pfx = argv[i] + 8;
         else if (!strncmp(argv[i], "qlimit=", 7)) sis_3d_queue_limit = (uint32_t)atol(argv[i] + 7);
@@ -1375,8 +1428,10 @@ int main(int argc, char **argv)
         sis_3d_extra_enables(SIS_EN_PRSET);
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
-    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix) {
-        if (mode_clearmix)
+    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix || mode_heapcheck) {
+        if (mode_heapcheck)
+            heapcheck();
+        if (mode_clearmix && !sis_dead)
             clearmix();
         if (mode_qdiag && !sis_dead)
             qdiag();
@@ -1398,6 +1453,8 @@ int main(int argc, char **argv)
             texfmt();
         if (!sis_dead)
             mipdiag();
+        if (!sis_dead)
+            heapcheck();
     }
     hx_log("SISTRI-COUNT %lu triangles, %lu queue waits, least room %lu of %lu", (unsigned long)sis_3d_triangles,
            (unsigned long)sis_3d_queue_waits, (unsigned long)sis_3d_queue_low, (unsigned long)sis_3d_queue_idle);

@@ -275,9 +275,9 @@ static int open_screen(const rg_open *o, rg_opened *out)
         rg_set_error("VBE mode %03x failed", cur_mode.mode);
         return -1;                          /* (the caller closes: the screen goes back) */
     }
-    if (sis_found_3d_on)
-        RG_WARN("DGL-SIS6326 the 3D engine was on before this program (an earlier one left it so): put back off at "
-                "the end");
+    if (sis_found_fixed[0])
+        RG_WARN("DGL-SIS6326 registers an earlier program left (killed mid-run?) set as the BIOS's text mode has them: "
+                "%s", sis_found_fixed);
     if (sis_found_stuck == 2)               /* (an earlier program's leaving, brought back: recover.c) */
         RG_WARN("DGL-SIS6326 the 2D engine was stuck before this program used it (82AA %04x, 8284 %08lx): it came "
                 "back by %s", (unsigned)sis_stuck_state.cmd, (unsigned long)sis_stuck_state.dst, sis_recovered_by);
@@ -307,7 +307,9 @@ static int open_screen(const rg_open *o, rg_opened *out)
     if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
         st.heap_end = st.heap_off + o->heap_kb * 1024u;
     st.active = 1;
-    /* Everything clear: both colour buffers black, depth at its farthest; then the first buffer shown */
+    /* Everything clear: both colour buffers black, depth at its farthest; then the first buffer shown (8284 D31 an
+       earlier program's 3D drawing left cleared first: recover.c) */
+    (void)sis_ece_flush();
     st.front_is_a = 1;
     for (i = 0; i < (st.double_buffer ? 2 : 1); i++) {
         s.off = i ? st.back_off : st.front_off;
@@ -445,16 +447,18 @@ static void get_info(rg_info *i)
 /* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-SIS6326 line) */
 static void get_stats(rg_stats *s)
 {
-    static uint32_t t_last, tris0, waits0, polls0, clocks0, retrace0;
+    static uint32_t t_last, tris0, waits0, polls0, clocks0, retrace0, stray0, flush0;
     const uint32_t now = sys_time_us();
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
     s->timeouts = sis_dead ? 1u : 0u;
     if (st.active && now - t_last >= 900000u) {
-        RG_ERR("DGL-SIS6326 tris=%lu queue_waits=%lu polls=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
-               (unsigned long)(sis_3d_triangles - tris0), (unsigned long)(sis_3d_queue_waits - waits0),
-               (unsigned long)(sis_wait_polls - polls0), (unsigned long)(sis_wait_clocks - clocks0),
-               (unsigned long)((retrace_us - retrace0) / 1000));
+        RG_ERR("DGL-SIS6326 tris=%lu queue_waits=%lu polls=%lu clock_reads=%lu retrace_ms=%lu stray_d31=%lu "
+               "d31_flushes=%lu (since the last)", (unsigned long)(sis_3d_triangles - tris0),
+               (unsigned long)(sis_3d_queue_waits - waits0), (unsigned long)(sis_wait_polls - polls0),
+               (unsigned long)(sis_wait_clocks - clocks0), (unsigned long)((retrace_us - retrace0) / 1000),
+               (unsigned long)(sis_ece_stray - stray0), (unsigned long)(sis_ece_flushes - flush0));
+        stray0 = sis_ece_stray, flush0 = sis_ece_flushes;
         t_last = now, tris0 = sis_3d_triangles, waits0 = sis_3d_queue_waits, polls0 = sis_wait_polls;
         clocks0 = sis_wait_clocks, retrace0 = retrace_us;
     }

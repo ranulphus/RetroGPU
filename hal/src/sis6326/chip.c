@@ -221,6 +221,50 @@ static void engine_regs_on(int pitch_bytes)
     sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & ~0x30) | 0x40 | lw));
 }
 
+/* What a program killed mid-run leaves in text mode (the P3, 380ea39: SR05 open, SR27 70h, SR2C 7Eh, SR39 D2;
+ * the BIOS's 4F01 then called all 44 modes "not graphics + LFB", and every program after failed): in text mode
+ * (the BIOS data area's mode 0-7) these are taken as the BIOS's own text mode has them, written so before any BIOS
+ * call, and put back so at sis_unmap; sis_found_fixed says what changed. SR20/21 stay as found: the BIOS's own
+ * VBE set leaves E0h/9Bh there and text mode works with them. */
+char sis_found_fixed[128];
+
+static void leftovers(void)
+{
+    static const struct { uint8_t reg, mask, want; } text[] = {
+        { SIS_SR_ENGINE, 0xFF, 0x00 },      /* queue off, engine registers off, logical width 0, start 0 */
+        { SIS_SR_TQ_BASE, 0xFF, 0x00 },
+        { SIS_SR_TQ_SPLIT, 0x03, 0x00 },
+        { SIS_SR_3D, 0x04, 0x00 },
+        { SIS_SR_FB_SIZE, 0x10, 0x00 },     /* (the fast page flip) */
+        { SIS_SR_MISC1, 0x61, 0x00 },       /* the MMIO window off, CPU-driven BitBlt off */
+        { SIS_SR_GFX_MODE, 0xC0, 0x00 } };  /* the linear window and the hardware cursor off */
+    const volatile uint8_t *bda = (const volatile uint8_t *)sys_real_ptr(0x40, 0x49);
+    char *o = sis_found_fixed;
+    unsigned i;
+    *o = 0;
+    if (!bda || *bda > 7)
+        return;                             /* (a graphics mode: the state is someone's own) */
+    if (sis_found_sr[SIS_SR_LOCK] == 0xA1) {
+        say(o, (int)(sizeof sis_found_fixed - (size_t)(o - sis_found_fixed)), "SR05 open ");
+        while (*o) o++;
+        sis_found_sr[SIS_SR_LOCK] = 0x21;   /* (locked again at sis_unmap) */
+    }
+    for (i = 0; i < sizeof text / sizeof text[0]; i++) {
+        const uint8_t r = text[i].reg, was = sis_found_sr[r], want = (uint8_t)((was & ~text[i].mask) | text[i].want);
+        if (was == want)
+            continue;
+        say(o, (int)(sizeof sis_found_fixed - (size_t)(o - sis_found_fixed)), "SR%02X %02x->%02x ", (unsigned long)r,
+            (unsigned long)was, (unsigned long)want);
+        while (*o) o++;
+        sis_found_sr[r] = want;
+        sis_sr_write(r, want);
+    }
+    if (sis_found_3d_on && o - sis_found_fixed < (int)sizeof sis_found_fixed - 12) {
+        say(o, (int)(sizeof sis_found_fixed - (size_t)(o - sis_found_fixed)), "SR39 D2 off ");
+        sis_sr_write(SIS_SR_3D, sis_found_sr[SIS_SR_3D]);
+    }
+}
+
 int sis_map(void)
 {
     char who[64];
@@ -237,6 +281,7 @@ int sis_map(void)
            such program's state doesn't pass from each program to the next) */
         sis_found_3d_on = (sis_found_sr[SIS_SR_3D] & 0x04) != 0;
         sis_found_sr[SIS_SR_3D] &= (uint8_t)~0x04;
+        leftovers();
         kept = 1;
     } else
         unlock();

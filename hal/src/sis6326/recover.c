@@ -1,13 +1,16 @@
 /* recover.c - the SiS 6326's 2D engine found stuck, and the steps that may bring it back (docs/sis6326.md, "The
  * stuck engine").
  *
- * The P3, 2026-12-11 (df75fa1): every program found the engine busy straight after its mode set, before any
- * command of its own: 82AA = 8030 (command 1: the hardware queue empty, the engine idle, the last command a plain
- * blit) but 8284 D31 set ("Enhanced Color Expansion Busy", the data sheet's; read only) and 8280 D31 too (reserved),
- * their address bits a depth buffer's fill at 12C000. It lasted across programs, the BIOS's mode sets and GLOS's
- * sessions. Neither the data sheet nor X.Org's or Utah-GLX's drivers have an engine reset, and the layer never
- * uses CPU-driven source data (SR0B D0 stays clear), so no command can be waiting for dwords. These steps are
- * tried in order, safest first, each until the engine reads idle:
+ * The P3, 2026-12-11 (df75fa1): every program found the engine busy straight after its mode set, before any command
+ * of its own: 82AA = 8030 (command 1: the hardware queue empty, the engine idle, the last command a plain blit) but
+ * 8284 D31 set ("Enhanced Color Expansion Busy", the data sheet's; read only) and 8280 D31 too (reserved), their
+ * address bits a depth buffer's fill at 12C000. It lasted across programs, the BIOS's mode sets and GLOS's
+ * sessions. 380ea39's GLBENCH showed what it was: 3D drawing sets 8284 D31 with no 2D command at all, and only an
+ * expansion clears it; queue.c now counts it only while an expansion of ours is out, so that alone is no longer
+ * "stuck". These steps stay for an engine whose 82AB D6 says busy. Neither the data sheet nor X.Org's or Utah-GLX's
+ * drivers have an engine reset, and the layer never uses CPU-driven source data (SR0B D0 stays clear), so no
+ * command can be waiting for dwords. These steps are tried in order, safest first, each until the engine reads
+ * idle:
  *   1 a wait of a few hundred milliseconds more;
  *   2 8284 written back with its own address (a register write, no command);
  *   3 a one-row fill of 8 bytes in the staging area (off screen): an ordinary command through the engine;
@@ -32,14 +35,14 @@ const char *const sis_recover_steps[SIS_RECOVER_STEPS + 1] = {
     "the engine's registers off and on (SR27 D6)", "the Turbo Queue on and off (SR27 D7)",
     "the sequencer's synchronous reset (SR00)" };
 
+/* (idle by queue.c's rule: 8284 D31 only while an expansion of ours is out) */
 void sis_engine_read(sis_engine_state *s)
 {
     s->cmd = sis_rd16(SIS_2D_CMD);
     s->src = sis_rd32(SIS_2D_SRC);
     s->dst = sis_rd32(SIS_2D_DST);
     s->tstatus = sis_rd32(SIS_3D_STATUS);
-    s->idle = !(s->cmd & SIS_CMD_BUSY) && !(s->dst & SIS_2D_ECE_BUSY) &&
-              (!sis.d3 || (s->tstatus & SIS_3D_STATUS_IDLEQE));
+    s->idle = !sis_busy_now();
 }
 
 /* Idle twice in a row within polls polls (no clock: a stuck engine is what this looks for) */
@@ -85,7 +88,8 @@ static void step(int n)
         break;
     }
     case 3:
-        raw_command(0, SIS_STAGING_OFF + 0xFF00u, 8, 8, 8, 1, SIS_CMD_BLT | SIS_CMD_SRC_BG | SIS_CMD_XINC | SIS_CMD_YINC);
+        raw_command(0, SIS_STAGING_OFF + 0xFF00u, 8, 8, 8, 1,
+                    SIS_CMD_BLT | SIS_CMD_SRC_BG | SIS_CMD_XINC | SIS_CMD_YINC);
         break;
     case 4: {
         volatile uint32_t *z = (volatile uint32_t *)(sis.fb + SIS_STAGING_OFF + 0xFE00u);
@@ -93,6 +97,7 @@ static void step(int n)
         raw_command(SIS_STAGING_OFF + 0xFE00u, SIS_STAGING_OFF + 0xFF00u, 8, (uint16_t)(8 * bytes),
                     (uint16_t)(8 * bytes), 1,
                     SIS_CMD_COLEXP | SIS_CMD_ECE | SIS_CMD_SRC_FG | SIS_CMD_PAT_BG | SIS_CMD_XINC | SIS_CMD_YINC);
+        sis_ece_pending = 1;
         break;
     }
     case 5: {
@@ -126,6 +131,21 @@ static void step(int n)
         break;
     }
     }
+}
+
+/* 8284 D31 left set by 3D drawing, cleared before 2D work by step 4's expansion in the staging area (the one thing
+ * the P3 has seen clear it), then waited for: 1 done, 0 nothing to do, -1 the engine stopped */
+uint32_t sis_ece_flushes;
+
+int sis_ece_flush(void)
+{
+    if (!sis.mmio || !sis.mode_bpp || sis_dead || !(sis_rd32(SIS_2D_DST) & SIS_2D_ECE_BUSY))
+        return 0;
+    if (sis_sync(SIS_WAIT_US) < 0)
+        return -1;
+    step(4);
+    sis_ece_flushes++;
+    return sis_sync(SIS_WAIT_US) < 0 ? -1 : 1;
 }
 
 int sis_recover(void (*log)(int n, const sis_engine_state *before, const sis_engine_state *after, int idle))

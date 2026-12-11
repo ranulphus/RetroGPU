@@ -24,9 +24,9 @@
  *     written); a partial mask writes every channel (said once);
  *   - perspective-correct texture coordinates always, each triangle's 1/w scaled so the largest is 1 (the chip's
  *     W at most 1, as Utah-GLX keeps it; the divide is unchanged by the scale).
- * Lines and points are drawn as quads; clears too, by the 3D engine (the 2D engine's fills between frames of 3D
- * drawing stuck it on the P3). A stopped engine is brought back mid-run by the layer's recovery steps, or the
- * program ends with the reason. Textures live in the device's heap (the upper 4 MB), evicted oldest first. */
+ * Lines and points are drawn as quads. Clears are the 2D engine's fills (DGL_SIS6326_CLEAR=3d: the 3D engine's
+ * rectangle). A stopped engine is brought back mid-run by the layer's recovery steps, or the program ends with the
+ * reason. Textures live in the device's heap (the upper 4 MB), written by the CPU, evicted oldest first. */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
@@ -874,21 +874,21 @@ static void install(void)
     dgl_sink.end = tb_end;
 }
 
-/* Clears by the 3D engine (sis_3d_clear: a rectangle of two flat triangles) on the drawn colour buffer and the
- * depth buffer, in the scissor. The 2D engine's fills of the depth buffer between frames of 3D drawing stuck 8284
- * D31 on the P3 (GLBENCH, b35c811: the engine dead from the second frame, nothing drawn after); with 3D on the 2D
- * engine isn't used. DGL_SIS6326_CLEAR=2d: the 2D engine's fills as before (to show the hazard; SISTRI clearmix).
- * 8-bit modes (no 3D there) keep the 2D engine. */
-static int clear_2d(void)
+/* Clears by the 2D engine's fills of the drawn colour buffer and the depth buffer, in the scissor, as on b35c811 (the
+ * P3's SISTRI clearmix, 380ea39: fills between frames of 3D drawing, 2,000 frames a variant, never stuck, and ~9 ms a
+ * 640x480 frame quicker than the 3D engine's clear). 3D drawing may leave 8284 D31 set (380ea39's GLBENCH): an
+ * expansion clears it first (sis_ece_flush), so the fills start from the state clearmix proved.
+ * DGL_SIS6326_CLEAR=3d: the 3D engine's rectangle instead (sis_3d_clear). 8-bit modes: the 2D engine always. */
+static int clear_3d(void)
 {
     static int v = -1;
     if (v < 0) {
         const char *e = getenv("DGL_SIS6326_CLEAR");
-        v = e && !strcmp(e, "2d");
+        v = e && !strcmp(e, "3d");
         if (v)
-            DGL_WARN("DGL-WARN sis6326: clears by the 2D engine (DGL_SIS6326_CLEAR=2d)");
+            DGL_WARN("DGL-WARN sis6326: clears by the 3D engine (DGL_SIS6326_CLEAR=3d)");
     }
-    return v || rg_sis6326.bpp == 8;
+    return v && rg_sis6326.bpp != 8;
 }
 
 static void clear(GLbitfield mask)
@@ -905,13 +905,14 @@ static void clear(GLbitfield mask)
     depth = rg_sis6326.depth_bits && (mask & GL_DEPTH_BUFFER_BIT) && dgl_gl.depth_mask;
     if (colour && (!dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2]))
         warn_once(0, "a partial colour mask writes every channel (the SiS 6326 writes all or none)");
-    if (!clear_2d()) {
+    if (clear_3d()) {
         const double d = dgl_gl.clear_depth < 0 ? 0 : dgl_gl.clear_depth > 1 ? 1 : dgl_gl.clear_depth;
         validate();                     /* (the target: the buffer GL draws into) */
         (void)sis_3d_clear(c[0], c[1], c[2], c[3], colour,
                            ub(k[3]) << 24 | ub(k[0]) << 16 | ub(k[1]) << 8 | ub(k[2]), depth, (float)d);
         return;
     }
+    (void)sis_ece_flush();              /* (8284 D31 left by 3D drawing cleared first) */
     if (colour) {
         const uint32_t v = rg_sis6326.bpp == 15 ? (ub(k[0]) >> 3) << 10 | (ub(k[1]) >> 3) << 5 | (ub(k[2]) >> 3)
                          : rg_sis6326.bpp == 8 ? ub(k[0])
