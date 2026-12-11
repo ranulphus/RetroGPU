@@ -15,9 +15,10 @@
 #include "mga/sys.h"
 #include <string.h>
 
-float pm2_3d_xy_bias = 0.0f, pm2_3d_st_mul = 1.0f, pm2_3d_st_bias = 0.0f, pm2_3d_colour_scale = 255.0f;
-int pm2_3d_st_texels = 0, pm2_3d_persp = 1, pm2_3d_tex_param = 2, pm2_3d_packed = 0, pm2_3d_flat_const = 0;
-int pm2_3d_subpixel = 1;
+/* (s and t count texels, 2048 to 1.0 whatever the map: the tualatin's uvscale, 2026-12-11) */
+float pm2_3d_xy_bias = 0.0f, pm2_3d_st_mul = 1.0f / 2048.0f, pm2_3d_st_bias = 0.0f, pm2_3d_colour_scale = 255.0f;
+int pm2_3d_st_texels = 1, pm2_3d_persp = 1, pm2_3d_tex_param = 2, pm2_3d_packed = 0, pm2_3d_flat_const = 0;
+int pm2_3d_subpixel = 1, pm2_3d_blend_type = -1, pm2_3d_lb_update_off = 0;
 uint32_t pm2_3d_delta_mode, pm2_3d_draw_cmd, pm2_3d_triangles, pm2_3d_words;
 
 static struct {
@@ -66,10 +67,11 @@ static uint32_t dither_mode(void)
 static uint32_t blend_mode(void)
 {
     const uint32_t f = colour_format();
+    const int ramp = pm2_3d_blend_type < 0 ? st.op == PM2_BLEND_TI_PREMULT : pm2_3d_blend_type;
     if (!st.blend)
         return 0;
     return 1u | (st.op & 0x7Fu) << 1 | (f & 15u) << 8 | (st.bpp == 16 ? PM2_ABM_NO_ALPHA_BUFFER : 0u)
-           | PM2_ABM_RGB | (f >> 4) << 16;
+           | PM2_ABM_RGB | (ramp ? PM2_ABM_RAMP : 0u) | (f >> 4) << 16;
 }
 
 static int lb_reads(void) { return st.have_lb && (st.ztest || st.stest); }
@@ -142,7 +144,9 @@ static int lb_regs(uint32_t (*r)[2], int n)
     R(PM2_LB_WRITE_FORMAT, fmt);
     R(PM2_LB_WINDOW_BASE, st.lb_base);
     R(PM2_LB_WRITE_MODE, lb_writes() ? 1u : 0u);
-    R(PM2_WINDOW, lb_writes() ? 0u : PM2_WINDOW_NO_LB_UPDATE);
+    /* (DisableLBUpdate overrides the depth and stencil tests' results as well as the writes, TI's Window: with a test
+       and no writes, every fragment passed on the card, PM2TRI's zfunc-* 2026-12-11. So only with neither) */
+    R(PM2_WINDOW, lb_writes() || (lb_reads() && !pm2_3d_lb_update_off) ? 0u : PM2_WINDOW_NO_LB_UPDATE);
     R(PM2_DEPTH_MODE, st.ztest ? 1u | (st.zwrite ? 2u : 0u) | (uint32_t)(st.zfunc & 7) << 4 : 0u);
     R(PM2_STENCIL_MODE, st.stest ? 1u | (uint32_t)(st.dppass & 7) << 1 | (uint32_t)(st.dpfail & 7) << 4
                                    | (uint32_t)(st.sfail & 7) << 7 | (uint32_t)(st.sfunc & 7) << 10 : 0u);

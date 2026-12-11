@@ -408,3 +408,59 @@ carried to this chip's pipeline): coverage, and the colour within one or two 5-b
 screen at 0, the localbuffer at 1 MB, maps at 2 MB and 2.5 MB, uvscale's 32-bit strip at 3 MB. The host test
 `tests/unit/test_pm2_tri.c` checks the layer's own words against the references' reading (the vertex stores, the
 draw command, every state word, the FIFO's room, the clears, the maps' layout), not the chip.
+
+## PM2 on the card: the first run (the tualatin, 2026-12-11, 85fecf7)
+
+Logs: `out/bench/tualatin/{pm2mode-3,pm2twod-2,pm2tri0-1,pm2tri-1}-*/files/*.TXT`.
+
+**The restore** (PM1's fix): PM2MODE and PM2TWOD (32 of 32) pass every test, `restore` and `engine-idle`
+included. The blank toggles: `dac-mask` 0 → 1 at the mode set, 0Eh → 0Fh at the restore. The BIOS's mode 3 leaves 1Eh
+00 (`bios-returned`), so it doesn't write the bit itself, and the PLL locks while blanked. Whether the static is gone
+is the owner's to see at the next session.
+
+**Settled by PM2TRI0 and PM2TRI** (each the line that shows it):
+
+| Question | The card |
+|---|---|
+| Raster rule, pixel centres | **OpenGL's**: sample points at x + 0.5, no bias (`gouraud`: 0 pixels otherwise, 512 against centres at x; PM2TRI `calibrate`) |
+| The Delta's set-up | matches the host's to its fixed point: dXDom 0.66705 (host 0.66708), dRdx -0.618 (-0.615), dRdyDom -0.853 (-0.849) (`delta`); every Gouraud scene within a step (`random`, `mesh`, `flat`, `zbuf`) |
+| Z16 | **floor(z x 65536)**, 1.0 clamped to FFFF: 0.5 writes 8000, 0.5 + 1/65536 writes 8001 (`zrange`) |
+| Z15 + S1 | floor(z x 32768), 1.0 to 7FFF; the depth never touches bit 15 (`z15`); the one-bit stencil works (`stencil`) |
+| Culling | "negative area" is **counter-clockwise** on the screen, y down (`cull`) |
+| Alpha | **flat: the top vertex's** (the least y: AStart at the dominant edge's start). 1 pixel off of 47,779 under that rule, 16,389 under OpenGL's plane (`alpha-rule`) |
+| Fog | TI's direction: C = f Ci + (1 - f) Cfog (`fog`: 2 off; the other direction 48,431) |
+| Flat shading | by ConstantColor too (`flat-const` passes: its 8-bit fields are plain colours in 3D) |
+| 32-bit 3D | **true 8-bit colour**: every pixel within 2 of the plane (`gouraud-32`); TI's "5551 quality" sentence is the TVP4010's |
+| Clears | block fills under the 3D state, the screen and the localbuffer exact (`clear3d`) |
+| s and t | **2048 texels to 1.0**, whatever the map (256 and 64 alike), in s and t: s counts texels at 2^11, the largest map. The layer's default is now 1/2048 (`pm2_3d_st_texels` 1) |
+
+**What failed, and why:**
+
+- **Every repeating texture case (all but `tex-clamp`), `texture`, `texture-linear`.**
+  - uvscale counted texel steps at half a texel a pixel: 119 in 239 pixels, where the truth is 119.5. It read 2039.43
+    texels per s instead of 2048, 0.4% short.
+  - Sent through the layer, that misplaced texels by most of a texel within a few repeats. Clamped maps sit on their
+    edge texels, which hid it.
+  - The fit "sampled at x, offset +0.5" came from that wrong rate: the three texels it printed fit OpenGL's
+    convention as well.
+  - **Now:** uvscale measures the scale at about 24 texels a pixel (0.02% a pixel's rounding) and takes a power of two
+    within 0.4%. It fits NEAREST's sample point and offset from strips at two rates (0.3711 and 0.8932 texels a
+    pixel), in x and in y. It fits LINEAR's offset from ramps of two slopes, which separates the output's rounding.
+    The reference takes all of it (`tex_c`, `near_off`, `lin_off` per axis).
+  - A texture case that still fails scores itself again under every sample point (x or x + 0.5, y or y + 0.5) and
+    offset (-0.5, 0, +0.5; LINEAR -0.5, 0). `PM2TRI-TEXALT` names the three closest.
+- **zfunc-never, -less, -lequal, -greater, -gequal**: everything drew. Equal, notequal and always looked right only
+  because "everything" is their answer here.
+  - With a test and no Z writes, the layer set Window's DisableLBUpdate. TI's Window: "the results of the stencil and
+    depth tests are overridden". `zbuf` and `depth`, which write, passed.
+  - **Now:** the bit is set only when there is no depth or stencil test at all. `zfunc-lbu` reruns zfunc-less with the
+    old rule, to show the bit was the cause.
+- **blend-codes**: under BlendType RGB only **84 (Blend)** and **16 (Format)** blend. Every other code, TI's
+  **81 (PreMult)** among them, writes the source unblended (GLINT's ONE, ZERO).
+  - Codes 6 and 118 "matched" only because, with no destination alpha, DST_ALPHA reads as ONE.
+  - TI says PreMult needs BlendType Ramp (AlphaBlendMode bit 14). The layer now sets it for 81
+    (`pm2_3d_blend_type` -1).
+  - `blend-codes-ramp` tries all 128 codes under Ramp.
+  - The PM2TRI-BLEND lines now list only the codes that don't simply write the source.
+  - So far the chip's blending is SRC_ALPHA / ONE_MINUS_SRC_ALPHA, the destination kept, and (if Ramp confirms)
+    ONE / ONE_MINUS_SRC_ALPHA. GL's additive and modulating blends (lightmaps) need another way: PM4's to plan.

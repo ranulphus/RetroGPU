@@ -20,18 +20,20 @@ int pr_init(int w, int h)
     pr_col = malloc((size_t)w * (size_t)h * 2);
     pr_lb = malloc((size_t)w * (size_t)h * 2);
     pr_mask = malloc((size_t)w * (size_t)h);
-    pr.centre = 0.5, pr.zscale = 65535, pr.zmax = 65535, pr.lin_off = -0.5;
+    pr.centre = 0.5, pr.zscale = 65536, pr.zmax = 65535, pr.lin_off[0] = pr.lin_off[1] = -0.5, pr.alpha_rule = 3;
+    pr.tex_c[0] = pr.tex_c[1] = -1;
     return pr_col && pr_lb && pr_mask ? 0 : -1;
 }
 
 void pr_reset(void)
 {
-    const double centre = pr.centre, zscale = pr.zscale, near_off = pr.near_off, lin_off = pr.lin_off;
-    const uint32_t zmax = pr.zmax;
-    const int alpha_rule = pr.alpha_rule, round = pr.round;
+    pr_state keep = pr;
     memset(&pr, 0, sizeof pr);
-    pr.centre = centre, pr.zscale = zscale, pr.zmax = zmax ? zmax : 65535, pr.alpha_rule = alpha_rule;
-    pr.near_off = near_off, pr.lin_off = lin_off, pr.round = round;
+    pr.centre = keep.centre, pr.zscale = keep.zscale, pr.zmax = keep.zmax ? keep.zmax : 65535;
+    pr.alpha_rule = keep.alpha_rule, pr.round = keep.round;
+    memcpy(pr.near_off, keep.near_off, sizeof pr.near_off);
+    memcpy(pr.lin_off, keep.lin_off, sizeof pr.lin_off);
+    memcpy(pr.tex_c, keep.tex_c, sizeof pr.tex_c);
 }
 
 void pr_clear(uint16_t colour, uint16_t lb)
@@ -84,11 +86,11 @@ static void sample(double u, double v, double c[4])
     double s = u * w, t = v * h;
     int k;
     if (!pr.linear) {
-        texel((int)floor(s + pr.near_off), (int)floor(t + pr.near_off), c);
+        texel((int)floor(s + pr.near_off[0]), (int)floor(t + pr.near_off[1]), c);
     } else {
         double t00[4], t10[4], t01[4], t11[4], fu, fv;
         int i0, j0;
-        s += pr.lin_off, t += pr.lin_off;
+        s += pr.lin_off[0], t += pr.lin_off[1];
         i0 = (int)floor(s), j0 = (int)floor(t);
         fu = s - i0, fv = t - j0;
         texel(i0, j0, t00), texel(i0 + 1, j0, t10), texel(i0, j0 + 1, t01), texel(i0 + 1, j0 + 1, t11);
@@ -218,10 +220,17 @@ void pr_tri(const pr_vertex *a, const pr_vertex *b, const pr_vertex *c)
             if (pr.alpha_rule)
                 col[3] = fa;
             if (pr.tex) {
-                double A = 0, B = 0, Q = 0, t[4];
+                double A = 0, B = 0, Q = 0, t[4], wt[3];
                 int textured = 1;
+                /* (the weights where the texture is sampled, which may not be where the coverage is) */
+                const double tx = x + (pr.tex_c[0] >= 0 ? pr.tex_c[0] : pr.centre);
+                const double ty = y + (pr.tex_c[1] >= 0 ? pr.tex_c[1] : pr.centre);
+                for (i = 0; i < 3; i++) {
+                    const pr_vertex *p = v[(i + 1) % 3], *r = v[(i + 2) % 3];
+                    wt[i] = ((r->x - p->x) * (ty - p->y) - (r->y - p->y) * (tx - p->x)) / area;
+                }
                 for (i = 0; i < 3; i++)
-                    A += w[i] * su[i], B += w[i] * sv[i], Q += w[i] * q[i];
+                    A += wt[i] * su[i], B += wt[i] * sv[i], Q += wt[i] * q[i];
                 sample(A / Q, B / Q, t);
                 if (pr.chroma) {
                     const uint32_t lo = pr.clo, hi = pr.chi;

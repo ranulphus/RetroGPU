@@ -189,14 +189,18 @@ static void blend_eval(int op, int x0, int y0, const double top[3], const double
         }
 }
 
-static void blend_codes_case(void)
+/* ramp 0: BlendType RGB, the first run's (2026-12-11: only 84 and 16 blended, every other code wrote the source);
+   ramp 1: BlendType Ramp for every code (TI: PreMult, 81, needs it) */
+static void blend_codes_case(int ramp)
 {
     static const double top[3] = { 250, 250, 30 }, bot[3] = { 20, 120, 240 };
-    int op, ti_ok = 0, own_ok = 0, own_n = 0, x, y;
-    say("PM2TRI-CASE blend-codes: 128 cells of 40 x 30 (16 a row), each over a horizontal gradient (28c878 to e63cb4), "
-        "a source quad inset 4 (vertical: fafa1e to 1478f0, alpha c0) blended with Operation = the cell's number");
+    const char *name = ramp ? "blend-codes-ramp" : "blend-codes";
+    int op, ti_ok = 0, own_ok = 0, own_n = 0, copies = 0, x, y;
+    say("PM2TRI-CASE %s: 128 cells of 40 x 30 (16 a row), each over a horizontal gradient (28c878 to e63cb4), a source "
+        "quad inset 4 (vertical: fafa1e to 1478f0, alpha c0) blended with Operation = the cell's number; BlendType %s",
+        name, ramp ? "Ramp" : "RGB");
     if (!bg_copy && !(bg_copy = malloc((size_t)W * H * 2))) {
-        check("blend-codes", 0, "no memory");
+        check(name, 0, "no memory");
         return;
     }
     fresh();
@@ -209,11 +213,12 @@ static void blend_codes_case(void)
         (void)pm2_tri(&v[0], &v[1], &v[2]);
         (void)pm2_tri(&v[1], &v[3], &v[2]);
     }
-    if (!p3_synced("blend-codes"))
+    if (!p3_synced(name))
         return;
     for (y = 0; y < 240; y++)
         for (x = 0; x < W; x++)
             bg_copy[y * W + x] = *(volatile uint16_t *)(pm2.fb + (uint32_t)(y * W + x) * 2u);
+    pm2_3d_blend_type = ramp;
     for (op = 0; op < 128; op++) {
         const float x0 = (float)(op % 16 * 40) + 4, y0 = (float)(op / 16 * 30) + 4;
         pm2_vertex v[4];
@@ -225,24 +230,36 @@ static void blend_codes_case(void)
         (void)pm2_tri(&v[1], &v[3], &v[2]);
     }
     pm2_3d_blend(0, 0);
-    if (!p3_synced("blend-codes"))
+    pm2_3d_blend_type = -1;
+    if (!p3_synced(name))
         return;
     for (op = 0; op < 128; op++) {
         int bs = 0, bd = 0;
         long be, oe, n;
         blend_eval(op, op % 16 * 40, op / 16 * 30, top, bot, &bs, &bd, &be, &oe, &n);
-        say("PM2TRI-BLEND op %3d (source %2d, destination %d): %s; the best GLINT pair (%d, %d) %ld of %ld off%s", op,
-            op & 15, op >> 4, oe < 0 ? "no GLINT meaning (source above 8)" : oe * 50 <= n ? "as GLINT means it"
-            : "NOT as GLINT means it", bs, bd, be, n, oe >= 0 ? "" : "");
         if (oe >= 0) {
             own_n++;
             own_ok += oe * 50 <= n;
         }
-        if ((op == 84 || op == 81 || op == 16) && oe * 50 <= n)
+        if ((op == 84 || op == 16 || (ramp && op == 81)) && oe * 50 <= n)
             ti_ok++;
+        /* (a code that writes the source, GLINT's ONE ZERO, said once at the end; the rest each a line) */
+        if (bs == 1 && bd == 0 && be * 50 <= n && !(oe >= 0 && oe * 50 <= n && (op & 15) != 1))
+            copies++;
+        else
+            say("PM2TRI-BLEND %s op %3d (source %2d, destination %d): %s; the best GLINT pair (%d, %d) %ld of %ld off",
+                ramp ? "ramp" : "rgb", op, op & 15, op >> 4, oe < 0 ? "no GLINT meaning" : oe * 50 <= n ?
+                "as GLINT means it" : "NOT as GLINT means it", bs, bd, be, n);
     }
-    check("blend-codes", ti_ok == 3, "TI's three (84, 81, 16) %d as documented; %d of the %d GLINT pairs as GLINT means "
-          "them (with no destination alpha: DST_ALPHA reads as ONE; see the PM2TRI-BLEND lines)", ti_ok, own_ok, own_n);
+    say("PM2TRI-BLEND %s: %d codes write the source unblended (GLINT's ONE, ZERO), not listed", ramp ? "ramp" : "rgb",
+        copies);
+    if (ramp)
+        check(name, 1, "PreMult (81) %s under Ramp; %d of the 72 GLINT pairs as GLINT means them (with no "
+              "destination alpha: DST_ALPHA reads as ONE)", ti_ok ? "as TI documents" : "NOT as TI documents",
+              own_ok);
+    else
+        check(name, ti_ok == 2, "TI's Blend (84) and Format (16) %d of 2 as documented; %d of the 72 GLINT pairs as "
+              "GLINT means them; %d codes write the source", ti_ok, own_ok, copies);
 }
 
 /* A blend case by the vertices' alpha (under the alpha rule) */
@@ -409,6 +426,70 @@ typedef struct {
     int tol;
 } tex_spec;
 
+/* The case's triangles kept, so a failing case can be scored again under other texture conventions */
+#define MAXREC 40
+static pm2_vertex lay[MAXREC][3], texd[MAXREC][3];
+static int nlay, ntex;
+
+static long ref_replay(const pr_state *cs, int tol)
+{
+    pr_result r;
+    int i;
+    pr = *cs;
+    pr.tex = 0, pr.blend = 0, pr.fog = 0, pr.chroma = 0;
+    pr_clear(0, 0xFFFF);
+    for (i = 0; i < nlay; i++) {
+        pr_vertex a, b, c;
+        p3_to_ref(&lay[i][0], &a), p3_to_ref(&lay[i][1], &b), p3_to_ref(&lay[i][2], &c);
+        pr_tri(&a, &b, &c);
+    }
+    pr = *cs;
+    for (i = 0; i < ntex; i++) {
+        pr_vertex a, b, c;
+        p3_to_ref(&texd[i][0], &a), p3_to_ref(&texd[i][1], &b), p3_to_ref(&texd[i][2], &c);
+        pr_tri(&a, &b, &c);
+    }
+    pr_compare(pm2.fb, p3_pitch, tol, &r);
+    return r.colour + r.cover;
+}
+
+/* PM2TRI-TEXALT: the failed case's screen against the reference sampling the texture at x and y + 0 or 0.5, with
+   NEAREST's offset -0.5, 0 or +0.5 (or LINEAR's -0.5 or 0): the three closest */
+static void tex_alternatives(const tex_spec *c)
+{
+    const pr_state keep = pr;
+    long best[3] = { 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF }, now;
+    int bv[3] = { 0, 0, 0 }, v, k;
+    const int nv = c->linear ? 8 : 12;
+    now = ref_replay(&keep, c->tol);
+    for (v = 0; v < nv; v++) {
+        pr_state t = keep;
+        const double o = c->linear ? (v / 4 ? 0.0 : -0.5) : (v / 4 - 1) * 0.5;
+        long e;
+        t.tex_c[0] = (v & 1) ? 0.5 : 0, t.tex_c[1] = (v & 2) ? 0.5 : 0;
+        if (c->linear)
+            t.lin_off[0] = t.lin_off[1] = o;
+        else
+            t.near_off[0] = t.near_off[1] = o;
+        e = ref_replay(&t, c->tol);
+        for (k = 0; k < 3; k++)
+            if (e < best[k]) {
+                int j;
+                for (j = 2; j > k; j--)
+                    best[j] = best[j - 1], bv[j] = bv[j - 1];
+                best[k] = e, bv[k] = v;
+                break;
+            }
+    }
+    pr = keep;
+    say("PM2TRI-TEXALT %s: as scored %ld off; texture sampled at (x+cx, y+cy), %s offset o: best cx %.1f cy %.1f "
+        "o %+.1f: %ld; %.1f %.1f %+.1f: %ld; %.1f %.1f %+.1f: %ld", c->name, now, c->linear ? "LINEAR" : "NEAREST",
+        (bv[0] & 1) * 0.5, (bv[0] & 2) * 0.25, c->linear ? (bv[0] / 4 ? 0.0 : -0.5) : (bv[0] / 4 - 1) * 0.5,
+        best[0], (bv[1] & 1) * 0.5, (bv[1] & 2) * 0.25, c->linear ? (bv[1] / 4 ? 0.0 : -0.5) : (bv[1] / 4 - 1) * 0.5,
+        best[1], (bv[2] & 1) * 0.5, (bv[2] & 2) * 0.25, c->linear ? (bv[2] / 4 ? 0.0 : -0.5) : (bv[2] / 4 - 1) * 0.5,
+        best[2]);
+}
+
 static void tex_case(const tex_spec *c)
 {
     const int nt = ntri / 2 > 4 ? ntri / 2 : 4;
@@ -424,12 +505,15 @@ static void tex_case(const tex_spec *c)
     memset(&t, 0, sizeof t);
     t.base = P3_TOFF, t.fmt = c->fmt, t.lw = c->lw, t.lh = c->lh, t.linear = c->linear, t.env = c->env;
     t.wrap_s = t.wrap_t = c->wrap, t.lut = c->lut;
+    nlay = ntex = 0;
     if (c->blend) {                             /* (a Gouraud layer under the blended ones) */
         for (i = 0; i < nt; i++) {
             pm2_vertex g[3];
             random_box();
             random_vertex(&g[0]), random_vertex(&g[1]), random_vertex(&g[2]);
             p3_both(&g[0], &g[1], &g[2]);
+            if (nlay < MAXREC)
+                memcpy(lay[nlay++], g, sizeof g);
         }
     }
     if (c->lut >= 2)                            /* (L8: grey; A8: white with the index as alpha; I8: both) */
@@ -487,13 +571,60 @@ static void tex_case(const tex_spec *c)
         }
         map_coords(v, c->lw, kmin, kmax, c->persp ? 0.25f : 1);
         p3_both(&v[0], &v[1], &v[2]);
+        if (ntex < MAXREC)
+            memcpy(texd[ntex++], v, sizeof v);
     }
     pm2_3d_texture(NULL);
     pm2_3d_blend(0, 0);
     pm2_3d_fog(0, 0);
     pm2_3d_chroma(0, 0, 0, 0);
-    (void)p3_result(c->name, c->frac, c->tol);
+    if (!p3_result(c->name, c->frac, c->tol) && !pm2_dead)
+        tex_alternatives(c);
     pr_reset();
+}
+
+/* A layer at z 0.5 (ALWAYS, written), then triangles at random z tested by func and not written. lbu 1: Window's
+   DisableLBUpdate set too, as the first runs' layer did whenever nothing was written (every test then passed on the
+   card: TI's Window says the bit overrides the tests' results); the line says how many rejected pixels drew. */
+static void zfunc_case(const char *name, int func, int lbu)
+{
+    pr_result r;
+    int k;
+    fresh();
+    say("PM2TRI-CASE %s: a layer at z 0.5 (ALWAYS, written), then %d triangles at random z with test %d, not "
+        "written%s", name, ntri / 2, func, lbu ? ", Window's DisableLBUpdate set (the first runs' rule)" : "");
+    pm2_3d_depth(1, PM2_Z_ALWAYS, 1);
+    pr.ztest = 1, pr.zfunc = PM2_Z_ALWAYS, pr.zwrite = 1;
+    {
+        pm2_vertex q[4];
+        for (k = 0; k < 4; k++)
+            q[k] = p3_v(k & 1 ? 620.0f : 20.0f, k & 2 ? 460.0f : 20.0f, 0.5f, 0xFF404040u);
+        p3_both(&q[0], &q[1], &q[2]);
+        p3_both(&q[1], &q[3], &q[2]);
+    }
+    pm2_3d_lb_update_off = lbu;
+    pm2_3d_depth(1, func, 0);
+    pr.zfunc = func, pr.zwrite = 0;
+    for (k = 0; k < ntri / 2; k++) {
+        pm2_vertex a, b, c;
+        random_box();
+        random_vertex(&a), random_vertex(&b), random_vertex(&c);
+        if (func == PM2_Z_EQUAL)                /* (some at z 0.5 exactly, or EQUAL draws nothing) */
+            a.z = b.z = c.z = 0.5f;
+        p3_both(&a, &b, &c);
+    }
+    pm2_3d_depth(0, PM2_Z_ALWAYS, 0);
+    pm2_3d_lb_update_off = 0;
+    if (!lbu) {
+        (void)p3_result(name, 0.005, 1);
+        return;
+    }
+    if (!p3_synced(name))
+        return;
+    pr_compare(pm2.fb, p3_pitch, 1, &r);
+    check(name, 1, "with DisableLBUpdate: %ld of %ld pixels unlike LESS's (the first runs' zfunc-less: 17082 of "
+          "264000): %s", r.colour + r.cover, r.drawn, (r.colour + r.cover) * 50 > r.drawn ?
+          "the bit overrides the depth test, as found" : "the test held: the cause lies elsewhere");
 }
 
 static const tex_spec tex_cases[] = {
@@ -573,10 +704,8 @@ int main(int argc, char **argv)
         pm2u_end(1);
         finish(1);
     }
-    if (!st_given && p3_uvscale()) {
-        if (p3_fit_c2 == 1)                     /* (texels sampled at x + 0.5: the floor's offset is the fit's) */
-            pr.near_off = 0.5 * p3_fit_o2;
-    }
+    if (p3_uvscale(!st_given))
+        p3_uv_to_ref();
     if (!centre_given && !pm2_dead)
         calibrate();
     if (!pm2_dead && want("random")) {
@@ -631,35 +760,12 @@ int main(int argc, char **argv)
         static const char *const fn[8] = { "never", "less", "equal", "lequal", "greater", "notequal", "gequal",
                                            "always" };
         char name[24];
-        int k;
         snprintf(name, sizeof name, "zfunc-%s", fn[i]);
-        if (!want(name))
-            continue;
-        fresh();
-        say("PM2TRI-CASE %s: a layer at z 0.5 (ALWAYS, written), then %d triangles at random z with the test, not "
-            "written", name, ntri / 2);
-        pm2_3d_depth(1, PM2_Z_ALWAYS, 1);
-        pr.ztest = 1, pr.zfunc = PM2_Z_ALWAYS, pr.zwrite = 1;
-        {
-            pm2_vertex q[4];
-            for (k = 0; k < 4; k++)
-                q[k] = p3_v(k & 1 ? 620.0f : 20.0f, k & 2 ? 460.0f : 20.0f, 0.5f, 0xFF404040u);
-            p3_both(&q[0], &q[1], &q[2]);
-            p3_both(&q[1], &q[3], &q[2]);
-        }
-        pm2_3d_depth(1, i, 0);
-        pr.zfunc = i, pr.zwrite = 0;
-        for (k = 0; k < ntri / 2; k++) {
-            pm2_vertex a, b, c;
-            random_box();
-            random_vertex(&a), random_vertex(&b), random_vertex(&c);
-            if (i == PM2_Z_EQUAL)               /* (some at z 0.5 exactly, or EQUAL draws nothing) */
-                a.z = b.z = c.z = 0.5f;
-            p3_both(&a, &b, &c);
-        }
-        pm2_3d_depth(0, PM2_Z_ALWAYS, 0);
-        (void)p3_result(name, 0.005, 1);
+        if (want(name))
+            zfunc_case(name, i, 0);
     }
+    if (!pm2_dead && want("zfunc-lbu"))         /* (the first run's Window rule, to show it was the cause) */
+        zfunc_case("zfunc-lbu", PM2_Z_LESS, 1);
     if (!pm2_dead && (want("alpha-rule") || want("blend")))
         alpha_rule_case();
     if (!pm2_dead && want("blend")) {
@@ -667,7 +773,9 @@ int main(int argc, char **argv)
         blend_case("blend", PM2_BLEND_TI_BLEND);
     }
     if (!pm2_dead && want("blend-codes"))
-        blend_codes_case();
+        blend_codes_case(0);
+    if (!pm2_dead && want("blend-codes-ramp"))
+        blend_codes_case(1);
     if (!pm2_dead && want("fog"))
         fog_case();
     for (i = 0; i < (int)(sizeof tex_cases / sizeof tex_cases[0]) && !pm2_dead; i++)

@@ -17,7 +17,8 @@ typedef struct { double x, y, z, q, r, g, b, a, f, u, v; } pr_vertex;  /* colour
 typedef struct {
     double centre;                  /* where a pixel is sampled: 0.5 (OpenGL's) or 0 */
     int ztest, zfunc, zwrite;       /* PM2_Z_* */
-    double zscale;                  /* the stored Z = floor(z x zscale), at most zmax */
+    double zscale;                  /* the stored Z = floor(z x zscale), at most zmax: 65536 (Z16) or 32768 (Z15),
+                                       the tualatin's zrange */
     uint32_t zmax;                  /* 65535 (Z16) or 32767 (Z15) */
     int stencil;                    /* Z15 + S1: the stencil bit 15 of the localbuffer word */
     int stest, sfunc, sref, sfail, dpfail, dppass;
@@ -25,11 +26,13 @@ typedef struct {
     int fog;
     uint32_t fogc;                  /* 0xRRGGBB */
     int flat;                       /* vertex c's colour */
-    int alpha_rule;                 /* 0 OpenGL's plane; flat: 1 vertex c's, 2 vertex a's, 3 the top's (least y), 4
-                                       the bottom's, 5 the middle's (by y) */
+    int alpha_rule;                 /* 0 OpenGL's plane; flat: 1 vertex c's, 2 vertex a's, 3 the top's (least y: the
+                                       card's, PM2TRI's alpha-rule), 4 the bottom's, 5 the middle's (by y) */
     int round;                      /* the colour to 565: 0 truncated, 1 rounded */
     int tex, env, lw, lh, linear, wrap_s, wrap_t, persp;
-    double near_off, lin_off;       /* texels added before NEAREST's floor (0) and LINEAR's (-0.5: OpenGL's) */
+    double near_off[2], lin_off[2]; /* texels added to s (0) and t (1) before NEAREST's floor (0) and LINEAR's
+                                       (-0.5: OpenGL's) */
+    double tex_c[2];                /* where the texture is sampled in the pixel, x and y (-1: at the centre's) */
     const uint32_t *texel;          /* the map as ARGB8888, rows of its width */
     int chroma, chroma_reject;      /* PM2's chroma test on the texel (1 pass inside, 2 fail inside) */
     uint32_t clo, chi;              /* ARGB, inclusive */

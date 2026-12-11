@@ -115,27 +115,32 @@ static pm2_vertex p3_v(float x, float y, float z, uint32_t argb)
     return v;
 }
 
-/* ---- uvscale: what the chip makes of s and t. A map of ARGB8888 texels whose red is the column and green the row
-   (exact through the units at 32 bits), drawn COPY NEAREST REPEAT on a 256 x 4 strip at 32 bits off screen, u from
-   0 to U across it: the texel each pixel shows, unwrapped, gives texels a pixel, so texels per unit of the s the
-   layer sent (st_texels 0, st_mul 1: s = u). Done for several U (the first whose rate lies in 1/16..16 texels a
-   pixel is taken), on a 256-wide map and a 64-wide one (texels per s the same: s counts texels; four times fewer:
-   s counts maps), and in v. The sample's offset is fitted too: pixel centres at x or x + 0.5, the texel floor
-   with 0 or -0.5. */
+/* ---- uvscale: what the chip makes of s and t, and where it samples. Maps of ARGB8888 texels whose red is the column
+   and green the row (the 256 map: i and j; the 64 map: 4i and 4j, a steeper ramp), drawn COPY NEAREST REPEAT (or
+   LINEAR) at 32 bits off screen on 256 x 4 strips (s along x) or 4 x 256 (t along y), the middle row or column read
+   back. Four steps (the first run, 2026-12-11, counted steps at half a texel a pixel and was 0.4% short of 2048):
+     1. coarse: the first U giving 1/16..16 texels a pixel, as the layer sends s = u x 2^lw x st_mul;
+     2. fine: at about 24 texels a pixel (12 on the 64 map), where a pixel's rounding is 0.02% of the span; a value
+        within 0.4% of a power of two is taken as it; the same on the 64 map (the same: s counts texels; a quarter:
+        s counts maps) and in t; the layer set from it;
+     3. the sample point and NEAREST's offset: texel = floor(r (x + c) + o) at two rates, 0.3711 and 0.8932 texels a
+        pixel (not simple fractions, so each pixel's fraction differs); d = r c + o fitted at each, then c and o; in x
+        with s and in y with t;
+     4. LINEAR's offset: the ramps read as a value, R = k (r (x + c) + lin) less the output's rounding; slopes k = 1
+        (the 256 map) and 4 (the 64 map) separate the two. */
 typedef struct {
-    double tps;                         /* texels per unit of s (0: no good measurement) */
-    double rate;                        /* texels a pixel at the U taken */
-    double U;
-    int fit_c2, fit_o2;                 /* the best: pixel centre (0 or 1 halves), texel offset (-1, 0, 1 halves) */
-    long fit_bad, fit_n;
-} p3_uv;
-
+    double T[3];                        /* texels per unit of s: the 256 map, the 64 map, t on the 256 map */
+    int snapped;
+    double c[2], o[2], lin[2], round_bias[2];   /* x (s) and y (t) */
+    long bad[2];                        /* the NEAREST fit's mismatches */
+    int ok;
+} p3_uvfit;
+static p3_uvfit p3_fit;
 static uint32_t *p3_idx256, *p3_idx64;
-static int p3_fit_c2 = 1, p3_fit_o2;          /* uvscale's fit on the 256 map (centre x + 0.5, offset 0 by default) */
 
 static int p3_index_maps(void)
 {
-    static pm2_texture t;
+    pm2_texture t;
     int i, j;
     if (!p3_idx256 && !(p3_idx256 = malloc(256u * 256u * 4u)))
         return -1;
@@ -146,7 +151,7 @@ static int p3_index_maps(void)
             p3_idx256[j * 256 + i] = 0xFF000000u | (uint32_t)i << 16 | (uint32_t)j << 8 | 0x5Au;
     for (j = 0; j < 64; j++)
         for (i = 0; i < 64; i++)
-            p3_idx64[j * 64 + i] = 0xFF000000u | (uint32_t)i << 16 | (uint32_t)j << 8 | 0xA5u;
+            p3_idx64[j * 64 + i] = 0xFF000000u | (uint32_t)(4 * i) << 16 | (uint32_t)(4 * j) << 8 | 0xA5u;
     memset(&t, 0, sizeof t);
     t.base = P3_TOFF, t.fmt = PM2_TF_8888, t.lw = t.lh = 8;
     if (pm2_tex_load(&t, p3_idx256) < 0)
@@ -155,119 +160,211 @@ static int p3_index_maps(void)
     return pm2_tex_load(&t, p3_idx64);
 }
 
-/* One strip: s from 0 to U across 256 pixels (vertical: t, the column fixed), the map lg x lg; reads the middle
-   row back. Returns texels a pixel (unwrapped), and the fit's counts. */
-static double p3_uv_strip(int lg, int vertical, double U, p3_uv *o)
+/* One strip of 256 pixels on the lg map, texels from 0 to `texels` along it (s along x, or t along y with vertical),
+   NEAREST or LINEAR; val[] the channel read back (red for s, green for t), 0..255 */
+static int p3_strip(int lg, int vertical, double texels, int linear, int val[256])
 {
     const int n = 1 << lg;
     pm2_texture t;
     pm2_vertex v[4];
-    static int idx[256];
-    volatile uint32_t *row = (volatile uint32_t *)(pm2.fb + P3_UVOFF + 2u * 256u * 4u);
-    long steps = 0;
-    int x, k, c2, o2;
+    int k, i;
     memset(&t, 0, sizeof t);
-    t.base = lg == 8 ? P3_TOFF : P3_TOFF2, t.fmt = PM2_TF_8888, t.lw = t.lh = lg;
+    t.base = lg == 8 ? P3_TOFF : P3_TOFF2, t.fmt = PM2_TF_8888, t.lw = t.lh = lg, t.linear = linear;
     t.wrap_s = t.wrap_t = PM2_WRAP_REPEAT, t.env = PM2_ENV_COPY;
-    for (x = 0; x < 256 * 4; x++)
-        ((volatile uint32_t *)(pm2.fb + P3_UVOFF))[x] = 0;
-    pm2_3d_target(P3_UVOFF, 256, 32, 256, 4);
+    (void)pm2_3d_sync();
+    for (i = 0; i < 256 * 4; i++)               /* (the strip's pixels black) */
+        ((volatile uint32_t *)(pm2.fb + P3_UVOFF))[vertical ? (i >> 2) * 256 + (i & 3) : i] = 0;
+    pm2_3d_target(P3_UVOFF, 256, 32, 256, 256);
     pm2_3d_texture(&t);
     for (k = 0; k < 4; k++) {
-        v[k] = p3_v(k & 1 ? 256.0f : 0.0f, k & 2 ? 4.0f : 0.0f, 0, 0xFFFFFFFFu);
-        if (vertical)
-            v[k].u = (float)(3.5 / n), v[k].v = (float)(k & 1 ? U : 0);
-        else
-            v[k].u = (float)(k & 1 ? U : 0), v[k].v = (float)(3.5 / n);
+        const float along = k & 1 ? 256.0f : 0.0f, across = k & 2 ? 4.0f : 0.0f;
+        const double a = (k & 1 ? texels : 0) / n, fixed = 3.5 / n;   /* (the row or column's centre texel) */
+        v[k] = p3_v(vertical ? across : along, vertical ? along : across, 0, 0xFFFFFFFFu);
+        v[k].u = (float)(vertical ? fixed : a), v[k].v = (float)(vertical ? a : fixed);
     }
-    (void)pm2_tri(&v[0], &v[1], &v[2]);
-    (void)pm2_tri(&v[1], &v[3], &v[2]);
+    if (vertical) {                             /* (k & 1 down the strip, k & 2 across it) */
+        (void)pm2_tri(&v[0], &v[2], &v[1]);
+        (void)pm2_tri(&v[2], &v[3], &v[1]);
+    } else {
+        (void)pm2_tri(&v[0], &v[1], &v[2]);
+        (void)pm2_tri(&v[1], &v[3], &v[2]);
+    }
     pm2_3d_texture(NULL);
     pm2_3d_target(0, W, 16, W, H);
     if (!p3_synced("uvscale"))
-        return 0;
-    for (x = 0; x < 256; x++)
-        idx[x] = (int)((row[x] >> (vertical ? 8 : 16)) & 0xFFu);
-    for (x = 9; x < 248; x++)                   /* (unwrapped: the step mod n, at most half the map) */
-        steps += ((idx[x] - idx[x - 1]) % n + n) % n;
-    /* the fit: texel = floor(T s(x + c) + o), T from the rate */
-    o->fit_n = 0, o->fit_bad = 0x7FFFFFFF;
-    for (c2 = 0; c2 <= 1; c2++)
-        for (o2 = -1; o2 <= 1; o2++) {
-            const double rate = (double)steps / 239.0;
-            long bad = 0;
-            for (x = 8; x < 248; x++) {
-                const double tex = rate * (x + 0.5 * c2) + 0.5 * o2;
-                bad += ((int)floor(tex) % n + n) % n != idx[x];
-            }
-            if (bad < o->fit_bad)
-                o->fit_bad = bad, o->fit_c2 = c2, o->fit_o2 = o2;
-        }
-    o->fit_n = 240;
-    say("%s-UV map %d, %s 0..%.6g over 256 px: %ld texel steps in 239 (%.5f a pixel); texels at x 8, 128, 247: "
-        "%d %d %d; fit: centre %s, offset %+.1f, %ld of 240 off", pm2u_name, n, vertical ? "t" : "s", U, steps,
-        steps / 239.0, idx[8], idx[128], idx[247], o->fit_c2 ? "x+0.5" : "x", 0.5 * o->fit_o2, o->fit_bad);
+        return -1;
+    for (i = 0; i < 256; i++) {
+        const uint32_t p = ((volatile uint32_t *)(pm2.fb + P3_UVOFF))[vertical ? i * 256 + 2 : 2 * 256 + i];
+        val[i] = (int)((p >> (vertical ? 8 : 16)) & 0xFFu);
+    }
+    return 0;
+}
+
+/* Texels a pixel along a NEAREST strip, unwrapped (each pixel's step taken mod the map, under half of it) */
+static double p3_rate(int lg, const int *val)
+{
+    const int n = 1 << lg, sh = lg == 8 ? 0 : 2;
+    long steps = 0;
+    int x;
+    for (x = 9; x < 248; x++)
+        steps += (((val[x] >> sh) - (val[x - 1] >> sh)) % n + n) % n;
     return steps / 239.0;
 }
 
-/* texels per unit of s on an lg map: the first U giving 1/16..16 texels a pixel */
-static void p3_uv_measure(int lg, int vertical, p3_uv *o)
+/* texels per unit of s (or t) on the lg map: the coarse U first, then about `fine` texels a pixel */
+static double p3_tps(int lg, int vertical, double fine)
 {
     static const double Us[] = { 1.0 / 65536, 1.0 / 4096, 1.0 / 256, 1.0 / 16, 1.0, 8.0, 64.0, 512.0 };
+    int val[256];
+    double sent, r, T = 0;
     unsigned i;
-    memset(o, 0, sizeof *o);
+    const double per_texel = (double)pm2_3d_st_mul * (pm2_3d_st_texels ? 1.0 : 1.0 / (1 << lg));
     for (i = 0; i < sizeof Us / sizeof Us[0] && !pm2_dead; i++) {
-        const double r = p3_uv_strip(lg, vertical, Us[i], o);
+        sent = Us[i];                           /* (s sent across the strip) */
+        if (p3_strip(lg, vertical, sent / per_texel, 0, val) < 0)
+            return 0;
+        r = p3_rate(lg, val);
         if (r >= 1.0 / 16 && r <= 16) {
-            o->rate = r, o->U = Us[i], o->tps = r * 256.0 / Us[i];
-            return;
+            T = r * 256.0 / sent;
+            break;
         }
     }
+    if (!T)
+        return 0;
+    sent = fine * 256.0 / T;
+    if (p3_strip(lg, vertical, sent / per_texel, 0, val) < 0)
+        return 0;
+    r = p3_rate(lg, val);
+    say("%s-UV map %d %s: coarse %.6g texels per unit, fine (s 0..%.6g) %.5f texels a pixel: %.6g", pm2u_name, 1 << lg,
+        vertical ? "t" : "s", T, sent, r, r * 256.0 / sent);
+    return r * 256.0 / sent;
 }
 
-/* All of it: the layer's st_texels and st_mul set from s on the two maps (t checked against s); 1 if set */
-static int p3_uvscale(void)
+/* d = r c + o for one strip: the d (in 1/1024ths) with the fewest pixels unlike floor(r x + d) (the middle of the
+   run of the best) */
+static double p3_fit_d(int lg, const int *val, double r, long *bad)
 {
-    p3_uv s256, s64, t256;
-    double ratio;
+    const int n = 1 << lg, sh = lg == 8 ? 0 : 2;
+    long best = 0x7FFFFFFF, m;
+    int k, x, first = 0, last = 0;
+    for (k = -2048; k < 2048; k++) {
+        const double d = k / 1024.0;
+        m = 0;
+        for (x = 8; x < 248; x++)
+            m += ((int)floor(r * x + d) % n + n) % n != (val[x] >> sh);
+        if (m < best)
+            best = m, first = last = k;
+        else if (m == best && k == last + 1)
+            last = k;
+    }
+    *bad = best;
+    return (first + last) / 2048.0;
+}
+
+/* set_layer 0: measured, and the layer's s and t left as given (st= on the command line) */
+static int p3_uvscale(int set_layer)
+{
     const int texels0 = pm2_3d_st_texels;
     const float mul0 = pm2_3d_st_mul;
-    say("%s-STEP uvscale: 8888 index maps (red the column, green the row) at %lx (256) and %lx (64), strips of 256 x 4 "
-        "at 32 bits at %lx; the layer's s = u (st_texels 0, st_mul 1); persp %d, TextureParameterMode %d", pm2u_name,
-        (unsigned long)P3_TOFF, (unsigned long)P3_TOFF2, (unsigned long)P3_UVOFF, pm2_3d_persp, pm2_3d_tex_param);
+    static const double r1 = 0.3711, r2 = 0.8932;
+    int val[256], ax;
+    double T, ratio;
+    say("%s-STEP uvscale: 8888 index maps at %lx (256: red i, green j) and %lx (64: 4i, 4j), 32-bit strips at %lx; the "
+        "layer's s = u x %s%.8g; persp %d, TextureParameterMode %d", pm2u_name, (unsigned long)P3_TOFF,
+        (unsigned long)P3_TOFF2, (unsigned long)P3_UVOFF, pm2_3d_st_texels ? "2^lw x " : "", (double)pm2_3d_st_mul,
+        pm2_3d_persp, pm2_3d_tex_param);
+    memset(&p3_fit, 0, sizeof p3_fit);
     if (p3_index_maps() < 0) {
         check("uvscale", 0, "the index maps couldn't be written");
         return 0;
     }
-    pm2_3d_st_texels = 0, pm2_3d_st_mul = 1.0f;
-    p3_uv_measure(8, 0, &s256);
-    p3_uv_measure(6, 0, &s64);
-    p3_uv_measure(8, 1, &t256);
-    pm2_3d_st_texels = texels0, pm2_3d_st_mul = mul0;
-    if (!s256.tps || !s64.tps) {
-        check("uvscale", 0, "no strip gave 1/16..16 texels a pixel (256: %.6g, 64: %.6g texels per s): the layer's "
-              "s and t left as they were (st_texels %d, st_mul %g)", s256.tps, s64.tps, pm2_3d_st_texels,
-              (double)pm2_3d_st_mul);
+    p3_fit.T[0] = p3_tps(8, 0, 24);
+    p3_fit.T[1] = p3_tps(6, 0, 12);
+    p3_fit.T[2] = p3_tps(8, 1, 24);
+    if (!p3_fit.T[0] || !p3_fit.T[1] || pm2_dead) {
+        check("uvscale", 0, "no strip measured (256: %.6g, 64: %.6g): the layer left as it was", p3_fit.T[0],
+              p3_fit.T[1]);
         return 0;
     }
-    p3_fit_c2 = s256.fit_c2, p3_fit_o2 = s256.fit_o2;
-    ratio = s256.tps / s64.tps;
-    if (fabs(ratio - 4) < 0.2)                  /* (s counts maps: 1 = c maps) */
-        pm2_3d_st_texels = 0, pm2_3d_st_mul = (float)(256.0 / s256.tps);
-    else if (fabs(ratio - 1) < 0.05)            /* (s counts texels: 1 = T texels whatever the map) */
-        pm2_3d_st_texels = 1, pm2_3d_st_mul = (float)(1.0 / s256.tps);
+    ratio = p3_fit.T[0] / p3_fit.T[1];          /* (texels per unit of the s sent: absolute, whatever the layer's) */
+    T = p3_fit.T[0];
+    {
+        const double p2 = pow(2.0, floor(log(T) / log(2.0) + 0.5));
+        if (fabs(T / p2 - 1) < 0.004)
+            T = p2, p3_fit.snapped = 1;
+    }
+    if (fabs(ratio - 4) < 0.1)                  /* (s counts maps: c maps to 1) */
+        pm2_3d_st_texels = 0, pm2_3d_st_mul = (float)(256.0 / T);
+    else if (fabs(ratio - 1) < 0.02)            /* (s counts texels, whatever the map) */
+        pm2_3d_st_texels = 1, pm2_3d_st_mul = (float)(1.0 / T);
     else {
-        check("uvscale", 0, "texels per s %.6g on the 256 map, %.6g on the 64 (ratio %.3f: neither 4, maps, nor 1, "
-              "texels): left as they were", s256.tps, s64.tps, ratio);
+        check("uvscale", 0, "texels per s %.6g on the 256 map, %.6g on the 64 (ratio %.4f: neither 4 nor 1): the "
+              "layer left as it was", p3_fit.T[0], p3_fit.T[1], ratio);
         return 0;
     }
-    say("%s-UV the layer now sends s = u x %s%.8g (st_texels %d, st_mul %.8g); t likewise", pm2u_name,
-        pm2_3d_st_texels ? "2^lw x " : "", (double)pm2_3d_st_mul, pm2_3d_st_texels, (double)pm2_3d_st_mul);
-    check("uvscale", fabs(t256.tps - s256.tps) < 0.05 * s256.tps, "texels per s: %.6g (256 map), %.6g (64): s counts "
-          "%s; t %.6g; the sample at %s, texel offset %+.1f (%ld of 240 off)", s256.tps, s64.tps,
-          pm2_3d_st_texels ? "texels" : "maps", t256.tps, s256.fit_c2 ? "x + 0.5" : "x", 0.5 * s256.fit_o2,
-          s256.fit_bad);
-    return 1;
+    if (!set_layer)
+        pm2_3d_st_texels = texels0, pm2_3d_st_mul = mul0;
+    say("%s-UV texels per s %.6g (256), %.6g (64), %.6g (t)%s: the layer sends s = u x %s%.10g", pm2u_name,
+        p3_fit.T[0], p3_fit.T[1], p3_fit.T[2], p3_fit.snapped ? ", a power of two within 0.4%: taken as it" : "",
+        pm2_3d_st_texels ? "2^lw x " : "", (double)pm2_3d_st_mul);
+    /* 3. the sample point and NEAREST's offset, in x (s) and y (t), at two rates */
+    for (ax = 0; ax < 2 && !pm2_dead; ax++) {
+        double d1, d2;
+        long b1, b2;
+        if (p3_strip(8, ax, r1 * 256, 0, val) < 0)
+            return 0;
+        d1 = p3_fit_d(8, val, r1, &b1);
+        if (p3_strip(8, ax, r2 * 256, 0, val) < 0)
+            return 0;
+        d2 = p3_fit_d(8, val, r2, &b2);
+        p3_fit.c[ax] = (d1 - d2) / (r1 - r2);
+        p3_fit.o[ax] = d1 - r1 * p3_fit.c[ax];
+        p3_fit.bad[ax] = b1 + b2;
+        say("%s-UV NEAREST in %c: d = %.4f at %.4f texels a pixel (%ld of 240 off), %.4f at %.4f (%ld off): sampled at "
+            "%c + %.3f, texel offset %+.3f", pm2u_name, ax ? 'y' : 'x', d1, r1, b1, d2, r2, b2, ax ? 'y' : 'x',
+            p3_fit.c[ax], p3_fit.o[ax]);
+    }
+    /* 4. LINEAR's offset: slopes 1 (the 256 map) and 4 (the 64 map, at 0.2 texels a pixel: no wrap) */
+    for (ax = 0; ax < 2 && !pm2_dead; ax++) {
+        double m1 = 0, m4 = 0;
+        int x;
+        if (p3_strip(8, ax, r1 * 256, 1, val) < 0)
+            return 0;
+        for (x = 8; x < 248; x++)
+            m1 += val[x] - r1 * (x + p3_fit.c[ax]);
+        if (p3_strip(6, ax, 0.2 * 256, 1, val) < 0)
+            return 0;
+        for (x = 8; x < 248; x++)
+            m4 += val[x] / 4.0 - 0.2 * (x + p3_fit.c[ax]);
+        m1 /= 240, m4 /= 240;
+        p3_fit.lin[ax] = (4 * m4 - m1) / 3;     /* (m = lin - bias / k: k 1 and 4) */
+        p3_fit.round_bias[ax] = (m4 - m1) * 4 / 3;
+        say("%s-UV LINEAR in %c: value less the texel position %.4f (slope 1), %.4f (slope 4): offset %+.3f texels, the "
+            "output %s (%.3f)", pm2u_name, ax ? 'y' : 'x', m1, m4, p3_fit.lin[ax], p3_fit.round_bias[ax] > 0.25 ?
+            "truncated" : "rounded", p3_fit.round_bias[ax]);
+    }
+    p3_fit.ok = !pm2_dead;
+    check("uvscale", p3_fit.ok && fabs(p3_fit.T[2] - p3_fit.T[0]) < 0.01 * p3_fit.T[0], "%.6g texels per s (%s); "
+          "sampled at x + %.3f, y + %.3f; NEAREST offset %+.3f, %+.3f (%ld, %ld off); LINEAR %+.3f, %+.3f",
+          T, pm2_3d_st_texels ? "texels" : "maps", p3_fit.c[0], p3_fit.c[1], p3_fit.o[0], p3_fit.o[1], p3_fit.bad[0],
+          p3_fit.bad[1], p3_fit.lin[0], p3_fit.lin[1]);
+    return p3_fit.ok;
+}
+
+/* The reference set from uvscale: the texture's sample point and the offsets, snapped to the nearest quarter (a
+   fitted 0.497 is the chip's 0.5) */
+static void p3_uv_to_ref(void)
+{
+    int ax;
+    if (!p3_fit.ok)
+        return;
+    for (ax = 0; ax < 2; ax++) {
+        pr.tex_c[ax] = floor(p3_fit.c[ax] * 4 + 0.5) / 4;
+        pr.near_off[ax] = floor(p3_fit.o[ax] * 4 + 0.5) / 4;
+        pr.lin_off[ax] = floor(p3_fit.lin[ax] * 4 + 0.5) / 4;
+    }
+    say("%s-UV the reference: texture sampled at x + %.2f, y + %.2f; NEAREST offsets %+.2f %+.2f, LINEAR %+.2f %+.2f",
+        pm2u_name, pr.tex_c[0], pr.tex_c[1], pr.near_off[0], pr.near_off[1], pr.lin_off[0], pr.lin_off[1]);
 }
 
 #endif

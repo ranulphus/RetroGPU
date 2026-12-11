@@ -102,9 +102,9 @@ void pm2_3d_lut(int first, const uint32_t *argb, int n);
 
 /* The conventions the references leave open, as variables (the probes set them from what they measure):
      pm2_3d_xy_bias    added to x and y (0)
-     pm2_3d_st_texels  0: s = u x pm2_3d_st_mul (s in maps: 1 = the map's width); 1: s = u x 2^lw x st_mul (s in
-                       texels times a constant). t likewise with v and lh.
-     pm2_3d_st_mul     (1)
+     pm2_3d_st_texels  0: s = u x pm2_3d_st_mul (s in maps: 1 = the map's width); 1 (the default): s = u x 2^lw x
+                       st_mul (s in texels times a constant). t likewise with v and lh.
+     pm2_3d_st_mul     (1/2048: the tualatin's uvscale, 2026-12-11: 2048 texels to 1.0 on 256 and 64 maps alike)
      pm2_3d_st_bias    texels added to u x 2^lw and v x 2^lh before the scale (0)
      pm2_3d_persp      TextureAddressMode's perspective correction: 1 always (q = 1 when affine; the default), 0 only
                        when the triangle's q differ
@@ -115,9 +115,14 @@ void pm2_3d_lut(int first, const uint32_t *argb, int n);
      pm2_3d_flat_const 1: flat shading by ColorDDAMode's flat mode and ConstantColor (the provoking vertex c's),
                        0: by vertex c's colour in all three (the default)
      pm2_3d_subpixel   the Delta's and the units' sub-pixel correction (1)
-     pm2_3d_colour_scale  the float colour sent for a byte: c / scale (255) */
+     pm2_3d_colour_scale  the float colour sent for a byte: c / scale (255)
+     pm2_3d_blend_type AlphaBlendMode's BlendType: -1 (the default) Ramp for TI's PreMult (81) only, as TI says it
+                       needs; 0 RGB; 1 Ramp. On the card (RGB) only 84 and 16 blend: every other code writes the source.
+     pm2_3d_lb_update_off  1: Window's DisableLBUpdate whenever nothing is written, tests or not (the first runs'
+                       rule, which made every depth test pass: kept for PM2TRI's zfunc-lbu); 0 (the default) */
 extern float pm2_3d_xy_bias, pm2_3d_st_mul, pm2_3d_st_bias, pm2_3d_colour_scale;
 extern int pm2_3d_st_texels, pm2_3d_persp, pm2_3d_tex_param, pm2_3d_packed, pm2_3d_flat_const, pm2_3d_subpixel;
+extern int pm2_3d_blend_type, pm2_3d_lb_update_off;
 
 /* What the layer sent last (for the probes' logs and the host test) */
 extern uint32_t pm2_3d_delta_mode, pm2_3d_draw_cmd;

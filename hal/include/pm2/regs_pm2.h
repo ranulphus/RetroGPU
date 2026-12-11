@@ -236,6 +236,7 @@
 #define   PM2_DITHER_RGB          0x00000400u   /* DitherMode's ColorOrder RGB (bit 10) */
 #define   PM2_ABM_NO_ALPHA_BUFFER 0x00001000u   /* AlphaBlendMode: the destination's alpha reads 1 */
 #define   PM2_ABM_RGB             0x00002000u   /* AlphaBlendMode's ColorOrder RGB (bit 13) */
+#define   PM2_ABM_RAMP            0x00004000u   /* AlphaBlendMode's BlendType Ramp (bit 14): TI's PreMult needs it */
 #define PM2_TEXEL_LUT(n)        PM2_TAG(0x1D0 + (n))
 #define PM2_CHROMA_UPPER        PM2_TAG(0x1E1)  /* ABGR, inclusive */
 #define PM2_CHROMA_LOWER        PM2_TAG(0x1E2)

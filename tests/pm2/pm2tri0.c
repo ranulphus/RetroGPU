@@ -208,9 +208,9 @@ static void depth_case(void)
         say("PM2TRI0-Z z=%.3f at %d,%d: %04x (x 65535 = %04x, x 65536 = %04x, x 32767 = %04x)", z, px[k][0],
             px[k][1], zz, (unsigned)(z * 65535), (unsigned)(z * 65536 > 65535 ? 65535 : z * 65536),
             (unsigned)(z * 32767));
-        good += abs(zz - (int)(z * 65535)) <= 2;
+        good += abs(zz - (int)(z * 65536)) <= 1;
     }
-    say("PM2TRI0-Z %d of 3 within 2 of z x 65535", good);
+    say("PM2TRI0-Z %d of 3 within 1 of z x 65536 (the first run's finding)", good);
 }
 
 static const double zs[] = { 0, 1.0 / 65536, 1.0 / 32768, 3.0 / 65536, 0.125, 0.25, 0.5, 0.5 + 1.0 / 65536,
@@ -276,7 +276,7 @@ static void stencil_case(void)
     pr_reset();
     p3_clear(0, 0);
     pm2_3d_zbuf(P3_ZOFF, W, 1);
-    pr.stencil = 1, pr.zmax = 32767, pr.zscale = 32767;
+    pr.stencil = 1, pr.zmax = 32767, pr.zscale = 32768;
     pm2_3d_stencil(1, PM2_Z_ALWAYS, 1, PM2_S_KEEP, PM2_S_KEEP, PM2_S_REPLACE);
     pr.stest = 1, pr.sfunc = PM2_Z_ALWAYS, pr.sref = 1, pr.sfail = pr.dpfail = PM2_S_KEEP, pr.dppass = PM2_S_REPLACE;
     tri_of(a, v);
@@ -297,7 +297,7 @@ static void stencil_case(void)
             set_in += s && want, set_out += s != want;
         }
     say("PM2TRI0-STENCIL bit 15 set at %ld pixels as the reference, %ld otherwise", set_in, set_out);
-    pr.zmax = 65535, pr.zscale = 65535;
+    pr.zmax = 65535, pr.zscale = 65536;
     (void)p3_result("stencil", 0.01, 1);
 }
 
@@ -486,13 +486,8 @@ int main(int argc, char **argv)
         cull_case();
     if (!pm2_dead && want("clear3d"))
         clear3d_case();
-    if (!pm2_dead && !st_given && (want("uvscale") || want("texture")) && p3_uvscale()) {
-        if (p3_fit_c2 == (pr.centre != 0))     /* (the texels sampled where the coverage is: the offset is the floor's) */
-            pr.near_off = 0.5 * p3_fit_o2;
-        else
-            say("PM2TRI0-UV the texels are sampled at %s, the coverage at %s: the reference keeps near_off 0",
-                p3_fit_c2 ? "x + 0.5" : "x", pr.centre ? "x + 0.5" : "x");
-    }
+    if (!pm2_dead && (want("uvscale") || want("texture")) && p3_uvscale(!st_given))
+        p3_uv_to_ref();
     if (!pm2_dead && want("texture")) {
         texture_case(0);
         if (!pm2_dead)

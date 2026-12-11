@@ -213,6 +213,8 @@ static void test_state(void)
 {
     pm2_texture t;
     setup();
+    CHECK_EQ(pm2_3d_st_texels, 1);                          /* (the card's scale: 2048 texels to 1.0) */
+    CHECK(pm2_3d_st_mul == 1.0f / 2048.0f);
     CHECK_EQ(pm2_3d_target(0, 640, 16, 640, 480), 0);
     CHECK_EQ(pm2_3d_zbuf(1u << 20, 640, 0), 0);
     CHECK_EQ(pm2_3d_begin(), 0);
@@ -232,6 +234,16 @@ static void test_state(void)
     /* (X.Org's Xv AlphaBlendMode for 5:6:5: 1 << 13 | 16's extension | 84 << 1 | 1; and NoAlphaBuffer) */
     CHECK_EQ(reg(PM2_ALPHA_BLEND_MODE), (1u << 13) | (1u << 16) | (84u << 1) | 1u | PM2_ABM_NO_ALPHA_BUFFER);
     CHECK_EQ(reg(PM2_FB_READ_MODE), 0x0E4u | PM2_FBRM_READ_DEST);
+    CHECK_EQ(reg(PM2_ALPHA_BLEND_MODE) & PM2_ABM_RAMP, 0);
+    pm2_3d_blend(1, PM2_BLEND_TI_PREMULT);                 /* (TI: PreMult needs BlendType Ramp) */
+    CHECK_EQ(reg(PM2_ALPHA_BLEND_MODE) & PM2_ABM_RAMP, PM2_ABM_RAMP);
+    pm2_3d_blend_type = 0;
+    pm2_3d_blend(1, PM2_BLEND_TI_PREMULT);
+    CHECK_EQ(reg(PM2_ALPHA_BLEND_MODE) & PM2_ABM_RAMP, 0);
+    pm2_3d_blend_type = 1;
+    pm2_3d_blend(1, PM2_BLEND_TI_BLEND);
+    CHECK_EQ(reg(PM2_ALPHA_BLEND_MODE) & PM2_ABM_RAMP, PM2_ABM_RAMP);
+    pm2_3d_blend_type = -1;
     pm2_3d_blend(1, PM2_BLEND_OP(PM2_BS_ONE, PM2_BD_ONE));
     CHECK_EQ((reg(PM2_ALPHA_BLEND_MODE) >> 1) & 0x7Fu, 17u);
     pm2_3d_blend(0, 0);
@@ -244,8 +256,15 @@ static void test_state(void)
     CHECK(reg(PM2_DELTA_MODE) & PM2_DM_DEPTH);
     pm2_3d_depth(1, PM2_Z_LESS, 0);
     CHECK_EQ(reg(PM2_LB_WRITE_MODE), 0);
-    CHECK_EQ(reg(PM2_WINDOW), PM2_WINDOW_NO_LB_UPDATE);
+    /* (a test and no writes: DisableLBUpdate would override the test, the card's zfunc-*: it stays clear) */
+    CHECK_EQ(reg(PM2_WINDOW), 0);
     CHECK_EQ(reg(PM2_LB_READ_MODE), 0x0E4u | PM2_LBRM_READ_DEST);
+    pm2_3d_lb_update_off = 1;                               /* (the first runs' rule, for zfunc-lbu) */
+    pm2_3d_depth(1, PM2_Z_LESS, 0);
+    CHECK_EQ(reg(PM2_WINDOW), PM2_WINDOW_NO_LB_UPDATE);
+    pm2_3d_lb_update_off = 0;
+    pm2_3d_depth(1, PM2_Z_LESS, 0);
+    CHECK_EQ(reg(PM2_WINDOW), 0);
     /* Z15 + S1 */
     CHECK_EQ(pm2_3d_zbuf(1u << 20, 640, 1), 0);
     pm2_3d_stencil(1, PM2_Z_EQUAL, 1, PM2_S_KEEP, PM2_S_ZERO, PM2_S_INVERT);
