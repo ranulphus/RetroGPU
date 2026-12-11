@@ -61,10 +61,11 @@ static void pm2_wr(uint32_t off, uint32_t v)
 pm2_chip pm2;
 int pm2_dead;
 void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
+static int pll_needs_output;                    /* (a PLL that DACPowerDown would stop) */
 uint8_t pm2_dac_read(uint8_t index)
 {
     if (index == PM2_DAC_PIXCLK_STATUS)
-        return pll_locks ? 0xF4 : 0xE4;
+        return pll_locks && !(pll_needs_output && (dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN)) ? 0xF4 : 0xE4;
     if (index >= PM2_DAC_PIXCLK_A_M && index <= PM2_DAC_PIXCLK_A_M + 8)
         return 0;                               /* (write-only: bench E reads 00) */
     return dac[index];
@@ -551,6 +552,14 @@ static void test_set_restore(void)
     CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 1);
     CHECK(strstr(why, "FBWriteMask(the engine dead") != NULL);
     pm2_dead = 0;
+
+    /* a PLL that locks only with the RAMDAC's output on: the mode set goes on, and says so */
+    card();
+    pll_needs_output = 1;
+    CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
+    CHECK(step_pos("pll-locked-only-unblanked") >= 0);
+    pll_needs_output = 0;
+    pm2_text_mode();
 
     /* a PLL that never locks: stopped, everything put back */
     card();

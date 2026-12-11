@@ -151,9 +151,8 @@ static void pm2u_end(int bios)
               "the Sync came back" : "the Sync failed", (unsigned long)pm2_close.in_fifo_space,
               (unsigned long)pm2.fifo_idle, (unsigned long)pm2_close.fifo_discon,
               (unsigned long)pm2_close.dma_count, (unsigned long)pm2_close.error_flags);
-        check("restore", n == 0, "%d registers read back other than found%s%s (pixel clock A write-only: its lock "
-              "checked; the BIOS left RAMDAC 1Eh %02x before the unblank)", n, n ? ": " : "", n ? why : "",
-              pm2_bios_misc);
+        check("restore", n == 0, "%d read back other than found (the BIOS left RAMDAC 1Eh %02x)%s%s", n,
+              pm2_bios_misc, n ? ": " : "", n ? why : "");
         say("%s-WAITS %lu polls, %lu clock reads", pm2u_name, (unsigned long)pm2_wait_polls,
             (unsigned long)pm2_wait_clocks);
     }

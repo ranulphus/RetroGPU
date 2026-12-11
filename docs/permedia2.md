@@ -320,7 +320,9 @@ in either. Each step is a `<NAME>-STEP` line (`blank`, `dac-mask` with 1Eh befor
 
 **To watch on the next tualatin session:** each probe's switch back to text mode should go dark, then straight to
 the DOS screen, with no garbage; the way in should be dark until the probe's first picture. If garbage still shows,
-DACPowerDown doesn't blank on this board: the logs' `dac-mask` lines say whether the bit stuck.
+DACPowerDown doesn't blank on this board: the logs' `dac-mask` lines say whether the bit stuck. TI's HRM says nothing
+more about the bit. If it stopped the pixel PLL as well, the mode set's lock would fail while blank: the lock is then
+tried again with the output on, and the step line says `pll-locked-only-unblanked` (the order would then change).
 
 ### The waits (the SiS 6326 lane's lesson)
 

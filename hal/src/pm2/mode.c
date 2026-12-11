@@ -419,6 +419,13 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
             break;
         case PM2_W_LOCK:
             last_locked = lock_wait(w[i].value) == 0;
+            was = pm2_dac_read(PM2_DAC_MISC_CONTROL);
+            if (!last_locked && stop_unlocked && (was & PM2_MC_DAC_POWER_DOWN)) {
+                /* (in case DACPowerDown stops the PLL too: the mode set's lock tried again with the output on) */
+                pm2_dac_write(PM2_DAC_MISC_CONTROL, (uint8_t)(was & ~PM2_MC_DAC_POWER_DOWN));
+                last_locked = lock_wait(w[i].value) == 0;
+                trace(last_locked ? "pll-locked-only-unblanked" : "pll-unlocked-unblanked", pm2_lock_us, was);
+            }
             if (!last_locked) {
                 trace("pll-unlocked", w[i].value, pm2_dac_read(PM2_DAC_PIXCLK_STATUS));
                 if (stop_unlocked)

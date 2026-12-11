@@ -204,10 +204,9 @@ static double p3_uv_strip(int lg, int vertical, double U, p3_uv *o)
                 o->fit_bad = bad, o->fit_c2 = c2, o->fit_o2 = o2;
         }
     o->fit_n = 240;
-    say("%s-UV map %d, %s from 0 to %.6g across 256 pixels: %ld texel steps in 239 pixels (%.5f a pixel); texels "
-        "at x 8, 128, 247: %d %d %d; the fit: centre %s, texel offset %+.1f, %ld of 240 off", pm2u_name, n,
-        vertical ? "t" : "s", U, steps, steps / 239.0, idx[8], idx[128], idx[247], o->fit_c2 ? "x + 0.5" : "x",
-        0.5 * o->fit_o2, o->fit_bad);
+    say("%s-UV map %d, %s 0..%.6g over 256 px: %ld texel steps in 239 (%.5f a pixel); texels at x 8, 128, 247: "
+        "%d %d %d; fit: centre %s, offset %+.1f, %ld of 240 off", pm2u_name, n, vertical ? "t" : "s", U, steps,
+        steps / 239.0, idx[8], idx[128], idx[247], o->fit_c2 ? "x+0.5" : "x", 0.5 * o->fit_o2, o->fit_bad);
     return steps / 239.0;
 }
 
@@ -262,11 +261,12 @@ static int p3_uvscale(void)
               "texels): left as they were", s256.tps, s64.tps, ratio);
         return 0;
     }
-    check("uvscale", fabs(t256.tps - s256.tps) < 0.05 * s256.tps, "texels per unit of s: %.6g on a 256 map, %.6g on a "
-          "64 (s counts %s); t %.6g; the layer now sends s = u x %s%.6g (st_texels %d, st_mul %.8g); the sample: "
-          "centre %s, texel offset %+.1f (%ld of 240 off)", s256.tps, s64.tps, pm2_3d_st_texels ? "texels" : "maps",
-          t256.tps, pm2_3d_st_texels ? "2^lw x " : "", (double)pm2_3d_st_mul, pm2_3d_st_texels,
-          (double)pm2_3d_st_mul, s256.fit_c2 ? "x + 0.5" : "x", 0.5 * s256.fit_o2, s256.fit_bad);
+    say("%s-UV the layer now sends s = u x %s%.8g (st_texels %d, st_mul %.8g); t likewise", pm2u_name,
+        pm2_3d_st_texels ? "2^lw x " : "", (double)pm2_3d_st_mul, pm2_3d_st_texels, (double)pm2_3d_st_mul);
+    check("uvscale", fabs(t256.tps - s256.tps) < 0.05 * s256.tps, "texels per s: %.6g (256 map), %.6g (64): s counts "
+          "%s; t %.6g; the sample at %s, texel offset %+.1f (%ld of 240 off)", s256.tps, s64.tps,
+          pm2_3d_st_texels ? "texels" : "maps", t256.tps, s256.fit_c2 ? "x + 0.5" : "x", 0.5 * s256.fit_o2,
+          s256.fit_bad);
     return 1;
 }
 

@@ -311,11 +311,11 @@ build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h bu
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
 build/djgpp/PM2PROBE.EXE: tests/pm2/pm2probe.c
-build/djgpp/PM2MODE.EXE: tests/pm2/pm2mode.c build/djgpp/libpm2.a
-build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libpm2.a
+build/djgpp/PM2MODE.EXE: tests/pm2/pm2mode.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/pm2/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libpm2.a
 build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c build/djgpp/libpm2.a
-build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c build/djgpp/libpm2.a
+build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c tests/pm2/pm2util.h build/djgpp/libpm2.a
 build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
                          build/djgpp/libpm2.a
 build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
