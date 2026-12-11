@@ -2289,6 +2289,8 @@ static int tnl_stream(GLenum mode, GLsizei count, const GLint *idx, GLint first,
     } else
         vmin = first, vmax = first + count - 1;
     nat = nat_plan(&L, comps);
+    if (!nat && (comps[8] == 4 || comps[9] == 4))
+        return 0;                               /* (a set of four: its raw q only by the native copy) */
     {   /* (static buffers: from their kept copy, the indices as they are) */
         bkey key;
         uint32_t kept;
@@ -2647,7 +2649,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
     const dgl_program *vp;
     const pir_prog *src;
     const float (*tab)[4];
-    int ntab, lo = 0, hi = -1, i, ci, comps[16], fl, nb, two = 0;
+    int ntab, lo = 0, hi = -1, i, ci, comps[16], fl, nb, two = 0, q4;
     unsigned serial, sig;
     uint32_t clip = 0;
     tnl_vpc *c = NULL;
@@ -2762,9 +2764,26 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         }
     }
     memset(comps, 0, sizeof comps);
+    /* A set read from an array of four (GLOS Bench's Forest's instancing data in set 1) is streamed as it is, its q
+     * included, where nat_plan copies the arrays in their own types (tnl_pack has no raw q): every Forest draw went
+     * through the general path's dgl_prog_fetch, a vertex at a time, on the 7600 GT until 2026-12-11. A set with its
+     * array off after a q other than 1 was given still takes the general path (the current q). */
+    {
+        static int set4 = -1;                   /* (DGL_TNL_SET4=0: such a set the general path's, as before) */
+        if (set4 < 0) {
+            const char *e = getenv("DGL_TNL_SET4");
+            set4 = !(e && *e == '0');
+        }
+        q4 = !set4 ? 0 :
+             (int)(dgl_draw_from_arrays() && dgl_gl.ta.enabled && dgl_gl.ta.size == 4 && (c->attrib_en & 0x100u)) |
+             (int)(dgl_draw_from_arrays() && dgl_gl.ta1.enabled && dgl_gl.ta1.size == 4 && (c->attrib_en & 0x200u)) << 1;
+    }
     if (!(c->attrib_en & ~TNL_ATTRS) && !(src->inputs >> (PIR_VI_GENERIC0 + 1) & 0x7FFFu) &&
-        !dgl_gl.tq_used && !(dgl_gl.ta.enabled && dgl_gl.ta.size > 3) && !(dgl_gl.ta1.enabled && dgl_gl.ta1.size > 3)) {
-        /* (D10b: not once a q other than 1 was given, or a set's array has four: the general path's four floats) */
+        !(dgl_gl.tq_used && (((c->attrib_en & 0x100u) && !dgl_gl.ta.enabled) ||
+                             ((c->attrib_en & 0x200u) && !dgl_gl.ta1.enabled))) &&
+        !(dgl_gl.ta.enabled && dgl_gl.ta.size > 3 && !(q4 & 1)) && !(dgl_gl.ta1.enabled && dgl_gl.ta1.size > 3 && !(q4 & 2))) {
+        /* (D10b: not when a set's current q matters, or an array of four the native copy can't take: the general
+         * path's four floats) */
         /* (only the attributes the fixed function's engine draws: its slots, kept buffers and streams, Echoes'
          * plants: many small draws from one buffer, local parameters between them) */
         comps[0] = dgl_draw_from_arrays() && dgl_pl_v.size <= 3 ? 3 : 4;     /* (immediate mode's w: tnl_draw's) */
@@ -2773,15 +2792,19 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         if (c->attrib_en & 0x8u)
             comps[3] = 4;
         if (c->attrib_en & 0x100u)
-            comps[8] = dgl_gl.texr_used ? 3 : 2;
+            comps[8] = q4 & 1 ? 4 : dgl_gl.texr_used ? 3 : 2;
         if (c->attrib_en & 0x200u)
-            comps[9] = dgl_gl.texr_used ? 3 : 2;
+            comps[9] = q4 & 2 ? 4 : dgl_gl.texr_used ? 3 : 2;
         for (fl = 0, i = 0; i < 16; i++)
             fl += i == 3 && comps[3] ? 1 : comps[i];
         nb = tnl_stream(mode, count, idx, first, comps, fl);
-        if (nb < 0 || (!nb && !tnl_inline(mode, count, idx, first, comps, fl)))
+        if (nb < 0)
             return 0;                           /* (a position not finite: progdraw.c's path drops its primitives) */
-        goto counted;
+        if (nb || (!q4 && tnl_inline(mode, count, idx, first, comps, fl)))
+            goto counted;
+        if (!q4)
+            return 0;
+        memset(comps, 0, sizeof comps);         /* (not streamed: a set of four by the general path below) */
     }
     for (fl = 0, i = 0; i < 16; i++)
         if (c->attrib_en >> i & 1u)
