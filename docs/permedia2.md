@@ -13,7 +13,7 @@ device on `rg_device`, then DOS-GL's and Glide's back ends.
 |---|---|---|
 | **PM0** | `PM2PROBE`: the read-only list (below) | the card's facts on this page |
 | **PM1** | the layer (`hal/src/pm2`, `libpm2.a`) and 2D: the FIFO and Sync, modes set by the layer itself (PM0: no linear VBE modes), ScreenBase, the RAMDAC's cursor; fills, packed copies, colour expansion, images; `PM2MODE` watched first, `PM2TWOD` at 8/16/32 bits; `PM2FLIP` and `PM2CURS` watched | the owner sees the mode and the text mode back; byte-exact against `tests/hal/sw2d.c`; flips and cursor right |
-| **PM2** | 3D by register writes: `PTRI0`, `PTRI`, the localbuffer (Z16, Z15 + 1-bit stencil), the Delta unit, textures and the LUT, filters, wraps, MODULATE/DECAL/COPY, fog, every GLINT blend code, the chroma test | within DOS-GL's tolerances; the notes' open 3D questions settled here |
+| **PM2** | 3D by register writes: `PM2TRI0`, `PM2TRI`, the localbuffer (Z16, Z15 + 1-bit stencil), the Delta unit, textures and the LUT, filters, wraps, MODULATE/DECAL/COPY, fog, every GLINT blend code, the chroma test | within DOS-GL's tolerances; the notes' open 3D questions settled here |
 | **PM3** | the device (`hal/src/rg/pm2.c`) | RGDEV passes; GLOS's desktop and sessions on it |
 | **PM4** | DOS-GL's back end (`gl/src/backend/pm2`) | conformance against OSMesa, approximations listed; GLQuake; GLBENCH's Canyon and Toy Town |
 | **PM5** | Glide's back end (`glide/src/backend/pm2`) | Glide conformance; the GTA and Screamer Rally replays; a live game |
@@ -346,3 +346,63 @@ its idle room (258 on bench E) and FIFODiscon's GP-active bit clear. A `<NAME>-S
 `engine-not-idle` line gives InFIFOSpace and FIFODiscon. Every probe's `engine-idle` test passes only when the
 engine was idle, and its line gives the registers and whether the engine was already dead. A dead engine is still
 restored by its direct registers. Only FBWriteMask, which needs the FIFO, can't be.
+
+## PM2: 3D by register writes (written 2026-12-11, not yet run)
+
+No open driver drives this chip's 3D. Everything below is from TI's Programmer's Reference (PRM; private: facts
+only, its section given), GLINT's encodings in Mesa 6.4.2's gamma driver (G; MIT) and X.Org's Xv code (X; MIT/X11),
+and the card. Each convention the references leave open is a variable in the layer, and the probes measure it and
+set it. Facts are marked with their source; guesses are marked **to measure**, with the probe line that settles each.
+
+### The layer's 3D (`hal/src/pm2/tri.c`, `tex.c`; `hal/include/pm2/tri.h`)
+
+| What | How (source) |
+|---|---|
+| Triangles | three vertex stores of IEEE floats, V0Float-V2Float at tags 0x230/0x240/0x250 + the slot: s 0, t 1, q 2, red-alpha 5-8 (0..1), fog 9, x 10, y 11, z 12 (0..1), the packed 8888 colour 14 (PRM 5.2 table 5.1, appendix F2.3); then DrawTriangle (tag 0x261), whose data is Render's: trapezoid (bits 6-7 = 1), texture 13, fog 14, sub-pixel correction 16, reject negative area 20 (PRM 5.2.1 table 5.2). The Delta sorts the vertices, culls, and loads every enabled unit's start and gradients, then sends Render and ContinueNewSub itself |
+| DeltaMode (0x260) | depth format bits 2-3 (0: 15 bits, 1: 16), fog 4, texture 5, smooth 6, depth 7, sub-pixel 10, clamp 13, TextureParameterMode 14-15 (as given, clamped, normalised), back-face cull 17, packed colour order 18 (PRM 5.2.4 table 5.3). RasterizerMode's BiasCoordinates 0 with the Delta (PRM 5.2.5) |
+| Colour buffer | FBWindowBase in pixels, FBReadMode's PP (+ ReadDestination for blending), FBReadPixel; the user scissor 0..w x 0..h, maximum exclusive (PRM 5.4); DitherMode = the frame buffer's format, the unit always on, as TI 6.3.1 says (5:6:5: 10401h, X's Xv value) |
+| Localbuffer | LBWindowBase in 16-bit pixels, LBReadMode's PP (+ ReadDestination for depth or stencil tests), LBReadFormat = LBWriteFormat = 0 (Z16) or Fh (Z15 + one stencil bit, bit 15), LBWriteMode, Window's DisableLBUpdate when nothing writes (PRM 4.2, 5.5, 5.6) |
+| Depth, stencil | DepthMode: enable, write mask, source (the fragment), function bits 4-6 (PRM 5.6.3); StencilMode: dppass 1-3, dpfail 4-6, sfail 7-9, function 10-12; StencilData: reference, compare and write masks |
+| Colour | ColorDDAMode Gouraud; flat either as vertex c's colour in all three (the default) or ColorDDAMode flat with ConstantColor (`pm2_3d_flat_const`; TI's note that ConstantColor is "5.3 fixed point for 3D" is **to measure**: PM2TRI's flat-const) |
+| Textures | TextureAddressMode (enable, perspective), TextureReadMode (enable, wraps 1-2 and 3-4: clamp, repeat, mirror; log2 width 9-12, height 13-16; bilinear 17), TextureMapFormat (the stride's PP; texel size 19-20: 8, 16, 32, 4 bits), TextureDataFormat (format 0-3 + extension 6, NoAlphaBuffer 4, RGB order 5, AlphaMap 7-8), TextureBaseAddress in texels (PRM 5.7, 5.8, appendix A). The maps are written by the CPU through the aperture, linear (SubPatch off), rows at the stride of TI's table's width (32 at least) |
+| Formats | 8888, 5551, 4444, 565, 332 (RGB order: ARGB8888, ARGB1555, ARGB4444, RGB565, RGB332), CI8 and CI4 through the texel LUT (256 entries, ABGR, loaded by TexelLUTIndex then TexelLUTData; CI4's 16-entry page from TexelLUTIndex's upper 4 bits: PRM 5.8.4, 5.8.6). L8, A8, I8 go through CI8 with a LUT of grey, or white with the index as alpha. LA88 has no 8-bit index, so it is converted on the host |
+| Application | TextureColorMode RGB: MODULATE 0, DECAL 1, COPY 3 (PRM 5.12.1, appendix A); no GL_BLEND or ADD |
+| Fog | FogMode, FogColor (ABGR); the vertices' index: C = f Ci + (1 - f) Cfog, f clamped 0..1, alpha untouched (PRM 5.12.4) |
+| Blending | AlphaBlendMode: enable, Operation bits 1-7, the frame buffer's format bits 8-11 + 16, NoAlphaBuffer 12 (565: the destination alpha 1), RGB order 13 (PRM 5.12.5; X's Xv value for 5:6:5 plus NoAlphaBuffer). The Operation is GLINT's source factor in its low 4 bits and destination factor in its top 3 (G gamma_regs.h AB_Src_*, AB_Dst_*): TI's 84 = SRC_ALPHA, ONE_MINUS_SRC_ALPHA; 81 = ONE, ONE_MINUS_SRC_ALPHA; 16 = ZERO, ONE ("Format") |
+| Chroma test | YUVMode TestMode bits 1-2 (pass inside, fail inside), RejectTexel 4; ChromaUpper/LowerBound ABGR, inclusive, all four components (PRM 5.9.1). YUVMode bit 0 (the YUV conversion) stays 0 for RGB maps: whether the test runs with it off is **to measure** (PM2TRI's chroma cases) |
+| Clears | `pm2_3d_clear`: block fills under the 3D state (only the rasteriser and the frame buffer writer take part: PRM 5.3.6), the localbuffer filled as a 16-bit frame buffer, then a WaitForCompletion (PRM 5.5: localbuffer reads aren't ordered with frame buffer writes) |
+| Safety | every word waited for (`pm2_fifo_wait`, InFIFOSpace, bounded by wait.c's rule); `pm2_3d_sync` is the Sync tag; a wait that runs out stops everything (`pm2_dead`); the output FIFO read only by `pm2_sync`; 2D and 3D share the units, so `pm2_3d_begin` sends the whole state and `pm2_3d_end` puts 2D's back |
+
+### What the references leave open, and the probe line that settles it
+
+| Question (the plan's §8) | The layer's variable (guess) | Settled by |
+|---|---|---|
+| The raster rule and pixel centres: does the chip sample at x + 0.5 (OpenGL's) or at x? TI says the right edge's pixels are omitted (PRM 5.3.1) and sub-pixel correction samples "at the fragment's center" (5.3.7). The SiS needed a -0.5 bias and had a span-start quirk | `pm2_3d_xy_bias` (0) | PM2TRI0 `gouraud`: PM2TRI0-CENTRE (wrong pixels with centres at x + 0.5 and at x) and PM2TRI0-EDGES (extra and missing pixels by edge); PM2TRI `calibrate` |
+| Does the Delta's set-up match a host's? | - | PM2TRI0 `delta`: StartXDom, dXDom, StartY, Count, RStart, dRdx, dRdyDom, AStart, ZStart... read back after a Sync, beside the host's (PM2TRI0-DELTA lines); every case's pixels against the reference |
+| Z precision: how z 0..1 maps to 16 and 15 bits | the reference's `zscale` (65535) | PM2TRI0 `depth` (PM2TRI0-Z: each z's word against z x 65535, 65536, 32767), `zrange` and `z15` (PM2TRI0-ZRANGE: 0.5 + 1/65536 told apart?, what 1.0 writes, whether Z15 reaches the stencil bit) |
+| The UV scale: what s and t are in. TI gives the Delta's range as -1..1 and SStart as 12.18 (PRM table 5.1, appendix A); X's Xv writes texels << 10 in one path and << 20 in another | `pm2_3d_st_texels` (0: maps), `pm2_3d_st_mul` (1) | `uvscale` (PM2TRI0, PM2TRI): texels per unit of s on a 256 and a 64 map (the same: s counts texels; four times fewer: s counts maps) and in t; PM2*-UV lines; the layer set from it |
+| Texel centres for NEAREST and LINEAR | the reference's `near_off` (0), `lin_off` (-0.5) | uvscale's fit (centre x or x + 0.5, texel offset); PM2TRI0 `texture`, `texture-linear`; PM2TRI `tex-nearest`, `tex-linear` |
+| Perspective and TextureParameterMode (q to be normalised to 1..1/127, PRM 5.7.1) | `pm2_3d_persp` (1: always), `pm2_3d_tex_param` (2: normalised) | PM2TRI `tex-persp`, `tex-persp-linear`; `persp=` and `param=` to try the others |
+| Which blend codes work: TI documents three; GLINT's encoding gives 72 pairs; V3D says lightmaps "just do not work" | - | PM2TRI `blend-codes`: all 128 Operations, each against every GLINT pair (PM2TRI-BLEND lines: as GLINT means it, or the pair it does do) |
+| Flat or smooth alpha (PRM 5.11: "Alpha is not interpolated"; which vertex's?) | the reference's `alpha_rule` | PM2TRI `alpha-rule` (PM2TRI-ALPHA: errors under OpenGL's plane and under each vertex's alpha) |
+| The fog index's direction | TI's (f = 1 no fog) | PM2TRI `fog`: both directions' errors |
+| A texel without alpha: FFh (PRM 5.8.4) or F8h (the format table's note) | the reference's 255 | PM2TRI `tex-decal` with 565 if needed (`noalpha=248` to try) |
+| CI4's nibble order | the even texel in the low nibble | PM2TRI `tex-ci4` (`ci4high` to try the other) |
+| The chroma test with the YUV conversion off | YUVMode bit 0 = 0 | PM2TRI `chroma-pass`, `chroma-fail`, `chroma-texel` |
+| Culling's sign ("negative area" on the screen) | - | PM2TRI0 `cull` |
+| 32-bit 3D: "true colour accuracy" (PRM F5.8) or "5551 quality" (5.13.2) | - | PM2TRI0 `gouraud-32` (with `32`) |
+| ConstantColor's "5.3 fixed point for 3D" | flat by equal vertex colours | PM2TRI `flat-const` against `flat` |
+| The packed colour slot against four floats | four floats | `packed` (either probe) |
+
+### The probes (`build/djgpp/`; lines on COM1 and in `<out>\<NAME>.TXT`)
+
+| Probe | Arguments | What |
+|---|---|---|
+| `PM2TRI0` | `[xyb=F] [packed] [flatconst] [nosub] [persp=0\|1] [param=0\|1\|2] [st=maps\|texels,MUL] [32] [only=STEP]` | the first triangles: `gouraud`, `delta`, `depth`, `zrange`, `z15`, `stencil`, `cull`, `clear3d`, `uvscale`, `texture`, `texture-linear`, (`gouraud-32`) |
+| `PM2TRI` | `[n=N] [only=CASE] [seed=N] [xyb=F] [centre=0\|0.5] [alpha=R] [round] [noalpha=A] [ci4high] [packed] [nosub] [persp=] [param=] [st=] [k=MIN,MAX]` | VTRI's scenes and the chip's own: `uvscale`, `calibrate`, `random`, `mesh`, `flat`, `flat-const`, `zbuf`, `zfunc-*`, `alpha-rule`, `blend`, `blend-codes`, `fog`, `tex-*` (nearest, linear, persp, persp-linear, modulate, decal, 8888, 5551, 4444, 565, 332, ci8, ci4, l8, a8, i8, mirror, clamp, nonsquare, alpha, fog), `chroma-pass`, `chroma-fail`, `chroma-texel` |
+
+Both compare the card's screen pixel by pixel against `tests/pm2/pm2ref.c` (VTRI's and the SiS lane's reference,
+carried to this chip's pipeline): coverage, and the colour within one or two 5-bit steps. Memory at 640x480x16: the
+screen at 0, the localbuffer at 1 MB, maps at 2 MB and 2.5 MB, uvscale's 32-bit strip at 3 MB. The host test
+`tests/unit/test_pm2_tri.c` checks the layer's own words against the references' reading (the vertex stores, the
+draw command, every state word, the FIFO's room, the clears, the maps' layout), not the chip.

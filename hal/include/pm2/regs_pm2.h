@@ -187,6 +187,78 @@
 #define   PM2_SYNC_TAG            0x188u        /* what the output FIFO gives back */
 #define PM2_SUSPEND_UNTIL_FRAME_BLANK PM2_TAG(0x18F)    /* data: the next frame's start (ScreenBase's units) */
 #define PM2_FB_SOURCE_BASE      PM2_TAG(0x1B0)
-#define PM2_YUV_MODE            PM2_TAG(0x1E0)
+#define PM2_YUV_MODE            PM2_TAG(0x1E0)  /* bit 0 YUV to RGB, 1-2 the chroma test (1 pass inside, 2 fail
+                                                   inside), 3 test after the conversion, 4 RejectTexel */
+
+/* ---- The 3D units (PM2): tags from TI's Programmer's Reference appendix E (table E1), bits from appendix A */
+#define   PM2_RENDER_TRAPEZOID    0x00000040u   /* PrimitiveType 1 */
+#define   PM2_RENDER_TEXTURE      0x00002000u
+#define   PM2_RENDER_FOG          0x00004000u
+#define   PM2_RENDER_SUBPIXEL     0x00010000u
+#define   PM2_RENDER_REJECT_NEGATIVE 0x00100000u /* (the Delta's draw commands: TI 5.2.1 table 5.2) */
+#define PM2_SCISSOR_MIN_XY      PM2_TAG(0x031)  /* 12-bit x, y << 16 */
+#define PM2_SCISSOR_MAX_XY      PM2_TAG(0x032)  /* exclusive */
+#define PM2_SSTART              PM2_TAG(0x071)  /* 12.18 */
+#define PM2_DSDX                PM2_TAG(0x072)
+#define PM2_DSDY_DOM            PM2_TAG(0x073)
+#define PM2_TSTART              PM2_TAG(0x074)
+#define PM2_QSTART              PM2_TAG(0x077)  /* 2.27 */
+#define PM2_TEXEL_LUT_INDEX     PM2_TAG(0x098)  /* the load index (auto-incremented); CI4: bits 7-4 the LUT */
+#define PM2_TEXEL_LUT_DATA      PM2_TAG(0x099)  /* ABGR */
+#define PM2_TEXEL_LUT_ADDRESS   PM2_TAG(0x09A)
+#define PM2_TEXEL_LUT_TRANSFER  PM2_TAG(0x09B)
+#define PM2_TEXTURE_BASE_ADDRESS PM2_TAG(0x0B0) /* in texels; bit 30 the map in system memory */
+#define PM2_TEXTURE_DATA_FORMAT PM2_TAG(0x0B2)  /* bits 0-3 + 6 the format, 4 NoAlphaBuffer, 5 RGB order,
+                                                   7-8 AlphaMap, 9 SpanFormat */
+#define PM2_TEXEL0              PM2_TAG(0x0C0)
+#define PM2_FOG_COLOR           PM2_TAG(0x0D3)  /* ABGR */
+#define PM2_FSTART              PM2_TAG(0x0D4)
+#define PM2_RSTART              PM2_TAG(0x0F0)  /* 9.11 */
+#define PM2_DRDX                PM2_TAG(0x0F1)
+#define PM2_DRDY_DOM            PM2_TAG(0x0F2)
+#define PM2_GSTART              PM2_TAG(0x0F3)
+#define PM2_BSTART              PM2_TAG(0x0F6)
+#define PM2_ASTART              PM2_TAG(0x0F9)  /* (alpha's only register: not interpolated, TI 5.11) */
+#define PM2_LB_READ_FORMAT      PM2_TAG(0x111)  /* bits 0-1 depth (0 16, 3 15), 2-3 stencil (0 none, 3 one) */
+#define   PM2_LBF_DEPTH15         0x00000003u
+#define   PM2_LBF_STENCIL1        0x0000000Cu
+#define   PM2_LBRM_READ_DEST      0x00000400u   /* LBReadMode: read the destination (depth or stencil tests) */
+#define PM2_LB_WRITE_FORMAT     PM2_TAG(0x119)
+#define PM2_STENCIL_DATA        PM2_TAG(0x132)  /* bit 0 reference, 8 compare mask, 16 write mask */
+#define PM2_STENCIL             PM2_TAG(0x133)
+#define PM2_ZSTART_U            PM2_TAG(0x136)  /* 16.11: the integer here, */
+#define PM2_ZSTART_L            PM2_TAG(0x137)  /* the fraction in bits 31-21 */
+#define PM2_DZDX_U              PM2_TAG(0x138)
+#define PM2_DZDX_L              PM2_TAG(0x139)
+#define PM2_DZDY_DOM_U          PM2_TAG(0x13A)
+#define PM2_DZDY_DOM_L          PM2_TAG(0x13B)
+#define   PM2_FBRM_READ_DEST      0x00000400u   /* FBReadMode: read the destination (blending) */
+#define   PM2_DITHER_RGB          0x00000400u   /* DitherMode's ColorOrder RGB (bit 10) */
+#define   PM2_ABM_NO_ALPHA_BUFFER 0x00001000u   /* AlphaBlendMode: the destination's alpha reads 1 */
+#define   PM2_ABM_RGB             0x00002000u   /* AlphaBlendMode's ColorOrder RGB (bit 13) */
+#define PM2_TEXEL_LUT(n)        PM2_TAG(0x1D0 + (n))
+#define PM2_CHROMA_UPPER        PM2_TAG(0x1E1)  /* ABGR, inclusive */
+#define PM2_CHROMA_LOWER        PM2_TAG(0x1E2)
+#define PM2_ALPHA_MAP_UPPER     PM2_TAG(0x1E3)
+#define PM2_ALPHA_MAP_LOWER     PM2_TAG(0x1E4)
+/* The Delta (TI 5.2): three vertex stores of 16 slots, floats at tags 0x230, 0x240, 0x250 + the slot */
+#define PM2_V0_FLOAT(slot)      PM2_TAG(0x230 + (slot))
+#define PM2_V1_FLOAT(slot)      PM2_TAG(0x240 + (slot))
+#define PM2_V2_FLOAT(slot)      PM2_TAG(0x250 + (slot))
+enum { PM2_VS_S = 0, PM2_VS_T, PM2_VS_Q, PM2_VS_KS, PM2_VS_KD, PM2_VS_R, PM2_VS_G, PM2_VS_B, PM2_VS_A, PM2_VS_F,
+       PM2_VS_X, PM2_VS_Y, PM2_VS_Z, PM2_VS_PACKED = 14 };
+#define PM2_DELTA_MODE          PM2_TAG(0x260)
+#define   PM2_DM_DEPTH_16         0x00000004u   /* DepthFormat 1 (0: 15 bits) */
+#define   PM2_DM_FOG              0x00000010u
+#define   PM2_DM_TEXTURE          0x00000020u
+#define   PM2_DM_SMOOTH           0x00000040u
+#define   PM2_DM_DEPTH            0x00000080u
+#define   PM2_DM_SUBPIXEL         0x00000400u
+#define   PM2_DM_CLAMP            0x00002000u
+#define   PM2_DM_TEX_PARAM_SHIFT  14            /* 0 as given, 1 clamped, 2 normalised */
+#define   PM2_DM_BACKFACE_CULL    0x00020000u
+#define   PM2_DM_COLOR_ORDER_RGB  0x00040000u   /* the packed colour ARGB (0: ABGR) */
+#define PM2_DRAW_TRIANGLE       PM2_TAG(0x261)  /* data: Render's bits */
+#define PM2_REPEAT_TRIANGLE     PM2_TAG(0x262)
 
 #endif

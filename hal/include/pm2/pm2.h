@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "mode/timing.h"
 #include "pm2/regs_pm2.h"
+#include "pm2/tri.h"
 
 typedef struct {
     int bus, dev;

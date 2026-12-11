@@ -180,7 +180,7 @@ DJ_SRC_PM2PROBE := tests/pm2/pm2probe.c
 # timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
 # (watched).
 PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
-            hal/src/mode/timing.c
+            hal/src/pm2/tri.c hal/src/pm2/tex.c hal/src/mode/timing.c
 build/djgpp/libpm2.a: $(PM2_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -188,6 +188,11 @@ DJ_SRC_PM2MODE := tests/pm2/pm2mode.c build/djgpp/libpm2.a
 DJ_SRC_PM2TWOD := tests/pm2/pm2twod.c tests/hal/sw2d.c build/djgpp/libpm2.a
 DJ_SRC_PM2FLIP := tests/pm2/pm2flip.c build/djgpp/libpm2.a
 DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
+# PM2: 3D by register writes through the Delta unit (pm2/tri.h). PM2TRI0 (one Gouraud triangle, Z, one textured; the
+# raster rule, the Delta's loads, Z's scale, Z15 + S1, culling, what s and t are in) and PM2TRI (VTRI's scenes, every
+# blend code, the LUT's formats, the chroma test), both against tests/pm2/pm2ref.c.
+DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
+DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -311,6 +316,10 @@ build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/hal/sw2d.c tests/hal/sw2d.h b
 build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c build/djgpp/libpm2.a
 build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c build/djgpp/libpm2.a
+build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
+                         build/djgpp/libpm2.a
+build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
+                        build/djgpp/libpm2.a
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
