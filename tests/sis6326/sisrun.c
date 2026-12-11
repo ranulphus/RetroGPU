@@ -58,7 +58,7 @@ static void vbe_line(const char *when)
     const sis_vbe_diag_t *d = &sis_vbe_diag;
     hx_log("%s-VBE %s: %s; 4F00 AX=%04x sig=\"%.4s\" ver=%x.%x list at %04x:%04x, %d modes; 4F01 failed %d (first "
            "%03x AX=%04x), not graphics+LFB %d, other depths %d, usable %d%s%s", sisrun_prog, when,
-           d->bios_state ? "the BIOS's own SR05/SR0B/SR27 for the calls" : "nothing changed yet", d->ax_4f00, d->sig,
+           d->bios_state ? "the BIOS's own SR05/SR0B/SR27 D[7:4] for the calls" : "nothing changed yet", d->ax_4f00, d->sig,
            d->version >> 8, d->version & 0xFF, d->list_seg, d->list_off, d->listed, d->info_failed,
            d->first_fail_mode, d->first_fail_ax, d->not_lfb, d->other_depth, d->usable, d->why ? ": " : "",
            d->why ? d->why : "");

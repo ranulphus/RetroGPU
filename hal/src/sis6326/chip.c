@@ -240,7 +240,7 @@ static uint16_t vseg;
 sis_vbe_diag_t sis_vbe_diag;
 
 /* INT 10h with the BIOS's own state: while the layer has the chip, the engine idled, then SR05's lock, SR0B's MMIO
- * window and SR27's queue and engine bits as found for the call, and the layer's put back after it (the P3's first
+ * window and SR27's queue, engine and logical-width bits (D[7:4]; the start's D[3:0] kept) as found for the call, and the layer's put back after it (the P3's first
  * SISTWOD, 2026-12-11: with SR05 open, SR0B = 64h and SR27 = 70h no mode came back, where SISPROBE, its VBE calls
  * made as the BIOS left the chip, listed 44). -1 when the DPMI host's call itself fails. */
 static int bios_int10(sys_rmregs *r)
@@ -252,7 +252,7 @@ static int bios_int10(sys_rmregs *r)
         if (sis.mmio && sis.mode_bpp && !sis_dead)
             (void)sis_sync(SIS_WAIT_US);
         s0b = sis_sr_read(SIS_SR_MISC1), s27 = sis_sr_read(SIS_SR_ENGINE);
-        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((s27 & 0x3F) | (sis_found_sr[SIS_SR_ENGINE] & 0xC0)));
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((s27 & 0x0F) | (sis_found_sr[SIS_SR_ENGINE] & 0xF0)));
         sis_sr_write(SIS_SR_MISC1, (uint8_t)((s0b & ~0x60) | (sis_found_sr[SIS_SR_MISC1] & 0x60)));
         sis_sr_write(SIS_SR_LOCK, sis_found_sr[SIS_SR_LOCK] == 0xA1 ? 0x86 : 0x00);
     }
@@ -260,7 +260,7 @@ static int bios_int10(sys_rmregs *r)
     if (own) {
         unlock();
         sis_sr_write(SIS_SR_MISC1, (uint8_t)((sis_sr_read(SIS_SR_MISC1) & ~0x60) | (s0b & 0x60)));
-        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & 0x3F) | (s27 & 0xC0)));
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((sis_sr_read(SIS_SR_ENGINE) & 0x0F) | (s27 & 0xF0)));
     }
     return rc;
 }

@@ -82,7 +82,7 @@ typedef struct {
 int  sis_list_modes(sis_mode *out, int max);
 /* Why the last sis_list_modes found what it did (the probes log it) */
 typedef struct {
-    int      bios_state;            /* 1: the calls ran with SR05, SR0B's window and SR27 D7/D6 as found */
+    int      bios_state;            /* 1: the calls ran with SR05, SR0B's window and SR27 D[7:4] as found */
     uint16_t ax_4f00;               /* 4F00's AX (004F: done) */
     char     sig[5];                /* the info block's first four bytes ("VESA") */
     uint16_t version;
@@ -100,7 +100,7 @@ int  sis_find_mode(int w, int h, int bpp, sis_mode *out);
 /* The BIOS's set (4F02 with the linear frame buffer), then the layer's registers again: SR05, the MMIO window, the
  * engine's registers and the logical width (SR27), the linear window checked against BAR0 (SR06 D7, SR20/21), the
  * 8 MB window if it was open, the Turbo Queue if sis_tq_wanted. 0 or -1. Every BIOS call the layer makes (4F00,
- * 4F01, 4F02, mode 3) runs with SR05's lock, SR0B's window and SR27 D7/D6 as found, the layer's put back after it.
+ * 4F01, 4F02, mode 3) runs with SR05's lock, SR0B's window and SR27 D[7:4] as found, the layer's put back after it.
  * An MMIO window that reads ffff after the set stops the engine (sis_dead, sis_dead_why says so). */
 int  sis_set_mode(const sis_mode *m);
 extern int sis_tq_wanted;           /* (1 by default: the queue on after each mode set) */
