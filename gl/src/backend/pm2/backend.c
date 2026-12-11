@@ -79,6 +79,12 @@ enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM };
 
 static unsigned stamp, frame;           /* (frame: a count of the device's swaps, or of depth clears single-buffered) */
 static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls;
+/* Where the pieces come from, by the draw's kind (0 plain, 1 a colour blend's passes, 2 blended by alpha): GL's
+   triangles in, after fog's splits, the fans' triangles (the class splits' roots), after the class splits (level,
+   filter), the passes drawn, the slices drawn (flat alpha), the chip's triangles (DGL-PM2CUT; pm2town's breakdown) */
+typedef struct { uint32_t tris_in, fog_tris, roots, cls, passes, slices, chip; } pm2_cuts;
+pm2_cuts pm2_cut[3];
+static int cut_kind(void);
 static uint32_t tris, pieces, lines_, points_;
 static int warned[24];
 
@@ -1058,29 +1064,42 @@ static void planes_of(planes *P, const wv *a, const wv *b, const wv *c)
     P->x0 = x[0], P->y0 = y[0];
 }
 
-/* The class at (px, py): level << 1 | linear */
-static int class_at(const planes *P, double px, double py)
+/* GL's rho squared at (px, py), in level 0's texels (0: no gradient) */
+static double rho2_at(const planes *P, double px, double py)
 {
-    double dx = px - P->x0, dy = py - P->y0, S, T, Q, u, v, gx, gy, g, lambda;
-    int level = 0, linear;
-    GLenum f;
+    double dx = px - P->x0, dy = py - P->y0, S, T, Q, u, v, gx, gy;
     if (!P->ok)
-        return cur_mag == GL_LINEAR;
+        return 0;
     S = P->s0 + P->sx * dx + P->sy * dy, T = P->t0 + P->tx * dx + P->ty * dy, Q = P->q0 + P->qx * dx + P->qy * dy;
     if (Q <= 1e-12)
-        return cur_mag == GL_LINEAR;
+        return 0;
     u = S / Q, v = T / Q;
     gx = (P->sx - u * P->qx) * (P->sx - u * P->qx) + (P->tx - v * P->qx) * (P->tx - v * P->qx);
     gy = (P->sy - u * P->qy) * (P->sy - u * P->qy) + (P->ty - v * P->qy) * (P->ty - v * P->qy);
-    g = (gx > gy ? gx : gy) / (Q * Q);
-    lambda = g > 0 ? 0.5 * log(g) / 0.69314718055994531 + lod_bias : -100;
-    {
-        /* (GL's c: 0.5 between a LINEAR magnification and a NEAREST_MIPMAP minification, else 0) */
-        const double c = cur_mag == GL_LINEAR && (cur_min == GL_NEAREST_MIPMAP_NEAREST
-                                                 || cur_min == GL_NEAREST_MIPMAP_LINEAR) ? 0.5 : 0.0;
-        if (lambda <= c)
-            return cur_mag == GL_LINEAR;
-    }
+    return (gx > gy ? gx : gy) / (Q * Q);
+}
+
+/* GL's lambda at (px, py) (-100: no gradient, as magnified as can be) */
+static double lambda_at(const planes *P, double px, double py)
+{
+    const double g = rho2_at(P, px, py);
+    return g > 0 ? 0.5 * log(g) / 0.69314718055994531 + lod_bias : -100;
+}
+
+/* (GL's c: 0.5 between a LINEAR magnification and a NEAREST_MIPMAP minification, else 0) */
+static double mag_c(void)
+{
+    return cur_mag == GL_LINEAR && (cur_min == GL_NEAREST_MIPMAP_NEAREST || cur_min == GL_NEAREST_MIPMAP_LINEAR)
+           ? 0.5 : 0.0;
+}
+
+/* The class for lambda: level << 1 | linear */
+static int class_of(double lambda)
+{
+    int level = 0, linear;
+    GLenum f;
+    if (lambda <= mag_c())
+        return cur_mag == GL_LINEAR;
     f = cur_min;
     linear = f == GL_LINEAR || f == GL_LINEAR_MIPMAP_NEAREST || f == GL_LINEAR_MIPMAP_LINEAR;
     if (f == GL_NEAREST_MIPMAP_NEAREST || f == GL_LINEAR_MIPMAP_NEAREST)
@@ -1091,6 +1110,8 @@ static int class_at(const planes *P, double px, double py)
     if (level >= cur_x->levels) level = cur_x->levels - 1;
     return level << 1 | linear;
 }
+
+static int class_at(const planes *P, double px, double py) { return class_of(lambda_at(P, px, py)); }
 
 /* A vertex as sent: the recipe's colour and alpha (al), and GL's alpha (ga, the alpha test's) */
 typedef struct { float x, y, z, q, u, v, f, r, g, b, al, ga; } sv;
@@ -1114,6 +1135,7 @@ static void svlerp(sv *o, const sv *p, const sv *q, float s)
    for it), then its fan */
 static void strip(const sv *p, int n, float al, float ga)
 {
+    pm2_cuts *cut = &pm2_cut[cut_kind()];
     pm2_vertex t[3];
     const int pm = recipe == R_ADD_PM;  /* (SRC_ALPHA, ONE: the colour times the slice's alpha, sent with alpha 0) */
     const uint32_t a8 = pm ? 0u : ub(al) << 24;
@@ -1122,6 +1144,7 @@ static void strip(const sv *p, int n, float al, float ga)
         return;
     if (at_mode == 1 && chroma_for(ga) < 0)
         return;
+    cut->slices++;
     for (i = 1; i + 1 < n && !pm2_dead; i++) {
         const sv *v[3];
         v[0] = &p[0], v[1] = &p[i], v[2] = &p[i + 1];
@@ -1132,7 +1155,7 @@ static void strip(const sv *p, int n, float al, float ga)
                            : a8 | ub(v[k]->r) << 16 | ub(v[k]->g) << 8 | ub(v[k]->b);
         }
         (void)pm2_tri(&t[0], &t[1], &t[2]);
-        pieces++;
+        pieces++, cut->chip++;
     }
 }
 
@@ -1149,6 +1172,9 @@ static void cross(sv *o, const sv *t, const float *kv, int e, int f, float L)
    2: GL's alpha, for the alpha test alone; 0: neither matters) into strips of at most ASTEP, each with its middle */
 static void emit(const sv *t, int key)
 {
+    /* (a colour blend whose alpha varies by the fog's factor alone (a hazed lightmap pass): slices of 1/16, the
+       haze off by 1/32 at most; else 1/32) */
+    const float step = fog_alpha && cur_x && (recipe == R_MOD || recipe == R_MODINV) ? 2 * ASTEP : ASTEP;
     float kv[3], kmin, kmax, h;
     int n, j, e;
     if (!key) {
@@ -1159,13 +1185,13 @@ static void emit(const sv *t, int key)
         kv[e] = key == 1 ? t[e].al : t[e].ga;
     kmin = kv[0] < kv[1] ? kv[0] : kv[1], kmin = kv[2] < kmin ? kv[2] : kmin;
     kmax = kv[0] > kv[1] ? kv[0] : kv[1], kmax = kv[2] > kmax ? kv[2] : kmax;
-    if (kmax - kmin <= ASTEP) {
+    if (kmax - kmin <= step) {
         const float mid = (kmin + kmax) * 0.5f, other = key == 1 ? (t[0].ga + t[1].ga + t[2].ga) * (1.0f / 3.0f)
                                                                  : (t[0].al + t[1].al + t[2].al) * (1.0f / 3.0f);
         strip(t, 3, key == 1 ? mid : other, key == 1 ? other : mid);
         return;
     }
-    n = (int)ceilf((kmax - kmin) / ASTEP);
+    n = (int)ceilf((kmax - kmin) / step);
     if (n > MAX_SLICES)
         n = MAX_SLICES;
     h = (kmax - kmin) / (float)n;
@@ -1249,8 +1275,11 @@ static void sent_of(const wv *w, int chan, int untex, sv *o)
     o->r = r, o->g = g, o->b = b, o->al = al, o->ga = w->a;
 }
 
+static int cut_kind(void) { return chan_recipe ? 1 : al_key ? 2 : 0; }
+
 static void pass(const wv *a, const wv *b, const wv *c, int chan, int untex)
 {
+    pm2_cut[cut_kind()].passes++;
     sv t[3];
     sent_of(a, chan, untex, &t[0]), sent_of(b, chan, untex, &t[1]), sent_of(c, chan, untex, &t[2]);
     emit(t, al_key ? 1 : at_mode == 1 || at_mode == 2 ? 2 : 0);
@@ -1328,6 +1357,7 @@ static void chan_flush(void)
 /* One piece: its class (level, filter) decided, then drawn by the recipe */
 static void draw_piece(const wv *a, const wv *b, const wv *c, int cls)
 {
+    pm2_cut[cut_kind()].cls++;
     if (at_mode == 3)
         return;
     if (chan_recipe) {
@@ -1346,45 +1376,118 @@ static void draw_piece(const wv *a, const wv *b, const wv *c, int cls)
     pass(a, b, c, -1, 0);
 }
 
-/* The screen-space midpoint (perspective-correct texture coordinates) */
-static void wmid(wv *o, const wv *a, const wv *b)
+
+/* p to q at s (screen-space): texture coordinates perspective-correct, the rest linear as the chip's Gouraud */
+static void wlerp(wv *o, const wv *p, const wv *q, float s)
 {
-    const float qs = a->q + b->q;
-    o->x = (a->x + b->x) * 0.5f, o->y = (a->y + b->y) * 0.5f, o->z = (a->z + b->z) * 0.5f;
-    o->q = qs * 0.5f;
-    o->u = qs != 0 ? (a->u * a->q + b->u * b->q) / qs : (a->u + b->u) * 0.5f;
-    o->v = qs != 0 ? (a->v * a->q + b->v * b->q) / qs : (a->v + b->v) * 0.5f;
-    o->f = (a->f + b->f) * 0.5f;
-    o->r = (a->r + b->r) * 0.5f, o->g = (a->g + b->g) * 0.5f, o->b = (a->b + b->b) * 0.5f, o->a = (a->a + b->a) * 0.5f;
+    const float qp = p->q * (1.0f - s), qq = q->q * s, qs = qp + qq;
+#define L(f) o->f = p->f + (q->f - p->f) * s
+    L(x); L(y); L(z); L(f); L(r); L(g); L(b); L(a);
+#undef L
+    o->q = qs;
+    o->u = qs != 0 ? (p->u * qp + q->u * qq) / qs : p->u + (q->u - p->u) * s;
+    o->v = qs != 0 ? (p->v * qp + q->v * qq) / qs : p->v + (q->v - p->v) * s;
 }
 
-/* A triangle split in four (up to four deep: DGL_PM2_SPLIT) where its corners want different levels or filters; the
-   deepest pieces drawn with their centroid's class */
+/* Where along p to q (from p) GL's lambda is L: rho squared against 4^(L - bias) by bisection (lambda along an edge
+   is far from linear under perspective: a receding floor's runs from 3 to 12 over a third of its height) */
+static float lod_cross(const planes *P, const wv *p, const wv *q, double L)
+{
+    const double target = exp2(2.0 * (L - lod_bias));
+    const int up = rho2_at(P, q->x, q->y) > rho2_at(P, p->x, p->y);
+    double lo = 0, hi = 1;
+    int i;
+    for (i = 0; i < 16; i++) {
+        const double m = 0.5 * (lo + hi);
+        const double g = rho2_at(P, p->x + (q->x - p->x) * m, p->y + (q->y - p->y) * m);
+        if ((g < target) == up)
+            lo = m;
+        else
+            hi = m;
+    }
+    return (float)(0.5 * (lo + hi));
+}
+
+/* A triangle drawn a class (level, filter) at a time: cut where GL's lambda crosses a class boundary, found along
+   each edge (lod_cross) and joined straight across (for a plane under perspective the boundaries are nearly
+   straight), each slice drawn with its middle's class. Edges cut from their end with the lesser x (then y), as
+   emit's slices, so a neighbour cuts a shared edge at the same bits. A slice a class, instead of the four-way splits
+   four deep the first runs had (Toy Town's base pass: 7.6 pieces a triangle, pm2town). DGL_PM2_SPLIT=0: one class a
+   triangle, its centroid's. */
 static void piece(const wv *a, const wv *b, const wv *c, int depth)
 {
+    const wv *t[3];
     planes P;
-    int split = 0, cls = -1;
-    if (cur_x && (cur_x->levels > 1 || cur_min != cur_mag)) {
-        int ca, cb, cc;
-        planes_of(&P, a, b, c);
-        ca = class_at(&P, a->x, a->y), cb = class_at(&P, b->x, b->y), cc = class_at(&P, c->x, c->y);
-        split = ca != cb || ca != cc;
-        cls = ca;
-        if (split && depth >= split_depth)
-            split = 0, cls = class_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0);
-    } else if (cur_x)
-        cls = cur_mag == GL_LINEAR;
-    if (!split) {
-        draw_piece(a, b, c, cls);
+    double lam[3], lo, hi, cuts[MAX_LEVELS + 2];
+    int ncut = 0, k, e, cl[3];
+    (void)depth;
+    if (!cur_x) {
+        draw_piece(a, b, c, -1);
         return;
     }
+    if (cur_x->levels == 1 && cur_min == cur_mag) {
+        draw_piece(a, b, c, cur_mag == GL_LINEAR);
+        return;
+    }
+    planes_of(&P, a, b, c);
+    if (!split_depth) {
+        draw_piece(a, b, c, class_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0));
+        return;
+    }
+    t[0] = a, t[1] = b, t[2] = c;
+    for (k = 0; k < 3; k++) {
+        lam[k] = lambda_at(&P, t[k]->x, t[k]->y);
+        if (lam[k] < -2) lam[k] = -2;
+        if (lam[k] > MAX_LEVELS + 1) lam[k] = MAX_LEVELS + 1;
+        cl[k] = class_of(lam[k]);
+    }
+    if (cl[0] == cl[1] && cl[0] == cl[2]) {
+        draw_piece(a, b, c, cl[0]);
+        return;
+    }
+    lo = lam[0] < lam[1] ? lam[0] : lam[1], lo = lam[2] < lo ? lam[2] : lo;
+    hi = lam[0] > lam[1] ? lam[0] : lam[1], hi = lam[2] > hi ? lam[2] : hi;
+    /* (where the class can change: the switch from magnification, and each level's boundary) */
     {
-        wv ab, bc, ca;
-        wmid(&ab, a, b), wmid(&bc, b, c), wmid(&ca, c, a);
-        piece(a, &ab, &ca, depth + 1);
-        piece(&ab, b, &bc, depth + 1);
-        piece(&ca, &bc, c, depth + 1);
-        piece(&ab, &bc, &ca, depth + 1);
+        const double cm = mag_c();
+        if (cm > lo && cm < hi)
+            cuts[ncut++] = cm;
+        for (k = 0; k + 1 < cur_x->levels && ncut < MAX_LEVELS + 1; k++) {
+            const double bnd = k + 0.5;
+            if (bnd > lo && bnd < hi && bnd > cm && (ncut == 0 || bnd > cuts[ncut - 1]))
+                cuts[ncut++] = bnd;
+        }
+    }
+    for (k = 0; k <= ncut; k++) {
+        const double l0 = k ? cuts[k - 1] : lo, l1 = k < ncut ? cuts[k] : hi;
+        wv poly[9];
+        int m = 0, i;
+        for (e = 0; e < 3; e++) {
+            const int f = e == 2 ? 0 : e + 1;
+            const double ka = lam[e], kb = lam[f];
+            const int first = t[e]->x < t[f]->x || (t[e]->x == t[f]->x && t[e]->y < t[f]->y);
+            const int pa = first ? e : f, pb = first ? f : e;
+            double ends[2];
+            int ne = 0, z;
+            if (ka >= l0 && ka <= l1)
+                poly[m++] = *t[e];
+            if (ka < kb) {
+                if (l0 > ka && l0 < kb) ends[ne++] = l0;
+                if (l1 > ka && l1 < kb) ends[ne++] = l1;
+            } else if (ka > kb) {
+                if (l1 < ka && l1 > kb) ends[ne++] = l1;
+                if (l0 < ka && l0 > kb) ends[ne++] = l0;
+            }
+            for (z = 0; z < ne; z++)
+                wlerp(&poly[m++], t[pa], t[pb], lod_cross(&P, t[pa], t[pb], ends[z]));
+        }
+        if (m < 3)
+            continue;
+        {
+            const int cls = class_of(0.5 * (l0 + l1));
+            for (i = 1; i + 1 < m && !pm2_dead; i++)
+                draw_piece(&poly[0], &poly[i], &poly[i + 1], cls);
+        }
     }
 }
 
@@ -1435,7 +1538,7 @@ static void send_poly(wv *v, int n)
     }
     PROF_SWITCH(PROF_D_SETUP);
     for (i = 1; i + 1 < n && !pm2_dead; i++)
-        piece(&v[0], &v[i], &v[i + 1], 0);
+        piece(&v[0], &v[i], &v[i + 1], 0), pm2_cut[cut_kind()].roots++;
     tris += (unsigned)(n - 2);
 }
 
@@ -1482,19 +1585,37 @@ static void cmid(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
 #undef M
 }
 
-/* Fog: a factor per vertex; split in clip space where it changes by more than a tenth (the TNT2's and SiS's) */
+/* Fog: a factor per vertex, which the chip (or a colour blend's slices) takes linear in screen space where GL's is
+   linear in the eye's space. Split in clip space where that would be off by more than 1/32 somewhere: along an edge
+   from w to r w with the factor changing by d, screen-linear is off by at most d (sqrt r - 1) / (sqrt r + 1). (The
+   TNT2's and SiS's split wherever the factor changed by a tenth: Toy Town's far cells, whose w hardly changes across
+   a triangle, 1.55 triangles each for nothing, pm2town.) */
 static void fog_split(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *prov, int depth)
 {
     float fa, fb, fc, lo, hi;
     dgl_cvtx ab, bc, ca;
     if (depth >= 3) {
+        pm2_cut[cut_kind()].fog_tris++;
         draw_triangle(a, b, c, prov);
         return;
     }
     fa = fog_factor(a->eye_d), fb = fog_factor(b->eye_d), fc = fog_factor(c->eye_d);
     lo = fa < fb ? fa : fb, lo = fc < lo ? fc : lo;
     hi = fa > fb ? fa : fb, hi = fc > hi ? fc : hi;
-    if (hi - lo <= 0.1f) {
+    {
+        const float wa = fabsf(a->w), wb = fabsf(b->w), wc = fabsf(c->w);
+        const float wl = wa < wb ? (wa < wc ? wa : wc) : (wb < wc ? wb : wc);
+        const float wh = wa > wb ? (wa > wc ? wa : wc) : (wb > wc ? wb : wc);
+        const float sr = wl > 0 ? sqrtf(wh / wl) : 1e9f;
+        /* (fog folded into a colour blend's alpha times the vertices' colour (fog_alpha, the colour not the same at
+           every corner): a product of two planes the slices take as one, so the tenth's splits as before) */
+        const int product = fog_alpha && (a->r != b->r || a->r != c->r || a->g != b->g || a->g != c->g
+                                          || a->b != b->b || a->b != c->b);
+        if (product ? hi - lo <= 0.1f : (hi - lo) * (sr - 1.0f) <= (sr + 1.0f) * (1.0f / 32.0f))
+            hi = lo;                    /* (off by 1/32 at most: drawn whole) */
+    }
+    if (hi - lo <= 0.0f) {
+        pm2_cut[cut_kind()].fog_tris++;
         draw_triangle(a, b, c, prov);
         return;
     }
@@ -1507,6 +1628,9 @@ static void fog_split(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, c
 
 static void tb_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, const dgl_cvtx *prov)
 {
+    pm2_cut[cut_kind()].tris_in++;
+    if (!fogging)
+        pm2_cut[cut_kind()].fog_tris++;
     if (fogging)
         fog_split(a, b, c, prov, 0);
     else
@@ -1538,6 +1662,7 @@ static void tb_polygon(const dgl_cvtx *v, int n, const dgl_cvtx *prov)
         return;
     }
     dgl_prims.tris_in += (unsigned)(n - 2);
+    pm2_cut[cut_kind()].tris_in += (uint32_t)(n - 2), pm2_cut[cut_kind()].fog_tris += (uint32_t)(n - 2);
     for (i = 0; i < n; i++)
         project(&v[i], &w[i], flat ? prov : &v[i]);
     send_poly(w, n);
@@ -1732,6 +1857,23 @@ static void stats(dgl_be_stats *s)
                     (unsigned long)(lum_falls - l0), (unsigned long)(pieces - p0));
             t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
             p0 = pieces;
+            {
+                static const char *const kind[3] = { "plain", "colour", "alpha" };
+                static pm2_cuts was[3];
+                int g;
+                for (g = 0; g < 3; g++)
+                    if (pm2_cut[g].chip != was[g].chip)
+                        DGL_ERR("DGL-PM2CUT %s tris=%lu fog_tris=%lu roots=%lu levels=%lu passes=%lu slices=%lu "
+                                "chip=%lu (since the last)", kind[g],
+                                (unsigned long)(pm2_cut[g].tris_in - was[g].tris_in),
+                                (unsigned long)(pm2_cut[g].fog_tris - was[g].fog_tris),
+                                (unsigned long)(pm2_cut[g].roots - was[g].roots),
+                                (unsigned long)(pm2_cut[g].cls - was[g].cls),
+                                (unsigned long)(pm2_cut[g].passes - was[g].passes),
+                                (unsigned long)(pm2_cut[g].slices - was[g].slices),
+                                (unsigned long)(pm2_cut[g].chip - was[g].chip));
+                memcpy(was, pm2_cut, sizeof was);
+            }
         }
     }
 }

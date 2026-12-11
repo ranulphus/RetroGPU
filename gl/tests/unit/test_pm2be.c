@@ -100,7 +100,9 @@ void pm2_3d_depth(int test, int func, int write)
         depth_log[ndepth++] = write;
 }
 void pm2_3d_dither(int on) { (void)on; }
-void pm2_3d_fog(int on, uint32_t rgb) { (void)on, (void)rgb; }
+static int model_fog;
+static uint32_t model_fogc;
+void pm2_3d_fog(int on, uint32_t rgb) { model_fog = on, model_fogc = rgb; }
 void pm2_3d_lut(int first, const uint32_t *argb, int n) { memcpy(lut + first, argb, sizeof *argb * (size_t)n); }
 void pm2_3d_stencil(int test, int func, int ref, int sfail, int dpfail, int dppass)
 {
@@ -206,6 +208,14 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
             }
             col[3] = (float)(v[top]->argb >> 24);
             memcpy(src, col, sizeof src);
+            if (model_fog) {                    /* (the chip's: the factor linear in screen space) */
+                float fv = 0;
+                for (i = 0; i < 3; i++)
+                    fv += wt[i] * v[i]->f;
+                for (k = 0; k < 3; k++)
+                    col[k] = fv * col[k] + (1 - fv) * (float)((model_fogc >> (16 - 8 * k)) & 255);
+                memcpy(src, col, sizeof src);
+            }
             if (tex_on) {
                 float t[4];
                 texel(uq / q, vq / q, t);
@@ -400,6 +410,149 @@ static const gv tri_odd[3] = {         /* (tri_a off the pixel grid: no centre o
 static const gv tri_white[3] = {
     { 4, 6, 1, 1, 1, 0.2f, 0.0f, 0.0f }, { 60, 10, 1, 1, 1, 1.0f, 1.0f, 0.0f }, { 20, 58, 1, 1, 1, 0.6f, 0.3f, 1.0f },
 };
+
+/* ---- Levels: a receding floor, each level of its texture a colour of its own ------------------------------------ */
+static dgl_texture lod_tex;
+
+static void lod_case(void)
+{
+    static const float world[4][5] = {          /* (x, y, z in the eye's space; s, t) */
+        { -1.0f, -1.0f, -1.1f, 0, 0 }, { 1.0f, -1.0f, -1.1f, 8, 0 }, { 1.0f, -1.0f, -30.0f, 8, 120 },
+        { -1.0f, -1.0f, -30.0f, 0, 120 } };
+    static const unsigned char level_rgb[7][3] = { { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 255, 255, 0 },
+                                                   { 0, 255, 255 }, { 255, 0, 255 }, { 255, 255, 255 } };
+    const float n = 1.0f, f = 100.0f;
+    dgl_cvtx c[4];
+    wv w[4];
+    int i, l, px, py, covered = 0, wrong = 0, far_off = 0, size = 64;
+    /* the texture: 64 x 64, its levels solid colours */
+    memset(&lod_tex, 0, sizeof lod_tex);
+    for (l = 0; size >= 1; l++, size /= 2) {
+        dgl_level *L = &lod_tex.level[l];
+        int k;
+        L->w = L->h = size, L->ifc = DGL_IF_RGB, L->ifmt = GL_RGB8;
+        L->rgba = (unsigned char *)malloc((size_t)size * size * 4);
+        for (k = 0; k < size * size; k++)
+            memcpy(L->rgba + 4 * k, level_rgb[l], 3), L->rgba[4 * k + 3] = 255;
+    }
+    lod_tex.max_level = l - 1;
+    lod_tex.min_filter = GL_NEAREST_MIPMAP_NEAREST, lod_tex.mag_filter = GL_NEAREST;
+    lod_tex.wrap_s = lod_tex.wrap_t = GL_REPEAT, lod_tex.dirty = 1;
+    bound = &lod_tex, all[0] = &lod_tex, nall = 1;
+    tex_reset(4096, 4096 + 512u * 1024u);
+    /* the floor through a 60-degree projection, square */
+    for (i = 0; i < 4; i++) {
+        const float cot = 1.7320508f;
+        memset(&c[i], 0, sizeof c[i]);
+        c[i].x = cot * world[i][0], c[i].y = cot * world[i][1];
+        c[i].z = (f + n) / (n - f) * world[i][2] + 2 * f * n / (n - f), c[i].w = -world[i][2];
+        c[i].r = c[i].g = c[i].b = c[i].a = 1, c[i].s = world[i][3], c[i].t = world[i][4], c[i].eye_d = 1;
+    }
+    background();
+    dgl_gl.blend = 0, dgl_gl.texture_2d = 1, env.mode = GL_REPLACE, dgl_gl.dirty = ~0u;
+    CHECK(tb_begin());
+    tb_triangle(&c[0], &c[1], &c[2], &c[2]);
+    tb_triangle(&c[0], &c[2], &c[3], &c[3]);
+    tb_end();
+    /* GL's level at each pixel: lambda there, from the triangle's own planes */
+    for (i = 0; i < 4; i++)
+        project(&c[i], &w[i], &c[i]);
+    for (py = 0; py < H; py++)
+        for (px = 0; px < W; px++) {
+            const int tri[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+            int k, got = -1;
+            for (k = 0; k < 2; k++) {
+                float x[3], y[3], wt[3];
+                planes P;
+                int e, want;
+                for (e = 0; e < 3; e++)
+                    x[e] = w[tri[k][e]].x, y[e] = w[tri[k][e]].y;
+                if (!weights(x, y, (float)px + 0.5f, (float)py + 0.5f, wt))
+                    continue;
+                planes_of(&P, &w[tri[k][0]], &w[tri[k][1]], &w[tri[k][2]]);
+                want = class_of(lambda_at(&P, (double)px + 0.5, (double)py + 0.5)) >> 1;
+                for (e = 0; e < 7; e++)
+                    if (fabsf(fb[py][px][0] - level_rgb[e][0]) < 2 && fabsf(fb[py][px][1] - level_rgb[e][1]) < 2
+                        && fabsf(fb[py][px][2] - level_rgb[e][2]) < 2)
+                        got = e;
+                covered++;
+                if (getenv("PM2BE_LOD") && (px % 8 == 0))
+                    fprintf(stderr, "  lod (%d,%d) want %d got %d lambda %.2f\n", px, py, want, got,
+                            lambda_at(&P, (double)px + 0.5, (double)py + 0.5));
+                if (got != want)
+                    wrong++, far_off += got < 0 || abs(got - want) > 1;
+                break;
+            }
+        }
+    /* (the class taken linear between the corners: off at some boundaries' pixels by a level at most) */
+    CHECK(covered > 500);
+    CHECK(wrong * 100 <= covered * 6);
+    CHECK(far_off == 0);
+    if (getenv("PM2BE_WHERE") || wrong * 100 > covered * 6 || far_off)
+        fprintf(stderr, "levels: %d of %d pixels at another level than GL's (%d more than one off)\n", wrong, covered,
+                far_off);
+    for (l = 0; l < DGL_MAX_LEVELS; l++)
+        free(lod_tex.level[l].rgba), lod_tex.level[l].rgba = NULL;
+    tex_drop(&lod_tex);
+    bound = NULL, nall = 0;
+}
+
+/* A receding floor hazed (white, untextured, linear fog to black over 0..30): the chip takes the factor linear in
+   screen space, GL in the eye's; fog_split cuts where that would be off by more than 1/32 */
+static void fog_floor_case(void)
+{
+    static const float world[4][3] = { { -1.0f, -1.0f, -1.1f }, { 1.0f, -1.0f, -1.1f }, { 1.0f, -1.0f, -30.0f },
+                                       { -1.0f, -1.0f, -30.0f } };
+    const float n = 1.0f, f = 100.0f;
+    dgl_cvtx c[4];
+    wv w[4];
+    int i, px, py, covered = 0;
+    float worst = 0;
+    for (i = 0; i < 4; i++) {
+        const float cot = 1.7320508f;
+        memset(&c[i], 0, sizeof c[i]);
+        c[i].x = cot * world[i][0], c[i].y = cot * world[i][1];
+        c[i].z = (f + n) / (n - f) * world[i][2] + 2 * f * n / (n - f), c[i].w = -world[i][2];
+        c[i].r = c[i].g = c[i].b = c[i].a = 1, c[i].eye_d = -world[i][2];
+    }
+    background();
+    bound = NULL;
+    dgl_gl.blend = 0, dgl_gl.texture_2d = 0, dgl_gl.fog = 1, dgl_gl.fog_mode = GL_LINEAR;
+    dgl_gl.fog_start = 0, dgl_gl.fog_end = 30;
+    dgl_gl.fog_color[0] = dgl_gl.fog_color[1] = dgl_gl.fog_color[2] = 0;
+    dgl_gl.dirty = ~0u;
+    CHECK(tb_begin());
+    tb_triangle(&c[0], &c[1], &c[2], &c[2]);
+    tb_triangle(&c[0], &c[2], &c[3], &c[3]);
+    tb_end();
+    for (i = 0; i < 4; i++)
+        project(&c[i], &w[i], &c[i]);
+    for (py = 0; py < H; py++)
+        for (px = 0; px < W; px++) {
+            const int tri[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+            int k;
+            for (k = 0; k < 2; k++) {
+                float x[3], y[3], wt[3], qd = 0, q = 0, gl;
+                int e;
+                for (e = 0; e < 3; e++)
+                    x[e] = w[tri[k][e]].x, y[e] = w[tri[k][e]].y;
+                if (!weights(x, y, (float)px + 0.5f, (float)py + 0.5f, wt))
+                    continue;
+                for (e = 0; e < 3; e++)                 /* (the eye's distance, perspective-correct) */
+                    qd += wt[e] * w[tri[k][e]].q * c[tri[k][e]].eye_d, q += wt[e] * w[tri[k][e]].q;
+                gl = 255.0f * (30.0f - qd / q) / 30.0f;
+                covered++;
+                if (fabsf(gl - fb[py][px][0]) > worst)
+                    worst = fabsf(gl - fb[py][px][0]);
+                break;
+            }
+        }
+    CHECK(covered > 500);
+    CHECK(worst <= 12.0f);              /* (1/32 a split's aim, three deep at most: 1.1 to 30 needs more) */
+    if (getenv("PM2BE_WHERE") || worst > 12.0f)
+        fprintf(stderr, "fog floor: worst %.1f of %d pixels\n", (double)worst, covered);
+    dgl_gl.fog = 0;
+}
 
 /* ---- The heap: what a frame's textures cost when they don't all fit -------------------------------------------- */
 static dgl_texture heap_tex[8];
@@ -630,12 +783,12 @@ void unit_run(void)
     if (e > 6.0f) fprintf(stderr, "white fog, ZERO, SRC_COLOR: worst %.1f\n", (double)e);
     texture(DGL_IF_RGB, GL_RGB8, 0);
     e = draw(tri_white, GL_DST_COLOR, GL_ZERO, GL_REPLACE, 1, 3, &twice);
-    CHECK(e <= 6.0f);
+    CHECK(e <= 9.0f);
     if (e > 6.0f) fprintf(stderr, "white fog, textured DST_COLOR, ZERO: worst %.1f\n", (double)e);
     dgl_gl.fog_color[0] = dgl_gl.fog_color[1] = dgl_gl.fog_color[2] = 0;
     e = draw(tri_white, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
-    CHECK(e <= 6.0f);
-    if (e > 6.0f) fprintf(stderr, "black fog, textured ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    CHECK(e <= 9.0f);                   /* (fog alone in the alpha: slices of 1/16, 1/32 of the haze at most) */
+    if (e > 9.0f) fprintf(stderr, "black fog, textured ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
     dgl_gl.fog = 0;
 
     /* Depth written by a pass set's last pass only */
@@ -646,5 +799,7 @@ void unit_run(void)
     CHECK(ndepth >= 4 && depth_log[ndepth - 1] == 1 && depth_log[ndepth - 2] == 0 && depth_log[ndepth - 3] == 0);
     dgl_gl.depth_test = 0;
     tex_drop(&gltex);
+    lod_case();
+    fog_floor_case();
     heap_cases();
 }

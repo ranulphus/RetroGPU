@@ -268,6 +268,11 @@ UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r5
               cpurate alpha0 pm2be
 UNIT_pm2be := src/backend/mga/vram.c
 build/host/test_pm2be: src/backend/pm2/backend.c $(MGAHAL)/hal/include/pm2/tri.h   # (the test includes the back end)
+# pm2town: GLBENCH's Toy Town (GTOWN.PAK) replayed through the Permedia 2 back end, its chip's triangles counted by
+# cause (a tool, not a test: build/host/pm2town ~/GLOSBench/build/data/GTOWN.PAK)
+build/host/pm2town: tests/unit/pm2town.c src/backend/pm2/backend.c src/backend/mga/vram.c $(MGAHAL)/hal/include/pm2/tri.h
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) $(HOST_CFLAGS) -O2 -o $@ tests/unit/pm2town.c src/backend/mga/vram.c -lm
 UNIT_cpurate := src/dgl/cpurate.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c

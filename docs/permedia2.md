@@ -828,3 +828,68 @@ GLQuake started from a batch ran in an NDOS machine. DOS-GL fell back to VBE (`t
 - The device says every refusal in a `DGL-PM2` line: the map's reason, or the ports still virtual.
 - The probes' `map` test names the reason.
 - Next time, a machine's refusal reads plainly instead of as VBE's missing mode.
+
+## Toy Town's pieces: where 25 K a frame came from, and the cuts (ed483b7's run, 2026-12-11)
+
+ed483b7 on the tualatin: GCANY 7.49 fps, GTOWN 3.41 (up from 0.5), conformance 76/76 at 16 bits. In GTOWN,
+DGL-PM2TEX showed ~25 K chip triangles a frame, ~6.7 K of GLBENCH's triangles a frame, and ~130 colour passes.
+
+**The replay.** `gl/tests/unit/pm2town.c` (`make -C gl build/host/pm2town`, then `build/host/pm2town GTOWN.PAK
+[frames=N] [lum] [split=0..4]`) replays Toy Town's world through the back end on the host, counting rather than
+drawing:
+- the pack's sky (dome, then clouds by alpha) and its cells (the base pass, then the lightmap page by DST_COLOR,
+  ZERO under white fog, beyond the fog's start hazed);
+- the camera at N times on the story's keyed flight; the props atlas alpha-tested;
+- not replayed: vehicles, people, trees and props' instances, the sun, glows and shadows.
+
+The back end counts each step by the kind of draw: plain, a colour blend's passes, blended by alpha. It also prints
+the counts on the card, as a `DGL-PM2CUT` line once a second.
+
+**ed483b7, a frame on average (24 frames, the world alone):**
+
+| kind | GL triangles | after fog's splits | drawn (culled out) | after the level splits | passes | slices | chip |
+|---|---|---|---|---|---|---|---|
+| plain | 4,437 | 6,881 (x1.55) | 1,718 | 13,074 (**x7.61**) | x1.00 | x1.00 | 13,074 |
+| colour | 1,794 | 2,145 (x1.20) | 873 | 3,975 (**x4.55**) | 10,605 (x2.67) | 11,726 (x1.11) | 12,846 |
+| alpha | 66 | 66 | 16 | 278 (x16.8) | | | 278 |
+
+Of ~26 K chip triangles:
+- **~21 K came from the level splits**: four-way, four deep wherever a triangle's corners wanted different
+  levels or filters;
+- ~2 K came from the colour passes themselves (three channels);
+- ~2 K came from fog's splits and the fogged lightmap pass's slices.
+
+**The cuts:**
+1. **A slice a level, not four-way splits.** A triangle is cut where GL's lambda crosses a class boundary (the
+   switch from magnification, each level's k + 0.5).
+   - The crossing is found along each edge by bisection on rho squared (`lod_cross`): lambda along an edge is far
+     from linear under perspective. A receding floor's runs from 3 to 12 over a third of its height.
+   - The crossings are joined straight across, and each slice is drawn with its middle's class.
+   - Edges are cut from their end with the lesser x, so neighbours agree.
+   - The host test's receding floor: 4.6% of its pixels one level off GL's per-pixel lambda, none more than one.
+   - `DGL_PM2_SPLIT=0` still gives one class per triangle (its centroid's).
+2. **Fog split only where it matters.** The chip takes the fog factor linear in screen space, GL in the eye's
+   space. Along an edge from w to r·w with the factor changing by d, screen-linear is off by at most
+   d·(√r − 1)/(√r + 1).
+   - A triangle is split where that exceeds 1/32. Far cells, whose w hardly changes, no longer split.
+   - The old rule (a change of a tenth) is kept where fog multiplies a varying vertex colour inside a colour
+     blend's alpha: a product of two planes, which the slices take as one.
+   - The host test's hazed floor (1.1 to 30 deep): worst 10.7 of 255.
+3. **A colour blend's fog-only slices at 1/16** (the haze off by 1/32 at most, about 8 of 255), not 1/32.
+
+**After, the same replay:**
+
+| kind | drawn | after levels | passes | slices | chip |
+|---|---|---|---|---|---|
+| plain | 1,473 | 2,002 (x1.36) | x1.00 | x1.00 | 2,002 |
+| colour | 730 | 840 (x1.15) | 1,638 (x1.95) | 1,953 (x1.19) | 2,268 |
+| alpha | 16 | 28 | | | 28 |
+
+That is about **4.3 K chip triangles a frame instead of 26 K** (−84%), and texture sends drop from 7,221 to 1,319
+a frame. The colour passes (x1.95) are now the largest multiplier left; `DGL_PM2_MODULATE=lum` takes them to one
+pass.
+
+**Not done: one CI8 copy with a LUT per pass.** It would save memory (1 byte a texel for a lightmap, not 3), but
+GTOWN's heap is now steady: no uploads a frame, one luminance fall-back in the run. It would cost three LUT loads
+(768 words) per lightmap draw, ~28 K words a frame. It's worth doing only if a game's heap is short with the
+three copies.
