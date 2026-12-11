@@ -77,6 +77,22 @@ void pm2_unmap(void)
     pm2.r0 = NULL;
 }
 
+int pm2_ports_real(uint8_t *was, uint8_t *seen)
+{
+    const uint8_t w = (uint8_t)(pm2_rd(PM2_R0_DAC_WRITE_ADDR) & 0xFFu), probe = (uint8_t)(w ^ 0xA5u);
+    uint8_t s, back;
+    sys_outb(0x3C8, probe);
+    s = (uint8_t)(pm2_rd(PM2_R0_DAC_WRITE_ADDR) & 0xFFu);
+    sys_outb(0x3C8, w);
+    back = (uint8_t)(pm2_rd(PM2_R0_DAC_WRITE_ADDR) & 0xFFu);
+    pm2_wr(PM2_R0_DAC_WRITE_ADDR, w);           /* (as found, whatever the ports are) */
+    if (was)
+        *was = w;
+    if (seen)
+        *seen = s;
+    return s == probe && back == w;
+}
+
 /* ---- The RAMDAC. X and NetBSD wait for room in the input FIFO before touching it (X's SLOW_WRITE); a short
    bounded wait here, none once the engine is dead (the RAMDAC's own registers don't go through the FIFO). */
 static void dac_room(void)

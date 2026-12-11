@@ -94,6 +94,15 @@ void pm2_sr_write(uint8_t index, uint8_t value)
     sr[index] = value;
 }
 uint8_t pm2_gr_read(uint8_t index) { return gr[index]; }
+static int ports_virtual;                       /* (a GLOS machine's virtual VGA: the mode set refuses) */
+int pm2_ports_real(uint8_t *was, uint8_t *seen)
+{
+    if (was)
+        *was = 0x40;
+    if (seen)
+        *seen = ports_virtual ? 0x40 : 0xE5;
+    return !ports_virtual;
+}
 void pm2_gr_write(uint8_t index, uint8_t value) { gr[index] = value; }
 static int syncs;
 int pm2_sync(uint32_t timeout_us) { (void)timeout_us; syncs++; return pm2_dead ? -1 : 0; }
@@ -560,6 +569,17 @@ static void test_set_restore(void)
     CHECK(step_pos("pll-locked-only-unblanked") >= 0);
     pll_needs_output = 0;
     pm2_text_mode();
+
+    /* the VGA's ports virtual (an NDOS machine): refused before any write */
+    card();
+    memcpy(before, r0, sizeof before);
+    ports_virtual = 1;
+    CHECK_EQ(pm2_set_mode(640, 480, 16), -1);
+    ports_virtual = 0;
+    CHECK_EQ(pm2_in_mode(), 0);
+    CHECK_EQ(norder, 1);                        /* (only the step's own note: nothing written) */
+    CHECK(step_pos("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)") >= 0);
+    CHECK_EQ(memcmp(before, r0, sizeof before), 0);
 
     /* a PLL that never locks: stopped, everything put back */
     card();

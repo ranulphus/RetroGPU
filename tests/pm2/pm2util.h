@@ -16,6 +16,12 @@
 #  define HX_BUILD_ID "unknown"
 #endif
 
+/* GLOS's window mark ("GLOS-GLW", NUL, version 1 in .data, as DOS-GL's programs carry it: gl/src/dgl/glos.c). GLOS
+   (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA ports are virtual until it goes full screen;
+   a marked one runs in the system VM with the card's own ports, which every Permedia 2 probe needs. `make glw-check`
+   checks the probes carry it. */
+__attribute__((used)) char __pm2_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 static FILE *pm2u_txt;
 static const char *pm2u_name = "PM2";
 
@@ -133,6 +139,18 @@ static int pm2u_start(const char *name)
           "FIFO room %lu", pm2.vendor, pm2.device_id, pm2.revision, pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys,
           (unsigned long)pm2.fb_phys, (unsigned long)pm2.ap1_phys, (unsigned long)(pm2.vram_bytes >> 10),
           (unsigned long)pm2.fifo_idle);
+    {
+        uint8_t was, seen;
+        const int real = pm2_ports_real(&was, &seen);
+        check("ports", real, "%s (port 3C8h written %02x: region 0's DAC write index read %02x, was %02x; put back)",
+              real ? "the VGA's ports are the card's" : "the VGA's ports aren't the card's: a GLOS machine's virtual "
+              "VGA? Stopped before any write; run it in GLOS's system VM (this program carries GLOS's window mark) "
+              "or plain DOS", was ^ 0xA5, seen, was);
+        if (!real) {
+            pm2_unmap();
+            return -1;
+        }
+    }
     return 0;
 }
 

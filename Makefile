@@ -193,6 +193,16 @@ DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
 # blend code, the LUT's formats, the chroma test), both against tests/pm2/pm2ref.c.
 DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
+# GLOS's window mark (GLOS-GLW in .data): GLOS (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA
+# ports are virtual until it goes full screen; the probes that drive a card's registers carry the mark and run in
+# GLOS's system VM with the card's own ports. `make glw-check` builds them and checks each carries it (the string,
+# its NUL and version 1: the mark itself, not a message naming it).
+GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
+            PM2TRI.EXE)
+.PHONY: glw-check
+glw-check: $(GLW_EXES)
+	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
+	  [ $$n -gt 0 ] || exit 1; done
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).

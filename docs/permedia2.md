@@ -464,3 +464,24 @@ is the owner's to see at the next session.
   - The PM2TRI-BLEND lines now list only the codes that don't simply write the source.
   - So far the chip's blending is SRC_ALPHA / ONE_MINUS_SRC_ALPHA, the destination kept, and (if Ramp confirms)
     ONE / ONE_MINUS_SRC_ALPHA. GL's additive and modulating blends (lightmaps) need another way: PM4's to plan.
+
+### Under GLOS: the window mark and the ports check (2026-12-11)
+
+GLOS from API 2.22 runs an unmarked DOS program in an NDOS machine whose VGA ports are virtual until it goes full
+screen. A raw-register probe there reads fakes: the SiS probes on the P3 did, the same day. Bench E still runs
+Dec 7's GLOS, but GLOS will update it.
+
+- **The mark:** every Permedia 2 probe (PM2PROBE, PM2MODE, PM2TWOD, PM2FLIP, PM2CURS, PM2TRI0, PM2TRI) carries
+  GLOS's window mark, "GLOS-GLW", NUL, version 1, in .data, as DOS-GL's programs do (`gl/src/dgl/glos.c`). So GLOS
+  runs them in its system VM with the card's own ports.
+- **`make glw-check`** builds them and checks that each carries the mark itself (the string with its NUL and version
+  byte, not a message naming it).
+- **The check at open:** `pm2_ports_real` writes port 3C8h (the VGA DAC's write index) with the value found XOR A5h,
+  reads region 0's copy of the same register (0x4000), then puts both back.
+  - It is one register on the card: PM1's state read found 40h there, where the BIOS's 64-entry text palette leaves
+    the VGA's index.
+  - A virtual VGA doesn't pass the write through, so the probes' `ports` test fails with a plain message and they stop
+    before any write.
+  - PM2PROBE still reads region 0, but not SR05 or GR09.
+  - `pm2_set_mode` refuses virtual ports too (`ports-virtual` step line), so a device built on the layer can't set
+    SR05 into a fake.

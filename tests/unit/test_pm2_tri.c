@@ -82,6 +82,7 @@ uint8_t pm2_sr_read(uint8_t index) { (void)index; return 0; }
 void pm2_sr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
 uint8_t pm2_gr_read(uint8_t index) { (void)index; return 0; }
 void pm2_gr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
+int pm2_ports_real(uint8_t *was, uint8_t *seen) { (void)was, (void)seen; return 1; }
 static uint32_t now_us;
 uint32_t sys_time_us(void) { return now_us += 3; }
 void sys_delay_us(uint32_t us) { now_us += us; }

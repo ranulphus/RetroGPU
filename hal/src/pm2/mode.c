@@ -483,6 +483,11 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
     if (!pm2.r0 || !pm2.fb || !m || !m->bpp)
         return -1;
     if (!in_mode) {
+        uint8_t was, seen;
+        if (!pm2_ports_real(&was, &seen)) {     /* (a GLOS machine's virtual VGA: SR05 would go to a fake) */
+            trace("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)", was, seen);
+            return -1;
+        }
         if (f)
             found = *f;
         else

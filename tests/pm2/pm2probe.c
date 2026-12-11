@@ -189,7 +189,13 @@ static const char *bar_kind(uint32_t b)
 }
 
 /* ---- Region 0 ---- */
+/* GLOS's window mark (as DOS-GL's programs carry it, gl/src/dgl/glos.c): GLOS (API 2.22 on) runs an unmarked DOS
+   program in an NDOS machine whose VGA ports are virtual until it goes full screen; marked, it runs in the system VM
+   with the card's own ports. `make glw-check` checks it is here. */
+__attribute__((used)) char __pm2_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+
 static volatile uint32_t *r0;
+static int ports_real = -1;             /* -1 not known (region 0 not read), 0 virtual, 1 the card's */
 
 static uint32_t rd0(uint32_t off)
 {
@@ -776,9 +782,22 @@ int main(int argc, char **argv)
         regs_ok = region0(bar0, &mem_kb, &sgram);
         if (id == 0x00093D3Du)
             say("PM2PROBE-DAC a Permedia 2v: its RAMDAC's index is 16 bits wide elsewhere; not read");
-        else if (regs_ok)
+        else if (regs_ok) {
+            /* (the VGA's ports the card's? port 3C8h written must show in region 0's DAC write index; put back) */
+            const uint8_t w = (uint8_t)(rd0(R0_DAC_WRITE_ADDR) & 0xFFu);
+            uint8_t seen, back;
+            sys_outb(0x3C8, (uint8_t)(w ^ 0xA5u));
+            seen = (uint8_t)(rd0(R0_DAC_WRITE_ADDR) & 0xFFu);
+            sys_outb(0x3C8, w);
+            back = (uint8_t)(rd0(R0_DAC_WRITE_ADDR) & 0xFFu);
+            dac_index(w);
+            ports_real = seen == (uint8_t)(w ^ 0xA5u) && back == w;
+            check("ports", ports_real, "%s (port 3C8h written %02x: region 0's DAC write index read %02x, was %02x; "
+                  "put back)", ports_real ? "the VGA's ports are the card's" : "the VGA's ports aren't the card's: a "
+                  "GLOS machine's virtual VGA? SR05 and GR09 not read; run it in GLOS's system VM (it carries its "
+                  "window mark) or plain DOS", w ^ 0xA5u, seen, w);
             ramdac();
-        else
+        } else
             say("PM2PROBE-DAC not read: region 0 did not read as a chip");
         if (r0) {
             sys_unmap_phys(r0, R0_MAP_BYTES);
@@ -787,7 +806,11 @@ int main(int argc, char **argv)
     }
 
     /* 4. SR05 and GR09 */
-    sr05 = vga_regs();
+    if (ports_real == 0) {
+        say("PM2PROBE-VGA not read: the ports are virtual (the ports test)");
+        sr05 = 0;
+    } else
+        sr05 = vga_regs();
 
     /* 5. VBE */
     ver = vbe_lines(bar1, bar2, &vbe_kb, &on1, &on2, &other);

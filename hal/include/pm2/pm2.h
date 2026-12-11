@@ -42,6 +42,12 @@ int  pm2_find(void);                /* 0: a Permedia 2 (TI's 104C:3D07 or 3Dlabs
 int  pm2_map(void);
 void pm2_unmap(void);
 uint32_t pm2_pci_read(int reg);
+/* Whether the VGA's I/O ports are the card's: port 3C8h written (the DAC's write index) must show in region 0's copy
+   of the same register (0x4000), then both put back as found. Under GLOS (API 2.22 on) an unmarked DOS program runs
+   in an NDOS machine whose VGA ports are virtual until it goes full screen: there the write doesn't reach the card.
+   1 real, 0 virtual; *was, *seen what region 0 read before and after the port's write of was ^ A5h. Done once, at the
+   first mode set too (pm2_set_mode refuses virtual ports). */
+int  pm2_ports_real(uint8_t *was, uint8_t *seen);
 #ifndef PM2_IO
 /* Region 0's direct registers. A read of the output FIFO (0x2000-0x2FFF) or of a graphics register (0x8000 up)
    is refused here (0xDEADDEAD): see pm2_sync and pm2_gp_read. */
