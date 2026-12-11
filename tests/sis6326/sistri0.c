@@ -5,19 +5,21 @@
  *   gouraud     one Gouraud triangle (red, green, blue corners at sixteenths of a pixel) into the screen, no Z:
  *               coverage against pixel centres at halves and at wholes (which the chip samples: SISTRI's xyb=),
  *               the colours against the plane through the vertices
- *   depth       three overlapping triangles at z 0.5, 0.25 and 0.75 (LESS, written), the Z buffer at 5 MB: which
- *               won each pixel, and the Z16 the chip wrote for each z (scale 65535 or 65536)
- *   z-high      whether that Z buffer above 4 MB was read and written there (its twin at 1 MB, a sentinel, unchanged)
+ *   depth       three overlapping triangles at z 0.5, 0.25 and 0.75 (LESS, written), the Z buffer at 1 MB: which
+ *               won each pixel, and the Z16 the chip wrote for each z (the P3: z x 32768)
+ *   z-wraps     the same with Z at 5 MB: the P3's chip wrote it at 1 MB instead (its twin): passes while it wraps
+ *   zrange      squares at z from -1 to 4: the Z16 for each (SISTRI0-ZRANGE), whether 0.5 + 1/65536 is told apart
+ *               from 0.5 and whether 1..2 reaches the upper half (16 bits by sis_3d_zmul 2)
  *   texture     one triangle textured (REPLACE, NEAREST) from a 64 x 64 RGB565 texture at 6 MB, its twin at 2 MB
  *               magenta: the texels against OpenGL's sampling, and whether any came from the twin (tex-high)
- *   dest-high   the Gouraud triangle drawn into a buffer at 7 MB (its twin at 3 MB a sentinel), read back by the CPU
+ *   dest-wraps  the Gouraud triangle drawn into a buffer at 7 MB: the P3's chip drew it at 3 MB (its twin)
  *   gouraud-15  (not with no15) in a 640x480x15 mode, the destination 555
  *   dest-8      (not with no8) in a 640x480x8 mode, the destination format 00 ("index or RGB 8bpp", no sub-codes):
  *               what the pixels hold (RGB332 counted), informational
  *
  *   SISTRI0 [xyb=F] [uvb=F] [prset] [notq] [nohigh] [no15] [no8]
  *
- *   xyb, uvb  sis_3d_xy_bias and sis_3d_uv_bias (0): added to x and y, and in texels to u and v
+ *   xyb, uvb  sis_3d_xy_bias (-0.5 by default: the chip samples at whole pixels) and sis_3d_uv_bias (0)
  *   prset     TenPRSET (8A00 D11, "primitive set-up enable", which neither driver sets) on, for a run where
  *             nothing draws
  *   notq      the Turbo Queue off
@@ -42,7 +44,7 @@
 #define H 480
 #define MB (1u << 20)
 
-static uint32_t zoff = 5 * MB, toff = 6 * MB, doff = 7 * MB;
+static uint32_t zoff = 1 * MB, toff = 6 * MB, doff = 7 * MB, zhigh = 5 * MB;
 static int pitch, nohigh;
 
 typedef struct { double x, y, z; uint32_t argb; } V;
@@ -146,21 +148,22 @@ static void gouraud_case(const char *name, uint32_t at)
             r.first[0] ? "; first: " : "", r.first);
 }
 
-static void depth_case(void)
+/* depth at Z low (zat = zoff) or, for z-wraps, at 5 MB with its twin at 1 MB a sentinel */
+static void depth_case(uint32_t zat, const char *name)
 {
     sis_vertex sv[3];
     sr_vertex rv[3];
     sr_result r;
     uint32_t twin_changed;
     int k;
-    sisrun_step("depth: the screen cleared, Z at %06lx = ffff by the CPU (its twin at %06lx a sentinel), three "
-                "triangles at z 0.5, 0.25, 0.75, LESS and written", (unsigned long)zoff,
-                (unsigned long)(zoff - (nohigh ? 0 : 4 * MB)));
+    const int high = zat >= SIS6326_LOW_BYTES;
+    sisrun_step("%s: the screen cleared, Z at %06lx = ffff by the CPU%s, three triangles at z 0.5, 0.25, 0.75, LESS "
+                "and written", name, (unsigned long)zat, high ? " (its twin 4 MB down a sentinel)" : "");
     clear_screen();
-    fill_words(zoff, (uint32_t)pitch * H, 0xFFFF);
-    if (!nohigh)
-        fill_words(zoff - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
-    sis_3d_zbuf(zoff, pitch);
+    fill_words(zat, (uint32_t)pitch * H, 0xFFFF);
+    if (high)
+        fill_words(zat - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
+    sis_3d_zbuf(zat, pitch);
     sis_3d_depth(1, SIS_Z_LESS, 1);
     sr_clear(0, 0xFFFF);
     sr.ztest = 1, sr.zfunc = SIS_Z_LESS, sr.zwrite = 1;
@@ -170,32 +173,85 @@ static void depth_case(void)
             break;
         sr_tri(&rv[0], &rv[1], &rv[2]);
     }
-    if (!synced("depth"))
+    if (!synced(name))
         return;
     sr_compare(sis.fb, pitch, 1, &r);
-    hx_test("depth", r.drawn > 1000 && r.cover < 300 && r.colour * 100 < r.drawn,
-            "%ld drawn; coverage %ld off, colour %ld beyond a step%s%s", r.drawn, r.cover, r.colour,
-            r.first[0] ? "; first: " : "", r.first);
+    if (!high)
+        hx_test(name, r.drawn > 1000 && r.cover < 300 && r.colour * 100 < r.drawn,
+                "%ld drawn; coverage %ld off, colour %ld beyond a step%s%s", r.drawn, r.cover, r.colour,
+                r.first[0] ? "; first: " : "", r.first);
     {   /* the Z16 written for each z, at a pixel inside each triangle's own area (the reference's winner) */
         static const int px[3][2] = { { 300, 130 }, { 320, 200 }, { 250, 80 } };    /* (each its triangle's alone, or
                                                                                          the nearest there) */
         int good = 0;
         for (k = 0; k < 3; k++) {
-            const uint16_t zz = *(volatile uint16_t *)(sis.fb + zoff + (uint32_t)px[k][1] * pitch + (uint32_t)px[k][0] * 2);
+            const uint16_t zz = *(volatile uint16_t *)(sis.fb + zat + (uint32_t)px[k][1] * pitch + (uint32_t)px[k][0] * 2);
             const double z = tris[k][0].z;
             hx_log("SISTRI0-Z z=%.3f at %d,%d: Z16 %04x (x 65535 = %04x, x 65536 = %04x)", z, px[k][0], px[k][1], zz,
                    (unsigned)(z * 65535), (unsigned)(z * 65536 > 65535 ? 65535 : z * 65536));
-            good += zz != 0xFFFF && (abs(zz - (int)(z * 65535)) <= 2 || abs(zz - (int)(z * 65536)) <= 2);
+            good += zz != 0xFFFF && (abs(zz - (int)(z * 32768)) <= 2 || abs(zz - (int)(z * 65535)) <= 2 ||
+                                     abs(zz - (int)(z * 65536)) <= 2);
         }
-        twin_changed = nohigh ? 0 : changed_words(zoff - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
-        if (!nohigh)
-            hx_test("z-high", good == 3 && twin_changed == 0, "%d of 3 Z values found at %06lx; %lu words of the twin "
-                    "at %06lx changed (%s)", good, (unsigned long)zoff, (unsigned long)twin_changed,
-                    (unsigned long)(zoff - 4 * MB), good == 3 && !twin_changed ? "the 3D engine reads and writes Z "
-                    "above 4 MB" : twin_changed ? "Z wrapped to the low 4 MB" : "Z not where it should be");
+        twin_changed = high ? changed_words(zat - 4 * MB, (uint32_t)pitch * H, 0x5A5A) : 0;
+        /* (the P3, 2026-12-11: Z at 5 MB lands at 1 MB: a wrap is what's expected now, and a change is news) */
+        if (high)
+            hx_test("z-wraps", good == 0 && twin_changed > 0, "%d of 3 Z values found at %06lx; %lu words of the twin "
+                    "at %06lx changed (%s)", good, (unsigned long)zat, (unsigned long)twin_changed,
+                    (unsigned long)(zat - 4 * MB), twin_changed && !good ? "Z wraps to the low 4 MB, as found before"
+                    : good == 3 && !twin_changed ? "the 3D engine now reads and writes Z above 4 MB" : "neither");
     }
     sis_3d_depth(0, SIS_Z_ALWAYS, 0);
     sr.ztest = sr.zwrite = 0;
+}
+
+/* zrange: what Z16 the chip writes for z across and past 0..1, and the step between neighbours: whether 1..2
+ * reaches the upper half (16 bits by sis_3d_zmul 2) and how fine the steps are. Squares of 12 x 12 at each z
+ * (ALWAYS, written), Z at zoff, each read back at its centre. */
+static void zrange_case(void)
+{
+    static const double zs[] = { 0, 1.0 / 65536, 1.0 / 32768, 3.0 / 65536, 0.25, 0.5, 0.5 + 1.0 / 65536,
+                                 0.5 + 1.0 / 32768, 0.75, 0.999, 1.0, 1.0 + 1.0 / 65536, 1.0 + 1.0 / 32768, 1.25, 1.5,
+                                 1.75, 1.99997, 2.0, 2.5, 4.0, -0.25, -1.0 };
+    const int n = (int)(sizeof zs / sizeof zs[0]);
+    char line[400];
+    int k, len, fine = 0, upper = 0;
+    sisrun_step("zrange: %d squares at z from -1 to 4 (ALWAYS, written), Z at %06lx, each read back", n,
+                (unsigned long)zoff);
+    clear_screen();
+    fill_words(zoff, (uint32_t)pitch * H, 0xAAAA);
+    sis_3d_zbuf(zoff, pitch);
+    sis_3d_depth(1, SIS_Z_ALWAYS, 1);
+    for (k = 0; k < n; k++) {
+        const float x0 = (float)(20 + (k % 11) * 50), y0 = (float)(40 + (k / 11) * 50);
+        sis_vertex v[4];
+        int i;
+        for (i = 0; i < 4; i++) {
+            memset(&v[i], 0, sizeof v[i]);
+            v[i].x = x0 + (i & 1 ? 12 : 0), v[i].y = y0 + (i & 2 ? 12 : 0), v[i].z = (float)zs[k], v[i].w = 1;
+            v[i].argb = 0xFF808080u, v[i].fs = 0xFF000000u;
+        }
+        (void)sis_tri(&v[0], &v[1], &v[2]);
+        (void)sis_tri(&v[1], &v[3], &v[2]);
+    }
+    if (!synced("zrange"))
+        return;
+    len = snprintf(line, sizeof line, "SISTRI0-ZRANGE");
+    for (k = 0; k < n; k++) {
+        const int x = 20 + (k % 11) * 50 + 6, y = 40 + (k / 11) * 50 + 6;
+        const uint16_t zz = *(volatile uint16_t *)(sis.fb + zoff + (uint32_t)y * pitch + (uint32_t)x * 2);
+        len += snprintf(line + len, sizeof line - (size_t)len, " %.6g:%04x", zs[k], zz);
+        if (k == 5)
+            fine = zz;                      /* (0.5) */
+        if (k == 6)
+            fine = zz != fine ? 2 : 1;      /* (0.5 + 1/65536 told apart from 0.5: 16 bits there) */
+        if (k == 14)
+            upper = zz;                     /* (1.5) */
+    }
+    hx_log("%s", line);
+    hx_test("zrange", 1, "z 0.5 + 1/65536 %s 0.5; z 1.5 wrote %04x (%s)", fine == 2 ? "told apart from" :
+            "the same as", upper, upper >= 0xBF00 && upper <= 0xC100 ? "1..2 reaches the upper half: 16 bits by zmul 2"
+            : "1..2 doesn't extend the range");
+    sis_3d_depth(0, SIS_Z_ALWAYS, 0);
 }
 
 static void texture_case(void)
@@ -256,15 +312,26 @@ static void texture_case(void)
 static void dest_high_case(void)
 {
     uint32_t twin;
-    sisrun_step("dest-high: %06lx (600 KB) = 0 and its twin at %06lx = 5a5a by the CPU, the Gouraud triangle drawn "
-                "into %06lx, read back", (unsigned long)doff, (unsigned long)(doff - 4 * MB), (unsigned long)doff);
+    sisrun_step("dest-wraps: %06lx (600 KB) = 0 and its twin at %06lx = 5a5a by the CPU, the Gouraud triangle "
+                "drawn into %06lx, both read back", (unsigned long)doff, (unsigned long)(doff - 4 * MB),
+                (unsigned long)doff);
     fill_words(doff, (uint32_t)pitch * H, 0);
     fill_words(doff - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
     sis_3d_target(doff, pitch, 16, W, H);
-    gouraud_case("dest-high", doff);
+    {
+        sis_vertex sv[3];
+        sr_vertex rv[3];
+        to_vertices(tris[0], sv, rv, 0);
+        sis_3d_texture(NULL);
+        sis_3d_depth(0, SIS_Z_ALWAYS, 0);
+        if (sis_tri(&sv[0], &sv[1], &sv[2]) < 0 || !synced("dest-wraps"))
+            return;
+    }
     twin = changed_words(doff - 4 * MB, (uint32_t)pitch * H, 0x5A5A);
-    hx_log("SISTRI0-DEST %lu words of the twin at %06lx changed (%s)", (unsigned long)twin,
-           (unsigned long)(doff - 4 * MB), twin ? "the destination wraps to the low 4 MB" : "unchanged");
+    hx_test("dest-wraps", twin > 50000 && changed_words(doff, (uint32_t)pitch * H, 0) == 0, "%lu words of the twin at "
+            "%06lx changed, %lu at %06lx (%s)", (unsigned long)twin, (unsigned long)(doff - 4 * MB),
+            (unsigned long)changed_words(doff, (uint32_t)pitch * H, 0), (unsigned long)doff,
+            twin ? "the destination wraps to the low 4 MB, as found before" : "news: not wrapped");
     sis_3d_target(0, pitch, 16, W, H);
 }
 
@@ -325,7 +392,7 @@ int main(int argc, char **argv)
     hx_log("SISTRI0-ARGS xyb=%.3f uvb=%.3f prset=%d queue %s, Z/texture %s", sis_3d_xy_bias, sis_3d_uv_bias, prset,
            sis_tq_wanted ? "on" : "off", nohigh ? "low (1 MB, 2 MB)" : "high (5 MB, 6 MB)");
     if (nohigh)
-        zoff = 1 * MB, toff = 2 * MB;
+        toff = 2 * MB;
     if (sisrun_open() < 0)
         return 1;
     if (sr_init(W, H) < 0 || sisrun_mode(W, H, 16, &m) < 0) {
@@ -337,7 +404,7 @@ int main(int argc, char **argv)
         sisrun_step("the 8 MB window (SR21 D7) checked: the CPU reaches the upper 4 MB");
         if (!sis_open_upper()) {
             hx_log("SISTRI0-UPPER the upper 4 MB isn't reachable: Z and the texture in the low 4 MB");
-            nohigh = 1, zoff = 1 * MB, toff = 2 * MB;
+            nohigh = 1, toff = 2 * MB;
         }
     }
     sisrun_step("3D on: SR39 D2, the queue split for 3D (SR3C = 3)%s", prset ? ", TenPRSET" : "");
@@ -357,7 +424,11 @@ int main(int argc, char **argv)
     clear_screen();
     gouraud_case("gouraud", 0);
     if (!sis_dead)
-        depth_case();
+        depth_case(zoff, "depth");
+    if (!sis_dead && !nohigh)
+        depth_case(zhigh, "z-wraps");
+    if (!sis_dead)
+        zrange_case();
     if (!sis_dead)
         texture_case();
     if (!sis_dead && !nohigh)

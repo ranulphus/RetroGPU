@@ -223,6 +223,19 @@ static void state_registers(void)
     CHECK_EQ(r32(SIS_3D_CLIP_TB), 479u);
     CHECK_EQ(r32(SIS_3D_CLIP_LR), 639u);
     CHECK_EQ(r32(SIS_3D_ENABLE), SIS_EN_ZTEST | SIS_EN_ZWRITE | SIS_EN_ATEST | SIS_EN_BLEND | SIS_EN_FOG);
+    /* a destination without alpha: OpenGL's alpha 1 (DST_ALPHA -> ONE, ONE_MINUS_DST_ALPHA -> ZERO, SATURATE ->
+       ZERO), unless raw */
+    sis_3d_blend(1, SIS_BF_DST_ALPHA, SIS_BF_INV_DST_ALPHA);
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ(r32(SIS_3D_MISC2), (uint32_t)SIS_BF_ZERO << 28 | (uint32_t)SIS_BF_ONE << 24);
+    sis_3d_blend(1, SIS_BF_SRC_ALPHA_SAT, SIS_BF_DST_ALPHA);
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ(r32(SIS_3D_MISC2), (uint32_t)SIS_BF_ONE << 28 | (uint32_t)SIS_BF_ZERO << 24);
+    sis_3d_blend_raw = 1;
+    sis_3d_blend(1, SIS_BF_INV_DST_ALPHA, SIS_BF_DST_ALPHA);
+    CHECK_EQ(send(&v[0], &v[1], &v[2]), 0);
+    CHECK_EQ(r32(SIS_3D_MISC2), (uint32_t)SIS_BF_DST_ALPHA << 28 | (uint32_t)SIS_BF_INV_DST_ALPHA << 24);
+    sis_3d_blend_raw = 0;
     sis_3d_fog(0, 0), sis_3d_alpha_test(0, 0, 0), sis_3d_blend(0, 1, 0);
     want_fs = 0;
 

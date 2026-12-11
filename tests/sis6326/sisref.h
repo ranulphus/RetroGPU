@@ -4,7 +4,8 @@
  * perspective-correct when asked); textures sampled as OpenGL samples them (NEAREST, LINEAR, the level from the
  * footprint, wrap, mirror or clamp to the edge); then the environment, fog by the vertices' factors, the alpha
  * test, the Z test, blending by the chip's factor codes, and the colour truncated to 565 or 555. Pixels a hair from
- * a decision (Z or alpha within 2) are left out of the comparison. */
+ * a decision (Z within 2, alpha within 4: the chip's interpolation is a few units off on thin triangles) are left
+ * out of the comparison. */
 #ifndef SISREF_H
 #define SISREF_H
 #include <stdint.h>
@@ -16,7 +17,10 @@ typedef struct {
     double centre;                  /* where a pixel is sampled, in vertex coordinates: 0.5 (OpenGL's) or 0 */
     int ztest, zfunc, zwrite;       /* the chip's codes (SIS_Z_*) */
     int zscale;                     /* Z16 = floor(z x zscale), 65535 or 65536 (clamped) */
-    int blend, src, dst;            /* SIS_BF_* */
+    int blend, src, dst;            /* SIS_BF_*; BOTH_(INV_)SRC_ALPHA as the source set the destination's too
+                                       (Direct3D's: the P3 showed it) */
+    int dst_alpha;                  /* the destination's alpha for DST_ALPHA and friends: 255 (OpenGL's for 565, the
+                                       layer's remap) or 0 (the chip's own reading, sis_3d_blend_raw) */
     int atest, afunc, aref;
     int fog, fog_inverted;          /* inverted: 255 = all fog */
     uint32_t fogc;
@@ -25,7 +29,8 @@ typedef struct {
     uint32_t *texel[10];            /* each level as ARGB8888, rows of its width */
 } sr_state;
 
-typedef struct { long drawn, cover, colour, hist[4]; char first[128]; } sr_result;
+typedef struct { long drawn, cover, colour, hist[4], expected; char first[128]; } sr_result;
+/* (expected: the reference's drawn pixels; a case drawing nothing passes when the card drew nothing either) */
 
 extern sr_state sr;
 extern uint16_t *sr_col, *sr_z;

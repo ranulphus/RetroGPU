@@ -20,7 +20,7 @@ int sr_init(int w, int h)
     sr_col = malloc((size_t)w * (size_t)h * 2);
     sr_z = malloc((size_t)w * (size_t)h * 2);
     sr_mask = malloc((size_t)w * (size_t)h);
-    sr.bpp = 16, sr.centre = 0.5, sr.zscale = 65536;
+    sr.bpp = 16, sr.centre = 0.5, sr.zscale = 65536, sr.dst_alpha = 255;
     return sr_col && sr_z && sr_mask ? 0 : -1;
 }
 
@@ -30,6 +30,7 @@ void sr_reset(int bpp)
     const int zscale = sr.zscale;
     memset(&sr, 0, sizeof sr);
     sr.bpp = bpp, sr.centre = centre, sr.zscale = zscale ? zscale : 65536;
+    sr.dst_alpha = 255;
 }
 
 void sr_clear(uint16_t colour, uint16_t z)
@@ -250,7 +251,7 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
             }
             if (sr.atest) {
                 const double al = clampd(col[3], 0, 255);
-                if (fabs(al - sr.aref) <= 2)
+                if (fabs(al - sr.aref) <= 4)
                     hair = 1;
                 if (!hair && !cmp(sr.afunc, floor(al), sr.aref))
                     continue;
@@ -268,12 +269,13 @@ void sr_tri(const sr_vertex *a, const sr_vertex *b, const sr_vertex *c)
                 sr_z[at] = (uint16_t)zq;
             if (sr.blend) {
                 double d[4], s[4], o[3];
+                const int dcode = sr.src == 11 || sr.src == 12 ? sr.src : sr.dst;    /* (BOTH_*: both factors) */
                 unpack(sr_col[at], d);
-                d[3] = 255;
+                d[3] = sr.dst_alpha;
                 for (i = 0; i < 4; i++)
                     s[i] = clampd(col[i], 0, 255);
                 for (i = 0; i < 3; i++)
-                    o[i] = s[i] * factor(sr.src, 1, s, d, i) + d[i] * factor(sr.dst, 0, s, d, i);
+                    o[i] = s[i] * factor(sr.src, 1, s, d, i) + d[i] * factor(dcode, 0, s, d, i);
                 col[0] = o[0], col[1] = o[1], col[2] = o[2];
             }
             sr_col[at] = sr_pack(col[0], col[1], col[2]);
@@ -293,6 +295,8 @@ void sr_compare(const volatile uint8_t *fb, int pitch, int tol, sr_result *o)
             int dr, dg, db;
             if (sr_mask[at] == 2)
                 continue;
+            if (sr_mask[at] == 1)
+                o->expected++;
             if (!sr_mask[at]) {
                 if (got != want && o->cover++ == 0)
                     snprintf(o->first, sizeof o->first, "coverage at %d,%d: %04x, want %04x (none)", x, y, got, want);

@@ -10,7 +10,10 @@
  *   0 .. SIS_STAGING_OFF          the caller's (front and back buffers, off-screen surfaces)
  *   SIS_STAGING_OFF, 64 KB        the layer's staging: images and mono bitmaps the CPU writes for the engine
  *   SIS_TQ_OFF, 32 KB             the Turbo Queue (SR2C = 126)
- *   SIS_CURSOR_OFF, 1 KB          the cursor's image (SR38[7:4] = F, pattern F: X.Org's place) */
+ *   SIS_CURSOR_OFF, 1 KB          the cursor's image (SR38[7:4] = F, pattern F: X.Org's place)
+ * and above 4 MB (through SR21 D7, which the BIOS's VBE mode sets itself) only what the 3D engine reads as
+ * textures: the 3D engine's Z and colour writes wrap at 4 MB as the 2D engine does, its texture reads don't (the
+ * P3's SISTRI0, 2026-12-11). So colour buffers and Z go low, textures high. */
 #ifndef SIS6326_SIS6326_H
 #define SIS6326_SIS6326_H
 #include <stdint.h>
@@ -233,9 +236,18 @@ void sis_3d_extra_enables(uint32_t bits);                  /* (probes: enables O
 int  sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c);
 int  sis_3d_sync(uint32_t timeout_us);     /* both engines idle and their queues empty: 0, or -1 (sis_dead) */
 uint32_t sis_3d_status(void);              /* TSTATUS as read now */
-/* The open conventions as numbers, for the probes to try: added to x and y (pixel centres: 0 sends the caller's
- * window coordinates as Utah-GLX did; -0.5 is Mesa's 6326 code's), and texels added to u and v */
-extern float sis_3d_xy_bias, sis_3d_uv_bias;
+/* The conventions as numbers. sis_3d_xy_bias is added to x and y: -0.5 by default, since the chip samples pixels at
+ * whole coordinates (the P3's SISTRI0: OpenGL's centres at halves then match exactly). sis_3d_uv_bias is texels
+ * added to u and v (0; SISTRI's texdiag measures it). sis_3d_zmul multiplies z before it is sent: the chip writes
+ * Z16 = z x 32768 for z in 0..1 (SISTRI0's zrange says whether 1..2 reaches 65535, i.e. 16 bits with zmul 2) */
+extern float sis_3d_xy_bias, sis_3d_uv_bias, sis_3d_zmul;
+/* A texture-only offset in pixels (0, 0): u and v moved by their gradients times it, as if the chip sampled the
+ * texture that far from where it samples the colour (SISTRI's texdiag measures it) */
+extern float sis_3d_tex_dx, sis_3d_tex_dy;
+/* 1: the blend codes as given; 0 (the default): a destination without alpha (565, 555, 8 bits), which the chip
+ * reads as alpha 0, gets OpenGL's alpha 1 (DST_ALPHA sent as ONE, ONE_MINUS_DST_ALPHA and SRC_ALPHA_SATURATE as
+ * ZERO) */
+extern int sis_3d_blend_raw;
 /* What the last sis_tri sent (for the host tests and the probes' logs) */
 extern uint32_t sis_3d_last_primset;
 extern uint32_t sis_3d_triangles, sis_3d_queue_waits;

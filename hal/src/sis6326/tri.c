@@ -14,14 +14,19 @@
 #include "mga/sys.h"
 #include <string.h>
 
-float sis_3d_xy_bias, sis_3d_uv_bias;
+/* (the P3, 2026-12-11: the chip samples pixels at whole coordinates, so OpenGL's centres need -0.5) */
+float sis_3d_xy_bias = -0.5f, sis_3d_uv_bias;
+float sis_3d_zmul = 1.0f;
+float sis_3d_tex_dx, sis_3d_tex_dy;
+int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
 
 static struct {
-    uint32_t zset, zbase, dset, dbase, aset, misc2, fog, clip_tb, clip_lr;
+    uint32_t zset, zbase, dset, dbase, aset, fog, clip_tb, clip_lr;
     uint32_t tex1, tex2, tex4, texbase[10], texpitch[5], border;
     int ztest, zwrite, atest, blend, fog_on, spec, dither, flat, tex_on, persp, extra;
+    int src, dst, dst_alpha;                /* (the blend's codes; whether the destination keeps alpha) */
     int dirty, clear_cache;
     float tw, th;                           /* the texture's size, for sis_3d_uv_bias */
 } st;
@@ -79,7 +84,7 @@ int sis_3d_begin(void)
         (void)sis_tq(1);
     sis_queue_credits = 0;
     memset(&st, 0, sizeof st);
-    st.misc2 = (uint32_t)SIS_BF_INV_SRC_ALPHA << 28 | (uint32_t)SIS_BF_SRC_ALPHA << 24;    /* (Utah-GLX's default) */
+    st.src = SIS_BF_SRC_ALPHA, st.dst = SIS_BF_INV_SRC_ALPHA;    /* (Utah-GLX's default, off) */
     st.dirty = 1;
     return 0;
 }
@@ -103,6 +108,7 @@ void sis_3d_target(uint32_t off, int pitch_bytes, int bpp, int w, int h)
 {
     st.dset = SIS_DSET_COPY_PEN | (bpp == 16 ? SIS_DSET_565 : bpp == 15 ? SIS_DSET_555 : SIS_DSET_8) |
               ((uint32_t)pitch_bytes & 0x3FFFu);
+    st.dst_alpha = 0;                       /* (565, 555 and 8 bits keep none) */
     st.dbase = off & 0x7FFFFFu;
     st.clip_tb = 0u << 13 | (uint32_t)((h - 1) & 0x1FFF);
     st.clip_lr = 0u << 13 | (uint32_t)((w - 1) & 0x1FFF);
@@ -125,9 +131,21 @@ void sis_3d_depth(int test, int func, int write)
 
 void sis_3d_blend(int on, int src, int dst)
 {
-    st.blend = on;
-    st.misc2 = ((uint32_t)dst & 15u) << 28 | ((uint32_t)src & 15u) << 24;
+    st.blend = on, st.src = src, st.dst = dst;
     st.dirty = 1;
+}
+
+/* The blend register. A destination without alpha reads alpha 0 on this chip (the P3's SISTRI: DST_ALPHA blacked
+ * the source out, INV_DST_ALPHA kept the destination whole), where OpenGL takes 1: so DST_ALPHA is sent as ONE,
+ * ONE_MINUS_DST_ALPHA as ZERO and SRC_ALPHA_SATURATE (min(As, 1 - Ad) = 0) as ZERO, unless sis_3d_blend_raw */
+static uint32_t blend_reg(void)
+{
+    int s = st.src, d = st.dst;
+    if (!st.dst_alpha && !sis_3d_blend_raw) {
+        s = s == SIS_BF_DST_ALPHA ? SIS_BF_ONE : s == SIS_BF_INV_DST_ALPHA || s == SIS_BF_SRC_ALPHA_SAT ? SIS_BF_ZERO : s;
+        d = d == SIS_BF_DST_ALPHA ? SIS_BF_ONE : d == SIS_BF_INV_DST_ALPHA ? SIS_BF_ZERO : d;
+    }
+    return ((uint32_t)d & 15u) << 28 | ((uint32_t)s & 15u) << 24;
 }
 
 /* The alpha test needs no alpha buffer: the format field says A8, the pitch 0 (the buffer stays off) */
@@ -222,7 +240,7 @@ static int emit(void)
     sis_wr32(SIS_3D_ZBASE, st.zbase);
     sis_wr32(SIS_3D_ASET, st.aset);
     sis_wr32(SIS_3D_MISC1, 0);
-    sis_wr32(SIS_3D_MISC2, st.misc2);
+    sis_wr32(SIS_3D_MISC2, blend_reg());
     sis_wr32(SIS_3D_FOG, st.fog);
     sis_wr32(SIS_3D_ENABLE, enables());
     sis_wr32(SIS_3D_DSET, st.dset);
@@ -243,7 +261,7 @@ static uint32_t fbits(float f)
 int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
 {
     const sis_vertex *v[3];
-    float x[3], y[3], area;
+    float x[3], y[3], area, su[3], sv[3];
     int s[3], t, i, dir, flat_pos = 0;
     uint32_t prim;
     if (sis_dead || !sis.d3)
@@ -277,6 +295,21 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
                     : SIS_PRIM_GOURAUD);
     if (st.dirty && emit() < 0)
         return -1;
+    {   /* (a texture-only offset in pixels, through the triangle's u and v gradients: SISTRI's texdiag) */
+        float tu[3], tv[3];
+        for (i = 0; i < 3; i++)
+            tu[i] = v[i]->u + sis_3d_uv_bias / (st.tw > 0 ? st.tw : 1), tv[i] = v[i]->v + sis_3d_uv_bias / (st.th > 0 ? st.th : 1);
+        if (st.tex_on && (sis_3d_tex_dx != 0.0f || sis_3d_tex_dy != 0.0f)) {
+            const float e1x = x[1] - x[0], e1y = y[1] - y[0], e2x = x[2] - x[0], e2y = y[2] - y[0];
+            const float du1 = tu[1] - tu[0], du2 = tu[2] - tu[0], dv1 = tv[1] - tv[0], dv2 = tv[2] - tv[0];
+            const float dudx = (du1 * e2y - du2 * e1y) / area, dudy = (e1x * du2 - e2x * du1) / area;
+            const float dvdx = (dv1 * e2y - dv2 * e1y) / area, dvdy = (e1x * dv2 - e2x * dv1) / area;
+            for (i = 0; i < 3; i++)
+                tu[i] += dudx * sis_3d_tex_dx + dudy * sis_3d_tex_dy, tv[i] += dvdx * sis_3d_tex_dx + dvdy * sis_3d_tex_dy;
+        }
+        for (i = 0; i < 3; i++)
+            su[i] = tu[i], sv[i] = tv[i];
+    }
     if (room(2u + 3u * (4u + (st.fog_on || st.spec ? 1u : 0u) + (st.tex_on ? 3u : 0u))) < 0)
         return -1;
     sis_wr32(SIS_3D_PRIMSET, prim);
@@ -284,12 +317,12 @@ int sis_tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
         const uint32_t base = SIS_3D_VERTEX(i);
         if (st.fog_on || st.spec)
             sis_wr32(base + SIS_3D_V_FS, v[i]->fs);
-        sis_wr32(base + SIS_3D_V_Z, fbits(v[i]->z));
+        sis_wr32(base + SIS_3D_V_Z, fbits(v[i]->z * sis_3d_zmul));
         sis_wr32(base + SIS_3D_V_X, fbits(x[i]));
         sis_wr32(base + SIS_3D_V_Y, fbits(y[i]));
         if (st.tex_on) {
-            sis_wr32(base + SIS_3D_V_U, fbits(v[i]->u + sis_3d_uv_bias / st.tw));
-            sis_wr32(base + SIS_3D_V_V, fbits(v[i]->v + sis_3d_uv_bias / st.th));
+            sis_wr32(base + SIS_3D_V_U, fbits(su[i]));
+            sis_wr32(base + SIS_3D_V_V, fbits(sv[i]));
             sis_wr32(base + SIS_3D_V_W, fbits(v[i]->w));
         }
         sis_wr32(base + SIS_3D_V_ARGB, v[i]->argb);         /* (vertex c's fires the engine) */
