@@ -1995,19 +1995,21 @@ static void nat_send(const nlay *L)
  * 0..its highest index packed once into video memory and drawn from there, indices only, while nothing they came from
  * changed (the buffers' generations, the arrays' layout, the current values standing for arrays that are off, the
  * packed layout). The card transforms, so nothing in the copy depends on the matrices (the NV10's cache does).
- * Full: everything kept goes once the chip has drawn. DGL_TNL_VBO=0: every draw streamed. */
-#define BC_SLOTS 1024
+ * Full: everything kept goes once the chip has drawn (counted: bc_drops). DGL_TNL_VBO=0: every draw streamed.
+ * The block at most a third of the textures' heap, from 64 MB down to 4 MB, with a slot for each 16 KB of it: a 256 MB card's
+ * 64 MB and 4096 copies hold a whole flight's worth (PilotIslands, 2026-12-11: 16 MB dropped every second or two). */
+#define BC_SLOTS_PER (16u << 10)
 #define BC_HASH 2048
 typedef struct {
     struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size, en; } a[5];
     float cur[13];
     int comps[16];
 } bkey;
-static struct { bkey k; uint32_t off, nv; int live, next; unsigned nf; } bc[BC_SLOTS];   /* (nf: a position in the
-                                                 * copy not finite, bit 31) */
-static int bc_head[BC_HASH], bc_on = -1, bc_count;
-static uint32_t bc_block, bc_bytes, bc_used;
-static unsigned long bc_hits, bc_made;
+static struct bcent { bkey k; uint32_t off, nv; int live, next; unsigned nf; } *bc;   /* (nf: a position in the
+                                                 * copy not finite, bit 31; bc_slots of them, with the block) */
+static int bc_head[BC_HASH], bc_on = -1, bc_count, bc_slots;
+static uint32_t bc_block, bc_bytes, bc_used, bc_heap;
+static unsigned long bc_hits, bc_made, bc_drops;
 
 static int bc_arr(bkey *k, int n, const dgl_array *a, int needed)
 {
@@ -2097,9 +2099,20 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
             break;
         }
     if (!bc_block) {
-        for (bc_bytes = 16u << 20; bc_bytes >= (4u << 20); bc_bytes >>= 1)
+        uint32_t want = 64u << 20;
+        while (want > (4u << 20) && want > bc_heap / 3u)   /* (a third: a 256 MB card's heap is just under 256) */
+            want >>= 1;
+        for (bc_bytes = want; bc_bytes >= (4u << 20); bc_bytes >>= 1)
             if (dgl_vram_alloc(bc_bytes + 256u, &bc_block) == 0)
                 break;
+        if (bc_block) {
+            bc_slots = (int)(bc_bytes / BC_SLOTS_PER);
+            free(bc);
+            if (!(bc = (struct bcent *)malloc((size_t)bc_slots * sizeof *bc))) {
+                dgl_vram_free(bc_block);
+                bc_block = 0;
+            }
+        }
         if (!bc_block) {
             bc_on = 0;
             return 0;
@@ -2107,11 +2120,12 @@ static uint32_t bc_get(const bkey *k, GLint vmax, int fl, const nlay *L, uint32_
     }
     if (bytes > bc_bytes / 4u)
         return 0;
-    if (bc_used + bytes > bc_bytes || bc_count == BC_SLOTS) {
+    if (bc_used + bytes > bc_bytes || bc_count == bc_slots) {
         if (tnt2_sync(1000000) != 0)            /* (full: everything kept goes, once the chip has drawn from it) */
             return 0;
         memset(bc_head, 0, sizeof bc_head);
         bc_used = 0, bc_count = 0;
+        bc_drops++;
     }
     slot = bc_count;
     off = ((bc_block + 255u) & ~255u) + bc_used;
@@ -3590,6 +3604,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     q_block = q_off = 0;                        /* (D9: the queries' reports too) */
     slot_next = 0, slot_cur = -1;
     dgl_vram_init(fp_area + SLOTS * SLOT_BYTES, end);
+    bc_heap = end > fp_area + SLOTS * SLOT_BYTES ? end - (fp_area + SLOTS * SLOT_BYTES) : 0;   /* (the cache's size) */
 }
 
 static void stats(dgl_be_stats *s)
@@ -3609,8 +3624,9 @@ static void stats(dgl_be_stats *s)
                  (unsigned long)(tnt2_ring_words - w0), (unsigned long)(tnt2_ring_waits - n0),
                  (unsigned long)((tnt2_ring_wait_us - us0) / 1000u), (unsigned long)((sys_time_us() - t0) / 1000u),
                  tnl_draws_n, tnl_streamed_n);
-        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made; refused: primitive %lu, state %lu, flat %lu, program %lu",
-                 bc_hits, bc_made, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
+        DGL_WARN("DGL-NVRING buffer copies: %lu hits, %lu made, %lu full drops (%lu KB, %d slots); refused: primitive "
+                 "%lu, state %lu, flat %lu, program %lu", bc_hits, bc_made, bc_drops, (unsigned long)(bc_bytes >> 10),
+                 bc_slots, tnl_no[0], tnl_no[1], tnl_no[2], tnl_no[3]);
         DGL_WARN("DGL-NVRING vertex and index bytes into video memory %lu over the second; index copies: %lu hits, %lu "
                  "made (D6)", tnl_vbytes - vb0, ic_hits, ic_made);
         DGL_WARN("DGL-NVRING programs (D7-D9): card draws %lu, CPU path's draws %lu, skipped %lu", tnl_prog_draws,

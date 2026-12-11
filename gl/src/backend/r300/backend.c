@@ -1828,19 +1828,20 @@ static int fd_room(uint32_t bytes, volatile uint8_t **cpu, uint32_t *chip)
 /* (D6) Buffer objects' vertices kept in video memory (the NV30 back end's cache): a draw whose every array is in a
  * GL_STATIC_DRAW buffer has its vertices 0..its highest index copied once in the streams' own types, and drawn from
  * there while nothing they came from changed (the buffers' generations, the arrays' layout, the streams' types). The
- * values for every vertex go to the streaming area at each draw. Full: everything kept goes once the chip has drawn. */
-#define FK_SLOTS 1024
+ * values for every vertex go to the streaming area at each draw. Full: everything kept goes once the chip has drawn
+ * (counted: fk_drops). The block as the NV back end's: at most a third of the heap, 64 MB down to 4 MB, a slot a 16 KB. */
+#define FK_SLOTS_PER (16u << 10)
 #define FK_HASH 1024
 typedef struct {
     struct { const void *b, *ptr; unsigned serial, gen; GLsizei stride; GLenum type; GLint size; } a[FD_N];
     uint32_t type[FD_N];
     int n;
 } fkey;
-static struct { fkey k; uint32_t off, nv; int live, next; unsigned nf; } fk[FK_SLOTS];   /* (nf: a position in the
-                                                 * copy not finite, bit 31) */
-static int fk_head[FK_HASH], fk_count;
-static uint32_t fk_block, fk_bytes, fk_used;
-static unsigned long fk_hits, fk_made;
+static struct fkent { fkey k; uint32_t off, nv; int live, next; unsigned nf; } *fk;   /* (nf: a position in the
+                                                 * copy not finite, bit 31; fk_slots of them, with the block) */
+static int fk_head[FK_HASH], fk_count, fk_slots;
+static uint32_t fk_block, fk_bytes, fk_used, fk_heap;
+static unsigned long fk_hits, fk_made, fk_drops;
 
 static int fk_eq(const fkey *x, const fkey *y)
 {
@@ -1905,20 +1906,32 @@ static uint32_t fk_get(const fkey *k, const r3lay *L, const uint32_t srcb[FD_N],
         if (L->src[i])
             bytes += (nv * L->dstride[i] + 63u) & ~63u;
     if (!fk_block) {
-        for (fk_bytes = 16u << 20; fk_bytes >= (4u << 20); fk_bytes >>= 1)
+        uint32_t want = 64u << 20;
+        while (want > (4u << 20) && want > fk_heap / 3u)   /* (a third: a 256 MB card's heap is just under 256) */
+            want >>= 1;
+        for (fk_bytes = want; fk_bytes >= (4u << 20); fk_bytes >>= 1)
             if (dgl_vram_alloc(fk_bytes + 256u, &fk_block) == 0)
                 break;
+        if (fk_block) {
+            fk_slots = (int)(fk_bytes / FK_SLOTS_PER);
+            free(fk);
+            if (!(fk = (struct fkent *)malloc((size_t)fk_slots * sizeof *fk))) {
+                dgl_vram_free(fk_block);
+                fk_block = 0;
+            }
+        }
         if (!fk_block)
             return 0;
     }
     if (bytes > fk_bytes / 4u)
         return 0;
-    if (fk_used + bytes > fk_bytes || fk_count == FK_SLOTS) {
+    if (fk_used + bytes > fk_bytes || fk_count == fk_slots) {
         const uint32_t f = radeon_cp_fence();   /* (full: everything kept goes, once the chip has drawn from it) */
         if (radeon_cp_fence_wait(f, 1000000u) != 0)
             return 0;
         memset(fk_head, 0, sizeof fk_head);
         fk_used = 0, fk_count = 0;
+        fk_drops++;
     }
     slot = fk_count;
     off = ((fk_block + 255u) & ~255u) + fk_used;
@@ -3320,6 +3333,7 @@ static void tex_reset(uint32_t start, uint32_t end)
             t->be = NULL;
         }
     dgl_vram_init(start, end);
+    fk_heap = end > start ? end - start : 0;    /* (the kept copies' block is sized from it) */
     fd_sa_off = fd_sa_block = fd_sa_n = 0;      /* (D6: the streaming area and the kept copies with the heap) */
     fk_block = fk_used = 0, fk_count = 0;
     memset(fk_head, 0, sizeof fk_head);
