@@ -21,13 +21,15 @@
  *
  * gfx: then VBE mode 101h (640x480x8, the linear frame buffer) set by the BIOS with SR05, SR0B and SR27 as found,
  * the registers the BIOS left logged (SR06, SR0B, SR20, SR21, SR27), the BAR1 settings again (as the BIOS left
- * them, D6 off, D6 on), then mode 3 by the BIOS. This tells whether the window decodes only in a graphics mode
+ * them, D6 off, D6 on), then SR27's upper nibble 7 (engine registers, logical width "invalid"), C (the Turbo Queue
+ * and the engine registers) and F (both: what SISTWOD has when its window decodes), SR2C = 7Eh (4 MB - 64 KB) set
+ * first for the two with the queue and put back after, then mode 3 by the BIOS. This tells whether the window decodes only in a graphics mode
  * (with the linear window on).
  *
  * Each line also gives BAR0's first dword, through a 64 KB mapping of it (whether the frame buffer answers then).
  *
  * Writes: SR05 (86h, then as found), SR0B D[6:5] and SR27 D6 (each put back as found after its reads, read back);
- * with gfx, the BIOS's 4F02 and mode 3 (INT 10h). Nothing to PCI configuration, the frame buffer or the engine.
+ * with gfx, the BIOS's 4F02 and mode 3 (INT 10h), and SR27 D[7:4] with SR2C in the three last settings (put back). Nothing to PCI configuration, the frame buffer or the engine.
  * Output: HX lines on COM1 and in <HX_OUT or C:\OUT>\SISMMIO.TXT; SISMMIO-STEP lines before each step; tests
  * "map", "restore". */
 #include "hx.h"
@@ -63,34 +65,49 @@ static void line_of(const char *name, const char *where, const uint32_t *v)
 
 /* One setting: SR0B D[6:5] = win (-1: as it is), SR27 D6 = d6 (-1: as it is); BAR1's twelve dwords and the legacy
  * window's (legacy: its real-mode segment, or 0), BAR0's first dword; then SR0B and SR27 as they were before it */
-static void setting(const char *name, int win, int d6, uint16_t legacy)
+static void setting_x(const char *name, int win, int d6, uint16_t legacy, int s27, int s2c);
+static void setting(const char *name, int win, int d6, uint16_t legacy) { setting_x(name, win, d6, legacy, -1, -1); }
+
+/* ... or with SR27's upper nibble given whole (s27: D[7:4], the start's D[3:0] kept) and SR2C (s2c), each put back */
+static void setting_x(const char *name, int win, int d6, uint16_t legacy, int s27, int s2c)
 {
-    const uint8_t b0b = sis_sr_read(SIS_SR_MISC1), b27 = sis_sr_read(SIS_SR_ENGINE);
+    const uint8_t b0b = sis_sr_read(SIS_SR_MISC1), b27 = sis_sr_read(SIS_SR_ENGINE), b2c = sis_sr_read(SIS_SR_TQ_BASE);
     uint32_t vb[NREG], vl[NREG], fb0;
-    uint8_t s0b, s27, a0b, a27;
+    uint8_t s0b, n27, a0b, a27, a2c;
     int was;
     char where[40];
-    sisrun_step("%s: SR0B D[6:5] = %s, SR27 D6 = %s; read BAR1 + 8280-82AC%s, BAR0's first dword; put back", name,
-                win < 0 ? "as found" : win == 3 ? "11 (BAR1)" : win == 1 ? "01 (A0000)" : "10 (B0000)",
-                d6 < 0 ? "as found" : d6 ? "1" : "0", legacy == 0xA000 ? " and A000:8280-82AC"
-                : legacy == 0xB000 ? " and B000:8280-82AC" : "");
+    if (s27 >= 0)
+        sisrun_step("%s: SR0B D[6:5] = %s, SR27 D[7:4] = %x%s; read BAR1 + 8280-82AC, BAR0's first dword; put back",
+                    name, win == 3 ? "11 (BAR1)" : "as found", (unsigned)(s27 >> 4),
+                    s2c >= 0 ? ", SR2C = 7Eh first (the queue's place under 4 MB)" : "");
+    else
+        sisrun_step("%s: SR0B D[6:5] = %s, SR27 D6 = %s; read BAR1 + 8280-82AC%s, BAR0's first dword; put back", name,
+                    win < 0 ? "as found" : win == 3 ? "11 (BAR1)" : win == 1 ? "01 (A0000)" : "10 (B0000)",
+                    d6 < 0 ? "as found" : d6 ? "1" : "0", legacy == 0xA000 ? " and A000:8280-82AC"
+                    : legacy == 0xB000 ? " and B000:8280-82AC" : "");
     was = __dpmi_get_and_disable_virtual_interrupt_state();
+    if (s2c >= 0)
+        sis_sr_write(SIS_SR_TQ_BASE, (uint8_t)s2c);
     if (win >= 0)
         sis_sr_write(SIS_SR_MISC1, (uint8_t)((b0b & ~0x60) | (win << 5)));
-    if (d6 >= 0)
+    if (s27 >= 0)
+        sis_sr_write(SIS_SR_ENGINE, (uint8_t)((b27 & 0x0F) | (s27 & 0xF0)));
+    else if (d6 >= 0)
         sis_sr_write(SIS_SR_ENGINE, (uint8_t)((b27 & ~0x40) | (d6 << 6)));
-    s0b = sis_sr_read(SIS_SR_MISC1), s27 = sis_sr_read(SIS_SR_ENGINE);
+    s0b = sis_sr_read(SIS_SR_MISC1), n27 = sis_sr_read(SIS_SR_ENGINE);
     reads(bar1, vb);
     if (legacy)
         reads((volatile const uint8_t *)sys_real_ptr(legacy, 0), vl);
     fb0 = bar0 ? *(volatile const uint32_t *)bar0 : 0xDEADDEADu;
     sis_sr_write(SIS_SR_ENGINE, b27);
     sis_sr_write(SIS_SR_MISC1, b0b);
-    a0b = sis_sr_read(SIS_SR_MISC1), a27 = sis_sr_read(SIS_SR_ENGINE);
+    if (s2c >= 0)
+        sis_sr_write(SIS_SR_TQ_BASE, b2c);
+    a0b = sis_sr_read(SIS_SR_MISC1), a27 = sis_sr_read(SIS_SR_ENGINE), a2c = sis_sr_read(SIS_SR_TQ_BASE);
     __dpmi_get_and_set_virtual_interrupt_state(was);
-    hx_log("SISMMIO-SET %s sr0b=%02x sr27=%02x (put back: %02x %02x%s) BAR0[0]=%08lx", name, s0b, s27, a0b, a27,
-           a0b == b0b && a27 == b27 ? "" : " NOT as before", (unsigned long)fb0);
-    if (a0b != b0b || a27 != b27)
+    hx_log("SISMMIO-SET %s sr0b=%02x sr27=%02x (put back: %02x %02x%s) BAR0[0]=%08lx", name, s0b, n27, a0b, a27,
+           a0b == b0b && a27 == b27 && a2c == b2c ? "" : " NOT as before", (unsigned long)fb0);
+    if (a0b != b0b || a27 != b27 || a2c != b2c)
         restore_bad = 1;
     line_of(name, "BAR1", vb);
     if (legacy) {
@@ -163,6 +180,10 @@ int main(int argc, char **argv)
             setting("gfx-as-left", -1, -1, 0);
             setting("gfx-bar1-d6off", 3, 0, 0);
             setting("gfx-bar1-d6on", 3, 1, 0);
+            /* (SISTWOD's window decodes with SR27 = F0h after its mode set: which of its upper bits matters) */
+            setting_x("gfx-bar1-27=70", 3, -1, 0, 0x70, -1);
+            setting_x("gfx-bar1-27=c0", 3, -1, 0, 0xC0, 0x7E);
+            setting_x("gfx-bar1-27=f0", 3, -1, 0, 0xF0, 0x7E);
         }
         sisrun_step("gfx: mode 3 by the BIOS, SR05 as found");
         sis_sr_write(SIS_SR_LOCK, f05 == 0xA1 ? 0x86 : 0x00);

@@ -9,7 +9,7 @@
  *                row's last byte, X.Org's)
  * There is no emulator for this chip: the cursor and the display start are SISCURS's and SISFLIP's, watched.
  *
- *   SISTWOD [8] [15] [16] [ops=N] [notq] [queued] [wfull] [xnegpix] [mono1]
+ *   SISTWOD [8] [15] [16] [ops=N] [notq] [queued] [wfull] [xnegpix] [mono1] [pad=N] [monocases [pads=A,B,...]]
  *
  *   (no depth: all three)   ops=N: the mixed case's operations (300)
  *   notq      the Turbo Queue left off (the layer turns it on after each mode set)
@@ -17,6 +17,12 @@
  *             Queue takes them): whether registers can be written while the engine is busy (§9)
  *   wfull, xnegpix, mono1   the other readings of §9's unknowns (sis6326.h's SIS_Q_*): the width register as the
  *             count; X-decreasing copies from the last pixel's first byte; colour expansion one row a command
+ *   pad=N     mono rows in the staging area padded to N bytes (sis_mono_pad: 8 by default; 4 is X.Org's dwords)
+ *   monocases only colour expansion, case by case: 21 widths (1 to 636) x heights 1, 2 and 5, opaque and
+ *             transparent, at 2,4 on a cleared band, each checked alone and logged (SISTWOD-MONO: its parameters, the
+ *             row padding, and the first wrong pixel with its byte and bit of the row and the row's source address),
+ *             once for each padding in pads (8,4 by default: the layer's, then X.Org's dwords); tests
+ *             monocases-BPP-padN
  *
  * Writes: the layer's (sis6326.h): SR05, SR0B's MMIO window, SR27 (engine registers, logical width, Turbo Queue),
  * SR2C/SR3C (the queue), the 4F02 mode sets; the engine draws only in [0, 1 MB) and reads the staging area; the CPU
@@ -372,6 +378,83 @@ static void depth_cases(void)
     }
 }
 
+/* ---- monocases: colour expansion case by case (the P3's mono-8/16 failures, 2026-12-11) */
+
+static int monocases, npads = 2, pads[8] = { 8, 4 };
+
+/* One expansion at 2,4 on a cleared band of the screen, checked alone; its parameters and its first wrong pixel */
+static int mono_case(int w, int h, int transparent, uint32_t fg, uint32_t bg, unsigned *lcg)
+{
+    const int x = 2, y = 4, stride = (w + 7) / 8 + 1, rb = sis_mono_row_bytes(w);
+    char got_want[64] = "";
+    int i, r, c, bad = 0, gx = 0, gy = 0;
+    for (i = 0; i < stride * h; i++) {
+        *lcg = *lcg * 1103515245u + 12345u;
+        bits[i] = (uint8_t)(*lcg >> 16);
+    }
+    for (r = y - 1; r <= y + h; r++) {
+        memset((void *)(sis.fb + (uint32_t)r * (uint32_t)scr.pitch_b), 0, (size_t)scr.pitch_b);
+        memset(shadow + (uint32_t)r * (uint32_t)scr.pitch_b, 0, (size_t)scr.pitch_b);
+    }
+    target(&scr, 0, 0, SW, SH);
+    sis_mono(x, y, w, h, bits, stride, fg, bg, transparent ? SIS_MONO_TRANSPARENT : 0);
+    sw_mono(&scr.s, x, y, w, h, bits, stride, fg, bg, transparent);
+    if (sis_sync(2000000) < 0) {
+        hx_log("SISTWOD-MONO the engine stuck: %s (82AA %04x)", sis_dead_why, sis_dead_status);
+        return 0;
+    }
+    for (r = y - 1; r <= y + h && !bad; r++)
+        for (c = 0; c < SW && !bad; c++) {
+            const uint32_t o = (uint32_t)r * (uint32_t)scr.pitch_b + (uint32_t)(c * bpp_b);
+            if (memcmp((const void *)(sis.fb + o), shadow + o, (size_t)bpp_b)) {
+                sw_surf v = scr.s;
+                bad = 1, gx = c, gy = r;
+                v.mem = (uint8_t *)sis.fb;
+                sprintf(got_want, "%0*lx, want %0*lx", bpp_b * 2, (unsigned long)sw_get(&v, c, r), bpp_b * 2,
+                        (unsigned long)sw_get(&scr.s, c, r));
+            }
+        }
+    if (!bad)
+        hx_log("SISTWOD-MONO %d bits pad=%d w=%d h=%d %s rb=%d: same", bpp, sis_mono_pad, w, h,
+               transparent ? "transparent" : "opaque", rb);
+    else {
+        const int ic = gx - x, ir = gy - y;
+        const uint32_t row_at = SIS_STAGING_OFF + (uint32_t)(ir >= 0 ? ir : 0) * (uint32_t)rb;
+        hx_log("SISTWOD-MONO %d bits pad=%d w=%d h=%d %s rb=%d: first wrong at screen %d,%d = image %d,%d: %s; byte %d "
+               "bit %d of the row; the row's source at %06lx (mod 8 = %lu)", bpp, sis_mono_pad, w, h,
+               transparent ? "transparent" : "opaque", rb, gx, gy, ic, ir, got_want, ic >= 0 ? ic / 8 : -1,
+               ic >= 0 ? ic % 8 : -1, (unsigned long)row_at, (unsigned long)(row_at % 8));
+    }
+    return !bad;
+}
+
+static void mono_grid(void)
+{
+    static const int widths[] = { 1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 200, 224, 225, 232, 256, 257, 374, 512, 521, 600,
+                                  636 };
+    static const int heights[] = { 1, 2, 5 };
+    const uint32_t fg = bpp == 8 ? 0x94 : bpp == 15 ? 0x0A21 : 0x8A21, bg = bpp == 8 ? 0x78 : bpp == 15 ? 0x1234 : 0x9234;
+    const int keep = sis_mono_pad;
+    int p, wi, hi, tr;
+    for (p = 0; p < npads && !sis_dead; p++) {
+        char n[40];
+        unsigned lcg = 0x6326u;
+        int cases = 0, right = 0;
+        sis_mono_pad = pads[p];
+        snprintf(n, sizeof n, "monocases-%d-pad%d", bpp, sis_mono_pad);
+        sisrun_step("%s: %d widths x %d heights, opaque and transparent, at 2,4 each alone (rows padded to %d bytes)",
+                    n, (int)(sizeof widths / sizeof widths[0]), (int)(sizeof heights / sizeof heights[0]), sis_mono_pad);
+        for (wi = 0; wi < (int)(sizeof widths / sizeof widths[0]) && !sis_dead; wi++)
+            for (hi = 0; hi < (int)(sizeof heights / sizeof heights[0]) && !sis_dead; hi++)
+                for (tr = 0; tr < 2 && !sis_dead; tr++) {
+                    cases++;
+                    right += mono_case(widths[wi], heights[hi], tr, fg, bg, &lcg);
+                }
+        hx_test(n, right == cases && !sis_dead, "%d of %d cases right", right, cases);
+    }
+    sis_mono_pad = keep;
+}
+
 static void place(surface *t, const char *name, uint32_t off, int w, int h, int pitch_px)
 {
     t->name = name;
@@ -400,7 +483,10 @@ static void depth(int b)
     memset(shadow, 0, used);
     hx_log("SISTWOD-QUEUE at %d bits: queue %s, 82AA=%04x 82A8=%04x", b, sis.tq ? "on" : "off",
            sis_rd16(SIS_2D_CMD), sis_rd16(SIS_2D_QSTATUS));
-    depth_cases();
+    if (monocases)
+        mono_grid();
+    else
+        depth_cases();
 }
 
 int main(int argc, char **argv)
@@ -416,14 +502,25 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "wfull")) sis_2d_quirks |= SIS_Q_WIDTH_FULL;
         else if (!strcmp(argv[i], "xnegpix")) sis_2d_quirks |= SIS_Q_XNEG_PIXEL;
         else if (!strcmp(argv[i], "mono1")) sis_2d_quirks |= SIS_Q_MONO_ROWS;
+        else if (!strcmp(argv[i], "monocases")) monocases = 1;
+        else if (!strncmp(argv[i], "pad=", 4)) sis_mono_pad = atoi(argv[i] + 4);
+        else if (!strncmp(argv[i], "pads=", 5)) {
+            const char *q = argv[i] + 5;
+            for (npads = 0; *q && npads < 8;) {
+                pads[npads++] = atoi(q);
+                while (*q && *q != ',') q++;
+                if (*q == ',') q++;
+            }
+        }
     }
     if (!d8 && !d15 && !d16)
         d8 = d15 = d16 = 1;
     sisrun_init(argv, "SISTWOD", "SISTWOD.TXT");
-    hx_log("SISTWOD-ARGS depths%s%s%s ops=%d queue %s%s, quirks %x%s%s%s", d8 ? " 8" : "", d15 ? " 15" : "",
-           d16 ? " 16" : "", nops, sis_tq_wanted ? "on" : "off", queued ? " (and queued)" : "", sis_2d_quirks,
-           (sis_2d_quirks & SIS_Q_WIDTH_FULL) ? " wfull" : "", (sis_2d_quirks & SIS_Q_XNEG_PIXEL) ? " xnegpix" : "",
-           (sis_2d_quirks & SIS_Q_MONO_ROWS) ? " mono1" : "");
+    hx_log("SISTWOD-ARGS depths%s%s%s ops=%d queue %s%s, quirks %x%s%s%s, mono rows padded to %d%s", d8 ? " 8" : "",
+           d15 ? " 15" : "", d16 ? " 16" : "", nops, sis_tq_wanted ? "on" : "off", queued ? " (and queued)" : "",
+           sis_2d_quirks, (sis_2d_quirks & SIS_Q_WIDTH_FULL) ? " wfull" : "",
+           (sis_2d_quirks & SIS_Q_XNEG_PIXEL) ? " xnegpix" : "", (sis_2d_quirks & SIS_Q_MONO_ROWS) ? " mono1" : "",
+           sis_mono_pad, monocases ? "; monocases only" : "");
     if (sisrun_open() < 0)
         return 1;
     shadow = malloc(1u << 20);

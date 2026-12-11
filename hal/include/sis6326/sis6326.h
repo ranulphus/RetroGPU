@@ -157,6 +157,10 @@ void sis_fill(int x, int y, int w, int h, uint32_t value);
 void sis_copy(int sx, int sy, int dx, int dy, int w, int h);
 void sis_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
 #define SIS_MONO_TRANSPARENT 1u
+/* Mono rows in the staging area start on multiples of sis_mono_pad bytes (8 by default; a power of two from 4):
+ * rows 4 bytes off a qword misdraw from their 28th byte on (the P3, 2026-12-11) */
+extern int sis_mono_pad;
+int  sis_mono_row_bytes(int w);
 void sis_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, unsigned flags);
 void sis_image(int x, int y, int w, int h, const void *px, int stride);
 

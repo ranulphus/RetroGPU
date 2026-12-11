@@ -10,7 +10,8 @@
  *   - copies: from video memory; going left from the row's last byte, going up from the last row (SiSCopy);
  *   - colour expansion: the enhanced form, its one-bit rows in video memory (the CTSCE code's flags: the foreground
  *     colour as the source under a copy ROP for set bits, the background colour as the pattern under a pattern
- *     copy, or the destination kept, for clear bits), the leftmost pixel in bit 7, rows padded to dwords;
+ *     copy, or the destination kept, for clear bits), the leftmost pixel in bit 7, each row starting on a qword
+ *     (sis_mono_row_bytes: X.Org's dword padding misdraws on the P3's card);
  *   - images: the CPU writes the rows into the layer's staging area, then a blit from there.
  * The CPU-driven source (command 0 source 11) is not used: its data port is not documented. */
 #include "sis6326/sis6326.h"
@@ -24,6 +25,16 @@ static uint32_t t_off;
 static int t_pitch, t_bb = 1;
 static int c_x0, c_y0, c_x1 = 4096, c_y1 = 4096;
 static uint8_t band[SIS_STAGING_BYTES];     /* a band of rows built here, then written to the staging area */
+int sis_mono_pad = 8;
+
+/* A mono row's bytes in the staging area: padded to sis_mono_pad (8: the P3's SISTWOD, 2026-12-11, drew rows wrong
+ * from their 28th byte on whenever a row started 4 bytes past a qword boundary, at 8 and 16 bits; qword-aligned rows,
+ * 190 of 374 pixels at 15 bits, were right. X.Org's CTSCE padded to dwords: its "drawing errors sometimes") */
+int sis_mono_row_bytes(int w)
+{
+    const int pad = sis_mono_pad >= 4 && !(sis_mono_pad & (sis_mono_pad - 1)) ? sis_mono_pad : 8;
+    return ((w + 7) / 8 + pad - 1) & ~(pad - 1);
+}
 
 static uint32_t pixel(uint32_t v) { return t_bb == 1 ? v & 0xFFu : v & 0xFFFFu; }
 static uint32_t at(uint32_t off, int pitch, int x, int y) { return off + (uint32_t)y * (uint32_t)pitch + (uint32_t)x * (uint32_t)t_bb; }
@@ -143,13 +154,14 @@ void sis_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx
     copy(src_off, src_pitch_bytes, sx, sy, dx, dy, w, h);
 }
 
-/* One-bit pixels: each band of rows realigned to its first pixel in bit 7 and padded to dwords in the staging area,
+/* One-bit pixels: each band of rows realigned to its first pixel in bit 7 and padded (sis_mono_row_bytes) in the
+ * staging area,
  * then expanded by one enhanced colour expansion (or one a row: SIS_Q_MONO_ROWS) */
 static void mono_piece(int x, int y, int w, int h, const uint8_t *bits, int stride, int bx, int by, uint32_t fg,
                        uint32_t bg, unsigned flags)
 {
     sis_2d_regs r;
-    const int rb = (w + 31) / 32 * 4, per = SIS_STAGING_BYTES / rb;
+    const int rb = sis_mono_row_bytes(w), per = SIS_STAGING_BYTES / rb;
     int j, i, b;
     memset(&r, 0, sizeof r);
     r.fg = pixel(fg), r.fgrop = SIS_ROP_S;

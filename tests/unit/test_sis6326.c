@@ -79,6 +79,7 @@ static void execute(uint16_t cmd)
         CHECK(srcsel == SIS_CMD_SRC_FG && patsel == 0 && xinc && yinc && fgrop == SIS_ROP_S);
         CHECK(bgrop == SIS_ROP_P || bgrop == SIS_ROP_D);
         CHECK(wb % bb == 0 && src >= SIS_STAGING_OFF && spitch % 4 == 0);
+        CHECK(src % 8 == 0 && spitch % 8 == 0);     /* (each row on a qword: the P3's card misdraws others) */
         for (j = 0; j < h; j++)
             for (p = 0; p < wb / bb; p++) {
                 const int on = (vram[src + (uint32_t)(j * spitch + p / 8)] & (0x80 >> (p & 7))) != 0;
