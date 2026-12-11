@@ -1,0 +1,21 @@
+/* pm2_dev.h - the Permedia 2 device's open context (hal/src/rg/pm2.c), for drawing back ends on the Permedia 2 layer
+ * (DOS-GL's gl/src/backend/pm2, PM4; Glide's, PM5), as rg/sis6326_dev.h is the SiS 6326 one's. */
+#ifndef RG_PM2_DEV_H
+#define RG_PM2_DEV_H
+#include <stdint.h>
+
+/* In the card's 4 MB: colour buffers A at 0 and B after it (B 0 when single buffered), the localbuffer (z_off; Z16,
+ * or Z15 and a one-bit stencil in bit 15, at the colour buffers' pitch in pixels: the same PP), each 4 KB aligned;
+ * the texture heap heap_off..heap_end, the rest. pitch_px is one of TI's widths (pm2_width_pp). */
+typedef struct {
+    int      active;
+    int      width, height, pitch_px, pitch_bytes, bpp;    /* bpp 8, 16 or 32 */
+    int      double_buffer, depth_bits, stencil_bits;      /* depth 0, 15 or 16; stencil 0 or 1 (with 15) */
+    uint32_t front_off, back_off, z_off, heap_off, heap_end;
+    int      front_is_a, draw_front;
+} rg_pm2_ctx;
+
+extern rg_pm2_ctx rg_pm2;
+uint32_t rg_pm2_color_off(int front);   /* the colour buffer shown (1) or hidden (0) now */
+
+#endif

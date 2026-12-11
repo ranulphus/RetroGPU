@@ -485,3 +485,98 @@ Dec 7's GLOS, but GLOS will update it.
   - PM2PROBE still reads region 0, but not SR05 or GR09.
   - `pm2_set_mode` refuses virtual ports too (`ports-virtual` step line), so a device built on the layer can't set
     SR05 into a fake.
+
+## PM2 on the card: the second run (the tualatin, 2026-12-11, 9c47868)
+
+PM2TRI0 passed 16 of 16 and PM2TRI 48 of 50 (logs `out/bench/tualatin/{pm2tri0-2,pm2tri-2}-*`).
+
+- **`ports`** passes: port 3C8h is the card's.
+- **uvscale:** 2048 texels per s (2048.32, 2048.68 and 2047.96 at the fine rate, taken as the power of two).
+  - NEAREST samples at **x + 0.475, y + 0.494**, offsets +0.008 and +0.001.
+  - LINEAR's offset is -0.527 and -0.532: **-0.5**, OpenGL's, the rest being the fit's bias from the output's
+    truncation (the bias measured 0.47).
+- **zfunc-*** all pass. `zfunc-lbu` confirms that DisableLBUpdate overrode the test.
+- **blend-codes:** 84 and 16 do as TI documents, and 123 codes write the source. **blend-codes-ramp:** PreMult (81)
+  does as TI documents under BlendType Ramp.
+- **The two failures:** tex-nearest (1,646 pixels off of 52,713) and tex-mirror (1,824 of 40,960).
+  - Every NEAREST case was about 2.5% off at texel edges, and these two crossed the 3% line. Their PM2TRI-TEXALT lines
+    put OpenGL's x + 0.5 first among the quarter steps: the reference had snapped the fitted 0.475 to 0.5.
+  - **Now:** the reference takes NEAREST's sample point and offset as fitted (to 1/256), and LINEAR's offset to the
+    quarter.
+  - uvscale also refits the faster strip with its rate free by ±0.3% ("the rate free" line). A best rate other than
+    the one sent would say the span's S stepping drifts, rather than the sample point sitting 0.025 pixel early.
+
+## Blending for PM4 (planned from the runs, not to be discovered)
+
+The chip blends three ways only: **84** (SRC_ALPHA, ONE_MINUS_SRC_ALPHA), **16** (ZERO, ONE: the destination
+kept), and **81** (ONE, ONE_MINUS_SRC_ALPHA) with BlendType Ramp, which the layer sets for 81. Every other
+Operation writes the source.
+
+Two facts shape what can be built from them:
+- alpha is flat (the top vertex's) but a texture's alpha is per texel (MODULATE: A = At Af);
+- with no alpha buffer (565) the destination's alpha reads 1.
+
+So the GL pairs fall into three groups.
+
+**Native, exactly:**
+
+| GL pair | How |
+|---|---|
+| ONE, ZERO | blending off |
+| SRC_ALPHA, ONE_MINUS_SRC_ALPHA | 84 |
+| ONE, ONE_MINUS_SRC_ALPHA (premultiplied) | 81 + Ramp |
+| ZERO, ONE | 16 (or the write masks) |
+| ZERO, ZERO | blending off, the source black |
+| ONE, ONE (additive) | 81 + Ramp with the source's alpha 0: Cs + Cd (1 - 0). Untextured, the vertices' alpha 0; textured, MODULATE with white vertices of alpha 0 (C = Ct, A = 0) |
+| SRC_ALPHA, ONE | 81 + Ramp with the source premultiplied by its alpha and its alpha 0. Untextured exact: alpha is flat, so the host multiplies the vertices' colours. Textured with texel alpha, a premultiplied texture variant |
+| ZERO, ONE_MINUS_SRC_ALPHA | 84 with the source black (vertices black under MODULATE: C = 0, A = At Af) |
+| ZERO, SRC_COLOR and DST_COLOR, ZERO (modulate) with a **grey** source | 84 with the source black and alpha 1 - L: Cd (1 - (1 - L)) = Cd L. Per texel through the LUT (CI8 index → black, alpha 255 - L; A8/L8 likewise). GLQuake's lightmaps are luminance, so they are exact this way |
+| DST_ALPHA, x and ONE_MINUS_DST_ALPHA, x at 16 bits | the destination's alpha is 1: as ONE, x and ZERO, x |
+
+**Approximated (listed in the conformance class):**
+- Modulate with a **coloured** source (Quake 2's lightmaps; DST_COLOR, SRC_COLOR's 2x): the luminance's modulate.
+  Monochrome lighting, which V3D saw 3Dlabs' own driver do.
+- ONE_MINUS_DST_COLOR and ONE_MINUS_SRC_COLOR pairs: the luminance's version of each, as above.
+- SRC_ALPHA_SATURATE at 32 bits (destination alpha untried). At 16 bits it is exact as ZERO: min(As, 1 - Ad) is 0
+  when Ad reads 1.
+- A two-pass lightmap whose base pass isn't the destination's only content: as the grey modulate.
+
+**Measured next:** PM2TRI's `blend-recipes` draws the native recipes above (ONE, ONE and SRC_ALPHA, ONE through 81
+with alpha 0; the black-source and grey-modulate ones through 84) against GL's own pair. Its PM2TRI-RECIPE lines say
+which hold. A bright source over a bright background checks that ONE, ONE clamps rather than wraps. Destination alpha
+at 32 bits is untried (every blend run has been at 16).
+
+## PM3: the device (written 2026-12-11, not yet run)
+
+`hal/src/rg/pm2.c` (`rg_pm2_device`, name "pm2"; its context `rg/pm2_dev.h`) is on the SiS 6326 device's shape. In
+`device.c` it is listed after the Savage4's; the SiS 6326's, on its own branch, goes between them at the merge.
+
+- **Probe:** finds the chip, maps it, and checks the VGA's ports are real (`pm2_ports_real`); a GLOS machine's
+  virtual VGA is refused with a plain reason.
+- **Modes:** the layer's own, VESA DMT at 60 Hz:
+  - 640x480 and 800x600 at 8, 16 and 32 bits where they fit 4 MB with 256 KB for textures;
+  - double buffering and depth judged per mode (640x480x32 has both; 800x600x32 double without depth, or single
+    with it);
+  - no depth at 8 bits;
+  - 1024x768 is left out until a run has shown it.
+  - A pitch can be asked for when it is one of TI's widths (Glide's 1024).
+- **Memory:**
+  - colour A at 0, B after it, then the localbuffer at the same pitch in pixels: Z16, or Z15 + S1 when stencil is
+    asked for (depth 15, stencil 1). Each is 4 KB aligned.
+  - The texture heap is the rest of the 4 MB (DGL_TEXHEAP_KB caps it).
+  - Opened, both colour buffers are black (the mode set clears A) and the localbuffer is at its farthest (FFFF, or
+    7FFF with the stencil 0).
+- **Swap:** the blank's start (`pm2_vsync_wait`), ScreenBase written there (PM2FLIP: taken within 31 µs), then waits
+  until it is taken (bounded). Whether vsync was asked or not: no third buffer yet.
+- **2D, cursor, reads:** 2D is the layer's. The cursor is the RAMDAC's, its image in the RAMDAC whatever offset the
+  caller gives. Reads return RGBA8 (8 bits through the mode's RGB 3:3:2 palette).
+- **No window:** `window_ok` 0.
+- **Close:** the 3D state's Sync, the cursor off, then the layer's restore (the engine checked, the blanked restore,
+  the BIOS's mode 3), and `DGL-PM2` warnings if the engine wasn't idle or a register came back otherwise.
+- **Counters:** a `DGL-PM2` line once a second beside DGL-STAT (triangles, FIFO words, polls, clock reads, retrace
+  ms).
+- **Builds:** librg.a; RGDEV (with libpm2, GLOS-GLW marked, in glw-check); DOS-GL's libGL.a (the layer and
+  `mode/timing.c` in HAL_SRCS; without a back end DOS-GL falls back to VBE as before).
+- Glide's Open Watcom OVL is PM5's: the layer isn't in HAL_OW_RG yet, and check-clib will want its C library calls
+  (strlen, strcmp, strncpy in mode.c) replaced.
+- **test_rgdev:** the choice order (the Permedia 2's after the Savage4's, before the TNT2's).

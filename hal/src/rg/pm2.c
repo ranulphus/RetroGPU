@@ -1,0 +1,482 @@
+/* pm2.c - the 3Dlabs Permedia 2 device (rg/device.h; docs/permedia2.md PM3): the Permedia 2 layer (hal/src/pm2,
+ * libpm2's calls) behind the device table, on the SiS 6326 device's model (hal/src/rg/sis6326.c on its branch): a
+ * PCI card, flips by the display start.
+ *
+ * Modes are the layer's own (its VGA BIOS has only 8-bit banked modes: PM0): the timing generator, the pixel PLL and
+ * the RAMDAC, VESA DMT's 60 Hz timings, 640x480 and 800x600 at 8, 16 and 32 bits where they fit the 4 MB (1024x768 the
+ * layer can set, but no run has shown it yet). 8-bit modes offer no depth buffer: the layer's 3D draws 16 and 32. A
+ * pitch can be asked for (Glide's 1024 pixels) when it is one of TI's widths.
+ *
+ * Video memory: colour buffer A at 0, B after it, the localbuffer (Z16, or Z15 and a one-bit stencil when stencil is
+ * asked for) after that at the same pitch in pixels, each 4 KB aligned; the texture heap is the rest of the 4 MB.
+ * Opened, both colour buffers are black and the localbuffer at its farthest. A swap waits for the start of the
+ * vertical blank and writes ScreenBase there (PM2FLIP: taken within 31 us, the fastest of the paths measured), then
+ * waits until it is taken; whether or not vsync was asked: no third buffer yet, so the next frame would otherwise be
+ * drawn into the one still on screen (the ViRGE/DX's and the SiS's rule). The cursor is the RAMDAC's own (its image
+ * in the RAMDAC, not at the caller's offset). No GLOS window yet (window_ok 0: the windowed-GL plan after G7).
+ * The close checks the engine (pm2_close) and puts everything back as the probes do (pm2_text_mode), saying what
+ * didn't come back. */
+#include "rg/device.h"
+#include "rg/pm2_dev.h"
+#include "pm2/pm2.h"
+#include "pm2/regs_pm2.h"
+#include "mga/sys.h"
+#include <string.h>
+
+#define ALIGN4K(x) (((x) + 4095u) & ~4095u)
+#define MAX_MODES 8
+#define TEXTURE_RESERVE (256u * 1024u)      /* kept for textures when judging fit */
+
+rg_pm2_ctx rg_pm2;
+#define st rg_pm2
+static struct pm2_mode cur;
+static rg_open hooks;
+static int found;                           /* 0 not yet, 1 found, -1 none */
+static int mapped, graphics;
+static rg_info info;
+static rg_mode modes[MAX_MODES];
+static int nmodes;
+static uint32_t retrace_us;
+
+static int bytes_of(int bpp) { return bpp / 8; }
+
+/* ---- Finding and modes --------------------------------------------------- */
+
+static int probe(void)
+{
+    uint8_t was, seen;
+    if (found) {
+        if (found < 0)
+            rg_set_error("no usable Permedia 2");  /* (asked again: the same reason) */
+        return found > 0 ? 0 : -1;
+    }
+    found = -1;
+    if (pm2_find() != 0) {
+        rg_set_error("no Permedia 2 found");
+        return -1;
+    }
+    if (pm2_map() != 0) {
+        rg_set_error("cannot map the Permedia 2's registers and frame buffer (PCI command %04x)", pm2.pci_command);
+        return -1;
+    }
+    if (!pm2_ports_real(&was, &seen)) {     /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
+        rg_set_error("Permedia 2 registers not reachable: the VGA's ports are virtual (port 3C8h's write didn't "
+                     "reach the RAMDAC: %02x read %02x)", was ^ 0xA5u, seen);
+        pm2_unmap();
+        return -1;
+    }
+    mapped = 1;
+    memset(&info, 0, sizeof info);
+    info.chip_name = pm2.vendor == PM2_PCI_VENDOR_TI ? "Permedia 2 (TI TVP4020)" : "Permedia 2";
+    info.device_id = pm2.device_id;
+    info.revision = pm2.revision;
+    info.vram_bytes = pm2.vram_bytes;
+    info.fb_phys = pm2.fb_phys;
+    info.mmio_phys = pm2.r0_phys;
+    info.fifo_depth = 256;
+    found = 1;
+    RG_INFO("DGL-DEVICE %s id=%04x rev=%02x vram=%lu", info.chip_name, info.device_id, info.revision,
+            (unsigned long)info.vram_bytes);
+    return 0;
+}
+
+static void caps(rg_caps *c)
+{
+    memset(c, 0, sizeof *c);
+    c->vram_bytes = info.vram_bytes;
+    c->max_color_bits = 32;
+    c->cursor = 1;
+}
+
+static uint32_t colour_bytes(const rg_mode *d)
+{
+    return ALIGN4K((uint32_t)d->pitch_px * (uint32_t)bytes_of(d->color_bits) * (uint32_t)d->height);
+}
+
+static uint32_t lb_bytes(int pitch_px, int height) { return ALIGN4K((uint32_t)pitch_px * 2u * (uint32_t)height); }
+
+/* Whether double buffering and a localbuffer fit the 4 MB with room for textures; no depth at 8 bits */
+static void judge(rg_mode *d)
+{
+    const uint32_t colour = colour_bytes(d), z = lb_bytes(d->pitch_px, d->height), room = info.vram_bytes;
+    d->can_double_buffer = 2u * colour + TEXTURE_RESERVE <= room;
+    d->max_depth_bits = d->color_bits != 8 && (d->can_double_buffer ? 2u : 1u) * colour + z + TEXTURE_RESERVE <= room
+                        ? 16 : 0;
+}
+
+static int list_modes(rg_mode *out, int max)
+{
+    static const int sizes[2][2] = { { 640, 480 }, { 800, 600 } }, depths[3] = { 8, 16, 32 };
+    int i, j;
+    if (probe() != 0)
+        return 0;
+    if (!nmodes)
+        for (i = 0; i < 2; i++)
+            for (j = 0; j < 3 && nmodes < MAX_MODES; j++) {
+                struct pm2_mode m;
+                rg_mode d;
+                if (pm2_mode_plan((unsigned)sizes[i][0], (unsigned)sizes[i][1], (unsigned)depths[j], 60,
+                                  info.vram_bytes, &m, NULL) != 0)
+                    continue;
+                memset(&d, 0, sizeof d);
+                d.width = d.display_width = sizes[i][0];
+                d.height = d.display_height = sizes[i][1];
+                d.color_bits = depths[j];
+                d.pitch_px = (int)m.pitch_px;
+                judge(&d);
+                if (colour_bytes(&d) + TEXTURE_RESERVE > info.vram_bytes)
+                    continue;
+                modes[nmodes++] = d;
+            }
+    for (i = 0; i < nmodes && i < max && out; i++)
+        out[i] = modes[i];
+    return nmodes;
+}
+
+/* ---- Buffers and showing ------------------------------------------------- */
+
+uint32_t rg_pm2_color_off(int front)
+{
+    if (!st.double_buffer)
+        return st.front_off;
+    return st.front_is_a == !!front ? st.front_off : st.back_off;
+}
+#define color_off rg_pm2_color_off
+
+static int surface(int which, rg_surface *s)
+{
+    if (!st.active)
+        return -1;
+    s->off = color_off(which == RG_SURF_FRONT);
+    s->pitch_bytes = st.pitch_bytes;
+    s->bpp = st.bpp;
+    s->width = st.width;
+    s->height = st.height;
+    return 0;
+}
+
+static void draw_buffer(int front) { st.draw_front = front; }
+
+/* (stopped: nothing will finish, so nothing to wait for; the drawing back end brings it back or ends the program) */
+static int idle(void) { return !mapped || pm2_dead || pm2_idle(); }
+
+static int sync(void)
+{
+    if (!mapped)
+        return 0;
+    if (pm2_sync(500000u) != 0)
+        return -1;
+    if (hooks.on_sync)
+        hooks.on_sync();
+    return 0;
+}
+
+static int swap(int vsync)
+{
+    uint32_t show, t0;
+    pm2_wait w = { 0, 0, 0 };
+    (void)vsync;                            /* (the blank waited for either way: the file's head) */
+    if (!st.active || !st.double_buffer)
+        return 0;
+    show = st.front_is_a ? st.back_off : st.front_off;
+    t0 = sys_time_us();
+    if (hooks.wait)
+        hooks.wait();
+    (void)pm2_vsync_wait(100000u);          /* (the blank's start, then ScreenBase: taken within 31 us) */
+    (void)pm2_set_start(show);
+    while (pm2_start_pending() && !pm2_wait_over(&w, 50000u, PM2_POLLS_PER_US * 50000u))
+        ;
+    retrace_us += sys_time_us() - t0;
+    st.front_is_a = !st.front_is_a;
+    return RG_SWAP_TARGET;
+}
+
+static int present_front(void) { return 0; }   /* (no scaled modes) */
+
+/* ---- 2D and the cursor (the Permedia 2 layer's) ---------------------------- */
+
+static void target(const rg_surface *s)
+{
+    (void)pm2_set_target(s->off, s->pitch_bytes, s->bpp);
+    pm2_set_clip(0, 0, s->width, s->height);
+}
+
+static void copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, int w, int h)
+{
+    (void)pm2_copy_from(src->off, src->pitch_bytes, sx, sy, dx, dy, w, h);
+}
+
+static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
+{
+    pm2_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? PM2_MONO_TRANSPARENT : 0u);
+}
+
+static int cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512])
+{
+    (void)off;                              /* (the RAMDAC holds the image: the file's head) */
+    pm2_cursor_load(and_mask, xor_mask);
+    return 0;
+}
+
+/* ---- Opening and closing ------------------------------------------------- */
+
+static void dead_error(void)
+{
+    rg_set_error("the Permedia 2's engine stopped (a bounded wait ran out): InFIFOSpace %lu, FIFODiscon %08lx, "
+                 "DMACount %08lx, ErrorFlags %08lx", (unsigned long)pm2_rd(PM2_R0_IN_FIFO_SPACE),
+                 (unsigned long)pm2_rd(PM2_R0_FIFO_DISCON), (unsigned long)pm2_rd(PM2_R0_DMA_COUNT),
+                 (unsigned long)pm2_rd(PM2_R0_ERROR_FLAGS));
+}
+
+static int open_screen(const rg_open *o, rg_opened *out)
+{
+    const int bpp = o->color_bits ? o->color_bits : 16;
+    const char *why = "";
+    uint32_t colour, end, pp;
+    rg_surface s;
+    int i;
+    if (probe() != 0)
+        return -1;
+    list_modes(NULL, 0);
+    for (i = 0; i < nmodes; i++)
+        if (modes[i].width == o->width && modes[i].height == o->height && modes[i].color_bits == bpp)
+            break;
+    if (i == nmodes) {
+        rg_set_error("no %dx%dx%d mode on this card (640x480 and 800x600 at 8, 16 and 32 bits where they fit)",
+                     o->width, o->height, bpp);
+        return -1;
+    }
+    if (pm2_mode_plan((unsigned)o->width, (unsigned)o->height, (unsigned)bpp, 60, info.vram_bytes, &cur, &why) != 0) {
+        rg_set_error("%dx%dx%d: %s", o->width, o->height, bpp, why);
+        return -1;
+    }
+    memset(&st, 0, sizeof st);
+    hooks = *o;
+    if (o->pitch_px > 0 && o->pitch_px != (int)cur.pitch_px) {
+        /* (a pitch asked for, Glide's 1024 pixels: one of TI's widths, at least the width) */
+        if (o->pitch_px < o->width || (int)pm2_width_pp((unsigned)o->pitch_px, &pp) != o->pitch_px) {
+            rg_set_error("a pitch of %d pixels at %dx%dx%d: rows are one of TI's widths (32 .. 2048), at least the "
+                         "width", o->pitch_px, o->width, o->height, bpp);
+            return -1;
+        }
+        RG_INFO("DGL-PM2 pitch %d px: the mode's %u", o->pitch_px, cur.pitch_px);
+        cur.pitch_px = (unsigned)o->pitch_px, cur.pp = pp;
+        cur.pitch_bytes = cur.pitch_px * (unsigned)bytes_of(bpp);
+        cur.screen_stride = cur.pitch_bytes / 8u;
+        cur.fb_bytes = cur.pitch_bytes * cur.height;
+    }
+    st.width = o->width;
+    st.height = o->height;
+    st.bpp = bpp;
+    st.pitch_px = (int)cur.pitch_px;
+    st.pitch_bytes = (int)cur.pitch_bytes;
+    st.double_buffer = o->double_buffer != 0;
+    st.depth_bits = o->depth_bits && bpp != 8 ? (o->stencil_bits ? 15 : 16) : 0;
+    st.stencil_bits = st.depth_bits && o->stencil_bits ? 1 : 0;
+    colour = ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
+    st.front_off = 0;
+    st.back_off = st.double_buffer ? colour : 0;
+    st.z_off = st.depth_bits ? (st.double_buffer ? 2u : 1u) * colour : 0;
+    end = (st.double_buffer ? 2u : 1u) * colour + (st.depth_bits ? lb_bytes(st.pitch_px, st.height) : 0u);
+    if (end > info.vram_bytes) {
+        rg_set_error("%dx%dx%d with these buffers needs %lu bytes; the card has %lu", st.width, st.height, bpp,
+                     (unsigned long)end, (unsigned long)info.vram_bytes);
+        return -1;
+    }
+    if (!mapped && pm2_map() != 0) {
+        rg_set_error("cannot map the Permedia 2's registers and frame buffer");
+        return -1;
+    }
+    mapped = 1;
+    graphics = 1;                           /* (about to leave text mode) */
+    if (pm2_set_mode_ex(&cur, NULL) != 0) {
+        if (pm2_dead)
+            dead_error();
+        else
+            rg_set_error("the %dx%dx%d mode set failed (the PLL's lock %lu us, 4294967295 never; or the VGA's "
+                         "ports virtual)", st.width, st.height, bpp, (unsigned long)pm2_lock_us);
+        return -1;                          /* (the caller closes: the screen goes back) */
+    }
+    st.heap_off = ALIGN4K(end);
+    st.heap_end = info.vram_bytes;
+    if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)
+        st.heap_end = st.heap_off + o->heap_kb * 1024u;
+    st.active = 1;
+    st.front_is_a = 1;
+    /* Everything clear (the mode set cleared the screen: A): B black, the localbuffer at its farthest */
+    if (st.double_buffer) {
+        s.off = st.back_off, s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
+        target(&s);
+        pm2_fill(0, 0, st.width, st.height, 0);
+    }
+    if (st.depth_bits) {
+        s.off = st.z_off, s.pitch_bytes = st.pitch_px * 2, s.bpp = 16, s.width = st.width, s.height = st.height;
+        target(&s);
+        pm2_fill(0, 0, st.width, st.height, st.stencil_bits ? 0x7FFFu : 0xFFFFu);
+    }
+    if (pm2_sync(500000u) != 0) {
+        dead_error();
+        return -1;
+    }
+    (void)pm2_set_start(st.front_off);
+    RG_INFO("DGL-PM2 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx (%s), textures %06lx..%06lx", st.width, st.height,
+            st.bpp, st.pitch_px, (unsigned long)st.front_off, (unsigned long)st.back_off, (unsigned long)st.z_off,
+            st.stencil_bits ? "Z15 + S1" : "Z16", (unsigned long)st.heap_off, (unsigned long)st.heap_end);
+    memset(out, 0, sizeof *out);
+    out->width = st.width;
+    out->height = st.height;
+    out->pitch_px = st.pitch_px;
+    out->double_buffer = st.double_buffer;
+    out->depth_bits = st.depth_bits;
+    out->stencil_bits = st.stencil_bits;
+    out->color_bits = st.bpp;
+    out->vsync = o->vsync != 0;
+    out->mem_start = st.heap_off;
+    out->mem_end = st.heap_end;
+    out->vram_bytes = info.vram_bytes;
+    out->display_width = st.width;
+    out->display_height = st.height;
+    out->fit = "native";
+    return 0;
+}
+
+/* Every way out: 3D's state off (a Sync), the cursor hidden, then the layer's way back (the engine checked, the
+   blanked restore, the BIOS's text mode), each thing that didn't come back said */
+static void close_dev(void)
+{
+    char why[200];
+    int n;
+    if (!graphics)
+        return;
+    graphics = 0;
+    st.active = 0;
+    if (!mapped)
+        return;
+    pm2_3d_end();
+    pm2_cursor_show(0);
+    pm2_text_mode();
+    if (pm2_close.checked && !pm2_close.idle)
+        RG_WARN("DGL-PM2 the engine was not idle at close (%s; InFIFOSpace %lu of %lu, FIFODiscon %08lx, DMACount "
+                "%08lx, ErrorFlags %08lx): put back by its direct registers", pm2_close.dead ? "stopped earlier" :
+                pm2_close.synced ? "busy after a Sync" : "the Sync failed", (unsigned long)pm2_close.in_fifo_space,
+                (unsigned long)pm2.fifo_idle, (unsigned long)pm2_close.fifo_discon,
+                (unsigned long)pm2_close.dma_count, (unsigned long)pm2_close.error_flags);
+    n = pm2_restore_mismatches(why, (int)sizeof why);
+    if (n)
+        RG_WARN("DGL-PM2 %d registers read back other than found: %s", n, why);
+    pm2_unmap();
+    mapped = 0;
+    found = 0;                              /* (mapped again at the next probe) */
+}
+
+static int window_ok(void) { return 0; }
+static int window_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
+static int open_glos(const rg_open *o, rg_opened *out) { (void)o; (void)out; return 1; }
+
+/* ---- Reading and diagnostics -------------------------------------------- */
+
+/* The buffer's pixels as RGBA8 (bit replication to 8 bits; 8 bits through the mode's RGB 3:3:2 palette), rows top
+ * down from (x, y); outside the buffer black. */
+static int read_px(int front, int x, int y, int w, int h, uint8_t *rgba, int stride)
+{
+    static uint8_t pal[768];
+    const volatile uint8_t *fb;
+    int i, j, bpb = bytes_of(st.bpp);
+    if (!st.active)
+        return -1;
+    if (st.bpp == 8)
+        pm2_mode_palette(8, pal);
+    fb = pm2.fb + color_off(front);
+    for (j = 0; j < h; j++, rgba += stride) {
+        int sy = y + j;
+        uint8_t *p = rgba;
+        if ((j & 15) == 15 && hooks.yield)
+            hooks.yield();
+        for (i = 0; i < w; i++, p += 4) {
+            int sx = x + i;
+            unsigned r = 0, g = 0, b = 0;
+            if (sx >= 0 && sx < st.width && sy >= 0 && sy < st.height) {
+                const volatile uint8_t *q = fb + (uint32_t)sy * (uint32_t)st.pitch_bytes + (uint32_t)sx * (uint32_t)bpb;
+                if (st.bpp == 8) {
+                    r = pal[q[0] * 3], g = pal[q[0] * 3 + 1], b = pal[q[0] * 3 + 2];
+                } else if (st.bpp == 16) {
+                    const unsigned c = q[0] | (unsigned)q[1] << 8;
+                    r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+                    r = (r << 3) | (r >> 2), g = (g << 2) | (g >> 4), b = (b << 3) | (b >> 2);
+                } else
+                    b = q[0], g = q[1], r = q[2];
+            }
+            p[0] = (uint8_t)r, p[1] = (uint8_t)g, p[2] = (uint8_t)b, p[3] = 255;
+        }
+    }
+    return 0;
+}
+
+static void get_info(rg_info *i)
+{
+    *i = info;
+    i->display_width = st.active ? st.width : 0;
+    i->display_height = st.active ? st.height : 0;
+    i->picture_width = st.active ? st.width : 0;
+    i->picture_height = st.active ? st.height : 0;
+    i->fit = st.active ? "native" : NULL;
+}
+
+/* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-PM2 line) */
+static void get_stats(rg_stats *s)
+{
+    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0;
+    const uint32_t now = sys_time_us();
+    memset(s, 0, sizeof *s);
+    s->retrace_us = retrace_us;
+    s->timeouts = pm2_dead ? 1u : 0u;
+    if (st.active && now - t_last >= 900000u) {
+        RG_ERR("DGL-PM2 tris=%lu words=%lu polls=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
+               (unsigned long)(pm2_3d_triangles - tris0), (unsigned long)(pm2_3d_words - words0),
+               (unsigned long)(pm2_wait_polls - polls0), (unsigned long)(pm2_wait_clocks - clocks0),
+               (unsigned long)((retrace_us - retrace0) / 1000));
+        t_last = now, tris0 = pm2_3d_triangles, words0 = pm2_3d_words, polls0 = pm2_wait_polls;
+        clocks0 = pm2_wait_clocks, retrace0 = retrace_us;
+    }
+}
+
+static void crash_lines(void)
+{
+    if (pm2_dead && mapped) {
+        dead_error();
+        RG_ERR("DGL-PM2 %s", rg_error());
+    }
+}
+
+const rg_device rg_pm2_device = {
+    .name = "pm2",
+    .probe = probe,
+    .caps = caps,
+    .modes = list_modes,
+    .open = open_screen,
+    .window_ok = window_ok,
+    .window_modes = window_modes,
+    .open_glos = open_glos,
+    .close = close_dev,
+    .swap = swap,
+    .present_front = present_front,
+    .draw_buffer = draw_buffer,
+    .surface = surface,
+    .target = target,
+    .clip = pm2_set_clip,
+    .fill = pm2_fill,
+    .copy = pm2_copy,
+    .copy_from = copy_from,
+    .image = pm2_image,
+    .mono = mono,
+    .cursor_load = cursor_load,
+    .cursor_colours = pm2_cursor_colours,       /* (0xRRGGBB, the RAMDAC's 8 bits a gun) */
+    .cursor_show = pm2_cursor_show,
+    .cursor_move = pm2_cursor_move,
+    .idle = idle,
+    .sync = sync,
+    .read = read_px,
+    .info = get_info,
+    .stats = get_stats,
+    .crash = crash_lines,
+};

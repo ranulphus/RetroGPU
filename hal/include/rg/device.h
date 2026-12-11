@@ -7,7 +7,8 @@
  * backend), which knows its own device's private side.
  *
  * Devices: "mga" (the Matrox HAL behind the table: hal/src/rg/mga.c),
- * "virge" (the S3 ViRGE/DX: hal/src/rg/virge.c, docs/virge.md V3), "tnt2"
+ * "virge" (the S3 ViRGE/DX: hal/src/rg/virge.c, docs/virge.md V3), "pm2" (the 3Dlabs Permedia 2:
+ * hal/src/rg/pm2.c, docs/permedia2.md PM3), "tnt2"
  * (the Riva TNT2: hal/src/rg/tnt2.c, docs/tnt2.md T3), "r128" (the ATI
  * Rage 128: hal/src/rg/r128.c, docs/rage128.md R3), "vbe" (any VBE card's
  * linear window, drawn by the CPU: hal/src/rg/vbe_soft.c) and "mem" (buffers
@@ -255,6 +256,7 @@ void rg_set_format(int (*fn)(char *buf, size_t size, const char *fmt, va_list ap
 #define RG_DBG(...)  do { if (RG_LOG_LEVEL >= 3) rg_logf(__VA_ARGS__); } while (0)
 #endif
 extern const rg_device rg_savage_device;    /* (the S3 Savage4: hal/src/rg/savage.c, docs/savage.md) */
+extern const rg_device rg_pm2_device;       /* (the 3Dlabs Permedia 2: hal/src/rg/pm2.c, docs/permedia2.md PM3) */
 extern const rg_device rg_mga_device, rg_virge_device, rg_tnt2_device, rg_r128_device, rg_radeon_device, rg_vbe_device,
                        rg_mem_device;
 

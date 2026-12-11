@@ -143,13 +143,13 @@ build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 # the table alone.
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
-            hal/src/rg/savage.c
+            hal/src/rg/savage.c hal/src/rg/pm2.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a
 DJ_SRC_VPROBE := tests/virge/vprobe.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
 DJ_SRC_SPROBE := tests/savage/sprobe.c
@@ -198,7 +198,7 @@ DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 # GLOS's system VM with the card's own ports. `make glw-check` builds them and checks each carries it (the string,
 # its NUL and version 1: the mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
-            PM2TRI.EXE)
+            PM2TRI.EXE RGDEV.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -384,7 +384,7 @@ build/djgpp/VTRI.EXE: tests/virge/vtri.c build/djgpp/libvirge.a
 build/djgpp/VFLIP.EXE: tests/virge/vflip.c build/djgpp/libvirge.a
 build/djgpp/VWC.EXE: tests/virge/vwc.c build/djgpp/libvirge.a
 build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c
