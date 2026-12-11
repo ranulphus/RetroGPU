@@ -100,6 +100,23 @@ void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z);
 /* The texel LUT: n entries ARGB from index first (TexelLUTIndex, then TexelLUTData, its index moving on: TI 5.8.6) */
 void pm2_3d_lut(int first, const uint32_t *argb, int n);
 
+/* (PM4) The frame buffer's bits written, raw (FBHardwareWriteMask: SGRAM's per-bit masks, TI 5.10.7; a 16-bit mask in
+   both halves): GL's colour mask. All ones by default and at pm2_3d_begin. */
+void pm2_3d_write_mask(uint32_t raw);
+/* The stencil's compare and write masks (StencilData bits 8 and 16; one bit each): GL's stencil mask and writemask */
+void pm2_3d_stencil_masks(int compare, int write);
+/* The user scissor within the target (inclusive-exclusive; pm2_3d_target sets the whole target) */
+void pm2_3d_clip(int x0, int y0, int x1, int y1);
+/* The chroma test's bounds alone (ARGB), the mode as pm2_3d_chroma set it: a per-triangle alpha test's */
+void pm2_3d_chroma_bounds(uint32_t lo, uint32_t hi);
+/* A rectangle (x0, y0 to x1, y1 exclusive) of the target and the localbuffer filled under the 3D state, through
+   raw write masks (colour_mask: the pixel's bits written; z_mask: the localbuffer's, 7FFFh the depth, 8000h the
+   stencil with Z15 + S1), then a WaitForCompletion; the write mask put back. The user scissor is the rectangle
+   meanwhile (it clips block fills: TI 5.4.1) and texturing off (with it on, a block fill's mask is read as a
+   texture: TI 5.8.7); both put back. */
+void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixel, uint32_t colour_mask, int depth,
+                       uint32_t z, uint32_t z_mask);
+
 /* The conventions the references leave open, as variables (the probes set them from what they measure):
      pm2_3d_xy_bias    added to x and y (0)
      pm2_3d_st_texels  0: s = u x pm2_3d_st_mul (s in maps: 1 = the map's width); 1 (the default): s = u x 2^lw x

@@ -30,7 +30,7 @@ static int overruns, small_room = 1;
 static uint32_t rng = 12345;
 static int draws, checked;
 static uint32_t last_write;
-static uint32_t log_regs[4096];
+static uint32_t log_regs[4096], log_vals[4096];
 static int nlog;
 
 static uint32_t rnd(uint32_t n)
@@ -67,7 +67,7 @@ static void pm2_wr(uint32_t off, uint32_t v)
     regs[(off & 0xFFFFu) >> 2] = v;
     last_write = off;
     if (nlog < 4096)
-        log_regs[nlog++] = off;
+        log_vals[nlog] = v, log_regs[nlog++] = off;
     if (off == PM2_DRAW_TRIANGLE)
         check_draw();
 }
@@ -459,8 +459,49 @@ static void test_clear(void)
     CHECK_EQ(reg(PM2_FB_WINDOW_BASE), 0x1000u / 2u);       /* (the target's base back after the localbuffer's fill) */
     CHECK_EQ(reg(PM2_FB_READ_PIXEL), 1);
     CHECK_EQ(reg(PM2_FB_BLOCK_COLOR), 0x56785678u);
-    CHECK_EQ(log_regs[nlog - 2], PM2_WAIT_FOR_COMPLETION);
+    {
+        int last = -1, wait = 0;
+        for (i = 0; i < nlog; i++)
+            if (log_regs[i] == PM2_RENDER)
+                last = i;
+        for (i = last + 1; i < nlog; i++)
+            wait |= log_regs[i] == PM2_WAIT_FOR_COMPLETION;
+        CHECK(wait);                                        /* (TI 5.5: before the localbuffer is read again) */
+    }
     CHECK_EQ(reg(PM2_RENDER) & PM2_RENDER_FAST_FILL, PM2_RENDER_FAST_FILL);
+    CHECK_EQ(reg(PM2_SCISSOR_MAX_XY), 480u << 16 | 640u);
+    CHECK_EQ(reg(PM2_FB_HARD_WRITE_MASK), 0xFFFFFFFFu);
+    /* A rectangle under a scissor, masks, with a texture on: the scissor is the rectangle during the fills and put
+       back, texturing off during them (TI 5.8.7) and back, the masks as given and the 3D one back */
+    {
+        pm2_texture t;
+        int render_at = -1, tex_off = 0, tam_after = 0;
+        memset(&t, 0, sizeof t);
+        t.base = 1u << 21, t.fmt = PM2_TF_565, t.lw = 6, t.lh = 6;
+        pm2_3d_texture(&t);
+        pm2_3d_clip(10, 20, 300, 200);
+        pm2_3d_write_mask(0x07E007E0u);
+        nlog = 0;
+        pm2_3d_clear_rect(16, 24, 100, 90, 1, 0xF800, 0xF800, 1, 0x8000, 0x8000);
+        for (i = 0; i < nlog; i++) {
+            if (log_regs[i] == PM2_RENDER && render_at < 0) {
+                render_at = i;
+                CHECK_EQ(log_vals[i] & PM2_RENDER_FAST_FILL, PM2_RENDER_FAST_FILL);
+            }
+            if (log_regs[i] == PM2_TEXTURE_ADDR_MODE)
+                (render_at < 0 ? (void)(tex_off = log_vals[i] == 0) : (void)(tam_after = (int)log_vals[i]));
+            if (log_regs[i] == PM2_FB_HARD_WRITE_MASK && render_at < 0 && log_vals[i] != 0xF800F800u)
+                CHECK_EQ(log_vals[i], 0x80008000u);         /* (the localbuffer's fill: the stencil bit alone) */
+        }
+        CHECK(render_at > 0);
+        CHECK(tex_off);
+        CHECK_EQ(tam_after & 1, 1);
+        CHECK_EQ(reg(PM2_SCISSOR_MIN_XY), 20u << 16 | 10u);
+        CHECK_EQ(reg(PM2_SCISSOR_MAX_XY), 200u << 16 | 300u);
+        CHECK_EQ(reg(PM2_FB_HARD_WRITE_MASK), 0x07E007E0u);
+        CHECK_EQ(reg(PM2_FB_BLOCK_COLOR), 0x80008000u);
+        pm2_3d_texture(NULL);
+    }
     pm2_3d_end();
     small_room = 1;
 }

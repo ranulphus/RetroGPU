@@ -39,8 +39,11 @@ static struct {
     int chroma, chroma_reject;
     uint32_t clo, chi;
     uint32_t tam;                       /* TextureAddressMode as last sent */
+    uint32_t wmask;                     /* FBHardwareWriteMask */
+    int scmp, swr;                      /* the stencil's compare and write masks */
+    int cx0, cy0, cx1, cy1;             /* the user scissor */
 } st = { 0, 0, 0, 640, 480, 16, 0, 0, 0, 0, 0, PM2_Z_LESS, 0, 0, PM2_Z_ALWAYS, 0, 0, 0, 0, 0,
-         PM2_BLEND_TI_BLEND, 0, 0, 0, 1, 0, 0, { 0 }, 0, 0, 0, 0, 0 };
+         PM2_BLEND_TI_BLEND, 0, 0, 0, 1, 0, 0, { 0 }, 0, 0, 0, 0, 0, 0xFFFFFFFFu, 1, 1, 0, 0, 640, 480 };
 
 static uint32_t fbits(float f)
 {
@@ -129,10 +132,11 @@ static int fb_regs(uint32_t (*r)[2], int n)
     R(PM2_FB_READ_MODE, st.fb_pp | (st.blend ? PM2_FBRM_READ_DEST : 0u));
     R(PM2_FB_READ_PIXEL, st.bpp == 16 ? 1u : 2u);
     R(PM2_FB_WINDOW_BASE, st.fb_base);
-    R(PM2_SCISSOR_MIN_XY, 0);
-    R(PM2_SCISSOR_MAX_XY, (st.h & 0xFFFu) << 16 | (st.w & 0xFFFu));
+    R(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
+    R(PM2_SCISSOR_MAX_XY, (uint32_t)st.cy1 << 16 | (uint32_t)st.cx1);
     R(PM2_DITHER_MODE, dither_mode());
     R(PM2_ALPHA_BLEND_MODE, blend_mode());
+    R(PM2_FB_HARD_WRITE_MASK, st.wmask);
     return n;
 }
 
@@ -150,7 +154,7 @@ static int lb_regs(uint32_t (*r)[2], int n)
     R(PM2_DEPTH_MODE, st.ztest ? 1u | (st.zwrite ? 2u : 0u) | (uint32_t)(st.zfunc & 7) << 4 : 0u);
     R(PM2_STENCIL_MODE, st.stest ? 1u | (uint32_t)(st.dppass & 7) << 1 | (uint32_t)(st.dpfail & 7) << 4
                                    | (uint32_t)(st.sfail & 7) << 7 | (uint32_t)(st.sfunc & 7) << 10 : 0u);
-    R(PM2_STENCIL_DATA, (uint32_t)(st.sref & 1) | 1u << 8 | 1u << 16);
+    R(PM2_STENCIL_DATA, (uint32_t)(st.sref & 1) | (uint32_t)(st.scmp & 1) << 8 | (uint32_t)(st.swr & 1) << 16);
     R(PM2_DELTA_MODE, pm2_3d_delta_mode = delta_mode());
     return n;
 }
@@ -205,7 +209,6 @@ int pm2_3d_begin(void)
     R(PM2_STATISTIC_MODE, 0);
     R(PM2_FILTER_MODE, PM2_FILTER_PASS_SYNC);
     R(PM2_FB_WRITE_MODE, 1);
-    R(PM2_FB_HARD_WRITE_MASK, 0xFFFFFFFFu);
     R(PM2_FB_SOFT_WRITE_MASK, 0xFFFFFFFFu);
     R(PM2_FB_PIXEL_OFFSET, 0);
     R(PM2_LB_SOURCE_OFFSET, 0);
@@ -237,6 +240,7 @@ int pm2_3d_target(uint32_t off, int pitch_px, int bpp, int w, int h)
         || (int)pm2_width_pp((unsigned)pitch_px, &pp) != pitch_px || w <= 0 || h <= 0 || w > 2047 || h > 2047)
         return -1;
     st.fb_base = off / (uint32_t)bytes, st.fb_pp = pp, st.bpp = bpp, st.w = (uint32_t)w, st.h = (uint32_t)h;
+    st.cx0 = st.cy0 = 0, st.cx1 = w, st.cy1 = h;
     if (st.on) {
         uint32_t r[8][2];
         int n = fb_regs(r, 0);
@@ -465,19 +469,74 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
 
 int pm2_3d_sync(void) { return pm2_sync(1000000u); }
 
-void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z)
+void pm2_3d_write_mask(uint32_t raw)
 {
-    const uint32_t size = (st.h & 0xFFFu) << 16 | (st.w & 0xFFFu);
+    if (raw == st.wmask)
+        return;
+    st.wmask = raw;
+    if (st.on && pm2_fifo_wait(1) == 0)
+        pm2_wr(PM2_FB_HARD_WRITE_MASK, raw), pm2_3d_words++;
+}
+
+void pm2_3d_stencil_masks(int compare, int write)
+{
+    st.scmp = compare & 1, st.swr = write & 1;
+    if (st.on && pm2_fifo_wait(1) == 0)
+        pm2_wr(PM2_STENCIL_DATA, (uint32_t)(st.sref & 1) | (uint32_t)st.scmp << 8 | (uint32_t)st.swr << 16),
+        pm2_3d_words++;
+}
+
+void pm2_3d_clip(int x0, int y0, int x1, int y1)
+{
+    st.cx0 = x0 < 0 ? 0 : x0, st.cy0 = y0 < 0 ? 0 : y0;
+    st.cx1 = x1 > (int)st.w ? (int)st.w : x1, st.cy1 = y1 > (int)st.h ? (int)st.h : y1;
+    if (st.on && pm2_fifo_wait(2) == 0) {
+        pm2_wr(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
+        pm2_wr(PM2_SCISSOR_MAX_XY, (uint32_t)st.cy1 << 16 | (uint32_t)st.cx1);
+        pm2_3d_words += 2;
+    }
+}
+
+void pm2_3d_chroma_bounds(uint32_t lo, uint32_t hi)
+{
+    st.clo = lo, st.chi = hi;
+    if (st.on && pm2_fifo_wait(2) == 0) {
+        pm2_wr(PM2_CHROMA_UPPER, abgr(hi));
+        pm2_wr(PM2_CHROMA_LOWER, abgr(lo));
+        pm2_3d_words += 2;
+    }
+}
+
+void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixel, uint32_t colour_mask, int depth,
+                       uint32_t z, uint32_t z_mask)
+{
     const uint32_t render = PM2_RENDER_RECTANGLE | PM2_RENDER_INC_X | PM2_RENDER_INC_Y | PM2_RENDER_FAST_FILL;
-    uint32_t r[24][2];
+    uint32_t r[64][2], org, size;
     int n = 0;
     if (pm2_dead || !st.on)
         return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int)st.w) x1 = (int)st.w;
+    if (y1 > (int)st.h) y1 = (int)st.h;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    org = (uint32_t)y0 << 16 | (uint32_t)x0, size = (uint32_t)(y1 - y0) << 16 | (uint32_t)(x1 - x0);
+    /* (TI 5.3.6: the user scissor clips block fills, so it's the rectangle meanwhile; TI 5.8.7: with texture
+       mapping on, a block fill's mask is read as a texture, so texturing is off meanwhile) */
+    R(PM2_SCISSOR_MIN_XY, org);
+    R(PM2_SCISSOR_MAX_XY, (uint32_t)y1 << 16 | (uint32_t)x1);
+    if (st.tex) {
+        R(PM2_TEXTURE_ADDR_MODE, 0);
+        R(PM2_TEXTURE_READ_MODE, 0);
+    }
     if (colour) {
+        const uint32_t m = st.bpp == 16 ? (colour_mask & 0xFFFFu) * 0x00010001u : colour_mask;
         R(PM2_FB_READ_MODE, st.fb_pp);
+        R(PM2_FB_HARD_WRITE_MASK, m);
         R(PM2_WAIT_FOR_COMPLETION, 0);
         R(PM2_FB_BLOCK_COLOR, st.bpp == 16 ? (pixel & 0xFFFFu) * 0x00010001u : pixel);
-        R(PM2_RECTANGLE_ORIGIN, 0);
+        R(PM2_RECTANGLE_ORIGIN, org);
         R(PM2_RECTANGLE_SIZE, size);
         R(PM2_RENDER, render);
     }
@@ -485,9 +544,10 @@ void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z)
         R(PM2_FB_WINDOW_BASE, st.lb_base);
         R(PM2_FB_READ_PIXEL, 1);
         R(PM2_FB_READ_MODE, st.lb_pp);
+        R(PM2_FB_HARD_WRITE_MASK, (z_mask & 0xFFFFu) * 0x00010001u);
         R(PM2_WAIT_FOR_COMPLETION, 0);
         R(PM2_FB_BLOCK_COLOR, (z & 0xFFFFu) * 0x00010001u);
-        R(PM2_RECTANGLE_ORIGIN, 0);
+        R(PM2_RECTANGLE_ORIGIN, org);
         R(PM2_RECTANGLE_SIZE, size);
         R(PM2_RENDER, render);
         R(PM2_FB_WINDOW_BASE, st.fb_base);
@@ -495,6 +555,16 @@ void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z)
     }
     R(PM2_WAIT_FOR_COMPLETION, 0);      /* (before the next primitive reads the localbuffer: TI 5.5) */
     R(PM2_FB_READ_MODE, st.fb_pp | (st.blend ? PM2_FBRM_READ_DEST : 0u));
+    R(PM2_FB_HARD_WRITE_MASK, st.wmask);
+    R(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
+    R(PM2_SCISSOR_MAX_XY, (uint32_t)st.cy1 << 16 | (uint32_t)st.cx1);
+    if (st.tex)
+        n = tex_regs(r, n);
     send((const uint32_t (*)[2])r, n);
+}
+
+void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z)
+{
+    pm2_3d_clear_rect(0, 0, (int)st.w, (int)st.h, colour, pixel, 0xFFFFFFFFu, depth, z, 0xFFFFu);
 }
 #undef R

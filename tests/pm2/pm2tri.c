@@ -25,7 +25,8 @@
  *   tex-nearest, tex-linear, tex-persp, tex-persp-linear, tex-modulate, tex-decal, tex-8888, tex-5551, tex-4444,
  *   tex-565, tex-332, tex-ci8, tex-ci4, tex-l8, tex-a8, tex-i8 (the LUT), tex-mirror, tex-clamp, tex-nonsquare, tex-alpha
  *   (4444 by the texel's alpha, blended), tex-fog; chroma-pass, chroma-fail, chroma-texel (the chroma test on the
- *   texel: keyed texels kept, dropped, or drawn untextured).
+ *   texel: keyed texels kept, dropped, or drawn untextured); chroma-alpha, chroma-alpha-lin, chroma-alpha-mod (PM4's
+ *   alpha test: bounds on the texel's alpha alone, NEAREST, LINEAR, under MODULATE).
  *
  * Writes: the layer's (pm2.h, pm2/tri.h); the CPU clears the screen and the localbuffer and writes the maps.
  * Everything put back at the end (test "restore"). Lines on COM1 and in <out>\PM2TRI.TXT. */
@@ -649,7 +650,11 @@ static void tex_case(const tex_spec *c)
         for (i = 0; i < (1 << c->lw) * (1 << c->lh); i++)
             tex_ref[i] = lut[tex_buf[i]];
     }
-    if (c->chroma) {                            /* (one texel in three the key) */
+    if (c->chroma & 4) {                        /* (bounds on alpha alone, alpha 80h-FFh passing: PM4's alpha test) */
+        const uint32_t lo = (c->chroma & 3) == 1 ? 0x80000000u : 0, hi = (c->chroma & 3) == 1 ? 0xFFFFFFFFu : 0x7FFFFFFFu;
+        pm2_3d_chroma(c->chroma & 3, lo, hi, 0);
+        pr.chroma = c->chroma & 3, pr.chroma_reject = 0, pr.clo = lo, pr.chi = hi;
+    } else if (c->chroma) {                     /* (one texel in three the key) */
         const int n = (1 << c->lw) * (1 << c->lh);
         for (i = 0; i < n; i++)
             if (p3_rnd(3) == 0) {
@@ -678,6 +683,7 @@ static void tex_case(const tex_spec *c)
     say("PM2TRI-CASE %s: %d triangles, format %d, %d x %d, %s, %s, wrap %d, env %d%s%s%s%s, %.2f..%.2f texels a pixel",
         c->name, nt, c->fmt, 1 << c->lw, 1 << c->lh, c->linear ? "LINEAR" : "NEAREST", c->persp ? "perspective" :
         "affine", c->wrap, c->env, c->lut ? ", the LUT" : "", c->blend ? ", blended (84)" : "", c->fog ? ", fogged" : "",
+        c->chroma & 4 ? ((c->chroma & 3) == 1 ? ", chroma: alpha 80h-FFh passes" : ", chroma: alpha 0-7Fh fails") :
         c->chroma ? (c->chroma == 1 ? ", chroma: keys pass" : c->chroma_reject ? ", chroma: keys untextured" :
         ", chroma: keys fail") : "", (double)kmin, (double)kmax);
     for (i = 0; i < nt; i++) {
@@ -775,6 +781,11 @@ static const tex_spec tex_cases[] = {
     { "chroma-pass",    PM2_TF_565,  6, 6, 0, 0, PM2_ENV_COPY,     PM2_WRAP_REPEAT, 0, 0, 0, 0, 1, 0, 0.2f, 1.0f, 0.03, 1 },
     { "chroma-fail",    PM2_TF_565,  6, 6, 0, 0, PM2_ENV_COPY,     PM2_WRAP_REPEAT, 0, 0, 0, 0, 2, 0, 0.2f, 1.0f, 0.03, 1 },
     { "chroma-texel",   PM2_TF_565,  6, 6, 0, 0, PM2_ENV_COPY,     PM2_WRAP_REPEAT, 0, 0, 0, 0, 2, 1, 0.2f, 1.0f, 0.03, 1 },
+    /* (PM4's alpha test: the chroma test's bounds on the texel's alpha (TI: all four components, all 8 bits), the
+       fragment rejected; LINEAR: the filtered texel tested; MODULATE: the texel's alpha, before the vertex's) */
+    { "chroma-alpha",   PM2_TF_8888, 6, 6, 0, 0, PM2_ENV_COPY,     PM2_WRAP_REPEAT, 0, 1, 0, 0, 5, 0, 0.2f, 1.0f, 0.03, 1 },
+    { "chroma-alpha-lin", PM2_TF_8888, 6, 6, 1, 0, PM2_ENV_COPY,   PM2_WRAP_REPEAT, 0, 1, 0, 0, 6, 0, 0.2f, 1.0f, 0.03, 2 },
+    { "chroma-alpha-mod", PM2_TF_4444, 6, 6, 0, 0, PM2_ENV_MODULATE, PM2_WRAP_REPEAT, 0, 1, 0, 0, 5, 0, 0.2f, 1.0f, 0.03, 2 },
 };
 
 int main(int argc, char **argv)

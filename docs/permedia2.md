@@ -580,3 +580,69 @@ at 32 bits is untried (every blend run has been at 16).
 - Glide's Open Watcom OVL is PM5's: the layer isn't in HAL_OW_RG yet, and check-clib will want its C library calls
   (strlen, strcmp, strncpy in mode.c) replaced.
 - **test_rgdev:** the choice order (the Permedia 2's after the Savage4's, before the TNT2's).
+
+## PM3 on the card (the tualatin, 2026-12-11, 354f766)
+
+PM2TRI 51/51 (blend-recipes 10/10, 0 of 1760 off each). RGDEV `dev=pm2` at 16 bits passed every mode (640x480
+pitch 640, double, depth 16; heap 1843200..4194304). At 32 bits its draw/swap line failed against a 16-bit model:
+RGDEV's model is 8888 at 32 bits since 459ca43, so that line now means something.
+
+## PM4: DOS-GL's back end (written 2026-12-11, not yet run)
+
+`gl/src/backend/pm2/backend.c` (`dgl_pm2_backend`, chosen for the pm2 device by `backend_for`), on the SiS 6326 back
+end's shape: GL's vertices clipped in clip space (a guard band of 4), projected, culled and offset on the host, then
+sent as window-space floats to the Delta (`pm2_tri`).
+
+- **Texturing:** one unit, no mipmaps on the chip. Each level is its own map; the host picks the level and the
+  filter bit per piece of triangle. GL's lambda (rho from the coordinates' screen gradients, in level 0's texels;
+  c = 0.5 for LINEAR over NEAREST_MIPMAP_*) at each corner. Where the corners disagree the triangle splits in four,
+  up to four deep (`DGL_PM2_SPLIT=0..4`; 0: one level a triangle, its centroid's). The deepest pieces take their
+  centroid's. *_MIPMAP_LINEAR is the nearer level (no trilinear). This is Glide's Voodoo model
+  (`glide/src/backend/share.c`'s mg_split) on GL's vertices.
+- **Formats** (all measured in PM2TRI): RGB565, ARGB1555, ARGB4444, ARGB8888.
+  - Unsized RGBA at 16 bits goes by its texels' alpha (565 opaque, 1555 cut-out, 4444 otherwise).
+  - Luminance, alpha and intensity are CI8 through the texel LUT; the LUT also carries the modulate recipes'
+    alphas.
+- **Alpha** is flat on the chip (the top vertex's). Each piece is sent with its corners' mean alpha. Where alpha
+  matters (blending by it, the alpha test) and the corners differ by more than a sixteenth, the triangle splits
+  in four, up to three deep.
+- **The alpha test, by the chroma test.** TI 5.9.1 and ChromaBounds: Texel0's four components are tested, all
+  8 bits each. The YUV unit sits before the Localbuffer Write, so a rejected fragment writes no depth or stencil.
+  The bounds go on alpha alone, RGB anything, and the fragment is rejected. Under MODULATE the reference is
+  divided by the piece's flat vertex alpha.
+  - Untextured and DECAL pieces are tested on the host (their alpha is the vertices').
+  - This replaces the plan's keyed texture variants. Those would write depth under their invisible texels (as the
+    ViRGE's Glide does), and they need blending on.
+  - PM2TRI's new `chroma-alpha`, `chroma-alpha-lin` and `chroma-alpha-mod` cases measure the alpha bounds:
+    NEAREST, LINEAR (is the filtered texel tested?), and under MODULATE (is it the texel's alpha, before the
+    vertex's?). If they fail, the keyed variants come back.
+- **Blending:** the recipes of "Blending for PM4" (above), with these listed approximations:
+  - modulates of a coloured source by its luminance;
+  - ONE, ONE_MINUS_SRC_COLOR by the source's luminance;
+  - SRC_ALPHA, ONE of a texture with alpha without the texel's alpha (premultiplying a variant is left out);
+  - ZERO, SRC_ALPHA and ONE_MINUS_SRC_ALPHA, SRC_ALPHA of a texture with alpha by the vertices' alpha;
+  - DST_COLOR, SRC_COLOR (2x) as a modulate;
+  - other pairs with destination ONE as ONE, ONE, the rest as SRC_ALPHA, ONE_MINUS_SRC_ALPHA;
+  - destination alpha read as 1 (at 32 bits too: no blend of the chip's reads it).
+  - Each is said once by a `DGL-WARN pm2:` line when it's drawn.
+- **Depth and stencil:** Z16, or Z15 + S1 when the program asks for stencil (GL_STENCIL_BITS 1). GL's eight
+  functions, the stencil's six operations on its one bit, its compare and write masks (StencilData bits 8 and 16).
+  The depth test is off when GL's is, so nothing is written then (as GL has it).
+- **Fog:** per vertex, TI's direction (f = 1 none). Triangles split where it changes by more than a tenth (three
+  deep), as the TNT2's and SiS's. Fog under a darkening or modulating blend is left off (GL fogs the source, which
+  those recipes make black).
+- **Colour mask:** FBHardwareWriteMask, the SGRAM's per-bit masks (TI 5.10.7; they work with block writes too, 5.3.6). At
+  16 bits a channel's bits are masked; at 32 bits alpha's too.
+- **Clears:** block fills of the drawn buffer and the localbuffer, in GL's scissor, through the write masks (the
+  depth's 15 or 16 bits and the stencil's bit 15 apart), then a WaitForCompletion. The layer's
+  `pm2_3d_clear_rect` makes the user scissor the rectangle meanwhile (it clips block fills, TI 5.4.1), and turns
+  texturing off meanwhile (TI 5.8.7: with texturing on, a block fill reads its mask as a texture).
+- **Lines and points** are quads. 8-bit modes draw nothing in 3D (a `DGL-WARN`); their clears are the device's 2D
+  fill.
+- **Textures** live in the device's heap, written by the CPU after a Sync, and evicted oldest first. A sub-image
+  makes the texture again at its next use.
+- **Caps:** one unit, 1024 x 1024 at most, nothing else advertised.
+- **Conformance:** no `pm2` class yet. Its entries come from the first run, each one measured.
+
+The layer gained `pm2_3d_write_mask`, `pm2_3d_stencil_masks`, `pm2_3d_clip` (the user scissor), `pm2_3d_chroma_bounds`
+and `pm2_3d_clear_rect`. `pm2_3d_clear` is now the whole target through `pm2_3d_clear_rect`.
