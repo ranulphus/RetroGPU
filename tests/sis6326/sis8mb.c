@@ -5,8 +5,8 @@
  *
  *   bar0-size  (barsize only) BAR0 sized the standard way (memory decoding off, FFFFFFFF written, read, the base
  *              written back, decoding back), in text mode and again with SR21 D7 set: does the BAR claim 8 MB?
- *   before     in a 640x480x16 mode, before D7: what the CPU reads 4 MB above a written block (FFFFFFFF: nothing
- *              answers; the block: the window wraps)
+ *   before     in a 640x480x16 mode with SR21 set to a 4 MB window (base | 60h: the P3's BIOS sets D7 itself, 9Bh):
+ *              what the CPU reads 4 MB above a written block (FFFFFFFF: nothing answers; the block: the window wraps)
  *   window-low SR21 D7 set (X.Org's value): the low 4 MB still written and read back at 0, 1, 2, 3 MB and 4 MB - 64 KB
  *   alias      a block at 2 MB, then another at 6 MB: does the second land on the first?
  *   line       an address pattern across the 4 MB line (4 MB - 32 KB .. 4 MB + 32 KB) read back, and [0, 32 KB)
@@ -230,8 +230,11 @@ int main(int argc, char **argv)
            sis_sr_read(SIS_SR_GFX_MODE), sis_sr_read(SIS_SR_LFB_BASE), sis_sr_read(SIS_SR_LFB_CTRL),
            sis_sr_read(SIS_SR_LFB_CTRL) >> 7, (sis_sr_read(SIS_SR_LFB_CTRL) >> 5) & 3);
 
-    /* before D7 */
-    sisrun_step("before: 100000 (4 KB) written with a pattern, then 500000 (4 KB) read, SR21 as the mode set left it");
+    /* before D7 (the P3's BIOS sets D7 itself, SR21 = 9Bh: this step sets the 4 MB value, base | 60h) */
+    sisrun_step("before: SR21 = (SR21 & 1F) | 60h (a 4 MB window), 100000 (4 KB) written with a pattern, then 500000 "
+                "(4 KB) read");
+    sis_sr_write(SIS_SR_LFB_CTRL, (uint8_t)((sis_sr_read(SIS_SR_LFB_CTRL) & 0x1F) | 0x60));
+    hx_log("SIS8MB-WINDOW sr21 now %02x (the mode set left %02x)", sis_sr_read(SIS_SR_LFB_CTRL), sis_mode_sr21);
     wr_pat(0x100000, 4096, 0x11);
     n = matches(0x500000, 0x100000, 4096, 0x11);
     {
@@ -316,7 +319,7 @@ int main(int argc, char **argv)
         if (!nodisplay && !sis_dead)
             display_case(m.pitch_bytes, secs);
     }
-    sisrun_step("window-8mb off: SR21 as the mode set left it");
+    sisrun_step("window-8mb off: SR21 as the mode set left it (%02x)", sis_mode_sr21);
     sis_window_8mb(0);
     sisrun_close();
     return 0;
