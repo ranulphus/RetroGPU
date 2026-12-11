@@ -174,6 +174,20 @@ DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The 3Dlabs Permedia 2 (docs/permedia2.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
 # control, memory and video registers, the RAMDAC, SR05/GR09, the VBE modes and the video BIOS (reads only).
 DJ_SRC_PM2PROBE := tests/pm2/pm2probe.c
+# PM1: its register layer as a library of its own (the Savage4's shape): the FIFO and the Sync, the modes it sets
+# itself (the timing generator, the pixel PLL, the RAMDAC; DMT's timings from hal/src/mode/timing.c), the display
+# start, 2D through the rectangle primitive, the RAMDAC's cursor. PM2MODE (one mode, colour bars, the PLL and
+# timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
+# (watched).
+PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
+            hal/src/mode/timing.c
+build/djgpp/libpm2.a: $(PM2_SRCS:%.c=build/djgpp/%.o)
+	@rm -f $@
+	$(DJAR) rcs $@ $^
+DJ_SRC_PM2MODE := tests/pm2/pm2mode.c build/djgpp/libpm2.a
+DJ_SRC_PM2TWOD := tests/pm2/pm2twod.c tests/hal/sw2d.c build/djgpp/libpm2.a
+DJ_SRC_PM2FLIP := tests/pm2/pm2flip.c build/djgpp/libpm2.a
+DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -292,6 +306,11 @@ build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h bu
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
 build/djgpp/PM2PROBE.EXE: tests/pm2/pm2probe.c
+build/djgpp/PM2MODE.EXE: tests/pm2/pm2mode.c build/djgpp/libpm2.a
+build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libpm2.a
+build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c build/djgpp/libpm2.a
+build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c build/djgpp/libpm2.a
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a

@@ -1,0 +1,219 @@
+/* pm2.h - RetroGPU's 3Dlabs Permedia 2 register layer (docs/permedia2.md; the SiS 6326 and Permedia 2 plan's PM1):
+ * finding and mapping the chip (bench E's Creative CT6610, TI's TVP4020), the input FIFO and the Sync, modes the
+ * layer sets itself (the BIOS's VBE has only 640x400 and 640x480 at 8 bits, banked: PM0), the display start, 2D
+ * through the one pipeline's rectangle primitive, and the RAMDAC's cursor. Sequences from X.Org's xf86-video-glint
+ * 1.2.9 (pm2_dac.c, pm2_accel.c, glint_driver.c; MIT/X11) and NetBSD's pm2fb (BSD), facts from TI's references
+ * (private: facts only). Port-neutral: only mga/sys.h's platform calls.
+ *
+ * Hazards the layer keeps to: region 0's 0x2000-0x2FFF (the output FIFO) is read only in pm2_sync and only when
+ * OutFIFOWords says a word is there; the graphics registers (0x8000 up) are read only after a Sync (pm2_gp_read);
+ * every wait is bounded, and a wait that runs out marks the engine dead (pm2_dead): no more FIFO writes, while the
+ * direct registers (the timing generator, the RAMDAC, the VGA's) are still put back at pm2_text_mode. */
+#ifndef PM2_PM2_H
+#define PM2_PM2_H
+#include <stdint.h>
+#include "mode/timing.h"
+#include "pm2/regs_pm2.h"
+
+typedef struct {
+    int bus, dev;
+    uint16_t vendor, device_id;
+    uint8_t revision;
+    uint16_t pci_command;
+    uint32_t r0_phys;               /* BAR0: region 0 (the registers) */
+    uint32_t ap1_phys, fb_phys;     /* BAR1 and BAR2, the two 8 MB apertures; BAR2 the frame buffer (X.Org's) */
+    uint32_t vram_bytes;            /* MemConfig's banks x 2 MB */
+    uint32_t fifo_idle;             /* InFIFOSpace at pm2_map (the FIFO empty) */
+    volatile uint32_t *r0;          /* region 0's first 64 KB */
+    volatile uint8_t *fb;           /* vram_bytes of BAR2 */
+} pm2_chip;
+
+extern pm2_chip pm2;
+/* 1 once a FIFO wait or a Sync ran out: from then on nothing goes into the FIFO */
+extern int pm2_dead;
+/* (a test's log of the layer's steps, each called before the step runs) */
+extern void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
+
+/* ---- chip.c */
+int  pm2_find(void);                /* 0: a Permedia 2 (TI's 104C:3D07 or 3Dlabs' 3D3D:0007) on PCI buses 0-7 */
+/* 0: region 0 and the frame buffer mapped (reads only: memory decoding as the BIOS left it, no reset under way,
+   MemConfig's size) */
+int  pm2_map(void);
+void pm2_unmap(void);
+uint32_t pm2_pci_read(int reg);
+#ifndef PM2_IO
+/* Region 0's direct registers. A read of the output FIFO (0x2000-0x2FFF) or of a graphics register (0x8000 up)
+   is refused here (0xDEADDEAD): see pm2_sync and pm2_gp_read. */
+static inline uint32_t pm2_rd(uint32_t off)
+{
+    if ((off >= 0x2000u && off < 0x3000u) || off >= 0x8000u)
+        return 0xDEADDEADu;
+    return pm2.r0[off >> 2];
+}
+static inline void pm2_wr(uint32_t off, uint32_t v) { pm2.r0[off >> 2] = v; }
+#endif
+/* The RAMDAC's indexed registers (the index through the write address, the data at 0x4050; X's delay before a
+   read), the palette (768 bytes, R G B), the VGA's sequencer and graphics controller (their index ports put
+   back as found) */
+uint8_t pm2_dac_read(uint8_t index);
+void    pm2_dac_write(uint8_t index, uint8_t value);
+void    pm2_palette_read(uint8_t rgb[768]);
+void    pm2_palette_write(const uint8_t rgb[768]);
+uint8_t pm2_sr_read(uint8_t index);
+void    pm2_sr_write(uint8_t index, uint8_t value);
+uint8_t pm2_gr_read(uint8_t index);
+void    pm2_gr_write(uint8_t index, uint8_t value);
+
+/* ---- fifo.c: the input FIFO, the Sync */
+int  pm2_fifo_wait(unsigned n);     /* room for n words (n <= 256), waited for up to 1 s: 0, or -1 (dead) */
+/* DMACount 0, FilterMode passing Sync, Sync, then the output FIFO read (only while it holds words) until the Sync
+   tag comes back: everything before it done. 0, or -1 (dead) */
+int  pm2_sync(uint32_t timeout_us);
+int  pm2_idle(void);                /* 1: no DMA, the FIFO empty, the GP not active (a look: no Sync) */
+extern unsigned pm2_sync_extra;     /* words other than the Sync tag the last pm2_sync drained */
+uint32_t pm2_error_flags(int clear);/* ErrorFlags (bit 0: a write to a full FIFO), cleared if asked */
+uint32_t pm2_gp_read(uint32_t reg); /* a graphics register after a Sync; 0xDEADDEAD if the Sync failed */
+
+/* ---- mode.c: modes through the timing generator, the pixel PLL and the RAMDAC */
+
+/* The widths every buffer is addressed at (TI's table of partial products, PP0-PP2 summing 16 << PPn): the
+   smallest at least px, its PP0-PP2 field (FBReadMode, LBReadMode, TextureMapFormat) in *pp; 0 above 2048 */
+unsigned pm2_width_pp(unsigned px, uint32_t *pp);
+
+/* The pixel PLL (A, B and C alike): DClk = ref x M / N / 2^P, ref 14.318 MHz; X.Org's search (pm2_dac.c:
+   N 2..14, M 2..255, the VCO ref x M / N within 110-250 MHz, P from 0 up, the nearest in its integer kHz, the
+   first of equals kept) with P to 3 (TI's field is two bits; X tries 4, never the nearest at 13.75 MHz and up) */
+#define PM2_REF_KHZ         14318u
+#define PM2_VCO_MIN_KHZ     110000u
+#define PM2_VCO_MAX_KHZ     250000u
+#define PM2_DCLK_MAX_KHZ    230000u     /* the RAMDAC's (TI: DClk cycle 4.3 ns at least) */
+#define PM2_PLL_MAX_PPM     5000u       /* refused further than 0.5% from the clock asked for (VESA's tolerance) */
+struct pm2_pll {
+    uint8_t m, n, p;                /* the registers get M, N and P | 8 (the enable) */
+    uint32_t vco_khz, khz;          /* X's integer arithmetic */
+    uint32_t hz;                    /* from 14.31818 MHz exactly */
+    int32_t err_ppm;                /* hz against the clock asked for */
+};
+/* 0, or -1: khz outside 13.75-230 MHz, or nothing within 0.5% */
+int  pm2_pll_compute(uint32_t khz, struct pm2_pll *out);
+uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p);
+
+/* Everything a mode set writes, worked out apart from the card (host-tested): X.Org's Permedia2Init. */
+struct pm2_mode {
+    unsigned width, height, bpp, hz;
+    struct hal_timing t;            /* VESA DMT's */
+    unsigned pitch_px, pitch_bytes; /* the line's width: TI's table's, at least the width */
+    uint32_t pp;                    /* its PP0-PP2 */
+    uint32_t fb_bytes;              /* pitch_bytes x height */
+    unsigned px_per_unit;           /* pixels a timing unit: 4 (8 bits, 32-bit units; 16 bits, 64-bit), 2 (32 bits) */
+    struct pm2_pll pll;
+    uint32_t screen_stride, htotal, hg_end, hb_end, hs_start, hs_end, vtotal, vb_end, vs_start, vs_end;
+    uint32_t video_control;
+    uint8_t colour_mode, misc_control, mode_control;
+};
+/* 0, or -1 with *why: bpp 8, 16 or 32; no interlace or double scan; the horizontal timing in whole units; every
+   value within its 11 bits; the frame within the memory; the PLL's ranges */
+int  pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_bytes, struct pm2_mode *out,
+                      const char **why);
+/* DMT's timing for w x h at hz (60 the one watched first), then pm2_mode_compute */
+int  pm2_mode_plan(unsigned w, unsigned h, unsigned bpp, unsigned hz, uint32_t vram_bytes, struct pm2_mode *out,
+                   const char **why);
+/* The palette a mode loads: 8 bits RGB 3:3:2, 16 bits the 5- and 6-bit components spread to 8, 32 bits even */
+void pm2_mode_palette(unsigned bpp, uint8_t rgb[768]);
+
+/* What the card holds before a mode set, all of it put back at pm2_text_mode */
+struct pm2_state {
+    uint32_t aperture_one, aperture_two, bypass_mask, fb_write_mask, chip_config, vclk_ctl, fifo_discon;
+    uint32_t vtg[12];               /* 0x3000-0x3058: ScreenBase .. VsEnd, VideoControl */
+    uint8_t dac_write_addr, dac_read_addr, dac_pixel_mask;
+    uint8_t cursor_control, colour_mode, mode_control, misc_control;
+    uint8_t clk[9];                 /* A, B, C: M, N, P as read back (TI's manual: write-only; X.Org reads them) */
+    uint8_t pixclk_status;
+    uint8_t cursor_pos[4];          /* X low, X high, Y low, Y high */
+    uint8_t palette[768];
+    uint8_t sr05, gr09, bios_mode;
+};
+void pm2_state_read(struct pm2_state *s);   /* reads only (the RAMDAC's index and read address put back) */
+/* The clock A the restore writes: as read back if it reads as a running PLL (the enable set, M and N at least 1,
+   10-150 MHz), else TI's power-on values (1C 02 0B: 25.06 MHz). Returns 1 if as read back. */
+int  pm2_restore_clock(const struct pm2_state *s, uint8_t mnp[3]);
+
+/* A mode set and its restore as lists of writes, built first and then run as built: what a probe prints is what
+   the layer writes. */
+enum { PM2_W_STEP, PM2_W_R0, PM2_W_DAC, PM2_W_SR, PM2_W_GR, PM2_W_PALETTE, PM2_W_LOCK, PM2_W_VRAM, PM2_W_SYNC,
+       PM2_W_BIOS };
+struct pm2_write {
+    uint8_t kind;                   /* PM2_W_ */
+    uint16_t reg;                   /* region 0's offset, the RAMDAC's or the VGA's index */
+    uint32_t value;                 /* the value; PALETTE: 8/16/32 the mode's, 0 the one found; LOCK: the time
+                                       allowed (us); BIOS: INT 10h's AX */
+    const char *name;
+};
+#define PM2_MAX_WRITES 64
+int  pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *found, struct pm2_write *w, int max);
+int  pm2_restore_writes(const struct pm2_state *found, int bios, struct pm2_write *w, int max);
+
+/* The mode set: the card's state read and kept (with all of video memory: the SVGA's fonts and text live in it) at
+   the first set, the list run, the PLL's lock checked (none in 100 ms: everything put back, -1), then the 2D
+   engine's state (pm2_engine_init). found: the state a caller read and printed (NULL: read now). 0, or -1. */
+int  pm2_set_mode(unsigned w, unsigned h, unsigned bpp);
+int  pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *found);
+/* Back to the state found: the restore list (video memory written back first, the BIOS's mode number | 80h last
+   when bios is 1: memory kept), the registers compared with what was found before the BIOS's call. Nothing when
+   no mode is set; safe from an exit or fault hook. */
+void pm2_text_mode(void);
+void pm2_text_mode_ex(int bios);
+int  pm2_in_mode(void);
+const struct pm2_mode *pm2_current(void);
+const struct pm2_state *pm2_found(void);
+/* After pm2_text_mode: how many restored registers read back other than found (the first few named in why) */
+int  pm2_restore_mismatches(char *why, int n);
+extern uint32_t pm2_lock_us;        /* how long the last PLL lock took (0xFFFFFFFF: never) */
+extern uint32_t pm2_vram_saved;     /* bytes of video memory kept at the first set */
+
+/* The display: the start by the CPU (ScreenBase, 8-byte units, taken at the end of vertical blank; pending
+   meanwhile) or through the pipeline (SuspendUntilFrameBlank: the GP's frame-buffer work before it finished,
+   then held until blank), the retrace from LineCount (VGA's 3DAh is off with the VGA) */
+int  pm2_set_start(uint32_t byte_off);
+int  pm2_start_pending(void);
+int  pm2_queue_start(uint32_t byte_off);
+int  pm2_queued_pending(void);
+int  pm2_vsync_wait(uint32_t timeout_us);   /* the next vertical blank's start: 0, or -1 */
+struct pm2_lines {
+    unsigned reads, changes, wraps, min, max;
+    uint32_t frame_us;              /* between wraps (0: fewer than two) */
+};
+void pm2_line_sample(uint32_t us, struct pm2_lines *out);
+
+/* ---- engine2d.c: 2D through the rectangle primitive, with the ViRGE layer's meaning (virge/virge.h): a target in
+   video memory, a clip (inclusive-exclusive) trimming everything drawn (here, before anything is sent: the chip
+   gets no negative coordinates), colours pixel values of the target's format; mono rows stride bytes apart, the
+   leftmost pixel in bit 7 of a row's first byte. Every buffer's width is one of TI's table's (pm2_width_pp). */
+void pm2_engine_init(void);         /* every unit 2D leaves alone off, the screen the target (pm2_set_mode does) */
+/* off a multiple of 8, pitch_bytes / (bpp / 8) one of the table's widths, bpp 8, 16 or 32: 0, or -1 */
+int  pm2_set_target(uint32_t off, int pitch_bytes, int bpp);
+void pm2_set_clip(int x0, int y0, int x1, int y1);
+void pm2_fill(int x, int y, int w, int h, uint32_t value);
+void pm2_copy(int sx, int sy, int dx, int dy, int w, int h);
+/* From another surface of the target's depth (src_off a multiple of 8): one rectangle when its width is the
+   target's, else a rectangle a row (TI: other widths only as scanlines, or through the texture unit). 0, or -1. */
+int  pm2_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h);
+#define PM2_MONO_TRANSPARENT 1u
+void pm2_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, unsigned flags);
+void pm2_image(int x, int y, int w, int h, const void *px, int stride);
+/* The ways each is done, for the probes to compare (the defaults first): fills by block writes (FBBlockColor and
+   FastFill) or flat colour (ConstantColor); copies at 8 and 16 bits packed (32 bits a word, PackedDataLimits) or a
+   pixel at a time; images through the Color register or FBSourceData (X.Org's) */
+void pm2_fill_flat(int on);
+void pm2_copy_packed(int on);
+void pm2_image_source_data(int on);
+
+/* ---- cursor.c: the RAMDAC's 64 x 64 cursor in its XGA mode: AND and XOR masks, rows of 8 bytes, the leftmost
+   pixel in bit 7 (AND 0: colour 0 for XOR 0, colour 1 for XOR 1; AND 1: the screen, inverted for XOR 1); the
+   colours 0xRRGGBB; the position the image's top left corner, off the top and left edges as far as -63 */
+void pm2_cursor_load(const uint8_t and_mask[512], const uint8_t xor_mask[512]);
+void pm2_cursor_colours(uint32_t c0, uint32_t c1);
+void pm2_cursor_show(int on);
+void pm2_cursor_move(int x, int y);
+
+#endif
