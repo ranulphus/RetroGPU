@@ -48,6 +48,13 @@ uint32_t pm2_pci_read(int reg);
    1 real, 0 virtual; *was, *seen what region 0 read before and after the port's write of was ^ A5h. Done once, at the
    first mode set too (pm2_set_mode refuses virtual ports). */
 int  pm2_ports_real(uint8_t *was, uint8_t *seen);
+/* ChipConfig as read now (0 unmapped), and whether its VGA bit (the SVGA subsystem, 02h) is on. Off at open, the
+   card was left in one of the layer's modes by a program that was killed (a mode set turns it off, as X does, and
+   the restore turns it on before anything else of the VGA's): the BIOS can't reach the card then (the bench E hang
+   of 2026-12-11: its VBE call spun with interrupts off), and what the layer would save as "found" is the killed
+   program's mode. The device and the probes refuse to open (pm2_set_mode too), and nothing calls INT 10h. */
+uint32_t pm2_chip_config(void);
+int  pm2_vga_on(void);
 #ifndef PM2_IO
 /* Region 0's direct registers. A read of the output FIFO (0x2000-0x2FFF) or of a graphics register (0x8000 up)
    is refused here (0xDEADDEAD): see pm2_sync and pm2_gp_read. */

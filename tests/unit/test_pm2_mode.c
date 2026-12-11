@@ -95,6 +95,8 @@ void pm2_sr_write(uint8_t index, uint8_t value)
 }
 uint8_t pm2_gr_read(uint8_t index) { return gr[index]; }
 static int ports_virtual;                       /* (a GLOS machine's virtual VGA: the mode set refuses) */
+uint32_t pm2_chip_config(void) { return pm2_rd(PM2_R0_CHIP_CONFIG); }
+int pm2_vga_on(void) { return (pm2_chip_config() & PM2_CC_VGA_ENABLE) != 0; }
 int pm2_ports_real(uint8_t *was, uint8_t *seen)
 {
     if (was)
@@ -580,6 +582,37 @@ static void test_set_restore(void)
     CHECK_EQ(norder, 1);                        /* (only the step's own note: nothing written) */
     CHECK(step_pos("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)") >= 0);
     CHECK_EQ(memcmp(before, r0, sizeof before), 0);
+
+    /* ChipConfig's VGA bit clear at the first mode set (a program killed in a mode left it so): refused before any
+       write, no BIOS call */
+    card();
+    r0[PM2_R0_CHIP_CONFIG >> 2] = 0x04;
+    memcpy(before, r0, sizeof before);
+    bios_ax = 0;
+    CHECK_EQ(pm2_set_mode(640, 480, 16), -1);
+    CHECK_EQ(pm2_in_mode(), 0);
+    CHECK_EQ(norder, 1);
+    CHECK(step_pos("vga-off: ChipConfig's VGA bit clear at the first mode set (a program killed in a mode?)") >= 0);
+    CHECK_EQ(memcmp(before, r0, sizeof before), 0);
+    CHECK_EQ(bios_ax, 0);
+    pm2_text_mode();                            /* (not in a mode: nothing) */
+    CHECK_EQ(bios_ax, 0);
+
+    /* the restore's BIOS call skipped while ChipConfig's VGA bit reads clear after its own write (a found state
+       whose VGA was off): the BIOS can't reach the card */
+    card();
+    {
+        struct pm2_state f;
+        struct pm2_mode m;
+        pm2_state_read(&f);
+        f.chip_config &= ~PM2_CC_VGA_ENABLE;
+        CHECK_EQ(pm2_mode_plan(640, 480, 16, 60, pm2.vram_bytes, &m, NULL), 0);
+        CHECK_EQ(pm2_set_mode_ex(&m, &f), 0);
+        bios_ax = 0;
+        pm2_text_mode();
+        CHECK_EQ(bios_ax, 0);
+        CHECK(step_pos("bios-skipped: ChipConfig's VGA bit clear") >= 0);
+    }
 
     /* a PLL that never locks: stopped, everything put back */
     card();

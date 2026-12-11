@@ -77,6 +77,9 @@ void pm2_unmap(void)
     pm2.r0 = NULL;
 }
 
+uint32_t pm2_chip_config(void) { return pm2.r0 ? pm2_rd(PM2_R0_CHIP_CONFIG) : 0; }
+int pm2_vga_on(void) { return (pm2_chip_config() & PM2_CC_VGA_ENABLE) != 0; }
+
 int pm2_ports_real(uint8_t *was, uint8_t *seen)
 {
     const uint8_t w = (uint8_t)(pm2_rd(PM2_R0_DAC_WRITE_ADDR) & 0xFFu), probe = (uint8_t)(w ^ 0xA5u);

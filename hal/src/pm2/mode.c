@@ -442,6 +442,11 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
                 trace("sync-failed", 0, 0);
             break;
         case PM2_W_BIOS:
+            if (!(pm2_rd(PM2_R0_CHIP_CONFIG) & PM2_CC_VGA_ENABLE)) {
+                /* (the VGA still off after the ChipConfig write before it: the BIOS can't reach the card) */
+                trace("bios-skipped: ChipConfig's VGA bit clear", pm2_rd(PM2_R0_CHIP_CONFIG), 0);
+                break;
+            }
             memset(&r, 0, sizeof r);
             r.eax = w[i].value;
             (void)sys_rm_int(0x10, &r);
@@ -484,6 +489,11 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
         return -1;
     if (!in_mode) {
         uint8_t was, seen;
+        if (!pm2_vga_on()) {                    /* (left in a mode by a killed program: "found" would be its mode) */
+            trace("vga-off: ChipConfig's VGA bit clear at the first mode set (a program killed in a mode?)",
+                  pm2_chip_config(), 0);
+            return -1;
+        }
         if (!pm2_ports_real(&was, &seen)) {     /* (a GLOS machine's virtual VGA: SR05 would go to a fake) */
             trace("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)", was, seen);
             return -1;

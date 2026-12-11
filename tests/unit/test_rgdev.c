@@ -13,7 +13,16 @@ static int probe_tnt2(void) { probes++; return tnt2_ok ? 0 : -1; }
 static int probe_r128(void) { probes++; return r128_ok ? 0 : -1; }
 static int probe_radeon(void) { probes++; return radeon_ok ? 0 : -1; }
 static int probe_savage(void) { probes++; return savage_ok ? 0 : -1; }
-static int probe_pm2(void) { probes++; return pm2_ok ? 0 : -1; }
+static int pm2_stop;                    /* (the Permedia 2 left with its VGA off: RG_PROBE_STOP) */
+static int probe_pm2(void)
+{
+    probes++;
+    if (pm2_stop) {
+        rg_set_error("the Permedia 2's VGA is off");
+        return RG_PROBE_STOP;
+    }
+    return pm2_ok ? 0 : -1;
+}
 
 const rg_device rg_mga_device = { .name = "mga", .probe = probe_mga };
 const rg_device rg_virge_device = { .name = "virge", .probe = probe_virge };
@@ -82,6 +91,22 @@ int unit_main(void)
     CHECK(rg_choose("vbe") == &rg_vbe_device);   /* (the VBE device too: by name, or DOS-GL's fallback) */
     mga_ok = 1;
     virge_ok = 0;
+
+    /* A probe's stop (the Permedia 2's VGA off): no later device is probed (the VBE device's INT 10h would hang the
+       PC), and every later choice fails with its reason, by name too (DOS-GL's fallback to VBE) */
+    mga_ok = 0, tnt2_ok = 1, pm2_stop = 1;
+    probes = 0;
+    CHECK(rg_choose(NULL) == NULL);
+    CHECK_STR(rg_error(), "the Permedia 2's VGA is off");
+    CHECK_EQ(probes, 4);                        /* (the Matrox, ViRGE, Savage4 and Permedia 2 devices: not the TNT2) */
+    CHECK(rg_choose("vbe") == NULL);
+    CHECK(rg_choose("tnt2") == NULL);
+    CHECK_STR(rg_error(), "the Permedia 2's VGA is off");
+    CHECK_EQ(probes, 4);
+    rg_choose_reset();
+    pm2_stop = 0, tnt2_ok = 0;
+    CHECK(rg_choose("vbe") == &rg_vbe_device);
+    mga_ok = 1;
 
     /* A longer list: by name, or the first that probes, in order. */
     mga_ok = 0, soft_ok = 1;

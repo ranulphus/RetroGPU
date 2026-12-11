@@ -110,6 +110,7 @@
 
 /* ---- Output: every line through the shim (COM1, the screen, HX_LOGFILE) and into <out>\PM2PROBE.TXT ---- */
 static FILE *txt;
+static int no_bios;                     /* no INT 10h: the ports aren't the card's, or its VGA is off */
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...)
@@ -119,7 +120,16 @@ static void say(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    hx_log("%s", buf);
+    {
+        /* (with the card's VGA off, no echo through the BIOS's screen: the byte the shim reads says a graphics
+           mode for the call alone) */
+        volatile uint8_t *bda = (volatile uint8_t *)sys_real_ptr(0x40, 0x49);
+        const uint8_t was = *bda;
+        if (no_bios)
+            *bda = 0x13;
+        hx_log("%s", buf);
+        *bda = was;
+    }
     if (txt) {
         fputs(buf, txt);
         fputc('\n', txt);
@@ -135,7 +145,14 @@ static void check(const char *name, int pass, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    hx_test(name, pass, "%s", buf);
+    {
+        volatile uint8_t *bda = (volatile uint8_t *)sys_real_ptr(0x40, 0x49);
+        const uint8_t was = *bda;
+        if (no_bios)
+            *bda = 0x13;
+        hx_test(name, pass, "%s", buf);
+        *bda = was;
+    }
     if (txt) {
         fprintf(txt, "HX-TEST %s %s %s\n", name, pass ? "PASS" : "FAIL", buf);
         fflush(txt);
@@ -196,6 +213,7 @@ __attribute__((used)) char __pm2_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G'
 
 static volatile uint32_t *r0;
 static int ports_real = -1;             /* -1 not known (region 0 not read), 0 virtual, 1 the card's */
+static long chip_config = -1;           /* ChipConfig as region 0 read it (-1: not read) */
 
 static uint32_t rd0(uint32_t off)
 {
@@ -318,6 +336,9 @@ static int region0(uint32_t bar0, int *mem_kb, int *sgram)
     ifl = rd0(R0_INT_FLAGS);
     ef = rd0(R0_ERROR_FLAGS);
     cc = rd0(R0_CHIP_CONFIG);
+    chip_config = (long)cc;
+    if (!(cc & 0x02u))                  /* (the VGA off: left in a mode by a killed program; the BIOS hangs) */
+        no_bios = 1;
     fd = rd0(R0_FIFO_DISCON);
     ap1 = rd0(R0_APERTURE_ONE);
     ap2 = rd0(R0_APERTURE_TWO);
@@ -812,8 +833,20 @@ int main(int argc, char **argv)
     } else
         sr05 = vga_regs();
 
-    /* 5. VBE */
-    ver = vbe_lines(bar1, bar2, &vbe_kb, &on1, &on2, &other);
+    /* 5. VBE: not when the BIOS can't reach the card (bench E 2026-12-11: after a killed program, ChipConfig 04 and
+       the ports dead, the VBE call hung the PC with interrupts off) */
+    if (ports_real == 0 || (chip_config >= 0 && !(chip_config & 0x02)))
+        no_bios = 1;
+    if (no_bios) {
+        say("PM2PROBE-VBE skipped, and every INT 10h call: %s%s%s", ports_real == 0 ? "the VGA's ports aren't the "
+            "card's" : "", ports_real == 0 && chip_config >= 0 && !(chip_config & 0x02) ? "; " : "",
+            chip_config >= 0 && !(chip_config & 0x02) ? "ChipConfig's VGA bit (1) is clear, as a program killed in "
+            "one of the layer's modes leaves it: switch the PC off and on" : "");
+        check("vbe", 0, "not asked: the BIOS can't reach the card (ChipConfig %08lx, ports %s)",
+              (unsigned long)(chip_config < 0 ? 0 : chip_config), ports_real == 0 ? "not the card's" :
+              ports_real > 0 ? "the card's" : "not checked");
+    } else
+        ver = vbe_lines(bar1, bar2, &vbe_kb, &on1, &on2, &other);
 
     /* 6. The video BIOS */
     bios_lines(id, subsys, rom_bar);

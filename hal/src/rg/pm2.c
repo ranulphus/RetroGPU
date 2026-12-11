@@ -31,7 +31,7 @@ rg_pm2_ctx rg_pm2;
 #define st rg_pm2
 static struct pm2_mode cur;
 static rg_open hooks;
-static int found;                           /* 0 not yet, 1 found, -1 none */
+static int found;                           /* 0 not yet, 1 found, -1 none, RG_PROBE_STOP its VGA off */
 static int mapped, graphics;
 static rg_info info;
 static rg_mode modes[MAX_MODES];
@@ -48,7 +48,9 @@ static int probe(void)
     if (found) {
         if (found < 0)
             rg_set_error("no usable Permedia 2");  /* (asked again: the same reason) */
-        return found > 0 ? 0 : -1;
+        if (found == RG_PROBE_STOP)
+            rg_set_error("the Permedia 2's VGA is off (ChipConfig): nothing is opened");
+        return found == RG_PROBE_STOP ? RG_PROBE_STOP : found > 0 ? 0 : -1;
     }
     found = -1;
     if (pm2_find() != 0) {
@@ -58,6 +60,15 @@ static int probe(void)
     if (pm2_map() != 0) {
         rg_set_error("cannot map the Permedia 2's registers and frame buffer (PCI command %04x)", pm2.pci_command);
         return -1;
+    }
+    if (!pm2_vga_on()) {                    /* (left in a mode by a killed program: no BIOS call can reach it) */
+        rg_set_error("the Permedia 2's ChipConfig is %08lx: its VGA (bit 1) is off, as a program killed in one of "
+                     "its modes leaves it. Nothing is opened and no BIOS call is made (it would hang): switch the PC "
+                     "off and on", (unsigned long)pm2_chip_config());
+        RG_ERR("DGL-ERR pm2: %s", rg_error());
+        pm2_unmap();
+        found = RG_PROBE_STOP;
+        return RG_PROBE_STOP;
     }
     if (!pm2_ports_real(&was, &seen)) {     /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
         rg_set_error("Permedia 2 registers not reachable: the VGA's ports are virtual (port 3C8h's write didn't "

@@ -708,3 +708,31 @@ products' error above before any card did.
 **The `pm2` class:** t09_0 ignores the bottom-left quad; t25's frame ignores the x2, x4 and unit 0's x2 quads, at
 tolerance 24 (the G400's 36 isn't the Permedia 2's). Nothing else is classed: the rest should pass as GL's, and the
 next run says.
+
+## The VGA-off guard (2026-12-11, after bench E's hang)
+
+GLBENCH was killed at its 1,200 s limit in the middle of Toy Town, which left the card in the layer's mode. ChipConfig
+read 04 instead of 26: the VGA bit (bit 1) was off, as a mode set turns it off (X's hand-over). The VGA ports were
+dead and VBE had no modes. PM2PROBE then ran read-only, reached its VBE INT 10h call, and the PC hung entirely; the
+BIOS probably spins on 3DAh's retrace with interrupts off. It needed the owner's reset.
+
+The guard: if ChipConfig's VGA bit is clear at open, the card was left mid-session, and nothing may call the BIOS.
+- **The layer:**
+  - `pm2_chip_config()` and `pm2_vga_on()` are new.
+  - `pm2_set_mode` refuses its first mode set with the bit clear: "found" would be the killed program's mode.
+  - The restore's INT 10h step is skipped if ChipConfig still reads with the bit clear after the restore's own
+    ChipConfig write. That write comes in the "vga" step, before the "bios" step, as it always has; the test
+    checks the order.
+- **The device:**
+  - The probe refuses with a `DGL-ERR pm2:` line naming ChipConfig.
+  - It returns `RG_PROBE_STOP`, which stops `rg_choose`: no later device is probed. Every later choice fails
+    with the same reason, by name too, so DOS-GL's fallback to the VBE device (whose probe is an INT 10h call)
+    can't run.
+- **The probes** (`pm2u_start`) refuse with an HX-TEST `vga-on` FAIL. Their lines no longer echo through the
+  BIOS's screen.
+- **PM2PROBE** skips every INT 10h call when the ports aren't the card's or ChipConfig's VGA bit is clear, and
+  says why. It reads the ROM image only.
+- **Not covered:** DOS itself still prints through INT 10h's teletype. In the hung run, those lines came out
+  before the VBE call, so the teletype returned.
+- **Watch:** a GLOS desktop whose own VBE mode turns ChipConfig's VGA bit off would be refused the same way in
+  the system VM. Bench E's GLOS should show whether its VBE modes keep the bit.

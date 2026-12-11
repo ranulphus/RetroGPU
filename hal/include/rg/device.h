@@ -130,6 +130,12 @@ enum { RG_SURF_FRONT, RG_SURF_BACK };   /* the open context's colour buffers: sh
 /* What a swap disturbed, for its user to write again: the drawing target
  * (the engine's buffer and its access register), or the engine's drawing
  * state too (texture, blend and mask registers: a scaled present draws). */
+/* A probe's return that stops the search: the card is in a state where no other device's probe may run (the
+   Permedia 2 left with its VGA off: the VBE device's INT 10h would hang the PC). rg_choose then fails at once, by
+   name or not, with the probe's reason, for the rest of the run. */
+#define RG_PROBE_STOP 2
+void rg_choose_reset(void);             /* (the unit tests': the stop forgotten) */
+
 #define RG_SWAP_TARGET 1
 #define RG_SWAP_ENGINE 2
 

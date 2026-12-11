@@ -24,6 +24,7 @@ __attribute__((used)) char __pm2_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G'
 
 static FILE *pm2u_txt;
 static const char *pm2u_name = "PM2";
+static int pm2u_no_bios;                /* the card's VGA found off: no line through the BIOS's screen either */
 
 /* The shim echoes a line to the screen only while the BIOS's video mode (40:49h) is a text mode. While one of the
    layer's modes is up the BIOS still says 3, and the SVGA is off: the byte reads 13h for the shim's call alone, so
@@ -32,7 +33,7 @@ static void pm2u_line(const char *s, int test, int pass)
 {
     volatile uint8_t *bda = (volatile uint8_t *)sys_real_ptr(0x40, 0x49);
     const uint8_t was = *bda;
-    if (pm2_in_mode())
+    if (pm2_in_mode() || pm2u_no_bios)
         *bda = 0x13;
     if (test)
         hx_test(s, pass, "%s", s + strlen(s) + 1);
@@ -133,6 +134,14 @@ static int pm2u_start(const char *name)
         check("map", 0, "%04x:%04x at %02x:%02x.0: region 0 %08lx or the frame buffer %08lx not mapped (PCI command "
               "%04x)", pm2.vendor, pm2.device_id, pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys,
               (unsigned long)pm2.fb_phys, pm2.pci_command);
+        return -1;
+    }
+    if (!pm2_vga_on()) {                /* (left in a mode by a killed program: the BIOS can't reach the card) */
+        pm2u_no_bios = 1;
+        check("vga-on", 0, "ChipConfig %08lx: the VGA (bit 1) is off, as a program killed in one of the layer's modes "
+              "leaves it. Nothing opened, no BIOS call (it would hang the PC): switch it off and on",
+              (unsigned long)pm2_chip_config());
+        pm2_unmap();
         return -1;
     }
     check("map", 1, "%04x:%04x rev %02x at %02x:%02x.0: region 0 %08lx, frame buffer (BAR2) %08lx, BAR1 %08lx, %lu KB, "
