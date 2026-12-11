@@ -209,12 +209,14 @@ static void g450_memory_prepare(mga_chip *c)
 
 int mga_map(mga_chip *c)
 {
-    uint32_t cmd = mga_pci_read32(c->bus, c->dev, c->fn, 4);
-    if ((cmd & 0x6) != 0x6)          /* memory space + bus master */
-        mga_pci_write32(c->bus, c->dev, c->fn, 4, cmd | 0x6);
+    uint32_t cmd;
     mga_mmio = (volatile uint8_t *)sys_map_phys(c->mmio_phys, 0x4000);
     if (!mga_mmio)
         return -1;
+    /* (after the map: a GLOS machine takes the screen on it, and only then accepts config writes to its card) */
+    cmd = mga_pci_read32(c->bus, c->dev, c->fn, 4);
+    if ((cmd & 0x6) != 0x6)          /* memory space + bus master */
+        mga_pci_write32(c->bus, c->dev, c->fn, 4, cmd | 0x6);
     if (!c->fb_size)
         c->fb_size = 16u << 20;
     mga_fb = (volatile uint8_t *)sys_map_phys(c->fb_phys, c->fb_size);

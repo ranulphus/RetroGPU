@@ -598,6 +598,12 @@ static int agp_enable(void)
         return -1;                      /* (the G200 masters by AGP only with sideband addressing: 3-3, 5.2.2) */
     cmd = rate | (1u << 8) | (both & (1u << 9));     /* (enable; sideband if both) */
     mga_pci_write32(0, 0, 0, (uint8_t)(agp_hcap + 8), cmd);
+    /* A GLOS machine refuses config writes to any function but its own card's: the bridge's enable then never
+       sticks while the card's would. Read it back, and leave both as they were (the PCI rings) if it didn't. */
+    if ((mga_pci_read32(0, 0, 0, (uint8_t)(agp_hcap + 8)) & 0x30Fu) != (cmd & 0x30Fu)) {
+        mga_pci_write32(0, 0, 0, (uint8_t)(agp_hcap + 8), agp_hcmd0);
+        return -1;
+    }
     mga_pci_write32(mga.bus, mga.dev, mga.fn, 0xF8,
                     cmd | ((((hsts >> 24) & 0xFF) > 31 ? 31u : ((hsts >> 24) & 0xFF)) << 24));
     if (g200()) {                       /* agp2xpllen for 2x, after the modes, as the DRM's mga_dma.c */

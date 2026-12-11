@@ -79,6 +79,12 @@ int savage_map(void)
 {
     if (!savage.mmio_phys || !savage.fb_phys)
         return -1;
+    /* The register window first: in a GLOS machine the VGA ports (3C4/3D4) reach the card only once the machine
+     * holds the screen, which a map of one of the card's memory BARs gives it; before that they read a virtual
+     * VGA's 0s (CR36's memory size read as 2 MB, and the "as found" keys put back as 0s at the unmap). */
+    savage.mmio = (volatile uint8_t *)sys_map_phys(savage.mmio_phys, SAVAGE_MMIO_BYTES);
+    if (!savage.mmio)
+        return -1;
     if (!keys_kept) {
         cr38_was = savage_cr_read(SAVAGE_CR_LOCK1), cr39_was = savage_cr_read(SAVAGE_CR_LOCK2);
         sr08_was = savage_sr_read(SAVAGE_SR_LOCK);
@@ -89,7 +95,6 @@ int savage_map(void)
     /* (the register window on: X's EnableMMIO, CR40 bit 0 on the Savage4; the BIOS leaves it off in text mode) */
     savage_cr_write(SAVAGE_CR_SYS_CONFIG, (uint8_t)(savage_cr_read(SAVAGE_CR_SYS_CONFIG) | 0x01));
     savage.vram_bytes = vram_bytes();
-    savage.mmio = (volatile uint8_t *)sys_map_phys(savage.mmio_phys, SAVAGE_MMIO_BYTES);
     savage.fb = (volatile uint8_t *)sys_map_phys(savage.fb_phys, savage.vram_bytes);
     if (!savage.mmio || !savage.fb) {
         savage_unmap();
