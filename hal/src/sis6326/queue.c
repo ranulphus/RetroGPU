@@ -85,6 +85,7 @@ int sis_tq(int on)
         sis_sr_write(SIS_SR_ENGINE, (uint8_t)(sis_sr_read(SIS_SR_ENGINE) & 0x7F));
         sis.tq = 0;
     }
+    sis_queue_credits = 0;                      /* (the queue's room read again) */
     return 0;
 }
 

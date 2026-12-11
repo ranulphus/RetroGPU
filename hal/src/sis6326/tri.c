@@ -203,7 +203,7 @@ static uint32_t enables(void)
 static int emit(void)
 {
     int n;
-    if (room(st.tex_on ? 32 : 12) < 0)
+    if (room(st.tex_on ? 33 : 12) < 0)
         return -1;
     if (st.tex_on) {
         sis_wr32(SIS_3D_TEX1, st.tex1 | (st.clear_cache ? SIS_TEX1_CLEAR_CACHE : 0u));
@@ -215,6 +215,7 @@ static int emit(void)
             sis_wr32(SIS_3D_TEXPITCH(2 * n), st.texpitch[n]);
         sis_wr32(SIS_3D_TEX4, st.tex4);
         sis_wr32(SIS_3D_TEXBORDER, st.border);
+        sis_wr32(SIS_3D_TEXCR, 0x00FFFFFFu);    /* (luminance texels take their colour from TTXCR: white) */
         st.clear_cache = 0;
     }
     sis_wr32(SIS_3D_ZSET, st.zset);
