@@ -247,6 +247,9 @@
    "_why": "8 bits: the additive clouds' saturating rims, blended into a dithered 3-3-2 buffer, as t09_0 (0.57% of pixels, worst 37 levels, before and after the alpha-0 discard: its pixels under alpha-0 texels are the sky's exactly either way)."
   }
  },
+ "t81": {
+  "_why": "GL_ARB_fragment_program_shadow: SHADOW2D lookups in fragment programs (the eight functions, the three depth modes, TXP, TXB, a lookup into its own coordinates' temp, r held to 0..1, Echoes of the Void's four-tap soft compare, a compared unit beside a colour unit), and the fixed function's compare under a vertex program. The R300 family compares in the program (r300fp.c). Skips itself without the extension."
+ },
  "t78": {
   "_why": "D7: Echoes of the Void's plants eight a draw (EV16's own vertex program: one-hot weights in coordinate sets 1 and 2, colour classes in set 3, 44 local parameters, 88 instructions): one species' mesh repeated eight times in a kept buffer, its leaves' and stems' indices in another, 20 plants in batches of 8, 8 and 4; four with set 3's array off (its current coordinates), four from client memory. The cards' program draws streaming sets 2-7 (DGL_TNL_SETS=0: dgl_prog_fetch's, as before). Skips itself without the extensions."
  }

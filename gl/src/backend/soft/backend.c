@@ -667,8 +667,10 @@ static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][
                         c[p][0], c[p][1], c[px | 1][0] - c[px][0], c[py | 2][0] - c[py][0], c[px | 1][1] - c[px][1],
                         c[py | 2][1] - c[py][1], out[p]);
         }
-        if (t->level[0].ifc == DGL_IF_ALPHA)    /* (an ALPHA texel is (0, 0, 0, A) to a program; kept as (1, 1, 1, A)
-                                                 * for the core's environments) */
+        if (t->level[0].ifc == DGL_IF_ALPHA || (t->level[0].ifc == DGL_IF_DEPTH && t->depth_mode == GL_ALPHA))
+                                                /* (an ALPHA texel is (0, 0, 0, A) to a program, a depth texture's in
+                                                 * GL_ALPHA mode too, compared or not, as Mesa's: t81; kept as
+                                                 * (1, 1, 1, A) for the core's environments) */
             for (p = 0; p < 4; p++)
                 out[p][0] = out[p][1] = out[p][2] = 0.0f;
     }

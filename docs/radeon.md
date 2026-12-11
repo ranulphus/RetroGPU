@@ -1022,6 +1022,10 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   (the GPU address of the frame buffer's start), D1GRPH_PITCH 00000280 (640 pixels)**, D1GRPH_UPDATE 0, FLIP_CONTROL 0;
   D2 not enabled (D2CRTC_CONTROL 00000100). **D1CRTC_STATUS's vertical blank (0x609C bit 0) and port 3DA's retrace bit
   agree** (14 changes each in 100 ms): the CPU's retrace wait still works under AVIVO.
+- **The exit's mode 3 timed (2026-12-11):** the ATOM BIOS's INT 10h AX=0003h runs with interrupts off for over 50 ms
+  (GLOS saw it). `radeon_text_mode` says `DGL-RADEON mode 3 took N ms (K kcycles by the TSC)` after it on the R500:
+  N by the HAL's clock (DJGPP's uclock, which loses 54.9 ms for each PIT wrap beyond the first while IRQ 0 is held
+  off), K by the TSC (cycles over the CPU's clock: the time whatever the interrupts did).
 - **R5-1, the layer (2026-12-02):** `RADEON_R500` (with RADEON_R300, not R420) for the RV530s; `RADEON_PCIE` from the PCI
   capability list; `radeon_mc_rd/wr` (MC_IND); the frame buffer's GPU address from MC_FB_LOCATION (index 4) on the
   R500; memory up to 512 MB accepted, then the CPU's aperture (128 MB here); the display start and pitch through D1
@@ -1211,7 +1215,33 @@ Offered on the R420 and the R500 (the X700, the X1650 Pro); the R300s share the 
 - **Occlusion queries**: ZB_ZPASS_DATA cleared at the start, each pipe's count to its word at the end (SU_REG_DEST one
   pipe at a time, `radeon_r300_pipes`), summed once none is ~0. The RV530's (FG_ZBREG_DEST by Z pipe) not yet.
 - The X700: conformance 62/62 at 16 and 32 bits by default, at 32 with `DGL_TNL=0`, and with `DGL_R300_FFF=1` but
-  the two compare tests (r300fp.c has no shadow targets: GL_ARB_fragment_program_shadow isn't offered here).
+  the two compare tests (r300fp.c had no shadow targets then: below).
+
+## GL_ARB_fragment_program_shadow on the R300 family (2026-12-11, gl/docs/dx9.md)
+
+- **SHADOW1D, SHADOW2D, SHADOWRECT** in r300fp.c (`shadow()`): the texture units have no compare, so the program
+  compares after the lookup, as D10's fixed function does (Mesa's `radeon_program_tex.c`): the texel (the depth in
+  every channel, `r300_unit_z` with the compare on) into a temp, r (z, over w for TXP: RCP then MUL) held to 0..1 by
+  the alpha half's clamp, the difference, then CMP into the destination by the depth mode: luminance (v, v, v, 1),
+  intensity (v, v, v, v), alpha (0, 0, 0, v) (Mesa's; the soft renderer's program path now gives that too). EQUAL and
+  NOTEQUAL exact: min(r - d, d - r) is -|r - d| but +0 where they are equal (no -0 for CMP to read). NEVER and ALWAYS
+  are the constant, no lookup. ALU instructions added over a 2D lookup: TEX and TXB 3, TXP 4; EQUAL and NOTEQUAL one
+  more; NEVER and ALWAYS 1. The compare off: the texel as the unit's swizzle gives it (the depth by the mode).
+- **The compare is compiled in** (`r300_fp_compile_cmp`, R300FP_CMP per unit): the back end keys its compiled
+  programs by the compares of the units their SHADOW lookups read (`shadow_key`) and compiles again when one changes.
+  GL_PROGRAM_NATIVE_* counts take the longest (NOTEQUAL). The fixed function's compare through progfff.c (SHADOW2D
+  under a vertex program, or `DGL_R300_FFF=1`) takes the same path.
+- **Renamed and placed early when it doesn't fit:** a program past four indirections in program order (Echoes'
+  four-tap programs: ADD into one temp, TEX a.x, ADD, TEX a.y, ...: five nodes) is compiled again with each whole write
+  of a temp in a temp of its own, each TEX, TXP or TXB writing part of a temp (or a result) into a fresh one then
+  moved, scratch temps not reused instruction to instruction, and each instruction in the earliest node its
+  dependences allow (pairing after that, within a node). Echoes' programs: 2 nodes, 30 ALU and 4 texture
+  instructions, 14 temps. Programs that fit at once compile word for word as before (165,539 random programs
+  compared with the old compiler); those with SHADOW lookups in more than one node take whichever way has fewer
+  nodes.
+- Host: test_r300fp and test_r500fp run every function, mode, form and target, Echoes' programs and the random
+  programs with SHADOW lookups against `pir_run`; conformance t81 (against OSMesa). `no_fp_shadow` is off for the
+  whole family (one compiler for all three).
 
 ## The Radeon Mobility 7500 (M7) in the owner's ThinkPad T42 (2026-12-03)
 

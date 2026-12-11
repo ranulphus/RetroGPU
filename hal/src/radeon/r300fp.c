@@ -14,9 +14,15 @@
  *   Mesa's parabola after reducing the angle to -pi..pi.
  * - TEX, TXP, TXB and KIL are texture instructions (from a temp, into a temp), in up to four nodes: a node's texture
  *   instructions run before its ALU instructions, so one goes into the current node when nothing it needs or
- *   overwrites is an ALU instruction's there, else it opens the next node.
+ *   overwrites is an ALU instruction's there, else it opens the next node. A program that needs more nodes that way
+ *   is compiled again (Mesa's renaming and scheduling, in a small form): each write of a whole temp a temp of its own,
+ *   and each instruction in the earliest node its dependences allow (so a program's coordinate arithmetic for its
+ *   lookups goes ahead of them all: Echoes' four-tap shadow programs, 2026-12-11).
+ * - SHADOW1D, SHADOW2D and SHADOWRECT lookups (GL_ARB_fragment_program_shadow): the chip has no compare in its texture
+ *   units, so the program compares the texel with r after the lookup, by the unit's compare (shadow()).
  * - The colour and depth results kept in temps, written out by the last instructions (RGBA_OUT, W_OUT). */
 #include "radeon/r300fp.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -60,7 +66,12 @@ typedef struct {
     int scratch0, scratch;
     int kslot[PIR_MAX_CONSTS];                  /* the program's constant c in slot kslot[c] (-1: none yet) */
     int tex_at[4][MAX_ITEMS], alu_at[4][MAX_ITEMS];     /* (the nodes' items) */
+    int node_of[MAX_ITEMS];
+    const uint8_t *cmp;                         /* each unit's compare for SHADOW lookups (NULL: the longest) */
+    int early;                                  /* (the renamed program: scratch temps run on, placed early) */
 } cc;
+
+static const char err_ind[] = "more than four texture indirections";
 
 static void fail(cc *c, const char *why)
 {
@@ -448,13 +459,93 @@ static void tex_item(cc *c, int op, int unit, int src, int dst)
         c->o->tex_units |= 1u << (unit & 15);
 }
 
+/* (D10b) A rectangle lookup's coordinates normalized (the chip's): s, t times the unit's 1/w, 1/h, in a scratch temp */
+static opd rect_coords(cc *c, int unit, opd a)
+{
+    const int t = scratch(c), ks = rect_slot(c, unit);
+    const opd one = ONE(), kk = K(ks);
+    vec(c, RO_MAD, AO_MAD, t, 15u, 0, &a, &one, NULL);
+    vec(c, RO_MAD, AO_MAD, t, 3u, 0, &a, &kk, NULL);
+    return T(t);
+}
+
+/* What an alpha-mode depth texture's compare gives a program for its colour: (0, 0, 0, v), as Mesa's (an ALPHA texel
+ * is (0, 0, 0, A) to a program) */
+#define SHADOW_ALPHA_RGB ZERO()
+
+/* A SHADOW lookup (TEX 1, TXP 3 or TXB 4) on unit u by its compare k (R300FP_CMP; Mesa's radeon_program_tex.c, with
+ * EQUAL and NOTEQUAL exact, not GEQUAL and LESS): the texel (the depth in every channel) into temp D (d itself when
+ * the instruction writes the whole of a temp other than its coordinates', else a scratch temp), then in D's w: r (the
+ * coordinates' z, over their w for TXP) held to 0..1, the difference r - D.x (D.x - r for LEQUAL and GREATER; for
+ * EQUAL and NOTEQUAL the smaller of r - D.x and D.x - r: -|r - D.x|, but +0 where they are equal, as two compares
+ * would be), then CMP (D.w >= 0 ? A : B) into d's components m: 1 where the function passes, else 0, as the mode has
+ * it: luminance (v, v, v, 1), intensity (v, v, v, v), alpha (0, 0, 0, v). NEVER and ALWAYS: the constant, no lookup.
+ * ALU instructions (before pairing with others): 3 (TXP 4), EQUAL and NOTEQUAL 4 (5), NEVER and ALWAYS 1. */
+static void shadow(cc *c, const pir_inst *in, int op, unsigned k, opd a, int d, unsigned m)
+{
+    const int f = (int)(k & 7u), mode = (int)(k >> 4 & 3u);
+    const opd one = ONE(), zero = ZERO(), argb = SHADOW_ALPHA_RGB;
+    opd dw, dx, A, B;
+    int src, D;
+    if (f == 0 || f == 7) {
+        const opd v = f == 7 ? one : zero;
+        if (m & 7u)
+            vec(c, RO_MAD, AO_MAD, d, m & 7u, 0, mode == 2 ? &argb : &v, &one, NULL);
+        if (m & 8u)
+            vec(c, RO_MAD, AO_MAD, d, 8u, 0, mode == 0 ? &one : &v, &one, NULL);
+        return;
+    }
+    if (in->target == PIR_TEX_SHADOWRECT)
+        a = rect_coords(c, (int)in->unit, a);
+    src = as_temp(c, a);
+    D = in->d.file == PIR_TEMP && m == 15u && d != src ? d : scratch(c);
+    tex_item(c, op, in->unit, src, D);
+    dw = REP(T(D), 3), dx = REP(T(D), 0);
+    {                                                   /* D.w = sat(r) */
+        const opd sz = REP(T(src), 2);
+        if (op == 3) {
+            scal(c, AO_RCP, D, 8u, 0, REP(T(src), 3));
+            vec(c, RO_MAD, AO_MAD, D, 8u, 1, &sz, &dw, NULL);
+        } else
+            vec(c, RO_MAD, AO_MAD, D, 8u, 1, &sz, &one, NULL);
+    }
+    if (f == 2 || f == 5) {                             /* (the other difference in a temp of its own: they pair) */
+        const int e = scratch(c);
+        const opd ndw = NEG(dw), ndx = NEG(dx), ex = REP(T(e), 0);
+        vec(c, RO_MAD, AO_MAD, e, 1u, 0, &dx, &one, &ndw);              /* e.x = D.x - r */
+        vec(c, RO_MAD, AO_MAD, D, 8u, 0, &dw, &one, &ndx);              /* D.w = r - D.x */
+        vec(c, RO_MIN, AO_MIN, D, 8u, 0, &dw, &ex, NULL);
+    } else if (f == 3 || f == 4) {
+        const opd ndw = NEG(dw);
+        vec(c, RO_MAD, AO_MAD, D, 8u, 0, &dx, &one, &ndw);
+    } else {
+        const opd ndx = NEG(dx);
+        vec(c, RO_MAD, AO_MAD, D, 8u, 0, &dw, &one, &ndx);
+    }
+    /* (GEQUAL, LEQUAL, EQUAL pass where D.w >= 0; LESS, GREATER, NOTEQUAL where it is below. The half reading D
+     * first, then the constant half: they pair, d being D or not) */
+    A = f == 6 || f == 3 || f == 2 ? one : zero, B = f == 6 || f == 3 || f == 2 ? zero : one;
+    if (mode == 1)
+        vec(c, RO_CMP, AO_CMP, d, m, 0, &A, &B, &dw);
+    else if (mode == 0) {
+        if (m & 7u) vec(c, RO_CMP, AO_MAD, d, m & 7u, 0, &A, &B, &dw);
+        if (m & 8u) vec(c, RO_MAD, AO_MAD, d, 8u, 0, &one, &one, NULL);
+    } else {
+        if (m & 8u) vec(c, RO_MAD, AO_CMP, d, 8u, 0, &A, &B, &dw);
+        if (m & 7u) vec(c, RO_MAD, AO_MAD, d, m & 7u, 0, &argb, &one, NULL);
+    }
+}
+
 static void inst(cc *c, const pir_inst *in)
 {
     opd a, b, e;
     int d, sat = in->sat;
     unsigned m;
     const int ns = pir_op_srcs(in->op);
-    c->scratch = c->scratch0;
+    /* (scratch temps: again from the first at each instruction; the renamed program's run on, so instructions don't
+     * share them and stay free to move, back to the first near the top) */
+    if (!c->early || c->scratch + 8 > R300FP_TEMPS)
+        c->scratch = c->scratch0;
     a = source(c, in->s[0]);
     b = ns > 1 ? source(c, in->s[1]) : ZERO();
     e = ns > 2 ? source(c, in->s[2]) : ZERO();
@@ -581,17 +672,16 @@ static void inst(cc *c, const pir_inst *in)
     case PIR_TEX: case PIR_TXB: case PIR_TXP: {
         const int op = in->op == PIR_TEX ? 1 : in->op == PIR_TXP ? 3 : 4;
         int src, dst;
-        if (in->target >= PIR_TEX_SHADOW1D) {
-            fail(c, "a shadow target (the R300 family compares in its programs: not yet)");
-            break;
+        if (in->target >= PIR_TEX_SHADOW1D) {   /* (the unit's compare: compiled in; none: the texel as it is) */
+            const unsigned k = c->cmp ? c->cmp[in->unit & 15u] : R300FP_CMP(5, 0);
+            c->o->shadow_units |= 1u << (in->unit & 15u);
+            if (k & R300FP_CMP_ON) {
+                shadow(c, in, op, k, a, d, m);
+                break;
+            }
         }
-        if (in->target == PIR_TEX_RECT) {       /* (D10b: the chip's coordinates normalized: s, t times 1/w, 1/h) */
-            const int t = scratch(c), ks = rect_slot(c, (int)in->unit);
-            const opd one = ONE(), kk = K(ks);
-            vec(c, RO_MAD, AO_MAD, t, 15u, 0, &a, &one, NULL);
-            vec(c, RO_MAD, AO_MAD, t, 3u, 0, &a, &kk, NULL);
-            a = T(t);
-        }
+        if (in->target == PIR_TEX_RECT || in->target == PIR_TEX_SHADOWRECT)
+            a = rect_coords(c, (int)in->unit, a);
         src = as_temp(c, a);
         dst = in->d.file == PIR_TEMP && m == 15u ? d : scratch(c);
         tex_item(c, op, in->unit, src, dst);
@@ -717,7 +807,9 @@ static int take_half(slot *d, const slot *src, int alpha)
 }
 
 #define PAIR_WINDOW 12
-static void pair_items(cc *c)
+/* (in_node: the renamed program's, after placement: only items of one node paired, so pairing doesn't hold an
+ * instruction back to a later one's node) */
+static void pair_items(cc *c, int in_node)
 {
     int i, j, k;
     for (i = 0; i < c->n; i++) {
@@ -732,7 +824,7 @@ static void pair_items(cc *c)
             int ok;
             if (b->tex)
                 break;
-            if (b->dead)
+            if (b->dead || (in_node && c->node_of[j] != c->node_of[i]))
                 continue;
             slot_rw(&b->s, &brd, &bwr);
             ok = !has_result(&b->s) && ((alpha_free(&a->s) && rgb_free(&b->s) && !rgb_free(&a->s) &&
@@ -767,18 +859,184 @@ static void pair_items(cc *c)
     }
 }
 
-int r300_fp_compile(const pir_prog *p, r300_fp *o)
+/* ---- Nodes ---------------------------------------------------------------------------------------------------- */
+
+/* As the program runs: a texture instruction in the current node unless an ALU instruction there writes what it
+ * reads, or reads or writes what it writes, or another texture instruction there writes what it reads; else the next
+ * node. The nodes used, or -1 past four. */
+static int place_in_order(cc *c)
+{
+    uint64_t alu_rd = 0, alu_wr = 0, tex_wr = 0;
+    int i, node = 0;
+    for (i = 0; i < c->n; i++) {
+        const item *it = &c->it[i];
+        c->node_of[i] = -1;
+        if (it->dead)
+            continue;
+        if (it->tex) {
+            const int hoist = !(alu_wr & bit(it->tsrc)) && !(tex_wr & bit(it->tsrc)) &&
+                              (it->tdst < 0 || !((alu_rd | alu_wr) & bit(it->tdst)));
+            if (!hoist) {                       /* (a dependent read: the next node) */
+                if (node == R300FP_NODES - 1)
+                    return -1;
+                node++;
+                alu_rd = alu_wr = tex_wr = 0;
+            }
+            if (it->tdst >= 0)
+                tex_wr |= bit(it->tdst);
+        } else
+            slot_rw(&it->s, &alu_rd, &alu_wr);
+        c->node_of[i] = node;
+    }
+    return node + 1;
+}
+
+/* (the program again, renamed) Each instruction in the earliest node its dependences on the instructions before it
+ * allow, a node's texture instructions running before its ALU instructions and each kind in the program's order:
+ * an ALU instruction no earlier than one it reads from, or that reads or writes what it writes; a texture
+ * instruction after the node of any of those (a lookup reading a lookup's result, too); the results in the last
+ * node. Per temp, not per component. The nodes used, or -1 past four. */
+static int place_early(cc *c)
+{
+    int wa[64], wt[64], ra[64], rt[64], i, t, last = 0;
+    for (t = 0; t < 64; t++)
+        wa[t] = wt[t] = ra[t] = rt[t] = -1;
+    for (i = 0; i < c->n; i++) {
+        const item *it = &c->it[i];
+        uint64_t rd = 0, wr = 0;
+        int n = 0, x;
+        c->node_of[i] = -1;
+        if (it->dead)
+            continue;
+        if (it->tex)
+            rd = bit(it->tsrc), wr = it->tdst >= 0 ? bit(it->tdst) : 0;
+        else
+            slot_rw(&it->s, &rd, &wr);
+        for (t = 0; t < 64; t++) {
+            if (rd >> t & 1u) {
+                x = wa[t] > wt[t] ? wa[t] : wt[t];
+                x += it->tex;
+                if (x > n) n = x;
+            }
+            if (wr >> t & 1u) {
+                x = wa[t];
+                if (wt[t] > x) x = wt[t];
+                if (ra[t] > x) x = ra[t];
+                if (rt[t] > x) x = rt[t];
+                x += it->tex;
+                if (x > n) n = x;
+            }
+        }
+        if (!it->tex && has_result(&it->s) && n < last)
+            n = last;
+        if (n >= R300FP_NODES)
+            return -1;
+        for (t = 0; t < 64; t++) {
+            if ((rd >> t & 1u) && n > (it->tex ? rt[t] : ra[t]))
+                *(it->tex ? &rt[t] : &ra[t]) = n;
+            if ((wr >> t & 1u) && n > (it->tex ? wt[t] : wa[t]))
+                *(it->tex ? &wt[t] : &wa[t]) = n;
+        }
+        c->node_of[i] = n;
+        if (n > last)
+            last = n;
+    }
+    for (i = 0; i < c->n; i++)                          /* (the results: in the last node, whatever came after) */
+        if (c->node_of[i] >= 0 && !c->it[i].tex && has_result(&c->it[i].s))
+            c->node_of[i] = last;
+    return last + 1;
+}
+
+/* ---- Renaming (the program again: Mesa's in a small form) ----------------------------------------------------- */
+
+/* q: p with each write of a whole temp into a temp of its own (fresh ones while under budget, then the one free the
+ * longest; never one the instruction reads), and each TEX, TXP and TXB that writes part of a temp, or a result, into
+ * a fresh temp then moved; its meaning unchanged. 0, or -1 (too long) */
+#define RN_MAX 256
+static int rename_temps(const pir_prog *p, pir_prog *q, int budget)
+{
+    static pir_inst e[RN_MAX];
+    static int vlast[RN_MAX + PIR_MAX_TEMPS], phys[RN_MAX + PIR_MAX_TEMPS];
+    static int fifo[RN_MAX + PIR_MAX_TEMPS], newv[RN_MAX];
+    int cur[PIR_MAX_TEMPS], n = 0, nv, i, j, v, nphys = 0, head = 0, tail = 0;
+    if (p->ntemps > PIR_MAX_TEMPS || p->n > RN_MAX / 2)
+        return -1;
+    for (v = 0; v < p->ntemps; v++)
+        cur[v] = v, vlast[v] = -2;
+    nv = p->ntemps;
+    for (i = 0; i < p->n; i++) {                        /* the versions: each temp's whole writes */
+        pir_inst in = p->ins[i];
+        const int ns = pir_op_srcs(in.op);
+        for (j = 0; j < ns; j++)
+            if (in.s[j].file == PIR_TEMP) {
+                in.s[j].index = (int16_t)(v = cur[in.s[j].index]);
+                vlast[v] = n;
+            }
+        if ((in.op == PIR_TEX || in.op == PIR_TXP || in.op == PIR_TXB) && (in.d.file != PIR_TEMP || in.d.mask != 15u)) {
+            pir_inst mv;
+            memset(&mv, 0, sizeof mv);
+            mv.op = PIR_MOV, mv.sat = in.sat, mv.d = in.d;
+            mv.s[0] = pir_s(PIR_TEMP, nv), mv.s[1] = mv.s[2] = pir_s(PIR_NONE, 0);
+            in.sat = 0, in.d = pir_d(PIR_TEMP, nv, 15u);
+            vlast[nv] = n, newv[n] = nv;
+            e[n++] = in;
+            vlast[nv++] = n;
+            in = mv;
+        }
+        newv[n] = -1;
+        if (in.d.file == PIR_TEMP) {
+            if (in.d.mask == 15u) {
+                cur[in.d.index] = nv, vlast[nv] = n, newv[n] = nv;
+                in.d.index = (int16_t)nv++;
+            } else {
+                in.d.index = (int16_t)(v = cur[in.d.index]);
+                vlast[v] = n;                           /* (a part written: the rest kept) */
+            }
+        }
+        e[n++] = in;
+    }
+    for (v = 0; v < nv; v++)
+        phys[v] = -1;
+    for (v = 0; v < p->ntemps; v++)                     /* (read before any whole write: from the start) */
+        if (vlast[v] >= 0)
+            phys[v] = nphys++;
+    for (i = 0; i < n; i++) {
+        pir_inst *in = &e[i];
+        const int ns = pir_op_srcs(in->op);
+        for (j = 0; j < ns; j++)
+            if (in->s[j].file == PIR_TEMP)
+                in->s[j].index = (int16_t)phys[in->s[j].index];
+        if (newv[i] >= 0) {
+            v = newv[i];
+            phys[v] = nphys < budget || head == tail ? nphys++ : fifo[head++];
+        }
+        if (in->d.file == PIR_TEMP)
+            in->d.index = (int16_t)phys[in->d.index];
+        for (v = 0; v < nv; v++)                        /* (free once last read: at the queue's end) */
+            if (vlast[v] == i && phys[v] >= 0)
+                fifo[tail++] = phys[v];
+    }
+    if (nphys > PIR_MAX_TEMPS || n > PIR_MAX_INST)
+        return -1;
+    memcpy(q, p, offsetof(pir_prog, ins));
+    memcpy(q->ins, e, (size_t)n * sizeof e[0]);
+    q->n = n, q->ntemps = nphys;
+    return 0;
+}
+
+/* ---- The compile ---------------------------------------------------------------------------------------------- */
+
+static int compile_once(const pir_prog *p, const uint8_t *cmp, r300_fp *o, int early)
 {
     static cc *c;                               /* (large: made at the first compile, not in the BSS) */
-    int i, k, node, first_tex[4], first_alu[4], node_tex[4], node_alu[4];
-    uint64_t alu_rd = 0, alu_wr = 0, tex_wr = 0;
+    int i, k, nodes, first_tex[4], first_alu[4], node_tex[4], node_alu[4];
     memset(o, 0, sizeof *o);
     if (!c && !(c = (cc *)malloc(sizeof *c))) {
         o->error = "out of memory";
         return -1;
     }
     memset(c, 0, sizeof *c);
-    c->o = o, c->p = p;
+    c->o = o, c->p = p, c->cmp = cmp, c->early = early;
     c->oc = c->od = -1;
     c->maxtemp = 0;
     for (i = 0; i < PIR_MAX_CONSTS; i++)
@@ -828,37 +1086,30 @@ int r300_fp_compile(const pir_prog *p, r300_fp *o)
     }
     if (c->bad)
         return -1;
-    pair_items(c);
-    /* the nodes: texture instructions ahead of their node's ALU instructions where nothing there feeds them */
-    node = 0;
+    /* the nodes: texture instructions ahead of their node's ALU instructions where nothing there feeds them; ALU
+     * instructions paired (before, as the program runs; after, renamed and placed early) */
+    if (!early)
+        pair_items(c, 0);
+    if ((nodes = early ? place_early(c) : place_in_order(c)) < 0) {
+        o->error = err_ind;
+        return -1;
+    }
+    if (early)
+        pair_items(c, 1);
     memset(first_tex, 0, sizeof first_tex), memset(first_alu, 0, sizeof first_alu);
     memset(node_tex, 0, sizeof node_tex), memset(node_alu, 0, sizeof node_alu);
     {
         int (*tex_at)[MAX_ITEMS] = c->tex_at, (*alu_at)[MAX_ITEMS] = c->alu_at;
         for (i = 0; i < c->n; i++) {
-            const item *it = &c->it[i];
-            if (it->dead)
+            const int nd = c->node_of[i];
+            if (nd < 0 || c->it[i].dead)
                 continue;
-            if (it->tex) {
-                const int hoist = !(alu_wr & bit(it->tsrc)) && !(tex_wr & bit(it->tsrc)) &&
-                                  (it->tdst < 0 || !((alu_rd | alu_wr) & bit(it->tdst)));
-                if (!hoist) {                   /* (a dependent read: the next node) */
-                    if (node == R300FP_NODES - 1) {
-                        o->error = "more than four texture indirections";
-                        return -1;
-                    }
-                    node++;
-                    alu_rd = alu_wr = tex_wr = 0;
-                }
-                tex_at[node][node_tex[node]++] = i;
-                if (it->tdst >= 0)
-                    tex_wr |= bit(it->tdst);
-            } else {
-                alu_at[node][node_alu[node]++] = i;
-                slot_rw(&it->s, &alu_rd, &alu_wr);
-            }
+            if (c->it[i].tex)
+                tex_at[nd][node_tex[nd]++] = i;
+            else
+                alu_at[nd][node_alu[nd]++] = i;
         }
-        o->nodes = node + 1;
+        o->nodes = nodes;
         for (k = 0; k < o->nodes; k++) {
             first_tex[k] = o->ntex, first_alu[k] = o->nalu;
             for (i = 0; i < node_tex[k]; i++) {
@@ -902,6 +1153,35 @@ int r300_fp_compile(const pir_prog *p, r300_fp *o)
     o->code_offset = (uint32_t)(o->nalu - 1) << 6 | (uint32_t)(o->ntex ? o->ntex - 1 : 0) << 18;
     o->pixsize = c->maxtemp;
     return 0;
+}
+
+/* Compiled as the program runs; past four nodes, renamed and placed early instead. A program with SHADOW lookups
+ * (new: none compiled before) in more than one node is compiled both ways, the one with fewer nodes kept (Echoes'
+ * programs: 2 nodes either way, whatever the compare function). */
+int r300_fp_compile_cmp(const pir_prog *p, const uint8_t *cmp, r300_fp *o)
+{
+    static pir_prog *q;                         /* (the renamed program, the first compile: at the first that needs them) */
+    static r300_fp *first;
+    int nin = 0, i, r = compile_once(p, cmp, o, 0);
+    if (r == 0 ? !o->shadow_units || o->nodes == 1 : o->error != err_ind)
+        return r;
+    for (i = 0; i < PIR_FI_COUNT; i++)
+        nin += (int)(p->inputs >> i & 1u);
+    /* (the renamed temps' budget: the R300's 32 less the inputs, the results and the lowerings' scratch temps) */
+    if ((!q && !(q = (pir_prog *)malloc(sizeof *q))) || (!first && !(first = (r300_fp *)malloc(sizeof *first))) ||
+        rename_temps(p, q, R300FP_TEMPS - 8 - nin) != 0)
+        return r;
+    if (r != 0)
+        return compile_once(q, cmp, o, 1);
+    *first = *o;
+    if (compile_once(q, cmp, o, 1) != 0 || o->nodes >= first->nodes)
+        *o = *first;
+    return 0;
+}
+
+int r300_fp_compile(const pir_prog *p, r300_fp *o)
+{
+    return r300_fp_compile_cmp(p, NULL, o);
 }
 
 void r300_fp_consts(const r300_fp *o, const float (*k)[4], float out[R300FP_CONSTS][4])

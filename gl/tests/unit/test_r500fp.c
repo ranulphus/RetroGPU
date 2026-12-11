@@ -706,9 +706,28 @@ static const char *pwhy;
 
 static void prule(const char *w) { if (!pbad) pwhy = w; pbad++; }
 
+/* (SHADOW lookups) The depth units (bit u) and their compares as r300fp.c is given them (R300FP_CMP; off: the mode
+ * alone, << 4): a depth unit's texel to the chip is its depth in every channel with the compare on (r300_unit_z's),
+ * else as the mode has it; its depth by s: 0, 0.25, 0.5 or 1 */
+static unsigned pdunits;
+static uint8_t pucmp[16];
+static const float pdv[4] = { 0.0f, 0.25f, 0.5f, 1.0f };
+static float pdepth(const float c[4]) { return pdv[(int)floorf(fabsf(c[0]) * 4.0f) & 3]; }
+static void pmode(int mode, float v, float out[4])
+{
+    out[0] = out[1] = out[2] = mode == 2 ? 0.0f : v, out[3] = mode == 0 ? 1.0f : v;
+}
+
 static void psample(int unit, const float c[4], float out[4])
 {
     int i;
+    if (pdunits >> unit & 1u) {
+        if (pucmp[unit] & R300FP_CMP_ON)
+            out[0] = out[1] = out[2] = out[3] = pdepth(c);
+        else
+            pmode(pucmp[unit] >> 4 & 3, pdepth(c), out);
+        return;
+    }
     for (i = 0; i < 4; i++)
         out[i] = 0.25f + 0.5f * sinf(c[i & 1] * (1.0f + (float)unit) + (float)(i * 2 + unit));
 }
@@ -931,7 +950,15 @@ static int pmake(pir_prog *p)
 
 static void ref_sample(pir_env *e, int unit, int target, int op, const float coords[4], float out[4])
 {
-    (void)e, (void)target, (void)op;
+    (void)e, (void)op;
+    if ((pdunits >> unit & 1u) && target >= PIR_TEX_SHADOW1D && (pucmp[unit] & R300FP_CMP_ON)) {
+        const int f = pucmp[unit] & 7;
+        const float d = pdepth(coords), r = clampf(coords[2]);
+        const int pass = f == 0 ? 0 : f == 1 ? r < d : f == 2 ? r == d : f == 3 ? r <= d : f == 4 ? r > d
+                       : f == 5 ? r != d : f == 6 ? r >= d : 1;
+        pmode(pucmp[unit] >> 4 & 3, pass ? 1.0f : 0.0f, out);
+        return;
+    }
     psample(unit, coords, out);
 }
 
@@ -1027,6 +1054,215 @@ static void test_programs(void)
            compiled, broke, mism, skipped);
 }
 
+/* ---- SHADOW lookups on the R500 (r300fp.c's compare, its words translated) --------------------------------------- */
+
+/* One fragment: the program loaded (r300_fprog_load, the constants), run by prun against pir_run; 1 agree (or past an
+ * infinity), 0 differ, -1 a rule broken */
+static int pfragment(const pir_prog *p, const r300_fp *o, const float (*k)[4], const float gin[PIR_FI_COUNT][4])
+{
+    float gout[PIR_FO_COUNT][4], kv[R300FP_CONSTS][4];
+    pir_env e;
+    int j, c;
+    forbidden = 0;
+    r300_fprog_load(o);
+    r300_fp_consts(o, k, kv);
+    r300_fprog_consts((const float (*)[4])kv, o->nconst);
+    if (forbidden)
+        return -1;
+    memset(gout, 0, sizeof gout), memset(PT, 0, sizeof PT);
+    for (j = 0; j < PIR_FI_COUNT; j++)
+        if (o->in_temp[j] >= 0)
+            memcpy(PT[o->in_temp[j]].v, gin[j], sizeof gin[j]);
+    memset(&PH, 0, sizeof PH), PZ = 0, pkilled = 0, pbad = 0, pnonfinite = 0;
+    memset(&e, 0, sizeof e);
+    e.in = gin, e.out = gout, e.k = k, e.sample = ref_sample;
+    pir_run(p, &e);
+    prun();
+    if (pbad)
+        return -1;
+    if (pnonfinite)
+        return 1;
+    if (e.killed != pkilled)
+        return 0;
+    if (pkilled)
+        return 1;
+    for (c = 0; c < 4; c++)
+        if (!p_close(gout[PIR_FO_COLOR][c], PH.v[c]))
+            return 0;
+    return !(p->outputs >> PIR_FO_DEPTH & 1u) || p_close(gout[PIR_FO_DEPTH][2], PZ);
+}
+
+static void p_io(pir_prog *p)
+{
+    int i, j;
+    p->inputs = p->outputs = 0;
+    for (i = 0; i < p->n; i++) {
+        for (j = 0; j < pir_op_srcs(p->ins[i].op); j++)
+            if (p->ins[i].s[j].file == PIR_INPUT) p->inputs |= 1u << p->ins[i].s[j].index;
+        if (p->ins[i].d.file == PIR_OUTPUT) p->outputs |= 1u << p->ins[i].d.index;
+    }
+}
+
+/* Each function and mode and the compare off; TEX, TXP, TXB; SHADOW2D and SHADOWRECT; a whole temp, a part, the colour,
+ * the coordinates' own temp: depth 0, 0.25, 0.5, 1 against r below, at, above, past 1 and below 0 (q 1, 2, 0.5 for TXP);
+ * Echoes' four-tap program (in two nodes); the random programs again with lookups on a compared unit */
+static void test_shadow(void)
+{
+    static pir_prog p;
+    static r300_fp o;
+    static const int ops[3] = { PIR_TEX, PIR_TXP, PIR_TXB };
+    static const float ss[4] = { 0.1f, 0.3f, 0.6f, 0.9f }, qs[3] = { 1.0f, 2.0f, 0.5f };
+    const pir_src none = pir_s(PIR_NONE, 0), tc = pir_s(PIR_INPUT, PIR_FI_TEX0 + 1);
+    float k[8][4];
+    int form, op, tg, st, progs = 0, frags = 0, wrong = 0, broke = 0, n, j, c;
+    memset(k, 0, sizeof k);
+    k[0][0] = 0.1f, k[0][1] = 0.2f, k[0][2] = 0.3f, k[0][3] = 0.4f;
+    pdunits = 1u << 2;
+    for (form = 0; form < 4; form++)
+        for (op = 0; op < 3; op++)
+            for (tg = 0; tg < 2; tg++)
+                for (st = 0; st < 27; st++) {
+                    const int f = st % 9 == 8 ? -1 : st % 9, mode = st / 9;
+                    float gin[PIR_FI_COUNT][4];
+                    int at = -1, si, ri, qi;
+                    pucmp[2] = (uint8_t)(f < 0 ? (unsigned)mode << 4 : R300FP_CMP(f, mode));
+                    pir_init(&p, PIR_FRAGMENT);
+                    if (form == 0 || form == 1) {
+                        if (form == 1)
+                            pir_emit(&p, PIR_MOV, pir_d(PIR_TEMP, 0, 15u), pir_s(PIR_CONST, 0), none, none);
+                        at = pir_emit(&p, ops[op], pir_d(PIR_TEMP, 0, form ? 9u : 15u), tc, none, none);
+                        pir_emit(&p, PIR_MOV, pir_d(PIR_OUTPUT, PIR_FO_COLOR, 15u), pir_s(PIR_TEMP, 0), none, none);
+                    } else if (form == 2)
+                        at = pir_emit(&p, ops[op], pir_d(PIR_OUTPUT, PIR_FO_COLOR, 15u), tc, none, none);
+                    else {
+                        pir_emit(&p, PIR_MOV, pir_d(PIR_TEMP, 0, 15u), tc, none, none);
+                        at = pir_emit(&p, ops[op], pir_d(PIR_TEMP, 0, 15u), pir_s(PIR_TEMP, 0), none, none);
+                        pir_emit(&p, PIR_MOV, pir_d(PIR_OUTPUT, PIR_FO_COLOR, 15u), pir_s(PIR_TEMP, 0), none, none);
+                    }
+                    p.ins[at].unit = 2, p.ins[at].target = tg ? PIR_TEX_SHADOWRECT : PIR_TEX_SHADOW2D;
+                    p.ntemps = form == 2 ? 0 : 1;
+                    p_io(&p);
+                    if (r300_fp_compile_cmp(&p, pucmp, &o) != 0) {
+                        printf("r500 shadow: didn't compile: %s\n", o.error);
+                        wrong++;
+                        continue;
+                    }
+                    progs++;
+                    memset(gin, 0, sizeof gin);
+                    for (si = 0; si < 4; si++)
+                        for (ri = 0; ri < 5; ri++)
+                            for (qi = 0; qi < (op == 1 ? 3 : 1); qi++) {
+                                const float d = pdv[si], q = qs[qi];
+                                const float r = ri < 3 ? d - 0.25f + 0.25f * (float)ri : ri == 3 ? 1.5f : -0.5f;
+                                int res;
+                                gin[PIR_FI_TEX0 + 1][0] = gin[PIR_FI_TEX0 + 1][1] = ss[si] * q;
+                                gin[PIR_FI_TEX0 + 1][2] = r * q, gin[PIR_FI_TEX0 + 1][3] = q;
+                                res = pfragment(&p, &o, (const float (*)[4])k, (const float (*)[4])gin);
+                                frags++;
+                                if (res < 0 && broke++ < 3)
+                                    printf("r500 shadow: a rule broken: %s (form %d op %d f %d mode %d)\n", pwhy, form,
+                                           op, f, mode);
+                                if (res == 0 && wrong++ < 3)
+                                    printf("r500 shadow: form %d op %d f %d mode %d d %g r %g q %g: chip %g %g %g %g\n",
+                                           form, op, f, mode, d, r, q, PH.v[0], PH.v[1], PH.v[2], PH.v[3]);
+                            }
+                }
+    CHECK(progs == 4 * 3 * 2 * 27);
+    {   /* Echoes' soft compare: t = tc0 + o.xxzz (and .yxzz, .xyzz, .yyzz); TEX a.x .. a.w; DP4; MAD */
+        static const int sx[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+        const pir_src t0 = pir_s(PIR_INPUT, PIR_FI_TEX0);
+        int f2;
+        pdunits = 1u;
+        for (f2 = 0; f2 < 8; f2++) {
+            pucmp[0] = (uint8_t)R300FP_CMP(f2, f2 % 3);
+            pir_init(&p, PIR_FRAGMENT);
+            for (j = 0; j < 4; j++) {
+                pir_emit(&p, PIR_ADD, pir_d(PIR_TEMP, 0, 15u), t0, pir_sw(pir_s(PIR_CONST, 1), sx[j][0], sx[j][1], 2, 2),
+                         none);
+                n = pir_emit(&p, PIR_TEX, pir_d(PIR_TEMP, 1, 1u << j), pir_s(PIR_TEMP, 0), none, none);
+                p.ins[n].unit = 0, p.ins[n].target = PIR_TEX_SHADOW2D;
+            }
+            pir_emit(&p, PIR_DP4, pir_d(PIR_TEMP, 2, 1u), pir_s(PIR_TEMP, 1), pir_s(PIR_CONST, 3), none);
+            pir_emit(&p, PIR_MAD, pir_d(PIR_OUTPUT, PIR_FO_COLOR, 15u), pir_scalar(pir_s(PIR_TEMP, 2), PIR_X),
+                     pir_scalar(pir_s(PIR_CONST, 2), PIR_X), pir_scalar(pir_s(PIR_CONST, 2), PIR_Y));
+            p.ntemps = 3;
+            p_io(&p);
+            if (r300_fp_compile_cmp(&p, pucmp, &o) != 0) {
+                printf("r500 shadow: Echoes' program didn't compile: %s\n", o.error);
+                CHECK(0);
+                continue;
+            }
+            CHECK(o.nodes == (f2 == 0 || f2 == 7 ? 1 : 2));      /* (NEVER, ALWAYS: no lookup) */
+            for (n = 0; n < 100; n++) {
+                float gin[PIR_FI_COUNT][4];
+                int res;
+                k[1][0] = -0.05f, k[1][1] = 0.05f, k[1][2] = k[1][3] = 0;
+                k[2][0] = pfrnd(0.0f, 1.0f), k[2][1] = pfrnd(0.0f, 1.0f);
+                k[3][0] = k[3][1] = k[3][2] = k[3][3] = 0.25f;
+                memset(gin, 0, sizeof gin);
+                gin[PIR_FI_TEX0][0] = pfrnd(0.0f, 1.0f), gin[PIR_FI_TEX0][1] = pfrnd(0.0f, 1.0f);
+                gin[PIR_FI_TEX0][2] = pfrnd(-0.1f, 1.1f), gin[PIR_FI_TEX0][3] = 1.0f;
+                res = pfragment(&p, &o, (const float (*)[4])k, (const float (*)[4])gin);
+                frags++;
+                if (res < 0 && broke++ < 3)
+                    printf("r500 shadow: Echoes': a rule broken: %s\n", pwhy);
+                if (res == 0 && wrong++ < 3)
+                    printf("r500 shadow: Echoes' (f %d) differs: chip %g %g %g %g\n", f2, PH.v[0], PH.v[1], PH.v[2],
+                           PH.v[3]);
+            }
+        }
+    }
+    {   /* the random programs, their lookups on unit 3 half the time, SHADOW2D there */
+        int made = 0, compiled = 0;
+        pdunits = 1u << 3;
+        for (n = 0; n < 2000; n++) {
+            int f;
+            if (pmake(&p) != 0)
+                continue;
+            made++;
+            pucmp[3] = (uint8_t)(prnd(9) == 0 ? prnd(3) << 4 : R300FP_CMP(prnd(8), prnd(3)));
+            for (j = 0; j < p.n; j++)
+                if (p.ins[j].op == PIR_TEX || p.ins[j].op == PIR_TXB || p.ins[j].op == PIR_TXP) {
+                    if (prnd(2))
+                        p.ins[j].unit = 3;
+                    if (p.ins[j].unit == 3)
+                        p.ins[j].target = prnd(4) ? PIR_TEX_SHADOW2D : PIR_TEX_SHADOWRECT;
+                }
+            for (j = 0; j < 8; j++)
+                for (c = 0; c < 4; c++) k[j][c] = pfrnd(-2.0f, 2.0f);
+            k[7][0] = pfrnd(0.2f, 3.0f);
+            if (r300_fp_compile_cmp(&p, pucmp, &o) != 0)
+                continue;
+            compiled++;
+            for (f = 0; f < 3; f++) {
+                float gin[PIR_FI_COUNT][4];
+                int res;
+                for (j = 0; j < PIR_FI_COUNT; j++)
+                    for (c = 0; c < 4; c++) gin[j][c] = pfrnd(-1.5f, 1.5f);
+                gin[PIR_FI_FOGC][1] = gin[PIR_FI_FOGC][2] = 0.0f, gin[PIR_FI_FOGC][3] = 1.0f;
+                res = pfragment(&p, &o, (const float (*)[4])k, (const float (*)[4])gin);
+                frags++;
+                if (res < 0) {
+                    if (broke++ < 3)
+                        printf("r500 shadow: random: a rule broken: %s\n", pwhy);
+                    break;
+                }
+                if (res == 0) {
+                    if (wrong++ < 3)
+                        printf("r500 shadow: random: differs\n");
+                    break;
+                }
+            }
+        }
+        CHECK(made > 1500 && compiled > made * 8 / 10);
+        progs += compiled;
+    }
+    pdunits = 0;
+    CHECK(broke == 0);
+    CHECK(wrong == 0);
+    printf("r500 shadow: %d programs, %d fragments, %d rule breaks, %d mismatches\n", progs, frags, broke, wrong);
+}
+
 void unit_run(void)
 {
     test_words();
@@ -1037,5 +1273,6 @@ void unit_run(void)
     test_glide();
     test_cmp();
     test_programs();
+    test_shadow();
     CHECK(cases >= 771 + 192);                      /* (every case above ran; D10's compares) */
 }

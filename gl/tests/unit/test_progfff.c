@@ -80,7 +80,7 @@ void unit_run(void)
             most = alu;
         if (tnt2_nvfp_compile(&p, 0, &nf) != 0 || tnt2_nvfp_compile(&p, 1, &nf) != 0)
             bad_nv++;                           /* (the FX 5200's and the GeForce 6/7's compiler takes every one) */
-        if (k.target[0] != 3 && k.target[1] != 3) {     /* (the R300 family's compare: r300_fprog's, not the IR's) */
+        {                                       /* (a compared unit's SHADOW2D: the longest compare, NOTEQUAL) */
             r3_try++;
             if (r300_fp_compile(&p, &rf) != 0) {
                 if (r3_unfit < 3)

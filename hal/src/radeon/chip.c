@@ -533,6 +533,27 @@ void radeon_mark_dead(uint32_t reason)
                (unsigned long)off);
 }
 
+/* (the R500's exit, cold) The BIOS's mode 3 timed: its ATOM tables run with interrupts off for over 50 ms (GLOS saw it,
+ * and once took the program for one needing "direct" mode). The HAL's clock (DJGPP's uclock: 0x46C's ticks and the
+ * PIT) loses a whole 54.9 ms tick for each wrap beyond the first while IRQ 0 is held off, so the TSC's count is said
+ * beside it where the compiler reads it (cycles over the CPU's clock: the time whatever the interrupts did). */
+static void mode3_timed(sys_rmregs *r)
+{
+    const uint32_t t0 = sys_time_us();
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+    uint32_t lo, hi, lo1, hi1;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    sys_rm_int(0x10, r);
+    __asm__ __volatile__("rdtsc" : "=a"(lo1), "=d"(hi1));
+    RADEON_SAY("DGL-RADEON mode 3 took %lu ms (%lu kcycles by the TSC)",
+               (unsigned long)((sys_time_us() - t0 + 500u) / 1000u),
+               (unsigned long)(((((uint64_t)hi1 << 32) | lo1) - (((uint64_t)hi << 32) | lo)) / 1000u));
+#else
+    sys_rm_int(0x10, r);
+    RADEON_SAY("DGL-RADEON mode 3 took %lu ms", (unsigned long)((sys_time_us() - t0 + 500u) / 1000u));
+#endif
+}
+
 void radeon_text_mode(void)
 {
     sys_rmregs r;
@@ -564,7 +585,10 @@ void radeon_text_mode(void)
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     RADEON_SAY("DGL-RADEON mode 3 by the BIOS next");
-    sys_rm_int(0x10, &r);
+    if (radeon.flags & RADEON_R500)
+        mode3_timed(&r);
+    else
+        sys_rm_int(0x10, &r);
     RADEON_SAY("DGL-RADEON mode 3 done");
 }
 

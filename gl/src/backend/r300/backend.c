@@ -2368,6 +2368,8 @@ typedef struct {
     const void *src;
     unsigned serial;
     int ok;
+    unsigned su;                                /* (its SHADOW lookups' units, and their compares as compiled) */
+    uint8_t cmp[16];
     r300_fp f;
 } pfp_t;
 #define PFP_N 6
@@ -2378,14 +2380,13 @@ static int p_kn = -1;
 static int p_src[8], p_nvec;                    /* each vector's input (PIR_FI_*), how many */
 static unsigned long pdraws, pskipped;
 
-/* A program's lookups the chip draws: 1D and 2D textures, D10b cube maps and rectangles (no 3D) */
+/* A program's lookups the chip draws: 1D and 2D textures, D10b cube maps and rectangles, their SHADOW forms (no 3D) */
 D79 static int targets_ok(const pir_prog *p)
 {
     int i;
     for (i = 0; i < p->n; i++)
         if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXB || p->ins[i].op == PIR_TXP) &&
-            p->ins[i].target != PIR_TEX_1D && p->ins[i].target != PIR_TEX_2D && p->ins[i].target != PIR_TEX_CUBE &&
-            p->ins[i].target != PIR_TEX_RECT)
+            (p->ins[i].target == PIR_TEX_3D || p->ins[i].target > PIR_TEX_SHADOWRECT))
             return 0;
     return 1;
 }
@@ -2400,11 +2401,38 @@ D79 static int prog_target(const pir_prog *p, unsigned u)
     return PIR_TEX_2D;
 }
 
+/* (GL_ARB_fragment_program_shadow) The units a program's SHADOW lookups read; the compare each unit's texture asks of
+ * them (r300fp.c compiles it in: R300FP_CMP, 0 none) */
+D79 static unsigned shadow_units(const pir_prog *p)
+{
+    unsigned m = 0;
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->ins[i].op == PIR_TEX || p->ins[i].op == PIR_TXP || p->ins[i].op == PIR_TXB) &&
+            p->ins[i].target >= PIR_TEX_SHADOW1D)
+            m |= 1u << (p->ins[i].unit & 15u);
+    return m;
+}
+
+D79 static void shadow_key(const pir_prog *p, unsigned units, uint8_t *key)
+{
+    unsigned u;
+    memset(key, 0, 16);
+    for (u = 0; u < 16; u++)
+        if (units >> u & 1u) {
+            const dgl_texture *t = dgl_unit_target_texture((int)u, prog_target(p, u));
+            if (t && t->level[0].ifc == DGL_IF_DEPTH && t->compare_mode == GL_COMPARE_R_TO_TEXTURE_ARB)
+                key[u] = (uint8_t)R300FP_CMP(t->compare_func - GL_NEVER, t->depth_mode == GL_INTENSITY ? 1
+                                             : t->depth_mode == GL_ALPHA ? 2 : 0);
+        }
+}
+
 D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
 {
     int lo, hi, i;
     const void *src;
     unsigned serial;
+    uint8_t key[16];
     const dgl_program *fp = dgl_prog_current(PIR_FRAGMENT, &lo, &hi);
     if (!pfp) {
         pfp = (pfp_t *)calloc(PFP_N, sizeof *pfp);
@@ -2426,14 +2454,24 @@ D79 static pfp_t *pfp_get(const pir_prog **prog, const float (**k)[4])
         src = e, serial = e->serial;
     }
     for (i = 0; i < PFP_N; i++)
-        if (pfp[i].src == src && pfp[i].serial == serial)
-            return pfp[i].ok ? &pfp[i] : NULL;
-    i = pfp_next;
-    pfp_next = (pfp_next + 1) % PFP_N;
+        if (pfp[i].src == src && pfp[i].serial == serial) {
+            if (!pfp[i].su)
+                return pfp[i].ok ? &pfp[i] : NULL;
+            shadow_key(*prog, pfp[i].su, key);  /* (a unit's compare changed since: compiled again in its place) */
+            if (!memcmp(key, pfp[i].cmp, sizeof key))
+                return pfp[i].ok ? &pfp[i] : NULL;
+            break;
+        }
+    if (i == PFP_N) {
+        i = pfp_next;
+        pfp_next = (pfp_next + 1) % PFP_N;
+    }
     if (p_loaded == &pfp[i])
         p_loaded = NULL;
     pfp[i].src = src, pfp[i].serial = serial;
-    pfp[i].ok = r300_fp_compile(*prog, &pfp[i].f) == 0 && targets_ok(*prog);
+    pfp[i].su = shadow_units(*prog);
+    shadow_key(*prog, pfp[i].su, pfp[i].cmp);
+    pfp[i].ok = r300_fp_compile_cmp(*prog, pfp[i].cmp, &pfp[i].f) == 0 && targets_ok(*prog);
     if (!pfp[i].ok && !warned[7]) {
         warned[7] = 1;
         DGL_WARN("DGL-WARN r300: a fragment program the chip can't run (%s): its draws skipped",
@@ -3336,8 +3374,6 @@ static void caps(dgl_caps *c)
         c->arb_vp = c->arb_fp = 1;
         c->tex_coords = 8;                      /* (the rasteriser's eight interpolators: colours and sets alike) */
         c->tex_image_units = 16;
-        c->no_fp_shadow = 1;                    /* (r300fp.c: no shadow targets yet; the fixed function's compare is
-                                                 * r300_fprog's) */
         c->point_sprite = 1;
         c->stencil_sides = 1;                   /* (ATI_separate_stencil: the reference and masks shared) */
         c->stencil_wrap = 1;

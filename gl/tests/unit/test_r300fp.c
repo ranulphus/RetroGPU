@@ -7,7 +7,11 @@
  * fragment.position, which the R300 family's programs refuse) against pir_run, fragment by fragment: colours, depth
  * and whether the fragment was killed. SIN and COS are Mesa's parabola: the reference computes it too (ref_of), and
  * trig_sweep checks it against sinf; fragments where the chip met an infinity or a NaN aren't compared (GL leaves
- * them undefined, and the order of a lowering's operations decides between them). */
+ * them undefined, and the order of a lowering's operations decides between them).
+ * SHADOW lookups (GL_ARB_fragment_program_shadow): a depth unit's texel to the chip is its depth in every channel
+ * (r300_unit_z's with the compare on), and the reference compares as GL does (r over q held to 0..1, against the
+ * depth, the result as the depth mode has it): every function, mode, form and target with r below, at and above the
+ * depth (shadow_cases), Echoes' own programs, and the random programs again with lookups on a compared unit. */
 #include "unit.h"
 #include "radeon/r300fp.h"
 #include "../../src/gl/progparse.h"
@@ -19,16 +23,49 @@ static unsigned rng = 0x13579BDu;
 static unsigned rnd(unsigned n) { rng = rng * 1664525u + 1013904223u; return (rng >> 8) % n; }
 static float frnd(float lo, float hi) { return lo + (hi - lo) * (float)rnd(10001) / 10000.0f; }
 
+/* (SHADOW lookups) The depth units (bit u) and their compares as r300fp.c is given them (R300FP_CMP; off: the mode
+ * alone, << 4); a depth unit's depth by s: 0, 0.25, 0.5 or 1 */
+static unsigned dunits;
+static uint8_t ucmp[16];
+static const float dv[4] = { 0.0f, 0.25f, 0.5f, 1.0f };
+static float depth_of(const float c[4]) { return dv[(int)floorf(fabsf(c[0]) * 4.0f) & 3]; }
+static float clamp01(float x) { return x < 0 ? 0.0f : x > 1 ? 1.0f : x; }
+
+static void mode_texel(int mode, float v, float out[4])     /* luminance, intensity, alpha */
+{
+    out[0] = out[1] = out[2] = mode == 2 ? 0.0f : v, out[3] = mode == 0 ? 1.0f : v;
+}
+
 static void texel_at(int unit, const float c[4], float out[4])
 {
     int i;
+    if (dunits >> unit & 1u) {
+        const float d = depth_of(c);
+        if (ucmp[unit] & R300FP_CMP_ON)
+            out[0] = out[1] = out[2] = out[3] = d;
+        else
+            mode_texel(ucmp[unit] >> 4 & 3, d, out);
+        return;
+    }
     for (i = 0; i < 4; i++)
         out[i] = 0.25f + 0.5f * sinf(c[i & 1] * (1.0f + (float)unit) + (float)(i * 2 + unit));
 }
 
+/* GL's compare (ARB_shadow, EXT_shadow_funcs): r held to 0..1 against the depth */
+static int passes(int f, float r, float d)
+{
+    r = clamp01(r);
+    return f == 0 ? 0 : f == 1 ? r < d : f == 2 ? r == d : f == 3 ? r <= d : f == 4 ? r > d : f == 5 ? r != d
+         : f == 6 ? r >= d : 1;
+}
+
 static void ref_sample(pir_env *e, int unit, int target, int op, const float coords[4], float out[4])
 {
-    (void)e, (void)target, (void)op;
+    (void)e, (void)op;
+    if ((dunits >> unit & 1u) && target >= PIR_TEX_SHADOW1D && (ucmp[unit] & R300FP_CMP_ON)) {
+        mode_texel(ucmp[unit] >> 4 & 3, passes(ucmp[unit] & 7, coords[2], depth_of(coords)) ? 1.0f : 0.0f, out);
+        return;
+    }
     texel_at(unit, coords, out);
 }
 
@@ -103,8 +140,6 @@ static float a_arg(uint32_t s, const float *rp[3], const float *ap[3])
     else { rule("an alpha selector past 18"); x = 0; }
     return mods(s, x);
 }
-
-static float clamp01(float x) { return x < 0 ? 0.0f : x > 1 ? 1.0f : x; }
 
 /* One ALU instruction; out_ok/w_ok: whether this node may write results */
 static void alu(const uint32_t w[4], int out_ok, int w_ok)
@@ -534,19 +569,228 @@ static void conf_programs(void)
     CHECK(bad_n == 0);
 }
 
-void unit_run(void)
+/* ---- SHADOW lookups ------------------------------------------------------------------------------------------ */
+
+/* One fragment of a compiled program on the chip's interpreter against pir_run; 1 when they agree (or the chip met
+ * an infinity), 0 on a difference, -1 on a broken rule */
+static int fragment(const pir_prog *p, const r300_fp *o, const float (*k)[4], const float gin[PIR_FI_COUNT][4],
+                    float tol, int *skipped)
+{
+    float gout[PIR_FO_COUNT][4];
+    pir_env e;
+    int j, c;
+    memset(gout, 0, sizeof gout);
+    memset(T, 0, sizeof T);
+    for (j = 0; j < PIR_FI_COUNT; j++)
+        if (o->in_temp[j] >= 0)
+            memcpy(T[o->in_temp[j]], gin[j], sizeof T[0]);
+    memset(H, 0, sizeof H), Z = 0, killed = 0, bad = nonfinite = 0;
+    memset(&e, 0, sizeof e);
+    e.in = gin, e.out = gout, e.k = k, e.sample = ref_sample;
+    if (pir_run(p, &e) != 0)
+        return 0;
+    r300_fp_consts(o, k, K);
+    nconst = o->nconst, pixsize = o->pixsize;
+    run(o);
+    if (bad)
+        return -1;
+    if (nonfinite) {
+        if (skipped) (*skipped)++;
+        return 1;
+    }
+    if (e.killed != killed)
+        return 0;
+    if (killed)
+        return 1;
+    for (c = 0; c < 4; c++)
+        if (!close_to(gout[PIR_FO_COLOR][c], H[c], tol))
+            return 0;
+    return !(p->outputs >> PIR_FO_DEPTH & 1u) || close_to(gout[PIR_FO_DEPTH][2], Z, tol);
+}
+
+/* Every function and mode (and the compare off), five forms (a whole temp, a part, the colour result, the temp holding
+ * its own coordinates, swizzled coordinates under _SAT), TEX, TXP and TXB, SHADOW2D, SHADOW1D and SHADOWRECT: depth
+ * 0, 0.25, 0.5 or 1 against r below, at and above it, past 1 and below 0 (q 1, 2 and 0.5 for TXP). And the compare's
+ * cost: the ALU instructions it adds over the same program's 2D lookup. */
+static void shadow_cases(void)
+{
+    static const char *const forms[] = {
+        "TEMP t;\n%s t, fragment.texcoord[1], texture[2], %s;\nMOV result.color, t;\n",
+        "TEMP t;\nMOV t, {0.1, 0.2, 0.3, 0.4};\n%s t.xw, fragment.texcoord[1], texture[2], %s;\nMOV result.color, t;\n",
+        "%s result.color, fragment.texcoord[1], texture[2], %s;\n",
+        "TEMP t;\nMOV t, fragment.texcoord[1];\n%s t, t, texture[2], %s;\nMOV result.color, t;\n",
+        "TEMP t;\nMOV t, {0.1, 0.2, 0.3, 0.4};\n%s_SAT t.yz, fragment.texcoord[1].yxzw, texture[2], %s;\n"
+        "MOV result.color, t;\n",
+    };
+    static const char *const ops[] = { "TEX", "TXP", "TXB" }, *const tg[] = { "SHADOW2D", "SHADOW1D", "SHADOWRECT" };
+    static const float ss[4] = { 0.1f, 0.3f, 0.6f, 0.9f }, qs[3] = { 1.0f, 2.0f, 0.5f };
+    static dgl_arbprog ap, bp;
+    static r300_fp o, ob;
+    char src[512], body[400], op2[16];
+    int fm, op, t, st, progs = 0, frags = 0, wrong = 0, broke_n = 0, unfit_n = 0, cost[3][8], i;
+    memset(cost, -1, sizeof cost);
+    dunits = 1u << 2;
+    for (fm = 0; fm < 5; fm++)
+        for (op = 0; op < 3; op++)
+            for (t = 0; t < 3; t++)
+                for (st = 0; st < 27; st++) {
+                    float gin[PIR_FI_COUNT][4];
+                    const int f = st % 9 == 8 ? -1 : st % 9, mode = st / 9;
+                    int si, ri, qi;
+                    snprintf(op2, sizeof op2, "%s", ops[op]);
+                    snprintf(body, sizeof body, forms[fm], op2, tg[t]);
+                    snprintf(src, sizeof src, "!!ARBfp1.0\nOPTION ARB_fragment_program_shadow;\n%sEND\n", body);
+                    ucmp[2] = (uint8_t)(f < 0 ? (unsigned)mode << 4 : R300FP_CMP(f, mode));
+                    if (dgl_arb_parse(PIR_FRAGMENT, src, (int)strlen(src), 3, &ap) != 0) {
+                        printf("r300fp shadow: didn't parse: %s\n%s", ap.error, src);
+                        wrong++;
+                        continue;
+                    }
+                    if (r300_fp_compile_cmp(&ap.prog, ucmp, &o) != 0) {
+                        printf("r300fp shadow: didn't compile: %s\n%s", o.error, src);
+                        unfit_n++;
+                        continue;
+                    }
+                    CHECK(o.shadow_units == 1u << 2);
+                    progs++;
+                    if (fm == 0 && t == 0 && f >= 0 && mode == 0) {     /* (the cost over a 2D lookup) */
+                        snprintf(body, sizeof body, forms[fm], op2, "2D");
+                        snprintf(src, sizeof src, "!!ARBfp1.0\n%sEND\n", body);
+                        CHECK(dgl_arb_parse(PIR_FRAGMENT, src, (int)strlen(src), 0, &bp) == 0);
+                        CHECK(r300_fp_compile(&bp.prog, &ob) == 0);
+                        cost[op][f] = o.nalu - ob.nalu;
+                    }
+                    memset(gin, 0, sizeof gin);
+                    for (si = 0; si < 4; si++)
+                        for (ri = 0; ri < 5; ri++)
+                            for (qi = 0; qi < (op == 1 ? 3 : 1); qi++) {
+                                const float d = dv[si], q = qs[qi];
+                                const float r = ri < 3 ? d - 0.25f + 0.25f * (float)ri : ri == 3 ? 1.5f : -0.5f;
+                                int res;
+                                gin[PIR_FI_TEX0 + 1][0] = gin[PIR_FI_TEX0 + 1][1] = ss[si] * q;
+                                gin[PIR_FI_TEX0 + 1][2] = r * q, gin[PIR_FI_TEX0 + 1][3] = q;
+                                res = fragment(&ap.prog, &o, (const float (*)[4])ap.tab.v,
+                                               (const float (*)[4])gin, 1e-6f, NULL);
+                                frags++;
+                                if (res < 0 && broke_n++ < 3)
+                                    printf("r300fp shadow: a chip rule broken: %s\n%s", why, src);
+                                if (res == 0 && wrong++ < 3) {
+                                    printf("r300fp shadow: f %d mode %d d %g r %g q %g: ref ", f, mode, d, r, q);
+                                    {
+                                        float gout[PIR_FO_COUNT][4];
+                                        pir_env e;
+                                        memset(&e, 0, sizeof e), memset(gout, 0, sizeof gout);
+                                        e.in = (const float (*)[4])gin, e.out = gout;
+                                        e.k = (const float (*)[4])ap.tab.v, e.sample = ref_sample;
+                                        pir_run(&ap.prog, &e);
+                                        printf("%g %g %g %g, chip %g %g %g %g\n%s", gout[0][0], gout[0][1], gout[0][2],
+                                               gout[0][3], H[0], H[1], H[2], H[3], src);
+                                    }
+                                    dump(&ap.prog, &o);
+                                }
+                            }
+                }
+    dunits = 0;
+    CHECK(progs == 5 * 3 * 3 * 27 && unfit_n == 0);
+    CHECK(broke_n == 0);
+    CHECK(wrong == 0);
+    printf("r300fp shadow: %d programs, %d fragments, %d rule breaks, %d mismatches\n", progs, frags, broke_n, wrong);
+    for (op = 0; op < 3; op++) {
+        printf("r300fp shadow: %s's compare costs (NEVER..ALWAYS):", ops[op]);
+        for (i = 0; i < 8; i++)
+            printf(" %+d", cost[op][i]);
+        printf(" ALU instructions\n");
+    }
+}
+
+/* Echoes of the Void's two shadow programs (render/shadowmap.c: four SHADOW2D taps into a.x .. a.w, the coordinates
+ * made by ADDs into one temp between them: five nodes as the program runs, two renamed and placed early) */
+static void echoes(void)
+{
+    static const char *const srcs[2] = {
+        "!!ARBfp1.0\nOPTION ARB_fragment_program_shadow;\nPARAM o = program.local[0];\nPARAM k = program.local[1];\n"
+        "TEMP t, a, s;\nADD t, fragment.texcoord[0], o.xxzz;\nTEX a.x, t, texture[0], SHADOW2D;\n"
+        "ADD t, fragment.texcoord[0], o.yxzz;\nTEX a.y, t, texture[0], SHADOW2D;\nADD t, fragment.texcoord[0], o.xyzz;\n"
+        "TEX a.z, t, texture[0], SHADOW2D;\nADD t, fragment.texcoord[0], o.yyzz;\nTEX a.w, t, texture[0], SHADOW2D;\n"
+        "DP4 s.x, a, {0.25, 0.25, 0.25, 0.25};\nMAD result.color, s.xxxx, k.xxxx, k.yyyy;\nEND\n",
+        "!!ARBfp1.0\nOPTION ARB_fragment_program_shadow;\nPARAM o = program.local[0];\nPARAM c = program.local[1];\n"
+        "TEMP t, a, s;\nADD t, fragment.texcoord[0], o.xxzz;\nTEX a.x, t, texture[0], SHADOW2D;\n"
+        "ADD t, fragment.texcoord[0], o.yxzz;\nTEX a.y, t, texture[0], SHADOW2D;\nADD t, fragment.texcoord[0], o.xyzz;\n"
+        "TEX a.z, t, texture[0], SHADOW2D;\nADD t, fragment.texcoord[0], o.yyzz;\nTEX a.w, t, texture[0], SHADOW2D;\n"
+        "DP4 s.x, a, {0.25, 0.25, 0.25, 0.25};\nMUL result.color, c, s.xxxx;\nEND\n",
+    };
+    static dgl_arbprog ap;
+    static r300_fp o;
+    static float k[256][4];
+    int i, f, j, c, wrong = 0, f2;
+    dunits = 1u;
+    for (i = 0; i < 2; i++)
+        for (f2 = 0; f2 < 8; f2++) {
+            CHECK(dgl_arb_parse(PIR_FRAGMENT, srcs[i], (int)strlen(srcs[i]), 1, &ap) == 0);
+            ucmp[0] = (uint8_t)R300FP_CMP(f2, f2 % 3);
+            if (r300_fp_compile_cmp(&ap.prog, ucmp, &o) != 0) {
+                printf("r300fp: Echoes' program %d didn't compile: %s\n", i, o.error);
+                CHECK(0);
+                continue;
+            }
+            if (f2 == 3) {
+                printf("r300fp: Echoes' program %d (LEQUAL): %d ALU, %d texture instructions, %d nodes, %d temps\n", i,
+                       o.nalu, o.ntex, o.nodes, o.pixsize + 1);
+                if (getenv("R300FP_ECHOES"))
+                    dump(&ap.prog, &o);
+            }
+            CHECK(o.nodes == (f2 == 0 || f2 == 7 ? 1 : 2));      /* (NEVER, ALWAYS: no lookup) */
+            for (f = 0; f < 200; f++) {
+                float gin[PIR_FI_COUNT][4];
+                memcpy(k, ap.tab.v, sizeof(float) * 4 * (size_t)ap.tab.n);
+                for (j = 0; j < ap.tab.n; j++)
+                    if (ap.tab.src[j].kind == DGL_PK_PROG_LOCAL) {
+                        if (ap.tab.src[j].a == 0)
+                            k[j][0] = -0.05f, k[j][1] = 0.05f, k[j][2] = k[j][3] = 0;
+                        else
+                            for (c = 0; c < 4; c++) k[j][c] = frnd(0.0f, 1.0f);
+                    }
+                memset(gin, 0, sizeof gin);
+                gin[PIR_FI_TEX0][0] = frnd(0.0f, 1.0f), gin[PIR_FI_TEX0][1] = frnd(0.0f, 1.0f);
+                gin[PIR_FI_TEX0][2] = frnd(-0.1f, 1.1f), gin[PIR_FI_TEX0][3] = 1.0f;
+                if (fragment(&ap.prog, &o, (const float (*)[4])k, (const float (*)[4])gin, 1e-5f, NULL) != 1 &&
+                    wrong++ < 2) {
+                    printf("r300fp: Echoes' program %d: ref differs from the chip (%g %g %g %g)\n", i, H[0], H[1],
+                           H[2], H[3]);
+                    dump(&ap.prog, &o);
+                }
+            }
+        }
+    dunits = 0;
+    CHECK(wrong == 0);
+}
+
+/* The random programs on the chip's interpreter against pir_run (shadow: their lookups on unit 3, half the others
+ * moved there, SHADOW2D, 1D or RECT, a random compare or none) */
+static void random_programs(int shadow)
 {
     static pir_prog p, ref;
     static r300_fp o;
     float k[10][4];
-    int n, made = 0, compiled = 0, mism = 0, broke = 0, unfit = 0, trig = 0, skipped = 0, j;
-    trig_sweep();
-    conf_programs();
-    rect_cube();
+    int n, made = 0, compiled = 0, mism = 0, broke = 0, unfit = 0, trig = 0, skipped = 0, j, lookups = 0;
     for (n = 0; n < 4000; n++) {
         int f;
         if (make(&p, n & 1 ? 6 : 14) != 0)
             continue;
+        if (shadow) {
+            dunits = 1u << 3;
+            ucmp[3] = (uint8_t)(rnd(9) == 0 ? rnd(3) << 4 : R300FP_CMP(rnd(8), rnd(3)));
+            for (j = 0; j < p.n; j++)
+                if (p.ins[j].op == PIR_TEX || p.ins[j].op == PIR_TXB || p.ins[j].op == PIR_TXP) {
+                    if (rnd(2))
+                        p.ins[j].unit = 3;
+                    if (p.ins[j].unit == 3) {
+                        const unsigned w = rnd(6);
+                        p.ins[j].target = w == 0 ? PIR_TEX_SHADOW1D : w == 1 ? PIR_TEX_SHADOWRECT : PIR_TEX_SHADOW2D;
+                        lookups++;
+                    }
+                }
+        }
         made++;
         for (j = 0; j < 8; j++) {
             int c;
@@ -556,59 +800,32 @@ void unit_run(void)
         k[8][0] = 1.27323954f, k[8][1] = -0.405284735f, k[8][2] = 3.14159265f, k[8][3] = 0.225f;
         k[9][0] = 0.75f, k[9][1] = 0.5f, k[9][2] = 0.159154943f, k[9][3] = 6.28318531f;
         ref_of(&p, &ref);
-        if (r300_fp_compile(&p, &o) != 0) {
+        if (r300_fp_compile_cmp(&p, shadow ? ucmp : NULL, &o) != 0) {
             if (getenv("R300FP_WHY")) printf("unfit: %s\n", o.error);
             unfit++;
             continue;
         }
         compiled++;
         trig += has_trig(&p);
-        nconst = o.nconst, pixsize = o.pixsize;
-        r300_fp_consts(&o, (const float (*)[4])k, K);
         for (f = 0; f < 3; f++) {
-            float gin[PIR_FI_COUNT][4], gout[PIR_FO_COUNT][4];
-            pir_env e;
-            int c, ok = 1;
-            const float tol = 2e-3f;
+            float gin[PIR_FI_COUNT][4];
+            int c, res;
             memset(gin, 0, sizeof gin);
-            memset(gout, 0, sizeof gout);
             for (j = 0; j < PIR_FI_COUNT; j++)
                 for (c = 0; c < 4; c++) gin[j][c] = frnd(-1.5f, 1.5f);
             gin[PIR_FI_FOGC][1] = gin[PIR_FI_FOGC][2] = 0.0f, gin[PIR_FI_FOGC][3] = 1.0f;
-            memset(T, 0, sizeof T);
-            for (j = 0; j < PIR_FI_COUNT; j++)
-                if (o.in_temp[j] >= 0)
-                    memcpy(T[o.in_temp[j]], gin[j], sizeof T[0]);
-            memset(H, 0, sizeof H);
-            Z = 0;
-            killed = 0;
-            memset(&e, 0, sizeof e);
-            e.in = (const float (*)[4])gin, e.out = gout, e.k = (const float (*)[4])k, e.sample = ref_sample;
-            if (pir_run(&ref, &e) != 0) { ok = 0; break; }
-            bad = nonfinite = 0;
-            run(&o);
-            if (bad) {
+            res = fragment(&ref, &o, (const float (*)[4])k, (const float (*)[4])gin, 2e-3f, &skipped);
+            if (res < 0) {
                 if (broke < 5)
                     printf("r300fp: a chip rule broken: %s (%d instructions, %d ALU, %d tex, %d nodes)\n", why, p.n,
                            o.nalu, o.ntex, o.nodes);
                 broke++;
                 break;
             }
-            if (nonfinite) {                /* (an infinity or NaN met: GL's undefined) */
-                skipped++;
-                continue;
-            }
-            if (e.killed != killed) ok = 0;
-            else if (!killed) {
-                for (c = 0; c < 4; c++)
-                    if (!close_to(gout[PIR_FO_COLOR][c], H[c], tol)) ok = 0;
-                if ((p.outputs >> PIR_FO_DEPTH & 1u) && !close_to(gout[PIR_FO_DEPTH][2], Z, tol)) ok = 0;
-            }
-            if (!ok) {
+            if (res == 0) {
                 if (mism < 5) {
-                    printf("r300fp: mismatch: ref %g %g %g %g killed %d, chip %g %g %g %g killed %d; depth %g %g\n",
-                           gout[0][0], gout[0][1], gout[0][2], gout[0][3], e.killed, H[0], H[1], H[2], H[3], killed,
-                           gout[PIR_FO_DEPTH][2], Z);
+                    printf("r300fp: mismatch: chip %g %g %g %g killed %d; depth %g\n", H[0], H[1], H[2], H[3], killed,
+                           Z);
                     if (mism < 2)
                         dump(&p, &o);
                     else
@@ -620,11 +837,26 @@ void unit_run(void)
             }
         }
     }
+    dunits = 0;
     CHECK(made > 3000);
     CHECK(compiled > made / 2);
     CHECK(broke == 0);
     CHECK(mism == 0);
     CHECK(skipped < 3 * compiled / 10);         /* (fragments: three a program) */
-    printf("r300fp: %d programs, %d compiled (%d with SIN/COS), %d past the R300's limits, %d rule breaks, "
-           "%d mismatches, %d fragments past infinities skipped\n", made, compiled, trig, unfit, broke, mism, skipped);
+    printf("r300fp: %d programs%s, %d compiled (%d with SIN/COS), %d past the R300's limits, %d rule breaks, "
+           "%d mismatches, %d fragments past infinities skipped\n", made, shadow ? " with SHADOW lookups" : "",
+           compiled, trig, unfit, broke, mism, skipped);
+    if (shadow)
+        printf("r300fp: %d SHADOW lookups among them\n", lookups);
+}
+
+void unit_run(void)
+{
+    trig_sweep();
+    conf_programs();
+    rect_cube();
+    random_programs(0);
+    shadow_cases();
+    echoes();
+    random_programs(1);
 }
