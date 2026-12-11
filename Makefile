@@ -174,11 +174,17 @@ DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
 DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
-# SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor).
+# SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor),
+# and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits), SISFLIP and SISCURS (watched), SIS8MB (the
+# upper 4 MB through the 8 MB window, the engine and the display at and past 4 MB).
 SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c
 build/djgpp/libsis6326.a: $(SIS6326_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
+DJ_SRC_SISTWOD := tests/sis6326/sistwod.c tests/sis6326/sisrun.c tests/hal/sw2d.c build/djgpp/libsis6326.a
+DJ_SRC_SISFLIP := tests/sis6326/sisflip.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SISCURS := tests/sis6326/siscurs.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SIS8MB := tests/sis6326/sis8mb.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -297,6 +303,12 @@ build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h bu
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
 build/djgpp/SISPROBE.EXE: tests/sis6326/sisprobe.c
+SIS_RUN := tests/sis6326/sisrun.c tests/sis6326/sisrun.h build/djgpp/libsis6326.a
+build/djgpp/SISTWOD.EXE: tests/sis6326/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h $(SIS_RUN)
+build/djgpp/SISTWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/SISFLIP.EXE: tests/sis6326/sisflip.c $(SIS_RUN)
+build/djgpp/SISCURS.EXE: tests/sis6326/siscurs.c $(SIS_RUN)
+build/djgpp/SIS8MB.EXE: tests/sis6326/sis8mb.c $(SIS_RUN)
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
