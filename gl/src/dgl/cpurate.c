@@ -1,6 +1,7 @@
 /* cpurate.c - CPURATE: see cpurate.h. */
 #include "cpurate.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,7 +192,7 @@ int dgl_cpurate(dgl_cpurate_t *out, uint32_t (*now_us)(void))
 #endif
     free(B);
     B = NULL;
-    g = pow((f / REF_FRONT) * (p / REF_PIXEL) * (m / REF_MEM), 1.0 / 3.0);
+    g = mga_pow((f / REF_FRONT) * (p / REF_PIXEL) * (m / REF_MEM), 1.0 / 3.0);
     out->front = (uint32_t)(f + 0.5);
     out->pixel = (uint32_t)(p + 0.5);
     out->mem = (uint32_t)(m + 0.5);

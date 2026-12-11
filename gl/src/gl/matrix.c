@@ -1,6 +1,7 @@
 /* matrix.c - matrix stacks (FR-ST-2): modelview 32, projection 2, texture 2,
  * column-major as in GL; the combined projection * modelview is cached. */
 #include "gl_state.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <string.h>
 
@@ -186,11 +187,11 @@ void APIENTRY glScalef(GLfloat x, GLfloat y, GLfloat z)
 void APIENTRY glRotatef(GLfloat angle, GLfloat x, GLfloat y, GLfloat z)
 {
     GLfloat m[16] = { 0 };
-    double len = sqrt((double)x * x + (double)y * y + (double)z * z), c, s, t;
+    double len = mga_sqrt((double)x * x + (double)y * y + (double)z * z), c, s, t;
     if (len == 0.0)
         return;
     x = (GLfloat)(x / len); y = (GLfloat)(y / len); z = (GLfloat)(z / len);
-    c = cos(angle * M_PI / 180.0); s = sin(angle * M_PI / 180.0); t = 1.0 - c;
+    mga_sincos(angle * M_PI / 180.0, &s, &c); t = 1.0 - c;
     m[0] = (GLfloat)(x * x * t + c);     m[4] = (GLfloat)(x * y * t - z * s); m[8] = (GLfloat)(x * z * t + y * s);
     m[1] = (GLfloat)(y * x * t + z * s); m[5] = (GLfloat)(y * y * t + c);     m[9] = (GLfloat)(y * z * t - x * s);
     m[2] = (GLfloat)(z * x * t - y * s); m[6] = (GLfloat)(z * y * t + x * s); m[10] = (GLfloat)(z * z * t + c);

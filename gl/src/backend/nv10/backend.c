@@ -22,6 +22,7 @@
 #include "tnt2/tnt2.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1385,7 +1386,7 @@ static const float shininess_params[6][16] = {
 
 static void norm3(const float *a, float *r)
 {
-    float l = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    float l = mga_sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     l = l > 0 ? 1.0f / l : 0.0f;
     r[0] = a[0] * l, r[1] = a[1] * l, r[2] = a[2] * l;
 }
@@ -1393,9 +1394,9 @@ static void norm3(const float *a, float *r)
 static void spot_coeff(const dgl_light *l, float k[7])
 {
     float e = l->spot_exp, a0, b0, a1, a2, b2, a3, d[3];
-    float cosc = cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
+    float cosc = mga_cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
     norm3(l->spot_dir, d);
-    a0 = e > 0 ? -1 - 5.36e-3f / sqrtf(e) : -1;
+    a0 = e > 0 ? -1 - 5.36e-3f / mga_sqrtf(e) : -1;
     b0 = 1 / (1 + 0.273f * e);
     a1 = get_shine(spot_params[0], e);
     a2 = get_shine(spot_params[1], e);

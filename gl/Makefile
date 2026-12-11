@@ -63,7 +63,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/rg/radeon.c src/pir/pir.c \
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \
-              src/rg/mem.c src/rg/vbe_soft.c src/soft/raster.c src/soft/texture.c port/djgpp.c)
+              src/rg/mem.c src/rg/vbe_soft.c src/soft/raster.c src/soft/texture.c port/djgpp.c src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
@@ -97,6 +97,9 @@ build/build_id: FORCE
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
 build/djgpp/src/dgl/cpurate.o: DJ_CFLAGS += -ffunction-sections
+# (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
+# their own after the hot code)
+build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -109,10 +112,13 @@ GEN_SRCS := build/gen/stubs.c build/gen/procs.c
 $(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS)
 	$(Q)python3 tools/gen_stubs.py src/gl src/dgl build/gen
 
+# It takes no function from DJGPP's libm (fdlibm, software): its maths are the x87's (mga/x87math.h), whatever
+# order a program links in. tools/nolibm.sh refuses a library that would.
 $(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS))
 	@mkdir -p $(dir $@)
 	$(Q)echo "  AR      $@"
 	$(Q)rm -f $@ && $(DJAR) rcs $@ $^
+	$(Q)sh tools/nolibm.sh $@ $(DJGPP_PREFIX) || { rm -f $@; exit 1; }
 lib: $(LIB)
 
 # Examples: one directory each, linked with the guest test shim (HX- lines).
@@ -121,7 +127,7 @@ build/exe/%.EXE: $(LIB) $(MGAHAL)/tests/shim/hx.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -o $@ $(wildcard examples/$(shell echo $* | tr A-Z a-z)/*.c) \
-	  $(MGAHAL)/tests/shim/hx.c $(LIB) -lm
+	  $(MGAHAL)/tests/shim/hx.c $(LIB) -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 build/exe/HELLO.EXE: $(wildcard examples/hello/*.c)
 build/exe/PROBE.EXE: $(wildcard examples/probe/*.c) src/dgl/dgl.h
@@ -137,10 +143,10 @@ examples: $(foreach e,$(EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
 # CPURATE.EXE (the rating plan): the CPU measure alone, no card, no library; one line on stdout. GLOS ships it and runs it at
 # its first start.
 cpurate: build/exe/CPURATE.EXE
-build/exe/CPURATE.EXE: tools/perf/cpurate_main.c src/dgl/cpurate.c src/dgl/cpurate.h
+build/exe/CPURATE.EXE: tools/perf/cpurate_main.c src/dgl/cpurate.c src/dgl/cpurate.h $(MGAHAL)/hal/src/x87math.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -o $@ tools/perf/cpurate_main.c src/dgl/cpurate.c -lm
+	$(Q)$(DJCC) $(DJ_CFLAGS) -o $@ tools/perf/cpurate_main.c src/dgl/cpurate.c $(MGAHAL)/hal/src/x87math.c -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 
 # SDL3 (third_party/sdl, pinned upstream, with tools/sdl/patches) as a static
@@ -160,7 +166,7 @@ build/exe/$(1).EXE: $$(wildcard examples/$(2)/*.c) $(SDL_LIB) $(LIB) $(MGAHAL)/t
 	@mkdir -p $$(dir $$@)
 	$$(Q)echo "  DJLD    $$@"
 	$$(Q)$$(DJCC) $$(DJ_CFLAGS) $$(DJ_TESTFLAGS) -Ibuild/sdl/dos/include -o $$@ $$(wildcard examples/$(2)/*.c) \
-	  $(MGAHAL)/tests/shim/hx.c $(SDL_LIB) $(LIB) -lm
+	  $(MGAHAL)/tests/shim/hx.c $(SDL_LIB) $(LIB) -lc -lm
 endef
 $(foreach e,$(SDL_EXAMPLES),$(eval $(call sdl_example,$(shell echo $(e) | tr a-z A-Z),$(e))))
 sdl-examples: $(foreach e,$(SDL_EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
@@ -176,7 +182,7 @@ build/exe/conform/%.EXE: $(LIB) tests/conform/ct_dos.c tests/conform/ct.h tests/
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -DCT_NAME='"$*"' $(call ct_flags,$(shell echo $* | tr A-Z a-z)) -o $@ $(wildcard tests/conform/$(shell echo $* | tr A-Z a-z)_*.c) \
-	  tests/conform/ct_dos.c $(MGAHAL)/tests/shim/hx.c $(LIB) -lm
+	  tests/conform/ct_dos.c $(MGAHAL)/tests/shim/hx.c $(LIB) -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 build/host/conform/%: $$(wildcard tests/conform/$$*_*.c) tests/conform/ct_host.c tests/conform/ct.h tests/conform/ct_tex.h
 	@mkdir -p $(dir $@)

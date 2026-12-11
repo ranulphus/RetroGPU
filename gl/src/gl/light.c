@@ -11,6 +11,7 @@
  * transpose of the current one. GL_NORMALIZE and GL_RESCALE_NORMAL_EXT both normalise. */
 #include "gl_state.h"
 #include "gl_draw.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <string.h>
 
@@ -79,15 +80,15 @@ static void shade(const float pe[3], const float n[3], const dgl_material *m, fl
         if (!l->enabled)
             continue;
         if (l->position[3] == 0) {
-            d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
-                      l->position[2] * l->position[2]);
+            d = mga_sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                          l->position[2] * l->position[2]);
             d = d > 0 ? 1.0f / d : 0.0f;
             for (k = 0; k < 3; k++)
                 L[k] = l->position[k] * d;
         } else {
             for (k = 0; k < 3; k++)
                 L[k] = l->position[k] / l->position[3] - pe[k];
-            d = sqrtf(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
+            d = mga_sqrtf(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
             att = l->att[0] + l->att[1] * d + l->att[2] * d * d;
             att = att > 0 ? 1.0f / att : 1.0f;
             if (d > 0)
@@ -95,11 +96,11 @@ static void shade(const float pe[3], const float n[3], const dgl_material *m, fl
                     L[k] /= d;
         }
         if (l->spot_cutoff != 180.0f) {
-            float sd = sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
-                             l->spot_dir[2] * l->spot_dir[2]), cosang;
+            float sd = mga_sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
+                                 l->spot_dir[2] * l->spot_dir[2]), cosang;
             cosang = sd > 0 ? -(L[0] * l->spot_dir[0] + L[1] * l->spot_dir[1] + L[2] * l->spot_dir[2]) / sd : 0.0f;
-            spot = cosang >= cosf(l->spot_cutoff * 3.14159265358979f / 180.0f)
-                       ? (l->spot_exp != 0 ? powf(cosang > 0 ? cosang : 0, l->spot_exp) : 1.0f) : 0.0f;
+            spot = cosang >= mga_cosf(l->spot_cutoff * 3.14159265358979f / 180.0f)
+                       ? (l->spot_exp != 0 ? mga_powf(cosang > 0 ? cosang : 0, l->spot_exp) : 1.0f) : 0.0f;
         }
         f = att * spot;
         if (f == 0)
@@ -110,14 +111,14 @@ static void shade(const float pe[3], const float n[3], const dgl_material *m, fl
         if (ndl > 0) {
             float h[3], hl, ndh, s;
             if (dgl_gl.light_local_viewer) {
-                float v = sqrtf(pe[0] * pe[0] + pe[1] * pe[1] + pe[2] * pe[2]);
+                float v = mga_sqrtf(pe[0] * pe[0] + pe[1] * pe[1] + pe[2] * pe[2]);
                 v = v > 0 ? 1.0f / v : 0.0f;
                 h[0] = L[0] - pe[0] * v, h[1] = L[1] - pe[1] * v, h[2] = L[2] - pe[2] * v;
             } else
                 h[0] = L[0], h[1] = L[1], h[2] = L[2] + 1.0f;
-            hl = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+            hl = mga_sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
             ndh = hl > 0 ? (n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hl : 0.0f;
-            s = ndh > 0 ? (m->shininess != 0 ? powf(ndh, m->shininess) : 1.0f) : (m->shininess == 0 ? 1.0f : 0.0f);
+            s = ndh > 0 ? (m->shininess != 0 ? mga_powf(ndh, m->shininess) : 1.0f) : (m->shininess == 0 ? 1.0f : 0.0f);
             for (k = 0; k < 3; k++)
                 c[k] += f * (ndl * l->diffuse[k] * m->diffuse[k] + s * l->specular[k] * m->specular[k]);
         }
@@ -136,7 +137,7 @@ void dgl_eye_normal(const float nin[3], float n[3])
     for (k = 0; k < 3; k++)
         n[k] = nm[k][0] * nin[0] + nm[k][1] * nin[1] + nm[k][2] * nin[2];
     if (dgl_gl.normalize || dgl_gl.rescale_normal) {
-        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        len = mga_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len > 0)
             for (k = 0; k < 3; k++)
                 n[k] /= len;
@@ -162,7 +163,7 @@ void dgl_light_vertex(const dgl_vin *in, dgl_cvtx *o)
             n[k] = nm[k][0] * nin[0] + nm[k][1] * nin[1] + nm[k][2] * nin[2];
     }
     if (dgl_gl.normalize || dgl_gl.rescale_normal) {
-        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        len = mga_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len > 0)
             for (k = 0; k < 3; k++)
                 n[k] /= len;

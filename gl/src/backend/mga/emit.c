@@ -16,6 +16,7 @@
 #include "mga/regs_mga.h"
 #include "mga/setup.h"
 #include "mga/warp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -271,8 +272,8 @@ static uint32_t sop_for(GLenum o)
 
 static uint32_t fogcol_for(void)
 {
-    return ((uint32_t)lrintf(dgl_gl.fog_color[0] * 255.0f) << 16) | ((uint32_t)lrintf(dgl_gl.fog_color[1] * 255.0f) << 8) |
-           (uint32_t)lrintf(dgl_gl.fog_color[2] * 255.0f);
+    return ((uint32_t)mga_lrintf(dgl_gl.fog_color[0] * 255.0f) << 16) |
+           ((uint32_t)mga_lrintf(dgl_gl.fog_color[1] * 255.0f) << 8) | (uint32_t)mga_lrintf(dgl_gl.fog_color[2] * 255.0f);
 }
 
 /* The last full validation's textures (after its residency checks), for a
@@ -550,7 +551,7 @@ static void validate_state(void)
                  * dither would shift the pixels they leave as they were; the G100 has no test, its key above) */
                 if (mga.has_alpha_test && dgl_alpha_test_eff(&at_func, &at_ref) && at_func != GL_ALWAYS)
                     alphactrl |= ALPHACTRL_ATEN | ALPHACTRL_ATMODE(atmode_for(at_func)) |
-                                 ALPHACTRL_ATREF((uint32_t)lrintf(at_ref * 255.0f));
+                                 ALPHACTRL_ATREF((uint32_t)mga_lrintf(at_ref * 255.0f));
             } else {
                 /* G100 (development only): stipple is its only blend (PRD D13). */
                 alphactrl = ALPHACTRL_G100_FIXED | ALPHACTRL_ALPHASEL(asel) |
@@ -648,10 +649,10 @@ static float fog_factor(float d)
         f = dgl_gl.fog_end != dgl_gl.fog_start ? (dgl_gl.fog_end - d) / (dgl_gl.fog_end - dgl_gl.fog_start) : 1.0f;
         break;
     case GL_EXP:
-        f = expf(-dgl_gl.fog_density * d);
+        f = mga_expf(-dgl_gl.fog_density * d);
         break;
     default:
-        f = expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
+        f = mga_expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
         break;
     }
     return f < 0 ? 0 : f > 1 ? 1 : f;
@@ -880,8 +881,8 @@ static float fog_dist(float f)          /* the eye distance at which the factor 
 {
     switch (dgl_gl.fog_mode) {
     case GL_LINEAR: return dgl_gl.fog_end - f * (dgl_gl.fog_end - dgl_gl.fog_start);
-    case GL_EXP:    return -logf(f) / dgl_gl.fog_density;
-    default:        return sqrtf(-logf(f)) / dgl_gl.fog_density;
+    case GL_EXP:    return -mga_logf(f) / dgl_gl.fog_density;
+    default:        return mga_sqrtf(-mga_logf(f)) / dgl_gl.fog_density;
     }
 }
 
@@ -1922,15 +1923,15 @@ void dgl_mga_clear(GLbitfield mask)
     plnwt_write(plnwt_for());
     if (mask & GL_COLOR_BUFFER_BIT) {
         if (rg_mga.bpp == 32) {
-            uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 255.0f);
-            uint32_t g = (uint32_t)lrintf(dgl_gl.clear_color[1] * 255.0f);
-            uint32_t b = (uint32_t)lrintf(dgl_gl.clear_color[2] * 255.0f);
-            uint32_t a = (uint32_t)lrintf(dgl_gl.clear_color[3] * 255.0f);
+            uint32_t r = (uint32_t)mga_lrintf(dgl_gl.clear_color[0] * 255.0f);
+            uint32_t g = (uint32_t)mga_lrintf(dgl_gl.clear_color[1] * 255.0f);
+            uint32_t b = (uint32_t)mga_lrintf(dgl_gl.clear_color[2] * 255.0f);
+            uint32_t a = (uint32_t)mga_lrintf(dgl_gl.clear_color[3] * 255.0f);
             engine_fill(x0, y0, x1 - x0, y1 - y0, (a << 24) | (r << 16) | (g << 8) | b);
         } else {
-            uint32_t r = (uint32_t)lrintf(dgl_gl.clear_color[0] * 31.0f);
-            uint32_t g = (uint32_t)lrintf(dgl_gl.clear_color[1] * 63.0f);
-            uint32_t b = (uint32_t)lrintf(dgl_gl.clear_color[2] * 31.0f);
+            uint32_t r = (uint32_t)mga_lrintf(dgl_gl.clear_color[0] * 31.0f);
+            uint32_t g = (uint32_t)mga_lrintf(dgl_gl.clear_color[1] * 63.0f);
+            uint32_t b = (uint32_t)mga_lrintf(dgl_gl.clear_color[2] * 31.0f);
             engine_fill(x0, y0, x1 - x0, y1 - y0, (r << 11) | (g << 5) | b);
         }
     }

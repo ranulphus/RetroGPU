@@ -78,10 +78,11 @@ DJ_SHIM := -Itests/shim -DHX_BUILD_ID='"$(BUILD_ID)"'
 build/djgpp/%.EXE: build/djgpp/libmgahal.a tests/shim/hx.c tests/shim/hx.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
-	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ $(DJ_SRC_$*) tests/shim/hx.c build/djgpp/libmgahal.a -lm
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ $(DJ_SRC_$*) tests/shim/hx.c build/djgpp/libmgahal.a -lc -lm
 DJ_SRC_HELLO := tests/shim/hello.c
-DJ_SRC_SOFTBNCH := tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c
-build/djgpp/SOFTBNCH.EXE: tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/soft/internal.h
+DJ_SRC_SOFTBNCH := tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/x87math.c
+build/djgpp/SOFTBNCH.EXE: tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/soft/internal.h \
+                          hal/src/x87math.c
 build/djgpp/SOFTBNCH.EXE: DJ_CFLAGS += -DSOFTBENCH_HX -mtune=pentium2 -Itests/shim
 DJ_SRC_PROBE := tests/hal/probe.c
 DJ_SRC_HOOKS := tests/hal/hooks.c
@@ -105,9 +106,16 @@ DJ_SRC_VRAMBUS := tests/hal/vrambus.c
 DJ_SRC_FOGPROBE := tests/hal/fogprobe.c
 DJ_SRC_CLOCKMON := tests/hal/clockmon.c
 DJ_SRC_MSPLIT := tests/hal/msplit.c
+# MATHBNCH (tests/hal/mathbnch.c): DOS-GL's maths, the x87's (hal/src/x87math.c), against DJGPP's libm, which links
+# first here (fdlibm's doubles too, as "-lGL -lm" gave them), where every other program takes libc's doubles.
+build/djgpp/MATHBNCH.EXE: tests/hal/mathbnch.c hal/src/x87math.c hal/include/mga/x87math.h tests/shim/hx.c tests/shim/hx.h \
+                          build/djgpp/libmgahal.a
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJLD    $@"
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ tests/hal/mathbnch.c hal/src/x87math.c tests/shim/hx.c build/djgpp/libmgahal.a -lm
 # The S3 ViRGE/DX (docs/virge.md): its register layer as a library of its own (hal/src/virge, not part of the
 # Matrox HAL's), VPROBE (PCI, IDs, the BIOS's modes, the linear window) and VTWOD (its 2D against sw2d.c).
-VIRGE_SRCS := hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c
+VIRGE_SRCS := hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c hal/src/x87math.c
 build/djgpp/libvirge.a: $(VIRGE_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^

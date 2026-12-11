@@ -11,10 +11,44 @@ subset in PRD §6 on Matrox G400, G450 and G200 cards.
 #include <GL/glext.h>    /* extension and GL 1.2 tokens            */
 #include <GL/dosgl.h>    /* dglInit, dglSwapBuffers, ...           */
 
-i586-pc-msdosdjgpp-gcc ... -I<dosgl>/include -L<dosgl>/build/lib -lGL -lm
+i586-pc-msdosdjgpp-gcc ... -I<dosgl>/include -L<dosgl>/build/lib -lGL -lc -lm
 ```
 
 Ship `CWSDPMI.EXE` next to the program (or on the `PATH`).
+
+**Link libc before libm (`-lc -lm`), and know where your maths come
+from** (2026-12-11). DJGPP's `libm.a` is fdlibm, all software: its `sqrt`
+is a bit loop of about 220 instructions with no `FSQRT`, and `sin`, `cos`,
+`exp`, `log`, `pow`, `fmod` and `atan2` are software too. `libc.a` has x87
+versions of the double functions (`sqrt` is `FSQRT`; `sin`, `cos`, `tan`,
+`atan`, `atan2`, `exp`, `log`, `log10`, `pow`, `fmod`, `ldexp`, `floor` and
+`ceil` likewise), but the linker takes each function from the first
+library that has it, and libc comes last of its own accord: `... -lm` alone
+gives you libm's for all of them. So:
+
+- name `-lc` before `-lm`: the double functions then come from libc's x87
+  code, and libm supplies only what libc lacks;
+- the float functions (`sqrtf`, `sinf`, `cosf`, `expf`, `logf`, `powf`,
+  `atan2f`, `fmodf`...) exist only in libm. GCC inlines `sqrtf` and `sqrt`
+  as `FSQRT` itself under `-std=gnu99` (its default excess precision,
+  "fast"), behind a test that calls libm's only for a negative argument;
+  with `-fexcess-precision=standard` (or `-std=c99`) every call goes to
+  libm. A program that leans on the float functions in its loops does
+  better with x87 versions of its own (Echoes' `dosmath.c`) or with libc's
+  doubles. GCC turns `(float)sqrt((double)x)` back into `sqrtf(x)`: a
+  wrapper written that way calls itself;
+- libc's x87 functions are accurate at DJGPP's default 64-bit precision; a
+  program that sets the FPU to 24 bits loses digits in `exp` and `pow`
+  (DOS-GL runs its drawing at 53 bits and puts the program's control word
+  back).
+
+libGL.a takes no maths from libm whatever your link order: its own are the
+x87's (`hal/include/mga/x87math.h`: `FSQRT`, `F2XM1`, `FYL2X`,
+`FSINCOS`...), under names of their own (`mga_expf` and the like), so a
+program defining `sqrtf` or `expf` for itself links as before. Its build
+refuses a library that would call libm (`tools/nolibm.sh`). `MATHBNCH.EXE`
+(RetroGPU's `tests/hal/mathbnch.c`) times the two kinds against each other
+on a PC.
 
 ## Context
 

@@ -29,6 +29,7 @@
 #include "mga/sys.h"
 #include "rg/glos.h"
 #include <float.h>
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -937,9 +938,9 @@ MGA_HOT static float fog_factor(float d)
     if (dgl_gl.fog_mode == GL_LINEAR)
         f = dgl_gl.fog_end != dgl_gl.fog_start ? (dgl_gl.fog_end - d) / (dgl_gl.fog_end - dgl_gl.fog_start) : 1.0f;
     else if (dgl_gl.fog_mode == GL_EXP)
-        f = expf(-dgl_gl.fog_density * d);
+        f = mga_expf(-dgl_gl.fog_density * d);
     else
-        f = expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
+        f = mga_expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
@@ -1719,7 +1720,7 @@ static int tnl_light_ok(void)
 
 static void norm3(const float a[3], float r[3])
 {
-    float d = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    float d = mga_sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     d = d > 0 ? 1.0f / d : 0.0f;
     r[0] = a[0] * d, r[1] = a[1] * d, r[2] = a[2] * d;
 }
@@ -1766,7 +1767,7 @@ static void tnl_light_build(void)
             lt.it[k] = (k % 5) == 0 ? 1.0f : 0.0f;
     /* (the eye vector, and the normals' rescale: Mesa's _ModelViewInvScale, from the inverse's third row) */
     f = lt.it[2] * lt.it[2] + lt.it[6] * lt.it[6] + lt.it[10] * lt.it[10];
-    lt.eye[2] = 1.0f, lt.eye[3] = f < 1e-12f ? 1.0f : 1.0f / sqrtf(f);
+    lt.eye[2] = 1.0f, lt.eye[3] = f < 1e-12f ? 1.0f : 1.0f / mga_sqrtf(f);
     for (i = 0; i < 8; i++) {
         const dgl_light *l = &dgl_gl.light[i];
         float *v = lt.vec[i], *c = lt.scl[i];
@@ -1794,7 +1795,7 @@ static void tnl_light_build(void)
         }
         v[20] = l->att[2], v[21] = l->att[1], v[22] = l->att[0];
         c[1] = l->spot_exp;
-        c[2] = cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
+        c[2] = mga_cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
         c[4] = FLT_MAX;
         c[5] = l->att[0] != 0.0f ? 1.0f / l->att[0] : FLT_MAX;
         lt.plc[i >> 1] |= w << ((i & 1) * 16);
@@ -2036,13 +2037,13 @@ static float fog_slope_max(float dlo, float dhi)
         return dhi < s0 || dlo > e0 ? 0.0f : 1.0f / (e0 - s0);    /* (outside start..end: clamped, flat) */
     }
     if (dgl_gl.fog_mode == GL_EXP)
-        return fabsf(r) * expf(-fabsf(r) * dlo);                    /* (steepest at the nearest) */
+        return fabsf(r) * mga_expf(-fabsf(r) * dlo);                    /* (steepest at the nearest) */
     {   /* exp2: 2 r^2 d exp(-(r d)^2), its peak at d = 1 / (r sqrt 2) */
         float ds = r != 0.0f ? 0.70710678f / fabsf(r) : 0.0f, a, b;
         if (ds >= dlo && ds <= dhi)
-            return 2.0f * r * r * ds * expf(-0.5f);
-        a = 2.0f * r * r * dlo * expf(-(r * dlo) * (r * dlo));
-        b = 2.0f * r * r * dhi * expf(-(r * dhi) * (r * dhi));
+            return 2.0f * r * r * ds * mga_expf(-0.5f);
+        a = 2.0f * r * r * dlo * mga_expf(-(r * dlo) * (r * dlo));
+        b = 2.0f * r * r * dhi * mga_expf(-(r * dhi) * (r * dhi));
         return a > b ? a : b;
     }
 }

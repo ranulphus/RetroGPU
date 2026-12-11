@@ -6,6 +6,7 @@
  * Where the CPU divides (q of the texture coordinates, w of the eye position for lighting), the program keeps
  * the CPU's arithmetic; the texture coordinates leave with their q for the card to divide by (per pixel). */
 #include "gl_prog.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <string.h>
 
@@ -119,14 +120,14 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
         else if (k->b == 4)
             v[0] = l->att[0], v[1] = l->att[1], v[2] = l->att[2], v[3] = l->spot_exp;
         else if (k->b == 5) {
-            const float sd = sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
-                                   l->spot_dir[2] * l->spot_dir[2]);
+            const float sd = mga_sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
+                                       l->spot_dir[2] * l->spot_dir[2]);
             for (i = 0; i < 3; i++)                 /* (c 1: ARB's spot.direction, as GL keeps it) */
                 v[i] = k->c ? l->spot_dir[i] : sd > 0 ? l->spot_dir[i] / sd : 0.0f;
-            v[3] = cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
+            v[3] = mga_cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
         } else if (l->position[3] == 0) {   /* (light.c's: a direction, normalised) */
-            float d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
-                            l->position[2] * l->position[2]);
+            float d = mga_sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                                l->position[2] * l->position[2]);
             d = d > 0 ? 1.0f / d : 0.0f;
             for (i = 0; i < 3; i++)
                 v[i] = l->position[i] * d;
@@ -192,11 +193,11 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
         /* (ARB_vertex_program: the infinite viewer's half-angle vector, normalise(L + (0, 0, 1)), L the light's
          * direction normalised (a positional light's position taken as a direction, as the spec's table has it)) */
         const dgl_light *l = &dgl_gl.light[k->a & 7];
-        float h[3], d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
-                              l->position[2] * l->position[2]);
+        float h[3], d = mga_sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                                  l->position[2] * l->position[2]);
         d = d > 0 ? 1.0f / d : 0.0f;
         h[0] = l->position[0] * d, h[1] = l->position[1] * d, h[2] = l->position[2] * d + 1.0f;
-        d = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+        d = mga_sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
         d = d > 0 ? 1.0f / d : 0.0f;
         v[0] = h[0] * d, v[1] = h[1] * d, v[2] = h[2] * d, v[3] = 1.0f;
         break;

@@ -7,6 +7,7 @@
 #include "gl_draw.h"
 #include "gl_prog.h"
 #include "progparse.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -223,9 +224,9 @@ static float point_size_of(const float pos[4], float *fade)
     int k;
     for (k = 0; k < 3; k++)
         e[k] = mv[k] * pos[0] + mv[4 + k] * pos[1] + mv[8 + k] * pos[2] + mv[12 + k] * pos[3];
-    d = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    d = mga_sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
     s = dgl_gl.point_att[0] + dgl_gl.point_att[1] * d + dgl_gl.point_att[2] * d * d;
-    s = dgl_gl.point_size * (s > 0 ? sqrtf(1.0f / s) : 1.0f);
+    s = dgl_gl.point_size * (s > 0 ? mga_sqrtf(1.0f / s) : 1.0f);
     if (s < dgl_gl.point_min) s = dgl_gl.point_min;
     if (s > dgl_gl.point_max) s = dgl_gl.point_max;
     *fade = 1.0f;
