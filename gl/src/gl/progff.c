@@ -601,6 +601,7 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
 static dgl_ffv_entry ffv[FFV_ENTRIES];
 static unsigned ffv_used[FFV_ENTRIES], ffv_clock, ffv_serial;
 static int ffv_live[FFV_ENTRIES];
+unsigned long dgl_ffv_built;            /* (DGL-TNLSTAT: the programs made, each a new serial: a card's compile) */
 
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
 {
@@ -618,6 +619,7 @@ const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
         ffv[i].key = k;
         ffv_live[i] = dgl_ffv_build(&k, &ffv[i].prog, &ffv[i].table) == 0;
         ffv[i].serial = ++ffv_serial;
+        dgl_ffv_built++;
         if (!ffv_live[i])
             return NULL;
     }

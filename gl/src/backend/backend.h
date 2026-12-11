@@ -77,6 +77,11 @@ typedef struct {
     /* (X3b, DGL-TNLSTAT: the engine's draws so far; those fogged; those given back to the CPU's path for fog or for
      * being small; a buffer object's vertices found in video memory, and converted there) */
     uint32_t tnl_draws, tnl_fogged, tnl_fog_cpu, tnl_small_cpu, tnl_vbo_hits, tnl_vbo_made;
+    /* (DGL-TNLSTAT, the R300 and NV30 back ends: program draws whose vertices the CPU fetched one at a time
+     * (dgl_prog_fetch, inline: not from the arrays' memory); vertex programs compiled for the card; the CPU's waits
+     * for the card (room in its ring or queue, fences) and their time, where the back end measures them; the fixed
+     * function's draws whose vertices went inline, packed by the CPU, not from the arrays' memory) */
+    uint32_t tnl_prog_fetched, tnl_vs_made, tnl_waits, tnl_wait_us, tnl_inline;
 } dgl_be_stats;
 
 typedef struct dgl_backend {

@@ -1601,6 +1601,9 @@ static uint32_t trast_last[6];
 static pir_prog tnl_prog;
 static nv40_vp tnl_vp;
 static unsigned long tnl_draws_n, tnl_tris_n, tnl_streamed_n;
+static unsigned long tnl_vs_made, tnlp_fetched, tnl_inline_n;   /* (DGL-TNLSTAT: vertex programs compiled and
+                                                 * loaded; program draws whose vertices dgl_prog_fetch read one at a
+                                                 * time, inline; draws packed inline by tnl_inline, not streamed) */
 static unsigned long tnl_no[4];                 /* (refused: the primitive or count, the state, flat polygons/quads, the
                                                    program: DGL_NV_RING's line) */
 
@@ -2416,6 +2419,7 @@ static int tnl_inline(GLenum mode, GLsizei count, const GLint *idx, GLint first,
 {
     const int one = count < TNL_STAGE / fl;     /* ((count + 1) * fl <= TNL_STAGE: the loop's packet never full) */
     int nb = 0, i;
+    tnl_inline_n++;
     if (one) {
         pack_nf = 0;
         for (i = 0; i < count; i++)
@@ -2522,6 +2526,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         c->nconst = e->table.n, c->attrib_en = tnl_vp.attrib_en, c->result_en = tnl_vp.result_en, c->ok = 1;
         tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
         vp_slot_next += tnl_vp.n;
+        tnl_vs_made++;
         if (tnl_trace)
             DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, inputs %04lx "
                      "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp.temps, c->nconst,
@@ -2728,6 +2733,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         c->kbase = kbase_of(&tnl_prog);
         tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
         vp_slot_next += tnl_vp.n;
+        tnl_vs_made++;
     }
     if (!tnl_now) {
         flush();
@@ -2829,6 +2835,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         return 0;
     if (!dgl_tnl_nf_pos(count, idx, first))
         return 0;                               /* (dgl_prog_fetch's vertices, several packets: looked at first) */
+    tnlp_fetched++;
     if (!tattr_ok || !pfmt_ok || memcmp(comps, pfmt_last, sizeof comps)) {
         tnt2_rankine_attrs(comps, zero);        /* (every slot four floats) */
         memcpy(pfmt_last, comps, sizeof comps);
@@ -3639,6 +3646,10 @@ static void stats(dgl_be_stats *s)
     s->tris_tnl = (uint32_t)tnl_tris_n;         /* (D4: and transforms these) */
     s->tnl_draws = (uint32_t)(tnl_draws_n + tnl_prog_draws);
     s->mem_used = dgl_vram_used();
+    s->tnl_vbo_hits = (uint32_t)bc_hits, s->tnl_vbo_made = (uint32_t)bc_made;     /* (the kept copies, D5/D6) */
+    s->tnl_prog_fetched = (uint32_t)tnlp_fetched, s->tnl_vs_made = (uint32_t)tnl_vs_made;
+    s->tnl_inline = (uint32_t)tnl_inline_n;
+    s->tnl_waits = tnt2_ring_waits, s->tnl_wait_us = tnt2_ring_wait_us;          /* (the time: DGL_NV_RING=1's) */
 }
 
 /* The TNT2 device found an NV34: this back end (context.c's backend_for). */

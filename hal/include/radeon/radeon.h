@@ -32,6 +32,8 @@ extern int radeon_dead;
  * its next clear) and clears it. A program that only waited, its frames crawling, left the card stuck once. */
 extern int radeon_stalled;
 extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a second: nothing more queued) */
+extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for the chip so far, for room in the ring
+                                                       * and for fences, and their time: DGL_STATS's measure) */
 
 /* The R100 family's chips differ in these (Mesa's radeon_screen.c, the DRM's radeon_cp.c, X.org's radeon_driver.c):
  *   - the first Radeon (R100, the 7200: 5144-5147) and the RV200 (the 7500: 5157, 5158) have a transform and

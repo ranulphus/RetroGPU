@@ -734,9 +734,13 @@ static void swap_buffers(void)
                 dgl_be->stats(&bs);
                 if (bs.tnl_draws | bs.tnl_fog_cpu | bs.tnl_small_cpu)
                     DGL_ERR("DGL-TNLSTAT draws=%lu fogged=%lu fog_to_cpu=%lu small_to_cpu=%lu vbo_hits=%lu "
-                            "vbo_made=%lu", (unsigned long)bs.tnl_draws, (unsigned long)bs.tnl_fogged,
+                            "vbo_made=%lu inline=%lu prog_fetched=%lu ffv_built=%lu vs_made=%lu waits=%lu "
+                            "wait_ms=%lu", (unsigned long)bs.tnl_draws, (unsigned long)bs.tnl_fogged,
                             (unsigned long)bs.tnl_fog_cpu, (unsigned long)bs.tnl_small_cpu,
-                            (unsigned long)bs.tnl_vbo_hits, (unsigned long)bs.tnl_vbo_made);   /* (totals so far) */
+                            (unsigned long)bs.tnl_vbo_hits, (unsigned long)bs.tnl_vbo_made, (unsigned long)bs.tnl_inline,
+                            (unsigned long)bs.tnl_prog_fetched, dgl_ffv_built, (unsigned long)bs.tnl_vs_made,
+                            (unsigned long)bs.tnl_waits, (unsigned long)(bs.tnl_wait_us / 1000u));   /* (totals so
+                                                 * far; the D7-D9 ones and the waits: the R300 and NV30 back ends) */
             }
             drain_us = 0;
             present0_us = stats.present_us;

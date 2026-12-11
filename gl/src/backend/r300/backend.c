@@ -1383,6 +1383,9 @@ static pir_prog tnl_prog;
 static r500_vs tnl_vs;
 static float tnl_buf[TNL_STAGE];
 static unsigned long tnl_draws_n, tnl_tris_n, tnl_no[5];
+static unsigned long tnl_vs_made, tnlp_fetched, tnl_inline_n;   /* (DGL-TNLSTAT: vertex programs compiled and
+                                                 * loaded; program draws whose vertices dgl_prog_fetch read, a corner at
+                                                 * a time, inline; the fixed function's draws inline, not from memory) */
 
 static int tnl_enabled(void)
 {
@@ -2167,6 +2170,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
             flush();                            /* (the CPU path's triangles first) */
         r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
         vp_slot_next += tnl_vs.n;
+        tnl_vs_made++;
         if (tnl_trace)
             DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, %d streams",
                      e->serial, sig, c->slot, c->n, tnl_vs.temps, c->nconst, ni);
@@ -2228,6 +2232,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         cpu_mode();                             /* (a position not finite: the CPU's path drops its primitives) */
         return 0;
     }
+    tnl_inline_n++;
     tris = 0;
     if (fd_fmt_ok) {                            /* (inline: four floats a stream again) */
         uint32_t ty[FD_N], sw[FD_N];
@@ -2568,6 +2573,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         memcpy(c->imap, imap, sizeof imap);
         r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
         vp_slot_next += tnl_vs.n;
+        tnl_vs_made++;
     }
     ci = (int)(c - vpc);
     if (!tnl_now) {
@@ -2631,6 +2637,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         fd_fmt_ok = 0;
     }
     nf = 4 * c->ni;
+    tnlp_fetched++;
     {                                           /* (DGL_R300_PTRACE=1: the first program draws, their inputs) */
         static int tr = -1, n_tr;
         if (tr < 0) {
@@ -3365,6 +3372,10 @@ static void stats(dgl_be_stats *s)
                                                  * while the engine drew Echoes, 2026-12-10) */
     s->tnl_draws = (uint32_t)(tnl_draws_n + tnl_prog_draws);
     s->mem_used = dgl_vram_used();
+    s->tnl_vbo_hits = (uint32_t)fk_hits, s->tnl_vbo_made = (uint32_t)fk_made;     /* (the kept copies, D6) */
+    s->tnl_prog_fetched = (uint32_t)tnlp_fetched, s->tnl_vs_made = (uint32_t)tnl_vs_made;
+    s->tnl_inline = (uint32_t)tnl_inline_n;
+    s->tnl_wait_us = radeon_cp_wait_us, s->tnl_waits = radeon_cp_waits;
 }
 
 /* The Radeon device found an R300-family chip: this back end, not the R100's (context.c's backend_for). */

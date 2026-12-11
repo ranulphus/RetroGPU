@@ -98,6 +98,7 @@ typedef struct {
     unsigned serial;
 } dgl_ffv_entry;
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi);
+extern unsigned long dgl_ffv_built;     /* (how many it has made: DGL-TNLSTAT's ffv_built) */
 
 /* ---- The fixed function's fragments as a program (progfff.c; D8) ------------------------------------------------ */
 
