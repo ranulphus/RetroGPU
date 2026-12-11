@@ -615,9 +615,16 @@ static int open_screen(const rg_open *o, rg_opened *out)
     {
         /* VBE's total memory can be short: Matrox's G200 BIOS reports 2 MB of
          * 8 in 86Box. In graphics mode VRAM can be written freely, so probe it
-         * and keep the larger size for the texture heap. */
+         * and keep its size for the texture heap. It can be long too: Loop A's
+         * G450 carries 16 MB and boots bench F's BIOS, from a 32 MB card, which
+         * reports 32; the heap ran past 16 MB, where the chip's memory wraps,
+         * and textures placed there were written over the frame buffers and
+         * the first textures (RTCW's models in stripes, HUD icons on its walls,
+         * 2026-12-11; conformance t79). A BIOS from a bigger board does the
+         * same on silicon. The probe stops at the first megabyte that is not
+         * there or mirrors the first: what it found is all that can be used. */
         uint32_t probed = mga_probe_vram();
-        if (probed > rg_mga.vram_bytes) {
+        if (probed != rg_mga.vram_bytes) {
             RG_WARN("DGL-VRAM the BIOS reports %lu KB, the card has %lu KB", (unsigned long)(rg_mga.vram_bytes >> 10),
                     (unsigned long)(probed >> 10));
             rg_mga.vram_bytes = probed;
