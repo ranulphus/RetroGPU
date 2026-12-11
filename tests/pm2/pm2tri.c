@@ -18,7 +18,8 @@
  *   random, mesh (shared edges: every pixel once), flat (vertex c's colour), flat-const (ColorDDAMode flat and
  *   ConstantColor), zbuf (LESS, written), zfunc-never ... zfunc-always (each of the eight over a layer at z 0.5);
  *   alpha-rule (flat versus smooth alpha: OpenGL's plane against each flat rule, the best taken), blend (SRC_ALPHA,
- *   ONE_MINUS_SRC_ALPHA by the vertices' alpha, under the rule found), blend-codes (all 128 AlphaBlendMode
+ *   ONE_MINUS_SRC_ALPHA by the vertices' alpha, under the rule found), blend-recipes (GL pairs built from the
+ *   chip's three blends: PM2TRI-RECIPE lines), blend-codes (all 128 AlphaBlendMode
  *   operations, each against every pair of GLINT's factors: PM2TRI-BLEND lines; passes when TI's three documented
  *   codes do as TI says), fog (the vertices' index: TI's direction and the other tried);
  *   tex-nearest, tex-linear, tex-persp, tex-persp-linear, tex-modulate, tex-decal, tex-8888, tex-5551, tex-4444,
@@ -260,6 +261,126 @@ static void blend_codes_case(int ramp)
     else
         check(name, ti_ok == 2, "TI's Blend (84) and Format (16) %d of 2 as documented; %d of the 72 GLINT pairs as "
               "GLINT means them; %d codes write the source", ti_ok, own_ok, copies);
+}
+
+/* ---- blend-recipes: GL blend pairs the chip has no code for, built from the three it does (84 Blend, 16 Format, 81
+   PreMult under Ramp: the second run). Each cell: a horizontal gradient under a vertical source quad drawn the
+   recipe's way; its inner pixels against GL's own pair on the source as GL would have it (the destination's alpha
+   1: 565). PM4's blending is planned on these (docs/permedia2.md, "Blending for PM4"). */
+typedef struct {
+    const char *name;
+    int gl_src, gl_dst;                 /* GL's pair, in GLINT's numbering (pr_factor) */
+    uint32_t op;                        /* AlphaBlendMode's Operation */
+    int ramp;                           /* BlendType Ramp */
+    int how;                            /* the source sent: 0 as is, 1 alpha 0, 2 premultiplied by alpha and alpha 0,
+                                           3 black with alpha 1 - its grey (a grey source), 4 black, 5 as is, no
+                                           blending, 6 black, no blending */
+    int grey;                           /* a constant grey source (alpha is flat on this chip, so a modulate's 1 - L is
+                                           one value a triangle; a texture's alpha varies it, tex-a8), 0 the gradient */
+} recipe;
+
+static const recipe recipes[] = {
+    { "one-one (81, alpha 0)", PM2_BS_ONE, PM2_BD_ONE, PM2_BLEND_TI_PREMULT, 1, 1, 0 },
+    { "src_alpha-one (81, premultiplied, alpha 0)", PM2_BS_SRC_ALPHA, PM2_BD_ONE, PM2_BLEND_TI_PREMULT, 1, 2, 0 },
+    { "one-one_minus_src_alpha (81)", PM2_BS_ONE, PM2_BD_INV_SRC_ALPHA, PM2_BLEND_TI_PREMULT, 1, 0, 0 },
+    { "src_alpha-one_minus_src_alpha (84)", PM2_BS_SRC_ALPHA, PM2_BD_INV_SRC_ALPHA, PM2_BLEND_TI_BLEND, 0, 0, 0 },
+    { "zero-one_minus_src_alpha (84, black)", PM2_BS_ZERO, PM2_BD_INV_SRC_ALPHA, PM2_BLEND_TI_BLEND, 0, 4, 0 },
+    { "dst_color-zero, grey (84, black, alpha 1 - L)", PM2_BS_DST_COLOR, PM2_BD_ZERO, PM2_BLEND_TI_BLEND, 0, 3, 200 },
+    { "zero-src_color, grey (84, black, alpha 1 - L)", PM2_BS_ZERO, PM2_BD_SRC_COLOR, PM2_BLEND_TI_BLEND, 0, 3, 90 },
+    { "zero-one (16)", PM2_BS_ZERO, PM2_BD_ONE, PM2_BLEND_TI_FORMAT, 0, 0, 0 },
+    { "one-zero (no blending)", PM2_BS_ONE, PM2_BD_ZERO, 0, 0, 5, 0 },
+    { "zero-zero (black, no blending)", PM2_BS_ZERO, PM2_BD_ZERO, 0, 0, 6, 0 },
+};
+#define NRECIPES ((int)(sizeof recipes / sizeof recipes[0]))
+
+static uint32_t recipe_colour(const recipe *r, uint32_t argb)
+{
+    const unsigned a = argb >> 24, cr = (argb >> 16) & 255, cg = (argb >> 8) & 255, cb = argb & 255;
+    switch (r->how) {
+    case 1: return argb & 0xFFFFFFu;
+    case 2: return (cr * a / 255) << 16 | (cg * a / 255) << 8 | cb * a / 255;
+    case 3: return (255 - cr) << 24;
+    case 4: case 6: return a << 24;
+    default: return argb;
+    }
+}
+
+static void blend_recipes_case(void)
+{
+    /* (the source gradients: colour, or grey for the modulates; alpha c0; the bright end over the bright background
+       tests additive saturation) */
+    static const double top[3] = { 250, 250, 30 }, bot[3] = { 20, 120, 240 };
+    int k, x, y, ok_n = 0;
+    say("PM2TRI-CASE blend-recipes: %d cells of 64 x 60, each a horizontal gradient (28c878 to e63cb4) under a source "
+        "quad inset 8 (fafa1e to 1478f0, or grey e6 to 28, alpha c0) drawn the recipe's way", NRECIPES);
+    if (!bg_copy && !(bg_copy = malloc((size_t)W * H * 2))) {
+        check("blend-recipes", 0, "no memory");
+        return;
+    }
+    fresh();
+    for (k = 0; k < NRECIPES; k++) {
+        const float x0 = (float)(k * 64), y0 = 0;
+        pm2_vertex v[4];
+        int i;
+        for (i = 0; i < 4; i++)
+            v[i] = p3_v(x0 + (i & 1 ? 64 : 0), y0 + (i & 2 ? 60 : 0), 0, i & 1 ? 0xFFE63CB4u : 0xFF28C878u);
+        (void)pm2_tri(&v[0], &v[1], &v[2]);
+        (void)pm2_tri(&v[1], &v[3], &v[2]);
+    }
+    if (!p3_synced("blend-recipes"))
+        return;
+    for (y = 0; y < 60; y++)
+        for (x = 0; x < W; x++)
+            bg_copy[y * W + x] = *(volatile uint16_t *)(pm2.fb + (uint32_t)(y * W + x) * 2u);
+    for (k = 0; k < NRECIPES; k++) {
+        const recipe *r = &recipes[k];
+        const float x0 = (float)(k * 64) + 8, y0 = 8;
+        pm2_vertex v[4];
+        int i;
+        for (i = 0; i < 4; i++) {
+            const uint32_t gl = r->grey ? 0xC0000000u | (uint32_t)r->grey * 0x010101u
+                                        : i & 2 ? 0xC01478F0u : 0xC0FAFA1Eu;
+            v[i] = p3_v(x0 + (i & 1 ? 48 : 0), y0 + (i & 2 ? 44 : 0), 0, recipe_colour(r, gl));
+        }
+        pm2_3d_blend_type = r->ramp;
+        pm2_3d_blend(r->op != 0, r->op);
+        (void)pm2_tri(&v[0], &v[1], &v[2]);
+        (void)pm2_tri(&v[1], &v[3], &v[2]);
+    }
+    pm2_3d_blend(0, 0);
+    pm2_3d_blend_type = -1;
+    if (!p3_synced("blend-recipes"))
+        return;
+    for (k = 0; k < NRECIPES; k++) {
+        const recipe *r = &recipes[k];
+        long bad = 0, n = 0;
+        for (y = 10; y < 50; y++)
+            for (x = k * 64 + 10; x < k * 64 + 54; x++) {
+                const double f = (y + 0.5 - 8) / 44.0;
+                double cs[4], cd[4], o[3];
+                const uint16_t got = *(volatile uint16_t *)(pm2.fb + (uint32_t)(y * W + x) * 2u);
+                uint16_t want;
+                int c, dr, dg, db;
+                for (c = 0; c < 3; c++)
+                    cs[c] = r->grey ? r->grey : top[c] + (bot[c] - top[c]) * f;
+                cs[3] = 192;
+                pr_unpack(bg_copy[y * W + x], cd);
+                cd[3] = 255;
+                for (c = 0; c < 3; c++) {
+                    o[c] = cs[c] * pr_factor(r->gl_src, 1, cs, cd, c) + cd[c] * pr_factor(r->gl_dst, 0, cs, cd, c);
+                    if (o[c] > 255)
+                        o[c] = 255;             /* (GL clamps) */
+                }
+                want = pr_pack(o[0], o[1], o[2]);
+                dr = abs((got >> 11) - (want >> 11)), dg = abs(((got >> 5) & 63) - ((want >> 5) & 63));
+                db = abs((got & 31) - (want & 31));
+                bad += dr > 1 || dg > 2 || db > 1;
+                n++;
+            }
+        say("PM2TRI-RECIPE %-48s %ld of %ld off (%s)", r->name, bad, n, bad * 50 <= n ? "as GL's pair" : "NOT GL's");
+        ok_n += bad * 50 <= n;
+    }
+    check("blend-recipes", ok_n == NRECIPES, "%d of %d recipes give GL's pair (PM2TRI-RECIPE lines)", ok_n, NRECIPES);
 }
 
 /* A blend case by the vertices' alpha (under the alpha rule) */
@@ -776,6 +897,8 @@ int main(int argc, char **argv)
         blend_codes_case(0);
     if (!pm2_dead && want("blend-codes-ramp"))
         blend_codes_case(1);
+    if (!pm2_dead && want("blend-recipes"))
+        blend_recipes_case();
     if (!pm2_dead && want("fog"))
         fog_case();
     for (i = 0; i < (int)(sizeof tex_cases / sizeof tex_cases[0]) && !pm2_dead; i++)

@@ -323,6 +323,25 @@ static int p3_uvscale(int set_layer)
         say("%s-UV NEAREST in %c: d = %.4f at %.4f texels a pixel (%ld of 240 off), %.4f at %.4f (%ld off): sampled at "
             "%c + %.3f, texel offset %+.3f", pm2u_name, ax ? 'y' : 'x', d1, r1, b1, d2, r2, b2, ax ? 'y' : 'x',
             p3_fit.c[ax], p3_fit.o[ax]);
+        {   /* (a drift along the span? the faster strip refitted with its rate free by +-0.3%: a best rate other than
+               the one sent says the DDA's step is rounded, not the sample point moved) */
+            long best = 0x7FFFFFFF, m;
+            double bk = 0, bd = 0;
+            int k, j, x;
+            for (k = -30; k <= 30; k++) {
+                const double rr = r2 * (1 + k / 10000.0);
+                for (j = -2048; j < 2048; j++) {
+                    const double d = j / 1024.0;
+                    m = 0;
+                    for (x = 8; x < 248 && m < best; x++)
+                        m += ((int)floor(rr * x + d) % 256 + 256) % 256 != val[x];
+                    if (m < best || (m == best && abs(k) < abs((int)(bk * 10000))))
+                        best = m, bk = k / 10000.0, bd = d;
+                }
+            }
+            say("%s-UV NEAREST in %c, the rate free: %+.2f%% of %.4f texels a pixel, d %.4f, %ld of 240 off (the "
+                "rate as sent: %ld off)", pm2u_name, ax ? 'y' : 'x', bk * 100, r2, bd, best, b2);
+        }
     }
     /* 4. LINEAR's offset: slopes 1 (the 256 map) and 4 (the 64 map, at 0.2 texels a pixel: no wrap) */
     for (ax = 0; ax < 2 && !pm2_dead; ax++) {
@@ -358,12 +377,15 @@ static void p3_uv_to_ref(void)
     int ax;
     if (!p3_fit.ok)
         return;
+    /* (the sample point and NEAREST's offset as fitted, to 1/256: the second run's x + 0.475 snapped to 0.5 left
+       every NEAREST case ~2.5% off at texel edges; LINEAR's offset to the quarter: its fit carries the output's
+       truncation, -0.527 for the chip's -0.5) */
     for (ax = 0; ax < 2; ax++) {
-        pr.tex_c[ax] = floor(p3_fit.c[ax] * 4 + 0.5) / 4;
-        pr.near_off[ax] = floor(p3_fit.o[ax] * 4 + 0.5) / 4;
+        pr.tex_c[ax] = floor(p3_fit.c[ax] * 256 + 0.5) / 256;
+        pr.near_off[ax] = floor(p3_fit.o[ax] * 256 + 0.5) / 256;
         pr.lin_off[ax] = floor(p3_fit.lin[ax] * 4 + 0.5) / 4;
     }
-    say("%s-UV the reference: texture sampled at x + %.2f, y + %.2f; NEAREST offsets %+.2f %+.2f, LINEAR %+.2f %+.2f",
+    say("%s-UV the reference: texture sampled at x + %.4f, y + %.4f; NEAREST offsets %+.4f %+.4f, LINEAR %+.2f %+.2f",
         pm2u_name, pr.tex_c[0], pr.tex_c[1], pr.near_off[0], pr.near_off[1], pr.lin_off[0], pr.lin_off[1]);
 }
 
