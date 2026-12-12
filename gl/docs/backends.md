@@ -109,7 +109,8 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     the finished frame into the desktop's screen with the card's 2D engine, through the window's visible rectangles.
     `hal/src/rg/glwin.c` does it for any device:
     - **before the window's device is picked** (its `window_ok`): VERSION lists DRAW 12 and 13 and sets
-      `GLOS_MACHINE_GPUWIN`, `DRAW_GPU` answers `gpuwin`, and the desktop's format and the chip are ones the device
+      `GLOS_MACHINE_GPUWIN`, `DRAW_GPU` asked for the present path (`gpuwin` 1 in the request; the Matrox compositor's
+      passes 0 and never claims the card) answers `gpuwin` 1, and the desktop's format and the chip are ones the device
       draws. A "no" is known there, so DOS-GL takes the software window (or the Matrox's compositor window), with one
       `DGL-WARN GLWIN` line saying why;
     - **at each swap:** the frame drained, `DRAW_PRESENT_BEGIN`, the device's copies (`rg_win_hooks.present_copy`,

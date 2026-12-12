@@ -48,6 +48,8 @@ static struct {
     unsigned next_off, live[8], nlive;
     int window_open, shows, locks, unlocks, winvrams, releases;
     int gpu_held;                       /* DRAW_GPU's hold: from its yes until GLOS_GPU_RELEASE */
+    unsigned gpuwin_in;                 /* what the last DRAW_GPU asked: 1 the present path, 0 the engine alone */
+    int claims;                         /* DRAW_GPUs granted the present path */
     /* BEGIN's answers */
     unsigned gen, flags;
     int origin_x, origin_y;
@@ -108,9 +110,12 @@ int rg_glos_call(unsigned fn, void *s)
     }
     if (fn == GLOS_DRAW_GPU) {
         struct glos_gpu *g = s;
+        unsigned ask;
         note("GPU");
         if (g->size != sizeof *g)
             return GLOS_E_ARGUMENT;
+        ask = g->gpuwin;
+        G.gpuwin_in = ask;
         if (G.gpu_err)
             return G.gpu_err;
         g->device = 0x0525, g->revision = 3, g->vram = 32u << 20;
@@ -118,7 +123,8 @@ int rg_glos_call(unsigned fn, void *s)
         g->vendor = G.vendor, g->regs_bytes = 16384;
         g->surf_offset = G.surf_off, g->surf_pitch = G.surf_pitch, g->surf_w = G.surf_w, g->surf_h = G.surf_h;
         g->surf_format = G.fmt;
-        g->gpuwin = (unsigned)G.gpuwin;
+        g->gpuwin = ask == 1 && G.gpuwin;      /* (the claim is explicit: asked with gpuwin 1, else the engine alone) */
+        G.claims += (int)g->gpuwin;
         G.gpu_held = 1;
         return 0;
     }
@@ -406,6 +412,8 @@ static void test_open(int bpp)
     CHECK_EQ(G.shows, 1);
     CHECK_EQ(G.end_front, D.b.front_off);       /* (the cleared front: GLOS's source for exposes from the start) */
     CHECK_EQ(G.room_in, 256);
+    CHECK_EQ(G.gpuwin_in, 1);                   /* (DRAW_GPU asked for the present path) */
+    CHECK_EQ(G.claims, 1);
     CHECK_EQ(G.end_pitch, 640u * (unsigned)(bpp / 8));
     CHECK_EQ(share.quiet, 1);
     CHECK_EQ(D.bad_copies, 0);
@@ -769,6 +777,24 @@ static void test_refusals(void)
     CHECK(!strncmp(ev, "WIN VRAM", 8));         /* (the open used the pre-flight's answer) */
 }
 
+/* The claim is explicit (GLOS 252b6cad): glwin.c's DRAW_GPU asks with gpuwin 1; a compositor window's (mga_glos.c's:
+   the structure cleared, 2.28's size) asks with 0, gets the engine alone and claims nothing, so glwin.c's still can. */
+static void test_claim(void)
+{
+    struct glos_gpu g;
+    int bpp;
+    reset(16);
+    memset(&g, 0, sizeof g);                    /* (mga_glos.c's request, as it makes it) */
+    g.size = sizeof g;
+    CHECK_EQ(rg_glos_call(GLOS_DRAW_GPU, &g), 0);
+    CHECK_EQ(G.gpuwin_in, 0);
+    CHECK_EQ(g.gpuwin, 0);                      /* (the engine alone) */
+    CHECK_EQ(G.claims, 0);
+    CHECK_EQ(rg_glwin_preflight(&dev, &bpp), 0);
+    CHECK_EQ(G.gpuwin_in, 1);
+    CHECK_EQ(G.claims, 1);
+}
+
 int unit_main(void)
 {
     rg_set_log(logger);
@@ -784,6 +810,7 @@ int unit_main(void)
     test_depth_change();
     test_close();
     test_refusals();
+    test_claim();
     reset(16);
     return 0;
 }

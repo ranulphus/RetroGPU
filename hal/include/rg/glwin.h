@@ -8,7 +8,7 @@
  *
  * - Pre-flight (the device's window_ok, before a size is known): VERSION lists DRAW 12 and 13 and sets
  *   GLOS_MACHINE_GPUWIN (never the minor version: GLOS 2.28's definitions came before its calls); CORE_INIT;
- *   DRAW_GPU at 2.28's size answers gpuwin 1; the screen is 565 or x888; the device takes the chip DRAW_GPU describes.
+ *   DRAW_GPU at 2.28's size, asking for the present path (gpuwin 1 in the request), answers gpuwin 1; the screen is 565 or x888; the device takes the chip DRAW_GPU describes.
  *   The answer is kept for the open, so a "no" is known before DOS-GL picks the window's device (rg_window_device):
  *   the software window then (the memory device's), or the Matrox's compositor window. A "no" after DRAW_GPU said yes
  *   (or at the open) gives the card back (DRAW_GPU_UNLOCK with GLOS_GPU_RELEASE).

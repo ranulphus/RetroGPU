@@ -354,6 +354,8 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     /* The card: its registers, the program's blocks' view, the lock's page and the screen (API 2.28's size). */
     memset(&gp, 0, sizeof gp);
     gp.size = sizeof gp;
+    gp.gpuwin = 1;                      /* (the present path asked for, as libglos's glos_gpu_present: an app passing 0,
+                                           the Matrox compositor's, gets the engine alone and never claims the card) */
     if ((r = rg_glos_call(GLOS_DRAW_GPU, &gp)) != 0) {
         if (r == GLOS_E_NO_GPU)
             rg_set_error(RG_COLD_STR("DRAW_GPU: GLOS_E_NO_GPU (another app holds the card's engine, or none here)"));
