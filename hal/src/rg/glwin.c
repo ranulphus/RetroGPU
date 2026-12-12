@@ -35,7 +35,8 @@ extern char **__crt0_argv;
 #define ARGV0 NULL
 #endif
 
-#define ROOM0 16u                       /* rectangles room for at first (a window under a few others) */
+#define ROOM0 256u                      /* rectangles room for from the start: GLOS answers 256 at most (more is
+                                           GLOS_E_ROOM whatever the room), so ROOM's retry is only a safety net */
 
 /* Lines said once an open (after END: never inside a present) */
 #define SAID_COPY  1u
@@ -47,8 +48,8 @@ extern char **__crt0_argv;
 #define SAID_NOGPU 64u
 
 /* DRAW_GPU_UNLOCK with EBX 1: the app's DRAW_GPU hold given back for good (the engine and registers unmapped, its
-   blocks freed, the card free for another app); EBX 0 is the lock's unlock. GLOS's answer to DOS-GL's review
-   (2026-12-12, for docs/v1/glwin-api.md); its header (468c5497) doesn't name it yet. */
+   blocks freed, the card free for another app; DRAW_GPU again is a fresh open); EBX 0 is the lock's unlock. GLOS's
+   header names it from its branch glwin-present (eec94ef2); 468c5497 doesn't yet. */
 #ifndef GLOS_GPU_RELEASE
 #define GLOS_GPU_RELEASE 1u
 #endif
@@ -179,9 +180,12 @@ static RG_COLD void screen_of(rg_screen *s, unsigned off, unsigned pitch, int w,
 
 /* One present of the finished frame in s (glwin.h's order), the engine the program's. Between BEGIN and END: the
    device's copies and fence alone; what went wrong is said after END. END is called whatever BEGIN said: after
-   OBSCURED, GLOS_E_ROOM (once retried) or any refused BEGIN it is outside a present, naming the front block for GLOS
-   to fill the window from with the CPU (every card's fallback). first: the open's, whose drain is the fence (the
-   device's sync runs the user's on_sync, and GL isn't set up until the open returns). */
+   OBSCURED, GLOS_E_ROOM (once retried), GLOS_E_REFUSED (BEGIN never waits: the desktop mid-turn, GLOS on the screen,
+   another present open; tried again next frame, counted, not said) or any other refused BEGIN it is outside a
+   present, naming the front block for GLOS to fill the window from (every card's fallback). first: the open's, whose
+   drain is the fence (the device's sync runs the user's on_sync, and GL isn't set up until the open returns). The
+   device's swap ends quiet (RG_GPU_QUIET, as mga.c's), so GLOS's desktop needn't wait for the next frame's safe
+   point to have the engine. */
 static RG_COLD void present(const rg_surface *s, int first)
 {
     struct glw *g = g_;
@@ -208,7 +212,9 @@ static RG_COLD void present(const rg_surface *s, int first)
             break;
         g->st.room_grown++;
     }
-    if (r != 0) {                       /* (no present open: END names the front, GLOS's CPU fills the window) */
+    if (r == GLOS_E_REFUSED)            /* (no present open, as OBSCURED: the rectangles held stay the generation's) */
+        g->st.refused++;
+    else if (r != 0) {                  /* (no present open: END names the front, GLOS fills the window from it) */
         refused = r;
         g->gen = 0;
         gen_end = r == GLOS_E_ROOM ? b.gen : 0;     /* (ROOM: BEGIN's; refused outright: 0) */
@@ -220,7 +226,7 @@ static RG_COLD void present(const rg_surface *s, int first)
             g->st.begin_errors++;
     } else if (b.flags & GLOS_PRESENT_OBSCURED) {
         g->st.obscured++;               /* nothing shows: no copies, no present open; END names the front */
-        g->gen = b.gen;
+        g->gen = 0;                     /* (an OBSCURED generation gives no rectangles: never SAME) */
         gen_end = b.gen;
     } else {
         gen_end = b.gen;
@@ -518,9 +524,9 @@ RG_COLD void rg_glwin_close(int unlock)
     if (g_ && g_->window) {
         if (rg_lock.on && *rg_lock.held)
             g_->d->dev->win->present_fence();   /* (the engine idle before its blocks go) */
-        RG_INFO(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu again=%lu same=%lu rects=%lu room=%lu/%lu no_gpu=%lu "
-                            "lock_moved=%lu errors=%lu/%lu/%lu/%lu/%lu"), g_->st.presents, g_->st.obscured,
-                g_->st.again, g_->st.same, g_->st.rects, g_->st.room_grown, g_->st.room_end, g_->st.no_gpu,
+        RG_INFO(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu refused=%lu again=%lu same=%lu rects=%lu room=%lu/%lu "
+                            "no_gpu=%lu lock_moved=%lu errors=%lu/%lu/%lu/%lu/%lu"), g_->st.presents,
+                g_->st.obscured, g_->st.refused, g_->st.again, g_->st.same, g_->st.rects, g_->st.room_grown, g_->st.room_end, g_->st.no_gpu,
                 g_->st.lock_moved,
                 g_->st.copy_errors, g_->st.fence_errors, g_->st.begin_errors, g_->st.end_errors,
                 g_->st.drain_errors);

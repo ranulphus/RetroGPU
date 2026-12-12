@@ -51,7 +51,8 @@ static struct {
     /* BEGIN's answers */
     unsigned gen, flags;
     int origin_x, origin_y;
-    struct glos_rect_xywh rects[64];
+    struct glos_rect_xywh rects[300];
+    unsigned cap;                       /* GLOS's most rectangles (256; 0: none) */
     unsigned n_rects;
     int begin_err, room_always, take_lock_in_begin;
     unsigned gen_in, room_in;           /* what the last BEGIN was given */
@@ -198,7 +199,7 @@ int rg_glos_call(unsigned fn, void *s)
             b->gen = G.gen, b->n_rects = 0;
             return 0;
         }
-        if (G.room_always || G.n_rects > b->room) {
+        if (G.room_always || G.n_rects > b->room || (G.cap && G.n_rects > G.cap)) {
             b->n_rects = G.room_always ? b->room + 1 : G.n_rects;
             return GLOS_E_ROOM;
         }
@@ -351,6 +352,7 @@ static void reset(int bpp)
         G.fmt.rpos = 11, G.fmt.rsize = 5, G.fmt.gpos = 5, G.fmt.gsize = 6, G.fmt.bpos = 0, G.fmt.bsize = 5;
     }
     G.gen = 5;
+    G.cap = 256;
     G.origin_x = 90, G.origin_y = 40;
     G.rects[0].x = 90, G.rects[0].y = 40, G.rects[0].w = 640, G.rects[0].h = 200;   /* (the window's top) */
     G.rects[1].x = 300, G.rects[1].y = 240, G.rects[1].w = 430, G.rects[1].h = 280; /* (right of a window over it) */
@@ -403,6 +405,7 @@ static void test_open(int bpp)
     CHECK_EQ(D.probes, 1);                      /* (the copy's format and alignment checked on this screen) */
     CHECK_EQ(G.shows, 1);
     CHECK_EQ(G.end_front, D.b.front_off);       /* (the cleared front: GLOS's source for exposes from the start) */
+    CHECK_EQ(G.room_in, 256);
     CHECK_EQ(G.end_pitch, 640u * (unsigned)(bpp / 8));
     CHECK_EQ(share.quiet, 1);
     CHECK_EQ(D.bad_copies, 0);
@@ -494,36 +497,81 @@ static void test_room(void)
     unsigned i;
     reset(16);
     CHECK_EQ(open_ok(), 0);
-    /* 20 rectangles, room for 16: the buffer grown once, BEGIN again, all copied */
+    /* 200 rectangles: room for 256 from the start, no retry */
     G.gen = 8;
-    G.n_rects = 20;
-    for (i = 0; i < 20; i++)
-        G.rects[i].x = 90, G.rects[i].y = 40 + (int)i * 10, G.rects[i].w = 640, G.rects[i].h = 10;
+    G.n_rects = 200;
+    for (i = 0; i < 300; i++)
+        G.rects[i].x = 90, G.rects[i].y = 40 + (int)(i % 48) * 10, G.rects[i].w = 640, G.rects[i].h = 10;
     ev[0] = 0;
     D.copies = 0;
     swap();
-    CHECK(!strncmp(ev, "SYNC BEGIN BEGIN COPY", 21));
-    CHECK_EQ(G.gen_in, 0);                      /* (the second BEGIN holds no generation's rectangles) */
-    CHECK(G.room_in >= 20);
-    CHECK_EQ(D.copies, 20);
-    CHECK_EQ(G.calls_in_present, 0);
-    rg_glwin_get_stats(&st);
-    CHECK_EQ(st.room_grown, 1);
-    /* never room enough: no present opened; END outside it names the front, GLOS fills the window by the CPU */
-    G.room_always = 1;
+    CHECK(!strncmp(ev, "SYNC BEGIN COPY", 15));
+    CHECK_EQ(G.room_in, 256);
+    CHECK_EQ(D.copies, 200);
+    /* more than GLOS's 256 (GLOS_E_ROOM whatever the room): grown once, BEGIN again, then END outside a present
+       names the front and GLOS fills the window from it */
+    G.gen = 9;
+    G.n_rects = 300;
     G.ends_outside = 0;
     ev[0] = 0;
     warns = 0;
+    D.copies = 0;
     swap();
     CHECK_STR(ev, "SYNC BEGIN BEGIN END FLIP");
+    CHECK(G.room_in >= 300);
+    CHECK_EQ(G.gen_in, 0);                      /* (the second BEGIN holds no generation's rectangles) */
+    CHECK_EQ(D.copies, 0);
     CHECK_EQ(G.ends_outside, 1);
     CHECK_EQ(G.end_front, D.b.front_off);       /* (the block just finished: the flip came after) */
     CHECK_EQ(G.end_gen, 0);                     /* (BEGIN's: none written with ROOM) */
     CHECK_EQ(G.winvrams, 0);
     CHECK_EQ(warns, 1);
-    rg_glwin_get_stats(&st);
-    CHECK_EQ(st.room_end, 1);
     CHECK_EQ(G.calls_in_present, 0);
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.room_grown, 1);
+    CHECK_EQ(st.room_end, 1);
+    /* the retry as a safety net (a GLOS answering more than 256 when there is room): all copied */
+    G.cap = 0;
+    G.gen = 10;
+    ev[0] = 0;
+    D.copies = 0;
+    swap();
+    CHECK(!strncmp(ev, "SYNC BEGIN COPY", 15));     /* (the grown buffer kept) */
+    CHECK_EQ(D.copies, 300);
+    CHECK_EQ(G.calls_in_present, 0);
+}
+
+/* BEGIN never waits: GLOS_E_REFUSED (the desktop mid-turn, GLOS on the screen, another present open) is as OBSCURED,
+   END outside a present names the front (gen 0), counted, no line; BEGIN again next frame, the rectangles held still
+   the generation's. */
+static void test_refused(void)
+{
+    rg_glwin_stats st;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    G.begin_err = GLOS_E_REFUSED;
+    G.ends_outside = 0;
+    warns = 0;
+    ev[0] = 0;
+    swap();
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN END FLIP SYNC BEGIN END FLIP");
+    CHECK_EQ(G.ends_outside, 2);
+    CHECK_EQ(G.end_gen, 0);
+    CHECK_EQ(G.end_front, D.b.front_off);
+    CHECK_EQ(warns, 0);
+    CHECK_EQ(share.quiet, 1);                   /* (quiet between frames: the device's swap's end) */
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.refused, 2);
+    CHECK_EQ(st.begin_errors, 0);
+    G.begin_err = 0;
+    D.copies = 0;
+    ev[0] = 0;
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN COPY COPY FENCE END FLIP");
+    CHECK_EQ(G.gen_in, 5);                      /* (the generation held: GLOS may say SAME) */
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.same, 1);
 }
 
 static void test_lost(void)
@@ -561,7 +609,7 @@ static void test_begin_error(void)
     rg_glwin_stats st;
     reset(16);
     CHECK_EQ(open_ok(), 0);
-    G.begin_err = GLOS_E_REFUSED;
+    G.begin_err = GLOS_E_ARGUMENT;
     G.end_gen = 99;
     ev[0] = 0;
     swap();
@@ -732,6 +780,7 @@ int unit_main(void)
     test_room();
     test_lost();
     test_begin_error();
+    test_refused();
     test_depth_change();
     test_close();
     test_refusals();

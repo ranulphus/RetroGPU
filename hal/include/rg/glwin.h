@@ -20,9 +20,11 @@
  *   then GL's on_lost) and the device's drain, so nothing is in flight at BEGIN; BEGIN with the generation whose
  *   rectangles the program holds; the copies and the device's fence; END with the block just presented. No GLOS call,
  *   wait hook or log line between BEGIN and END: what went wrong is said after END. END comes whatever BEGIN said:
- *   after OBSCURED, GLOS_E_ROOM (the rectangles' buffer grown once and BEGIN asked again first) or a refused BEGIN
- *   (GLOS_E_NO_GPU after a desktop depth change: rendering goes on) it is outside a present, naming the front block,
- *   and GLOS fills the window from it with the CPU: every card's fallback. PRESENT_AGAIN needs nothing: every present
+ *   after OBSCURED, GLOS_E_REFUSED (BEGIN never waits: GLOS on the screen, another present open; tried again next
+ *   frame, counted only), GLOS_E_ROOM (256 rectangles at most, the buffer's room from the start; grown once and BEGIN
+ *   asked again, a safety net) or another refused BEGIN (GLOS_E_NO_GPU after a desktop depth change: rendering goes
+ *   on) it is outside a present, naming the front block, and GLOS fills the window from it: every card's fallback.
+ *   The device's swap ends with RG_GPU_QUIET (as mga.c's), so the engine may go to GLOS's desktop between frames. PRESENT_AGAIN needs nothing: every present
  *   copies the whole frame. (BEGIN and END never move the lock's `held` or `lost`, GLOS's rule; if they did, that
  *   frame's copies are skipped.)
  * - Close: the engine idle, the blocks freed, the window closed, the lock given back.
@@ -103,7 +105,7 @@ void rg_glwin_refused(const char *instead);     /* "DGL-WARN GLWIN no present pa
 
 /* Counts since the open (the host test's, and the DGL-GLWIN line at close). */
 typedef struct {
-    unsigned long presents, obscured, again, same, room_grown, room_end, no_gpu, lock_moved, copy_errors,
+    unsigned long presents, obscured, refused, again, same, room_grown, room_end, no_gpu, lock_moved, copy_errors,
                   fence_errors, begin_errors, end_errors, drain_errors, rects;
 } rg_glwin_stats;
 void rg_glwin_get_stats(rg_glwin_stats *s);

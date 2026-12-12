@@ -114,10 +114,13 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
       `DGL-WARN GLWIN` line saying why;
     - **at each swap:** the frame drained, `DRAW_PRESENT_BEGIN`, the device's copies (`rg_win_hooks.present_copy`,
       `hal/src/rg/win_*.c`) and its fence, `DRAW_PRESENT_END` naming the block just presented (GLOS's source for
-      exposes), then the device's flip. Nothing else between BEGIN and END. A covered window copies nothing;
-      rectangles that don't fit get a bigger buffer once. After a covered window, rectangles that still don't fit or
-      any refused BEGIN (`GLOS_E_NO_GPU` once the desktop's depth changed: rendering goes on), END outside a present
-      names the front block and GLOS fills the window from it with the CPU, on every card. The GPU lock's `lost`
+      exposes), then the device's flip, which ends quiet (the engine free for GLOS's desktop between frames).
+      Nothing else between BEGIN and END. A covered window copies nothing. BEGIN never waits: with GLOS on the
+      screen or another present open it says `GLOS_E_REFUSED`, and the next frame asks again. The rectangles' buffer
+      holds GLOS's most, 256, from the start (`GLOS_E_ROOM` still gets one bigger retry). After a covered window, a
+      refusal, too many rectangles or any other refused BEGIN (`GLOS_E_NO_GPU` once the desktop's depth changed:
+      rendering goes on), END outside a present names the front block and GLOS fills the window from it, on every
+      card. The GPU lock's `lost`
       resynchronises the device before BEGIN. A refusal after `DRAW_GPU` said yes gives the card back
       (`DRAW_GPU_UNLOCK` with `GLOS_GPU_RELEASE`).
     - **On the Matrox, opt-in:** `DGL_GLWIN=present` (`hal/src/rg/mga_glwin.c`), on 16- and 32-bit desktops. The

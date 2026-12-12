@@ -219,6 +219,9 @@ RG_COLD void rg_mga_glos_show(uint32_t off)
     s.width = rg_mga.width;
     s.height = rg_mga.height;
     rg_glwin_present(&s);
+    if (!rg_mga.double_buffer)
+        RG_GPU_QUIET();                         /* (mga.c's swap returns at once single-buffered: quiet between frames,
+                                                   as its double-buffered end, so GLOS's desktop needn't wait) */
 }
 
 /* mga.c's close in a window (the engine synchronised if the program held it): glwin.c's part, then the lock. */
