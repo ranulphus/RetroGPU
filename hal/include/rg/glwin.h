@@ -10,7 +10,8 @@
  *   GLOS_MACHINE_GPUWIN (never the minor version: GLOS 2.28's definitions came before its calls); CORE_INIT;
  *   DRAW_GPU at 2.28's size answers gpuwin 1; the screen is 565 or x888; the device takes the chip DRAW_GPU describes.
  *   The answer is kept for the open, so a "no" is known before DOS-GL picks the window's device (rg_window_device):
- *   the software window then (the memory device's), or the Matrox's compositor window.
+ *   the software window then (the memory device's), or the Matrox's compositor window. A "no" after DRAW_GPU said yes
+ *   (or at the open) gives the card back (DRAW_GPU_UNLOCK with GLOS_GPU_RELEASE).
  * - Open: WIN_CREATE at the context's size; the blocks in the screen's own format (565 at 16 bits, x888 at 32); the GPU
  *   lock for any device (rg_gpu_attach, the device's resync); the device's attached setup (rg_glwin_dev); a check that
  *   its present_copy takes this screen (an empty rectangle: its format and alignment rules alone); the first present
@@ -18,9 +19,12 @@
  * - Present (the device's swap, before it exchanges its buffers): RG_GPU_ENTER (`lost` moved: the device's resync,
  *   then GL's on_lost) and the device's drain, so nothing is in flight at BEGIN; BEGIN with the generation whose
  *   rectangles the program holds; the copies and the device's fence; END with the block just presented. No GLOS call,
- *   wait hook or log line between BEGIN and END: what went wrong is said after END. OBSCURED: no copies, END names the
- *   front. GLOS_E_ROOM: the rectangles' buffer grown once and BEGIN again, then the frame through DRAW_WINVRAM (the
- *   doc's fallback). PRESENT_AGAIN needs nothing: every present copies the whole frame.
+ *   wait hook or log line between BEGIN and END: what went wrong is said after END. END comes whatever BEGIN said:
+ *   after OBSCURED, GLOS_E_ROOM (the rectangles' buffer grown once and BEGIN asked again first) or a refused BEGIN
+ *   (GLOS_E_NO_GPU after a desktop depth change: rendering goes on) it is outside a present, naming the front block,
+ *   and GLOS fills the window from it with the CPU: every card's fallback. PRESENT_AGAIN needs nothing: every present
+ *   copies the whole frame. (BEGIN and END never move the lock's `held` or `lost`, GLOS's rule; if they did, that
+ *   frame's copies are skipped.)
  * - Close: the engine idle, the blocks freed, the window closed, the lock given back.
  *
  * Cold (RG_COLD, its strings RG_COLD_STR, its state allocated or in sections of its own): adding it moved no code or
@@ -99,8 +103,8 @@ void rg_glwin_refused(const char *instead);     /* "DGL-WARN GLWIN no present pa
 
 /* Counts since the open (the host test's, and the DGL-GLWIN line at close). */
 typedef struct {
-    unsigned long presents, obscured, again, same, room_grown, room_winvram, lock_moved, copy_errors, fence_errors,
-                  begin_errors, end_errors, drain_errors, rects;
+    unsigned long presents, obscured, again, same, room_grown, room_end, no_gpu, lock_moved, copy_errors,
+                  fence_errors, begin_errors, end_errors, drain_errors, rects;
 } rg_glwin_stats;
 void rg_glwin_get_stats(rg_glwin_stats *s);
 

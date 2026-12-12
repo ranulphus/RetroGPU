@@ -44,6 +44,14 @@ extern char **__crt0_argv;
 #define SAID_END   8u
 #define SAID_ROOM  16u
 #define SAID_LOCK  32u
+#define SAID_NOGPU 64u
+
+/* DRAW_GPU_UNLOCK with EBX 1: the app's DRAW_GPU hold given back for good (the engine and registers unmapped, its
+   blocks freed, the card free for another app); EBX 0 is the lock's unlock. GLOS's answer to DOS-GL's review
+   (2026-12-12, for docs/v1/glwin-api.md); its header (468c5497) doesn't name it yet. */
+#ifndef GLOS_GPU_RELEASE
+#define GLOS_GPU_RELEASE 1u
+#endif
 
 /* The pre-flight's answer (pre_): 0 not asked; PRE_OK (g_ holds what DRAW_GPU gave); PRE_SOFT (why_); PRE_NOAPP */
 #define PRE_OK    1
@@ -135,6 +143,15 @@ static RG_COLD int soft(void)
     return RG_GLWIN_SOFT;
 }
 
+/* ... after DRAW_GPU said yes: the card given back too (GLOS_GPU_RELEASE), so the program doesn't keep it for
+   nothing while it draws in the software window or the compositor's */
+static RG_COLD int soft_release(void)
+{
+    soft();
+    rg_glos_call(GLOS_DRAW_GPU_UNLOCK, (void *)(uintptr_t)GLOS_GPU_RELEASE);
+    return RG_GLWIN_SOFT;
+}
+
 /* The rectangles' buffer for n (GLOS_E_ROOM said how many), with some to spare. */
 static RG_COLD int grow(unsigned n)
 {
@@ -160,21 +177,11 @@ static RG_COLD void screen_of(rg_screen *s, unsigned off, unsigned pitch, int w,
     s->bsize = f->bsize;
 }
 
-/* The frame in s into the window through DRAW_WINVRAM: the doc's fallback when the rectangles don't fit twice. */
-static RG_COLD void winvram(const rg_surface *s)
-{
-    struct glos_winvram v;
-    memset(&v, 0, sizeof v);
-    v.size = sizeof v;
-    v.handle = g_->window;
-    v.offset = s->off;
-    v.pitch = (unsigned)s->pitch_bytes;
-    rg_glos_call(GLOS_DRAW_WINVRAM, &v);
-}
-
 /* One present of the finished frame in s (glwin.h's order), the engine the program's. Between BEGIN and END: the
-   device's copies and fence alone; what went wrong is said after END. first: the open's, whose drain is the fence
-   (the device's sync runs the user's on_sync, and GL isn't set up until the open returns). */
+   device's copies and fence alone; what went wrong is said after END. END is called whatever BEGIN said: after
+   OBSCURED, GLOS_E_ROOM (once retried) or any refused BEGIN it is outside a present, naming the front block for GLOS
+   to fill the window from with the CPU (every card's fallback). first: the open's, whose drain is the fence (the
+   device's sync runs the user's on_sync, and GL isn't set up until the open returns). */
 static RG_COLD void present(const rg_surface *s, int first)
 {
     struct glw *g = g_;
@@ -182,8 +189,8 @@ static RG_COLD void present(const rg_surface *s, int first)
     struct glos_present_begin b;
     struct glos_present_end e;
     rg_screen scr;
-    unsigned i = 0, n;
-    int r, tries, copy_err = 0, fence_err = 0, moved = 0;
+    unsigned i = 0, n, gen_end = 0;
+    int r, tries, refused = 0, copy_err = 0, fence_err = 0, moved = 0;
     if ((first ? h->present_fence() : g->d->dev->sync()) != 0)  /* the frame finished: nothing in flight at BEGIN */
         g->st.drain_errors++;
     for (tries = 0;; tries++) {
@@ -201,28 +208,22 @@ static RG_COLD void present(const rg_surface *s, int first)
             break;
         g->st.room_grown++;
     }
-    if (r == GLOS_E_ROOM) {             /* (no present open) */
+    if (r != 0) {                       /* (no present open: END names the front, GLOS's CPU fills the window) */
+        refused = r;
         g->gen = 0;
-        g->st.room_winvram++;
-        winvram(s);
-        if (!(g->said & SAID_ROOM))
-            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN %u rectangles, room for %u: frames through DRAW_WINVRAM"), b.n_rects,
-                    g->room);
-        g->said |= SAID_ROOM;
-        return;
-    }
-    if (r != 0) {                       /* (no present open) */
-        g->gen = 0;
-        g->st.begin_errors++;
-        if (!(g->said & SAID_BEGIN))
-            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN DRAW_PRESENT_BEGIN: error %d (the frame not shown)"), r);
-        g->said |= SAID_BEGIN;
-        return;
-    }
-    if (b.flags & GLOS_PRESENT_OBSCURED) {
+        gen_end = r == GLOS_E_ROOM ? b.gen : 0;     /* (ROOM: BEGIN's; refused outright: 0) */
+        if (r == GLOS_E_ROOM)
+            g->st.room_end++;
+        else if (r == GLOS_E_NO_GPU)
+            g->st.no_gpu++;             /* (gpuwin 0 since the open: the screen's format changed, GLOS converts) */
+        else
+            g->st.begin_errors++;
+    } else if (b.flags & GLOS_PRESENT_OBSCURED) {
         g->st.obscured++;               /* nothing shows: no copies, no present open; END names the front */
         g->gen = b.gen;
+        gen_end = b.gen;
     } else {
+        gen_end = b.gen;
         if (b.flags & GLOS_PRESENT_SAME)
             g->st.same++;               /* (the rectangles held are the generation's) */
         else
@@ -250,7 +251,7 @@ static RG_COLD void present(const rg_surface *s, int first)
     memset(&e, 0, sizeof e);
     e.size = sizeof e;
     e.handle = g->window;
-    e.gen = b.gen;
+    e.gen = gen_end;
     e.front_offset = s->off;            /* the window's pixels from now on (its exposes' source) */
     e.front_pitch = (unsigned)s->pitch_bytes;
     r = rg_glos_call(GLOS_DRAW_PRESENT_END, &e);
@@ -260,6 +261,22 @@ static RG_COLD void present(const rg_surface *s, int first)
         if (!(g->said & SAID_END))
             RG_WARN(RG_COLD_STR("DGL-WARN GLWIN DRAW_PRESENT_END: error %d"), r);
         g->said |= SAID_END;
+    }
+    if (refused == GLOS_E_ROOM) {
+        if (!(g->said & SAID_ROOM))
+            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN %u rectangles, room for %u: GLOS fills the window from the front"),
+                    b.n_rects, g->room);
+        g->said |= SAID_ROOM;
+    } else if (refused == GLOS_E_NO_GPU) {
+        if (!(g->said & SAID_NOGPU))
+            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN no presents now (the desktop's format changed): GLOS fills the window"
+                                " from the front"));
+        g->said |= SAID_NOGPU;
+    } else if (refused) {
+        if (!(g->said & SAID_BEGIN))
+            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN DRAW_PRESENT_BEGIN: error %d (GLOS fills the window from the front)"),
+                    refused);
+        g->said |= SAID_BEGIN;
     }
     if (copy_err) {
         g->st.copy_errors++;
@@ -340,7 +357,7 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     }
     if (!gp.gpuwin) {
         rg_set_error(RG_COLD_STR("DRAW_GPU: no present for this app (gpuwin 0)"));
-        return soft();
+        return soft_release();
     }
     screen_of(&scr, gp.surf_offset, gp.surf_pitch, gp.surf_w, gp.surf_h, &gp.surf_format);
     memset(&s, 0, sizeof s);
@@ -348,7 +365,7 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     if (rg_present_format(&s, &scr) != 0) {
         rg_set_error(RG_COLD_STR("the desktop is %u bits (R %u/%u G %u/%u B %u/%u): presents are 565 or x888"),
                      scr.bpp, scr.rpos, scr.rsize, scr.gpos, scr.gsize, scr.bpos, scr.bsize);
-        return soft();
+        return soft_release();
     }
     memset(&gg, 0, sizeof gg);
     gg.vendor = gp.vendor, gg.device = gp.device, gg.revision = gp.revision;
@@ -362,13 +379,13 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     sh = rg_glos_ptr(gp.share);
     if (!gg.regs || !gg.base || !sh || (gp.regs2 && !gg.regs2)) {
         rg_set_error(RG_COLD_STR("near pointers unavailable"));
-        return soft();
+        return soft_release();
     }
     if (d->chip(&gg, (int)scr.bpp) != 0)
-        return soft();                  /* (the device's reason) */
+        return soft_release();          /* (the device's reason) */
     if (!(g_ = calloc(1, sizeof *g_))) {
         rg_set_error(RG_COLD_STR("no memory"));
-        return soft();
+        return soft_release();
     }
     g_->d = d;
     g_->share = sh;
@@ -400,13 +417,13 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     }
     memset(&l, 0, sizeof l);
     if (d->layout(o, bpp, &l) != 0)
-        return soft();                  /* (the device's reason) */
+        return soft_release();          /* (the device's reason) */
     if (o->color_bits > bpp)
         RG_WARN(RG_COLD_STR("DGL-WARN asked a %dx%dx%d window: given %dx%dx%d (the desktop's)"), o->width, o->height,
                 o->color_bits, o->width, o->height, bpp);
     if (l.pitch_px < o->width) {
         rg_set_error(RG_COLD_STR("rows of %d pixels for a %d-pixel window"), l.pitch_px, o->width);
-        return soft();
+        return soft_release();
     }
     /* The window: the context's size, where GLOS likes, titled with the program's name. */
     name_of(name, sizeof name);
@@ -438,7 +455,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
         || block(l.heap_least, l.heap_most, &g_->b.heap_off, &hb) != 0) {
         rg_set_error(RG_COLD_STR("no VRAM for a %dx%dx%d window's buffers and texture heap"), o->width, o->height,
                      bpp);
-        return soft();
+        return soft_release();
     }
     if (!o->double_buffer)
         g_->b.back_off = g_->b.front_off;
@@ -450,6 +467,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     if (d->attach(&g_->b, o, out) != 0) {
         keep_why();
         d->dev->close();                /* (the device's close gives glwin's part and the lock back) */
+        rg_glos_call(GLOS_DRAW_GPU_UNLOCK, (void *)(uintptr_t)GLOS_GPU_RELEASE);
         pre_ = PRE_SOFT;
         return RG_GLWIN_SOFT;
     }
@@ -459,6 +477,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
                      d->dev->name, r, g_->scr.bpp, (unsigned long)g_->scr.off, g_->scr.pitch_bytes);
         keep_why();
         d->dev->close();
+        rg_glos_call(GLOS_DRAW_GPU_UNLOCK, (void *)(uintptr_t)GLOS_GPU_RELEASE);
         pre_ = PRE_SOFT;
         return RG_GLWIN_SOFT;
     }
@@ -499,9 +518,10 @@ RG_COLD void rg_glwin_close(int unlock)
     if (g_ && g_->window) {
         if (rg_lock.on && *rg_lock.held)
             g_->d->dev->win->present_fence();   /* (the engine idle before its blocks go) */
-        RG_INFO(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu again=%lu same=%lu rects=%lu room=%lu/%lu "
+        RG_INFO(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu again=%lu same=%lu rects=%lu room=%lu/%lu no_gpu=%lu "
                             "lock_moved=%lu errors=%lu/%lu/%lu/%lu/%lu"), g_->st.presents, g_->st.obscured,
-                g_->st.again, g_->st.same, g_->st.rects, g_->st.room_grown, g_->st.room_winvram, g_->st.lock_moved,
+                g_->st.again, g_->st.same, g_->st.rects, g_->st.room_grown, g_->st.room_end, g_->st.no_gpu,
+                g_->st.lock_moved,
                 g_->st.copy_errors, g_->st.fence_errors, g_->st.begin_errors, g_->st.end_errors,
                 g_->st.drain_errors);
     }

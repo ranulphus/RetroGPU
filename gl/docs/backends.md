@@ -115,8 +115,11 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     - **at each swap:** the frame drained, `DRAW_PRESENT_BEGIN`, the device's copies (`rg_win_hooks.present_copy`,
       `hal/src/rg/win_*.c`) and its fence, `DRAW_PRESENT_END` naming the block just presented (GLOS's source for
       exposes), then the device's flip. Nothing else between BEGIN and END. A covered window copies nothing;
-      rectangles that don't fit get a bigger buffer once, then that frame goes by `DRAW_WINVRAM`; the GPU lock's
-      `lost` resynchronises the device before BEGIN.
+      rectangles that don't fit get a bigger buffer once. After a covered window, rectangles that still don't fit or
+      any refused BEGIN (`GLOS_E_NO_GPU` once the desktop's depth changed: rendering goes on), END outside a present
+      names the front block and GLOS fills the window from it with the CPU, on every card. The GPU lock's `lost`
+      resynchronises the device before BEGIN. A refusal after `DRAW_GPU` said yes gives the card back
+      (`DRAW_GPU_UNLOCK` with `GLOS_GPU_RELEASE`).
     - **On the Matrox, opt-in:** `DGL_GLWIN=present` (`hal/src/rg/mga_glwin.c`), on 16- and 32-bit desktops. The
       compositor's window (`DRAW_WINVRAM`, `hal/src/rg/mga_glos.c`) stays the default and the fallback. The other
       cards follow at W2-W6 (their attached opens); until then their windows stay software ones.
