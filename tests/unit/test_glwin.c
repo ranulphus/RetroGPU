@@ -1,0 +1,685 @@
+/* test_glwin.c - the present path every device shares (hal/src/rg/glwin.c; the windowed-GL plan, W0-W1; GLOS's
+ * docs/v1/glwin-api.md) against a fake GLOS and a fake device: the pre-flight and the open (the blocks in the screen's
+ * format), a swap's order (the drain before BEGIN, nothing but the device's copies and fence between BEGIN and END,
+ * END naming the block just presented), OBSCURED, PRESENT_SAME, GLOS_E_ROOM's retry and its DRAW_WINVRAM fallback,
+ * `lost` and the device's resync, the lock moving inside BEGIN, the close giving everything back, and each refusal
+ * that sends the program to the software window. GLOS's calls are this file's (glos.c built with RG_GLOS_FAKE keeps
+ * only the lock's slow path, rg_gpu_slow, which is under test too). */
+#include "unit.h"
+#include "rg/glwin.h"
+#include <stdint.h>
+#include <stdlib.h>
+
+#if !defined(RG_GLOS_CALLS) || !defined(GLOS_DRAW_PRESENT_BEGIN)
+
+int unit_main(void)
+{
+    printf("test_glwin: SKIP (no GLOS header with API 2.28's present: GLOS's checkout in config.mk)\n");
+    return 0;
+}
+
+#else
+
+/* ---- The event log: GLOS's calls and the device's work, in order ---------- */
+static char ev[4096];
+static void note(const char *s)
+{
+    if (strlen(ev) + strlen(s) + 2 < sizeof ev) {
+        if (ev[0])
+            strcat(ev, " ");
+        strcat(ev, s);
+    }
+}
+
+/* ---- The fake GLOS -------------------------------------------------------- */
+#define WINDOW 77u
+static struct glos_gpu_share share;
+static uint8_t regs[64], vram_view[16];
+static struct {
+    unsigned machine;
+    int listed;                         /* VERSION lists DRAW 12 and 13 */
+    int init_err, init_why, gpu_err, gpuwin, win_err;
+    unsigned vendor;
+    struct glos_format fmt;
+    unsigned surf_off, surf_pitch;
+    int surf_w, surf_h;
+    unsigned vram_blocks;               /* how many blocks it will lend */
+    unsigned next_off, live[8], nlive;
+    int window_open, shows, locks, unlocks, winvrams;
+    /* BEGIN's answers */
+    unsigned gen, flags;
+    int origin_x, origin_y;
+    struct glos_rect_xywh rects[64];
+    unsigned n_rects;
+    int begin_err, room_always, take_lock_in_begin;
+    unsigned gen_in, room_in;           /* what the last BEGIN was given */
+    int presenting;                     /* a present open (BEGIN without OBSCURED or ROOM, until END) */
+    int calls_in_present;               /* GLOS calls other than END while it was */
+    unsigned end_gen, end_front, end_pitch, ends;
+    unsigned winvram_off;
+} G;
+
+/* DS offsets: tokens for the pointers glwin.c gives (a 64-bit host's pointers don't fit GLOS's 32-bit fields) */
+static const void *ds_tab[16];
+unsigned rg_glos_ds(const void *p)
+{
+    unsigned i;
+    for (i = 0; i < 16 && ds_tab[i] && ds_tab[i] != p; i++)
+        ;
+    if (i == 16)
+        return 0;
+    ds_tab[i] = p;
+    return (i + 1) << 12;
+}
+static void *ds_ptr(unsigned off) { return off >> 12 && off >> 12 <= 16 ? (void *)ds_tab[(off >> 12) - 1] : NULL; }
+
+unsigned rg_glos_caps(void) { return G.machine; }
+void *rg_glos_ptr(unsigned linear)
+{
+    return linear == 0x1000 ? (void *)regs : linear == 0x2000 ? (void *)vram_view : linear == 0x3000 ? (void *)&share
+         : NULL;
+}
+int rg_glos_full(unsigned glos_flags, int w, int h) { (void)glos_flags, (void)w, (void)h; return 0; }
+
+int rg_glos_call(unsigned fn, void *s)
+{
+    unsigned i;
+    if (G.presenting && fn != GLOS_DRAW_PRESENT_END) {
+        G.calls_in_present++;
+        return GLOS_E_REFUSED;
+    }
+    if (fn == GLOS_CORE_VERSION) {
+        struct glos_version *v = s;
+        v->major = GLOS_MAJOR, v->minor = 24, v->machine = G.machine;
+        if (G.listed) {
+            v->functions[GLOS_AREA_DRAW][0] |= 1u << 12;
+            v->functions[GLOS_AREA_DRAW][0] |= 1u << 13;
+        }
+        note("VERSION");
+        return 0;
+    }
+    if (fn == GLOS_CORE_INIT) {
+        ((struct glos_init *)s)->why = (unsigned)G.init_why;
+        note("INIT");
+        return G.init_err;
+    }
+    if (fn == GLOS_DRAW_GPU) {
+        struct glos_gpu *g = s;
+        note("GPU");
+        if (g->size != sizeof *g)
+            return GLOS_E_ARGUMENT;
+        if (G.gpu_err)
+            return G.gpu_err;
+        g->device = 0x0525, g->revision = 3, g->vram = 32u << 20;
+        g->regs = 0x1000, g->base = 0x2000, g->share = 0x3000;
+        g->vendor = G.vendor, g->regs_bytes = 16384;
+        g->surf_offset = G.surf_off, g->surf_pitch = G.surf_pitch, g->surf_w = G.surf_w, g->surf_h = G.surf_h;
+        g->surf_format = G.fmt;
+        g->gpuwin = (unsigned)G.gpuwin;
+        return 0;
+    }
+    if (fn == GLOS_WIN_CREATE) {
+        note("WIN");
+        if (G.win_err)
+            return G.win_err;
+        ((struct glos_win_create *)s)->handle = WINDOW;
+        G.window_open = 1;
+        return 0;
+    }
+    if (fn == GLOS_WIN_SHOW) {
+        G.shows++;
+        return 0;
+    }
+    if (fn == GLOS_CORE_CLOSE) {
+        note("CLOSE");
+        if (((struct glos_close *)s)->handle == WINDOW)
+            G.window_open = 0;
+        return 0;
+    }
+    if (fn == GLOS_DRAW_VRAM) {
+        struct glos_vram *v = s;
+        if (v->op == 1) {
+            note("FREE");
+            for (i = 0; i < G.nlive; i++)
+                if (G.live[i] == v->offset) {
+                    G.live[i] = G.live[--G.nlive];
+                    return 0;
+                }
+            return GLOS_E_ARGUMENT;
+        }
+        note("VRAM");
+        if (!G.vram_blocks || G.nlive == 8 || v->align < 4096)
+            return GLOS_E_MEMORY;
+        G.vram_blocks--;
+        v->offset = G.next_off;
+        v->bytes = v->most ? v->most : v->least;
+        G.next_off = (G.next_off + v->bytes + 4095u) & ~4095u;
+        G.live[G.nlive++] = v->offset;
+        return 0;
+    }
+    if (fn == GLOS_DRAW_GPU_LOCK) {
+        note("LOCK");
+        G.locks++;
+        share.held = 1;
+        return 0;
+    }
+    if (fn == GLOS_DRAW_GPU_UNLOCK) {
+        note("UNLOCK");
+        G.unlocks++;
+        share.held = 0;
+        return 0;
+    }
+    if (fn == GLOS_DRAW_WINVRAM) {
+        note("WINVRAM");
+        G.winvrams++;
+        G.winvram_off = ((struct glos_winvram *)s)->offset;
+        return 0;
+    }
+    if (fn == GLOS_DRAW_PRESENT_BEGIN) {
+        struct glos_present_begin *b = s;
+        note("BEGIN");
+        G.gen_in = b->gen, G.room_in = b->room;
+        if (G.begin_err)
+            return G.begin_err;
+        b->flags = G.flags;
+        b->origin_x = G.origin_x, b->origin_y = G.origin_y;
+        b->surf_offset = G.surf_off, b->surf_pitch = G.surf_pitch, b->surf_w = G.surf_w, b->surf_h = G.surf_h;
+        b->surf_format = G.fmt;
+        if (G.flags & GLOS_PRESENT_OBSCURED) {
+            b->gen = G.gen, b->n_rects = 0;
+            return 0;
+        }
+        if (G.room_always || G.n_rects > b->room) {
+            b->n_rects = G.room_always ? b->room + 1 : G.n_rects;
+            return GLOS_E_ROOM;
+        }
+        if (b->gen == G.gen && b->gen)
+            b->flags |= GLOS_PRESENT_SAME;      /* (the rectangles not written again) */
+        else
+            memcpy(ds_ptr(b->rects), G.rects, G.n_rects * sizeof G.rects[0]);
+        b->gen = G.gen;
+        b->n_rects = G.n_rects;
+        G.presenting = 1;
+        if (G.take_lock_in_begin)
+            share.held = 0, share.lost++;       /* (a GLOS that broke the rule: the lock moved inside BEGIN) */
+        return 0;
+    }
+    if (fn == GLOS_DRAW_PRESENT_END) {
+        struct glos_present_end *e = s;
+        note("END");
+        G.presenting = 0;
+        G.ends++;
+        G.end_gen = e->gen, G.end_front = e->front_offset, G.end_pitch = e->front_pitch;
+        return 0;
+    }
+    note("?");
+    return GLOS_E_FUNCTION;
+}
+
+int rg_glos_win_create(void *w, unsigned glos_flags, int *full)
+{
+    (void)glos_flags, (void)full;
+    return rg_glos_call(GLOS_WIN_CREATE, w);
+}
+
+/* ---- The fake device ------------------------------------------------------ */
+static struct {
+    int chip_ret, probe_ret, copy_ret, sync_ret;
+    int in_flight;                      /* drawing queued and not finished */
+    int resyncs, closes, copies, probes, bad_copies;
+    rg_glwin_blocks b;
+    int front_is_a, attached;
+    struct { int x, y, w, h, dx, dy; uint32_t src; } copy[64];
+} D;
+
+static void d_resync(void) { D.resyncs++; note("RESYNC"); }
+static int d_present_copy(const rg_surface *src, const rg_screen *dst, int x, int y, int w, int h, int dx, int dy)
+{
+    int r = rg_present_format(src, dst);
+    if (!w && !h) {
+        D.probes++;
+        return r ? r : D.probe_ret;
+    }
+    if (!G.presenting || D.in_flight)
+        D.bad_copies++;                 /* (outside a present, or drawing still in flight) */
+    note("COPY");
+    if (D.copies < 64) {
+        D.copy[D.copies].x = x, D.copy[D.copies].y = y, D.copy[D.copies].w = w, D.copy[D.copies].h = h;
+        D.copy[D.copies].dx = dx, D.copy[D.copies].dy = dy, D.copy[D.copies].src = src->off;
+    }
+    D.copies++;
+    return r ? r : D.copy_ret;
+}
+static int d_present_fence(void) { note("FENCE"); return 0; }
+static const rg_win_hooks d_win = { d_resync, d_present_copy, d_present_fence };
+
+static int d_surface(int which, rg_surface *s)
+{
+    if (!D.attached)
+        return -1;
+    s->off = (which == RG_SURF_FRONT) == D.front_is_a ? D.b.front_off : D.b.back_off;
+    s->pitch_bytes = D.b.pitch_px * D.b.bpp / 8;
+    s->bpp = D.b.bpp;
+    s->width = D.b.width;
+    s->height = D.b.height;
+    return 0;
+}
+static int d_sync(void) { note("SYNC"); D.in_flight = 0; return D.sync_ret; }
+static void d_close(void)
+{
+    D.closes++;
+    D.attached = 0;
+    rg_glwin_close(1);
+}
+static const rg_device d_dev = { .name = "fake", .surface = d_surface, .sync = d_sync, .close = d_close,
+                                 .win = &d_win };
+
+static int d_chip(const rg_glwin_gpu *g, int bpp)
+{
+    (void)bpp;
+    if (D.chip_ret)
+        rg_set_error("not this chip (%04x)", g->device);
+    return D.chip_ret;
+}
+static int d_layout(const rg_open *o, int bpp, rg_glwin_layout *l)
+{
+    l->pitch_px = (o->width + 31) & ~31;
+    l->depth_bytes = o->depth_bits ? (bpp == 32 ? 4 : 2) : 0;
+    l->heap_least = 256u << 10, l->heap_most = 1u << 20;
+    return 0;
+}
+static int d_attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened *out)
+{
+    D.b = *b;
+    D.front_is_a = 1;
+    D.attached = 1;
+    RG_GPU_ENTER();                     /* (as a device's engine_init: the lock taken) */
+    out->width = o->width, out->height = o->height, out->color_bits = b->bpp;
+    return 0;
+}
+static const rg_glwin_dev dev = { &d_dev, d_chip, d_layout, d_attach };
+
+/* The device's swap: the finished frame presented, then front and back exchanged. */
+static void swap(void)
+{
+    rg_surface s;
+    d_surface(RG_SURF_BACK, &s);
+    rg_glwin_present(&s);
+    note("FLIP");
+    D.front_is_a = !D.front_is_a;
+    RG_GPU_QUIET();
+}
+
+/* ---- Set-up --------------------------------------------------------------- */
+static int lost_calls, warns;
+static void on_lost(void) { lost_calls++; }
+static void logger(const char *line) { if (!strncmp(line, "DGL-WARN", 8)) warns++; }
+
+static void reset(int bpp)
+{
+    rg_glwin_close(1);
+    memset(&G, 0, sizeof G);
+    memset(&D, 0, sizeof D);
+    memset(&share, 0, sizeof share);
+    memset(&rg_lock, 0, sizeof rg_lock);
+    rg_lock.on_lost = on_lost;
+    lost_calls = warns = 0;
+    G.machine = GLOS_MACHINE_GPUWIN | GLOS_MACHINE_DESKTOP;
+    G.listed = 1;
+    G.gpuwin = 1;
+    G.vendor = 0x102B;
+    G.vram_blocks = 8;
+    G.next_off = 0x400000;
+    G.surf_off = 0, G.surf_w = 1024, G.surf_h = 768;
+    G.fmt.bpp = (unsigned)bpp;
+    if (bpp == 32) {
+        G.surf_pitch = 4096;
+        G.fmt.rpos = 16, G.fmt.rsize = 8, G.fmt.gpos = 8, G.fmt.gsize = 8, G.fmt.bpos = 0, G.fmt.bsize = 8;
+    } else {
+        G.surf_pitch = 2048;
+        G.fmt.rpos = 11, G.fmt.rsize = 5, G.fmt.gpos = 5, G.fmt.gsize = 6, G.fmt.bpos = 0, G.fmt.bsize = 5;
+    }
+    G.gen = 5;
+    G.origin_x = 90, G.origin_y = 40;
+    G.rects[0].x = 90, G.rects[0].y = 40, G.rects[0].w = 640, G.rects[0].h = 200;   /* (the window's top) */
+    G.rects[1].x = 300, G.rects[1].y = 240, G.rects[1].w = 430, G.rects[1].h = 280; /* (right of a window over it) */
+    G.n_rects = 2;
+    ev[0] = 0;
+}
+
+static rg_open args(void)
+{
+    rg_open o;
+    memset(&o, 0, sizeof o);
+    o.width = 640, o.height = 480, o.double_buffer = 1, o.depth_bits = 16, o.color_bits = 16;
+    return o;
+}
+
+static int open_ok(void)
+{
+    rg_open o = args();
+    rg_opened out;
+    return rg_glwin_open(&dev, &o, &out);
+}
+
+/* ---- The tests ------------------------------------------------------------ */
+
+static void test_open(int bpp)
+{
+    rg_open o;
+    rg_opened out;
+    uint32_t colour = 640u * 480u * (unsigned)(bpp / 8), depth = 640u * 480u * (bpp == 32 ? 4u : 2u);
+    reset(bpp);
+    o = args();
+    CHECK_EQ(rg_glwin_open(&dev, &o, &out), 0);
+    CHECK(rg_glwin_on());
+    /* the pre-flight, the window, the four blocks (front, back, depth, heap), the lock, the first present */
+    CHECK_STR(ev, "VERSION INIT GPU WIN VRAM VRAM VRAM VRAM LOCK RESYNC FENCE BEGIN COPY COPY FENCE END");
+    CHECK_EQ(G.nlive, 4);
+    CHECK_EQ(D.b.bpp, bpp);                     /* the blocks in the screen's own format */
+    CHECK_EQ(D.b.pitch_px, 640);
+    CHECK_EQ(D.b.front_off, 0x400000);
+    CHECK_EQ(D.b.back_off, (0x400000 + colour + 4095u) & ~4095u);
+    CHECK_EQ(D.b.z_off, (D.b.back_off + colour + 4095u) & ~4095u);
+    CHECK_EQ(D.b.heap_off, (D.b.z_off + depth + 4095u) & ~4095u);
+    CHECK_EQ(D.b.heap_end, D.b.heap_off + (1u << 20));
+    CHECK_EQ(out.window, WINDOW);
+    CHECK_EQ(out.color_bits, bpp);
+    CHECK_STR(out.fit, "window");
+    CHECK(rg_lock.on && rg_lock.held == &share.held && rg_lock.resync == d_resync);
+    CHECK_EQ(G.locks, 1);
+    CHECK_EQ(D.resyncs, 1);                     /* (the first RG_GPU_ENTER resynchronises) */
+    CHECK_EQ(D.probes, 1);                      /* (the copy's format and alignment checked on this screen) */
+    CHECK_EQ(G.shows, 1);
+    CHECK_EQ(G.end_front, D.b.front_off);       /* (the cleared front: GLOS's source for exposes from the start) */
+    CHECK_EQ(G.end_pitch, 640u * (unsigned)(bpp / 8));
+    CHECK_EQ(share.quiet, 1);
+    CHECK_EQ(D.bad_copies, 0);
+    CHECK_EQ(G.calls_in_present, 0);
+}
+
+static void test_swap_order(void)
+{
+    rg_glwin_stats st;
+    uint32_t back;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    back = D.b.back_off;
+    ev[0] = 0;
+    D.copies = 0;
+    D.in_flight = 1;                            /* (the frame drawn, not finished) */
+    swap();
+    /* the drain before BEGIN; between BEGIN and END the copies and the fence alone; the flip after END */
+    CHECK_STR(ev, "SYNC BEGIN COPY COPY FENCE END FLIP");
+    CHECK_EQ(G.calls_in_present, 0);
+    CHECK_EQ(D.bad_copies, 0);
+    CHECK_EQ(G.gen_in, 5);                      /* (the generation the open's present saw) */
+    CHECK_EQ(G.end_gen, 5);
+    CHECK_EQ(G.end_front, back);                /* END names the block just presented */
+    CHECK_EQ(G.end_pitch, 1280);
+    /* each rectangle from the back block at (rect - origin) to the screen at the rectangle */
+    CHECK(D.copy[0].src == back && D.copy[0].x == 0 && D.copy[0].y == 0 && D.copy[0].w == 640 && D.copy[0].h == 200);
+    CHECK(D.copy[0].dx == 90 && D.copy[0].dy == 40);
+    CHECK(D.copy[1].x == 210 && D.copy[1].y == 200 && D.copy[1].w == 430 && D.copy[1].h == 280);
+    CHECK(D.copy[1].dx == 300 && D.copy[1].dy == 240);
+    CHECK_EQ(share.quiet, 1);
+    /* the next swap presents the other block */
+    ev[0] = 0;
+    swap();
+    CHECK_EQ(G.end_front, D.b.front_off);
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.presents, 3);
+    CHECK_EQ(st.same, 2);                       /* (the generation unchanged: GLOS didn't write the rectangles again) */
+    CHECK_EQ(st.rects, 6);
+}
+
+static void test_same_and_gen(void)
+{
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    /* GLOS's generation moves (a window moved over it): new rectangles, written, used */
+    G.gen = 6;
+    G.rects[0].x = 90, G.rects[0].y = 40, G.rects[0].w = 100, G.rects[0].h = 100;
+    G.n_rects = 1;
+    D.copies = 0;
+    swap();
+    CHECK_EQ(G.gen_in, 5);
+    CHECK_EQ(D.copies, 1);
+    CHECK_EQ(D.copy[0].w, 100);
+    /* the same generation: GLOS says SAME and writes nothing; the rectangles held are used */
+    G.rects[0].w = 999;                         /* (what GLOS would write, if it did) */
+    D.copies = 0;
+    swap();
+    CHECK_EQ(G.gen_in, 6);
+    CHECK_EQ(D.copies, 1);
+    CHECK_EQ(D.copy[0].w, 100);
+}
+
+static void test_obscured(void)
+{
+    rg_glwin_stats st;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    G.flags = GLOS_PRESENT_OBSCURED;
+    ev[0] = 0;
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN END FLIP");       /* no copies, no fence; END names the front */
+    CHECK_EQ(G.end_front, D.b.back_off);
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.obscured, 1);
+    /* shown again with PRESENT_AGAIN: the whole frame, as every present */
+    G.flags = GLOS_PRESENT_AGAIN;
+    G.gen = 7;
+    D.copies = 0;
+    swap();
+    CHECK_EQ(D.copies, 2);
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.again, 1);
+}
+
+static void test_room(void)
+{
+    rg_glwin_stats st;
+    unsigned i;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    /* 20 rectangles, room for 16: the buffer grown once, BEGIN again, all copied */
+    G.gen = 8;
+    G.n_rects = 20;
+    for (i = 0; i < 20; i++)
+        G.rects[i].x = 90, G.rects[i].y = 40 + (int)i * 10, G.rects[i].w = 640, G.rects[i].h = 10;
+    ev[0] = 0;
+    D.copies = 0;
+    swap();
+    CHECK(!strncmp(ev, "SYNC BEGIN BEGIN COPY", 21));
+    CHECK_EQ(G.gen_in, 0);                      /* (the second BEGIN holds no generation's rectangles) */
+    CHECK(G.room_in >= 20);
+    CHECK_EQ(D.copies, 20);
+    CHECK_EQ(G.calls_in_present, 0);
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.room_grown, 1);
+    /* never room enough: that frame through DRAW_WINVRAM, no present opened, no END */
+    G.room_always = 1;
+    ev[0] = 0;
+    warns = 0;
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN BEGIN WINVRAM FLIP");
+    CHECK_EQ(G.winvram_off, D.b.front_off);     /* (the block just finished: the flip came after) */
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.room_winvram, 1);
+    CHECK_EQ(G.calls_in_present, 0);
+}
+
+static void test_lost(void)
+{
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    /* someone else had the engine since (a session, GLOS's settle): resynchronised before BEGIN */
+    share.held = 0;
+    share.lost++;
+    D.resyncs = 0;
+    lost_calls = 0;
+    ev[0] = 0;
+    swap();
+    CHECK(!strncmp(ev, "LOCK RESYNC SYNC BEGIN", 22));
+    CHECK_EQ(D.resyncs, 1);
+    CHECK_EQ(lost_calls, 1);                    /* (GL's state written again) */
+    CHECK_EQ(rg_lock.resyncs, 2);
+    /* the lock moving inside BEGIN (a GLOS breaking the rule): no copies, no GLOS call before END */
+    G.take_lock_in_begin = 1;
+    ev[0] = 0;
+    D.copies = 0;
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN END FLIP");
+    CHECK_EQ(D.copies, 0);
+    CHECK_EQ(G.calls_in_present, 0);
+    G.take_lock_in_begin = 0;
+    ev[0] = 0;
+    swap();                                     /* (the next swap: the lock taken again, resynchronised) */
+    CHECK(!strncmp(ev, "LOCK RESYNC SYNC BEGIN COPY", 27));
+    CHECK_EQ(G.gen_in, 0);                      /* (and the rectangles asked for again) */
+}
+
+static void test_begin_error(void)
+{
+    rg_glwin_stats st;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    G.begin_err = GLOS_E_REFUSED;
+    ev[0] = 0;
+    swap();
+    CHECK_STR(ev, "SYNC BEGIN FLIP");           /* no present open: no END */
+    rg_glwin_get_stats(&st);
+    CHECK_EQ(st.begin_errors, 1);
+}
+
+static void test_close(void)
+{
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    ev[0] = 0;
+    rg_glwin_close(1);
+    /* the engine idle, then the blocks, the window and the lock given back */
+    CHECK_STR(ev, "FENCE FREE FREE FREE FREE CLOSE UNLOCK");
+    CHECK_EQ(G.nlive, 0);
+    CHECK(!G.window_open);
+    CHECK(!rg_lock.on);
+    CHECK(!rg_glwin_on());
+    rg_glwin_close(1);                          /* (twice: nothing) */
+    CHECK_EQ(G.unlocks, 1);
+    /* single-buffered: three blocks, the one colour buffer presented */
+    reset(16);
+    {
+        rg_open o = args();
+        rg_opened out;
+        o.double_buffer = 0;
+        CHECK_EQ(rg_glwin_open(&dev, &o, &out), 0);
+        CHECK_EQ(G.nlive, 3);
+        CHECK_EQ(D.b.back_off, D.b.front_off);
+        swap();
+        CHECK_EQ(G.end_front, D.b.front_off);
+    }
+}
+
+/* Each refusal: RG_GLWIN_SOFT, nothing left open (no blocks, no window, no lock), the reason kept, asked again the
+   same answer without asking GLOS again. */
+static void refused(const char *what, const char *why_has)
+{
+    rg_open o = args();
+    rg_opened out;
+    int r = rg_glwin_open(&dev, &o, &out), bpp;
+    if (r != RG_GLWIN_SOFT)
+        fprintf(stderr, "refusal %s: %d\n", what, r);
+    CHECK_EQ(r, RG_GLWIN_SOFT);
+    CHECK_EQ(G.nlive, 0);
+    CHECK(!G.window_open);
+    CHECK(!rg_glwin_on());
+    CHECK(!rg_lock.on);
+    CHECK_EQ(G.locks, G.unlocks);
+    if (!strstr(rg_glwin_why(), why_has))
+        fprintf(stderr, "refusal %s: why \"%s\"\n", what, rg_glwin_why());
+    CHECK(strstr(rg_glwin_why(), why_has) != NULL);
+    ev[0] = 0;
+    CHECK_EQ(rg_glwin_preflight(&dev, &bpp), RG_GLWIN_SOFT);
+    CHECK_STR(ev, "");
+    warns = 0;
+    rg_glwin_refused("the software window");
+    CHECK_EQ(warns, 1);                         /* (one DGL-WARN line) */
+}
+
+static void test_refusals(void)
+{
+    int bpp;
+    reset(16);
+    G.machine = GLOS_MACHINE_DESKTOP | GLOS_MACHINE_GLWIN;
+    refused("no GPUWIN", "GPUWIN");
+    CHECK(!strstr(ev, "INIT"));
+    reset(16);
+    G.listed = 0;                               /* (2.28's definitions, GLOS's calls not there yet) */
+    refused("DRAW 12 not listed", "DRAW_PRESENT not listed");
+    reset(16);
+    G.gpu_err = GLOS_E_NO_GPU;
+    refused("GLOS_E_NO_GPU", "GLOS_E_NO_GPU");
+    reset(16);
+    G.gpuwin = 0;
+    refused("gpuwin 0", "gpuwin 0");
+    reset(16);
+    G.fmt.rpos = 10, G.fmt.gsize = 5;           /* (a 555 desktop) */
+    refused("555", "565 or x888");
+    reset(16);
+    D.chip_ret = -1;
+    refused("chip", "not this chip");
+    reset(16);
+    G.vram_blocks = 2;                          /* (front and back, then no more) */
+    refused("VRAM", "no VRAM");
+    CHECK(strstr(ev, "FREE FREE CLOSE") != NULL || G.nlive == 0);
+    reset(16);
+    D.probe_ret = RG_PRESENT_EALIGN;            /* (the device's engine can't reach this screen) */
+    refused("probe", "can't take this screen");
+    CHECK_EQ(D.closes, 1);
+    /* not to be an app: 1, the screen as on DOS */
+    reset(16);
+    G.init_err = GLOS_E_INIT, G.init_why = GLOS_WHY_NESTED;
+    CHECK_EQ(open_ok(), 1);
+    CHECK_EQ(rg_glwin_preflight(&dev, &bpp), 1);
+    /* an app already (dglInit after dglShutdown): fine */
+    reset(16);
+    G.init_err = GLOS_E_INIT, G.init_why = GLOS_WHY_ALREADY;
+    CHECK_EQ(open_ok(), 0);
+    /* no window of that size: an error, not a refusal */
+    reset(16);
+    {
+        rg_open o = args();
+        rg_opened out;
+        o.width = 0;
+        CHECK_EQ(rg_glwin_open(&dev, &o, &out), -1);
+    }
+    /* a refusal is kept until a window that presents closes: the pre-flight asks GLOS again after */
+    reset(16);
+    CHECK_EQ(rg_glwin_preflight(&dev, &bpp), 0);
+    CHECK_EQ(bpp, 16);
+    ev[0] = 0;
+    CHECK_EQ(rg_glwin_preflight(&dev, &bpp), 0);
+    CHECK_STR(ev, "");                          /* (kept for the open) */
+    CHECK_EQ(open_ok(), 0);
+    CHECK(!strncmp(ev, "WIN VRAM", 8));         /* (the open used the pre-flight's answer) */
+}
+
+int unit_main(void)
+{
+    rg_set_log(logger);
+    test_open(16);
+    test_open(32);
+    test_swap_order();
+    test_same_and_gen();
+    test_obscured();
+    test_room();
+    test_lost();
+    test_begin_error();
+    test_close();
+    test_refusals();
+    reset(16);
+    return 0;
+}
+
+#endif

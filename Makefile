@@ -168,7 +168,8 @@ build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
             hal/src/rg/savage.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c \
-            hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c
+            hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c \
+            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@

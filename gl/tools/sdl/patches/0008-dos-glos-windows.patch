@@ -116,7 +116,7 @@ new file mode 100644
 index 0000000..881fcdb
 --- /dev/null
 +++ m/src/core/dos/SDL_glos.h
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,231 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
@@ -172,6 +172,7 @@ index 0000000..881fcdb
 +#define GLOS_WHY_ALREADY 1
 +
 +#define GLOS_MACHINE_GPU 1
++#define GLOS_MACHINE_GPUWIN 32 // (API 2.28: windows the program presents itself, on a 16- or 32-bit desktop)
 +#define GLOS_MACHINE_GLWIN 2
 +#define GLOS_MACHINE_AUDIO 4
 +
@@ -440,7 +441,7 @@ new file mode 100644
 index 0000000..11121c7
 --- /dev/null
 +++ m/src/video/dos/SDL_glosvideo.c
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,646 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
@@ -465,9 +466,10 @@ index 0000000..11121c7
 +// The "glos" video driver: windows on a GLOS desktop (GLOS's PRD §10.4).
 +//
 +// Under GLOS, with a desktop that can show OpenGL in a window (a Matrox card
-+// at 16 bits a pixel: GLOS_MACHINE_GLWIN), a program gets windows instead of the
++// at 16 bits a pixel: GLOS_MACHINE_GLWIN; or, API 2.28, a 16- or 32-bit desktop
++// on a card whose engine can present: GLOS_MACHINE_GPUWIN), a program gets windows instead of the
 +// screen and becomes a GLOS app. A software window's pixels are GLOS's (the
-+// desktop's format, RGB565), mapped into the program: SDL draws there and
++// desktop's format, RGB565 or XRGB8888), mapped into the program: SDL draws there and
 +// says where (DRAW's PRESENT). An OpenGL window is DOS-GL's (dglInit opens
 +// it at context creation, of the window's size). Keys, the mouse, focus,
 +// size and close requests come as GLOS events. A "fullscreen" window is a
@@ -498,6 +500,7 @@ index 0000000..11121c7
 +                                     { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 1024 } };
 +
 +static int glos_desk_w, glos_desk_h;
++static SDL_PixelFormat glos_desk_format = SDL_PIXELFORMAT_RGB565; // (the desktop's: its windows' pixels)
 +
 +static bool GLOS_SetRelativeMouseMode(bool enabled);
 +
@@ -522,14 +525,15 @@ index 0000000..11121c7
 +    }
 +    SDL_zero(scr);
 +    scr.size = sizeof(scr);
-+    if (GLOS_Call(GLOS_DRAW_SCREEN, &scr) != 0 || scr.format.bpp != 16) {
-+        return SDL_SetError("GLOS: no 16-bit desktop");
++    if (GLOS_Call(GLOS_DRAW_SCREEN, &scr) != 0 || (scr.format.bpp != 16 && scr.format.bpp != 32)) {
++        return SDL_SetError("GLOS: no 16- or 32-bit desktop");
 +    }
++    glos_desk_format = scr.format.bpp == 32 ? SDL_PIXELFORMAT_XRGB8888 : SDL_PIXELFORMAT_RGB565;
 +    glos_desk_w = scr.work_w; // (the screen less the task bar: what a window can fill)
 +    glos_desk_h = scr.work_h;
 +
 +    SDL_zero(mode);
-+    mode.format = SDL_PIXELFORMAT_RGB565;
++    mode.format = glos_desk_format;
 +    mode.w = scr.w;
 +    mode.h = scr.h;
 +    mode.pixel_density = 1.0f;
@@ -554,7 +558,7 @@ index 0000000..11121c7
 +            continue;
 +        }
 +        SDL_zero(mode);
-+        mode.format = SDL_PIXELFORMAT_RGB565;
++        mode.format = glos_desk_format;
 +        mode.w = glos_sizes[i][0];
 +        mode.h = glos_sizes[i][1];
 +        mode.pixel_density = 1.0f;
@@ -771,7 +775,7 @@ index 0000000..11121c7
 +    if (!GLOS_Pixels(window)) {
 +        return false;
 +    }
-+    *format = SDL_PIXELFORMAT_RGB565;
++    *format = glos_desk_format;
 +    *pixels = window->internal->glos_pixels;
 +    *pitch = window->internal->glos_pitch;
 +    return true;
@@ -1030,7 +1034,7 @@ index 0000000..11121c7
 +    if (want && SDL_strcasecmp(want, "glos") != 0) {
 +        return NULL; // (asked for another by name)
 +    }
-+    if (!(GLOS_Caps() & GLOS_MACHINE_GLWIN)) {
++    if (!(GLOS_Caps() & (GLOS_MACHINE_GLWIN | GLOS_MACHINE_GPUWIN))) {
 +        return NULL; // plain DOS, or a desktop that can't show this program: the vesa driver's screen
 +    }
 +    device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));

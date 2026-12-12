@@ -124,6 +124,10 @@ void *rg_glos_ptr(unsigned linear)      /* a linear address GLOS gave, as a near
 
 static RG_COLD void gpu_take(void) { rg_glos_call(GLOS_DRAW_GPU_LOCK, 0); }
 
+#elif defined(RG_GLOS_CALLS)    /* a host test's fake GLOS (rg/glos.h): GLOS's calls are the test's */
+
+static RG_COLD void gpu_take(void) { rg_glos_call(GLOS_DRAW_GPU_LOCK, 0); }
+
 #else   /* the rig and the host: no GLOS */
 
 static RG_COLD void gpu_take(void) { }  /* (the host's tests hold the page's `held` themselves) */

@@ -44,6 +44,10 @@ UNIT_test_rgpresent := hal/src/rg/rgpresent.c hal/src/rg/glos.c hal/src/rg/mem.c
 # (each family's window hooks against fake layers that log their calls)
 UNIT_test_winhooks := hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c hal/src/rg/win_radeon.c hal/src/rg/win_r128.c \
                       hal/src/rg/win_savage.c hal/src/rg/rgpresent.c
+# (the present path every device shares, against a fake GLOS and a fake device: GLOS's header from its checkout,
+# GLOS in config.mk; without it, or before its API 2.28, the test says SKIP)
+UNIT_test_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c
+UNIT_CFLAGS_test_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c

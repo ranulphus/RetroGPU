@@ -150,7 +150,7 @@
 +    if (want && SDL_strcasecmp(want, "glos") != 0) {
 +        return false; // (asked for another by name)
 +    }
-+    return (GLOS_Caps() & GLOS_MACHINE_GLWIN) != 0;
++    return (GLOS_Caps() & (GLOS_MACHINE_GLWIN | GLOS_MACHINE_GPUWIN)) != 0;
 +}
 +
  bool GLOS_BecomeApp(void)
@@ -158,7 +158,7 @@
      static GLOS_Init in;
 --- a/src/core/dos/SDL_glos.h
 +++ b/src/core/dos/SDL_glos.h
-@@ -56,6 +56,8 @@
+@@ -57,6 +57,8 @@
  #define GLOS_MACHINE_GLWIN 2
  #define GLOS_MACHINE_AUDIO 4
  
@@ -167,21 +167,21 @@
  #define GLOS_EV(area, n) ((unsigned short)(((unsigned)(area) << 8) | (unsigned)(n)))
  #define GLOS_EV_END GLOS_EV(0, 3)
  #define GLOS_EV_FOCUS GLOS_EV(1, 1)
-@@ -217,6 +219,11 @@
+@@ -218,6 +220,11 @@
  
  // What the machine can do (GLOS_MACHINE_), 0 without a GLOS that speaks API 2.0.
  extern unsigned GLOS_Caps(void);
 +// The minor version of the API 2 that GLOS speaks (0 without GLOS).
 +extern unsigned GLOS_Minor(void);
 +// Whether the program's windows come from GLOS (the glos video driver's condition: a desktop that can show it,
-+// GLOS_MACHINE_GLWIN, and no other video driver asked for by name).
++// GLOS_MACHINE_GLWIN or GPUWIN, and no other video driver asked for by name).
 +extern bool GLOS_WindowsFromGlos(void);
  // Function fn with its structure (NULL for a call that has none): 0, or
  // GLOS's error code.
  extern int GLOS_Call(unsigned fn, void *s);
 --- a/src/video/dos/SDL_glosvideo.c
 +++ b/src/video/dos/SDL_glosvideo.c
-@@ -583,12 +583,8 @@
+@@ -586,12 +586,8 @@
  static SDL_VideoDevice *GLOS_CreateDevice(void)
  {
      SDL_VideoDevice *device;
@@ -189,7 +189,7 @@
 -    if (want && SDL_strcasecmp(want, "glos") != 0) {
 -        return NULL; // (asked for another by name)
 -    }
--    if (!(GLOS_Caps() & GLOS_MACHINE_GLWIN)) {
+-    if (!(GLOS_Caps() & (GLOS_MACHINE_GLWIN | GLOS_MACHINE_GPUWIN))) {
 -        return NULL; // plain DOS, or a desktop that can't show this program: the vesa driver's screen
 +    if (!GLOS_WindowsFromGlos()) {
 +        return NULL; // plain DOS, a desktop that can't show this program, or another driver asked for: vesa's screen

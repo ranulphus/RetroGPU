@@ -105,7 +105,8 @@ step glide-checks          tools/dev make -s check-header check-exports check-cl
 step no-3dfx               python3 tools/ci/no_3dfx.py
 step loopa-cfgcheck        make -s loopa-cfgcheck
 step bench-check           make -s bench-check
-step tests-host            tools/dev make -s tests-host
+glos_inc=${GLOS:-$HOME/GLOS}; [ -d "$glos_inc/include/glos" ] || glos_inc=   # (test_glwin: GLOS's header, mounted)
+step tests-host            env ${glos_inc:+MGA_EXTRA_DIR=$glos_inc} tools/dev make -s tests-host ${glos_inc:+GLOS=$glos_inc}
 step hal-kernel-check      tools/dev make -s hal-kernel-check  # (the files GLOS's kernel builds, with its flags)
 step gl-build              make -s -C gl lib examples conform-dos
 step gl-tests-host         make -s -C gl tests-host
