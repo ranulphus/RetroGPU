@@ -54,6 +54,21 @@ build/host/libmgahal.a: $(HAL_HOST:%.c=build/host/%.o)
 	ar rcs $@ $^
 hal-host: build/host/libmgahal.a
 
+# The HAL's files GLOS's kernel builds for the windowed-GL plan (its own list of the HAL's files: GLOS's Makefile,
+# HAL_SRCS), compiled with the kernel's flags (its KCFLAGS: freestanding, no C library's headers, no FPU registers,
+# warnings as errors), so that a change here that would break GLOS's build fails in RetroGPU's host tier first.
+KERNEL_HAL_SRCS := hal/src/rg/vramres.c hal/src/rg/settle.c
+KERNEL_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
+                -fno-delete-null-pointer-checks -mgeneral-regs-only -O2 -Wall -Wextra -Werror -nostdinc \
+                -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Ihal/include -DMGA_GLOS=1
+build/kernel/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
+-include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
+.PHONY: hal-kernel-check
+
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
 
@@ -152,7 +167,8 @@ build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 # the table alone.
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
-            hal/src/rg/savage.c
+            hal/src/rg/savage.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c \
+            hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@

@@ -1,0 +1,417 @@
+/* test_vramres.c - what GLOS's kernel asks of the HAL for its VRAM manager on every card (rg/vramres.h, rg/settle.h;
+ * the windowed DOS-GL plan, W0): each family's reserved ranges (the numbers worked out from each layer's layout as its
+ * comments give it, not from its macros), the memory's size by each family's registers (the Matrox's probe on a
+ * 16 MB card mirrored in a 32 MB aperture, every word it wrote put back), and the engine's settle (idle, drained,
+ * reset, dead) on fake registers with a simulated clock. */
+#define _GNU_SOURCE
+#include "unit.h"
+#include "rg/vramres.h"
+#include "rg/settle.h"
+#include "mga/hal.h"
+#include "mga/sys.h"
+#include "tnt2/tnt2.h"
+#include "radeon/regs_radeon.h"
+#include "r128/regs_r128.h"
+#include "savage/regs_savage.h"
+#include "mga/regs_mga.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define MB (1u << 20)
+#define KB (1u << 10)
+
+/* ---- The HAL's state and the port, as this test gives them ------------------------------------------------- */
+
+mga_chip mga;
+volatile uint8_t *mga_fb;
+volatile uint8_t *mga_mmio;
+uint32_t sys_time_backs, sys_time_held;
+
+static uint64_t clock_us;               /* the simulated clock */
+static uint64_t idle_at = ~0ull;        /* when the fake engine goes idle by itself */
+static void (*become_idle)(void);       /* ... how */
+static void (*on_tick)(void);           /* (a test's own look at the registers as time passes) */
+static unsigned resets;                 /* engine_reset's calls (the Matrox) */
+
+static void tick(void)
+{
+    if (clock_us >= idle_at && become_idle) {
+        idle_at = ~0ull;                /* (before: become_idle may set the next) */
+        become_idle();
+    }
+    if (on_tick)
+        on_tick();
+}
+/* (a read of the clock as long as the 64 register reads settle.c makes between two: about 1 us each) */
+uint32_t sys_time_us(void) { clock_us += 64; tick(); return (uint32_t)clock_us; }
+void sys_delay_us(uint32_t us) { clock_us += us; tick(); }
+
+static uint8_t crx, srx, cr[256], sr[256];  /* the VGA's CRTC and sequencer, indexed */
+uint8_t sys_inb(uint16_t port)
+{
+    switch (port) {
+    case 0x3D4: return crx;
+    case 0x3D5: return cr[crx];
+    case 0x3C4: return srx;
+    case 0x3C5: return sr[srx];
+    default:    return 0xFF;
+    }
+}
+void sys_outb(uint16_t port, uint8_t v)
+{
+    switch (port) {
+    case 0x3D4: crx = v; break;
+    case 0x3D5: cr[crx] = v; break;
+    case 0x3C4: srx = v; break;
+    case 0x3C5: sr[srx] = v; break;
+    default:    break;
+    }
+}
+
+static int bm_log[8], bm_n;             /* the bus_master calls, in order */
+static void bus_master(int on) { if (bm_n < 8) bm_log[bm_n] = on; bm_n++; }
+
+#define REGS_BYTES (16u * MB)           /* (the NV's BAR0 reaches 0x800044) */
+static volatile uint32_t *regs;
+#define REG(o) regs[(o) / 4]
+
+static void fresh(void)
+{
+    memset((void *)regs, 0, REGS_BYTES);
+    idle_at = ~0ull;
+    become_idle = NULL;
+    on_tick = NULL;
+    bm_n = 0;
+    resets = 0;
+}
+
+/* ---- The reserved ranges ------------------------------------------------------------------------------------- */
+
+static int sorted_apart(const rg_range *r, int n, uint32_t vram)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        if (r[i].bytes == 0 || r[i].off + r[i].bytes > vram || r[i].off + r[i].bytes < r[i].off || !r[i].what)
+            return 0;
+        if (i && r[i].off < r[i - 1].off + r[i - 1].bytes)
+            return 0;
+    }
+    return 1;
+}
+
+static void test_reserved(void)
+{
+    rg_range r[8];
+    int n;
+    /* The Matrox cards: nothing; a Matrox ID the HAL doesn't know: unknown. */
+    CHECK_EQ(rg_vram_reserved(0x102B, 0x0525, 32 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x102B, 0x0520, 8 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x102B, 0x1234, 8 * MB, r, 8), -1);
+    /* NV4 (a TNT2 M64, 32 MB): the top 128 KB. */
+    n = rg_vram_reserved(0x10DE, 0x002D, 32 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK_EQ(r[0].off, 32 * MB - 128 * KB);
+    CHECK_EQ(r[0].bytes, 128 * KB);
+    CHECK_EQ(r[0].flags, RG_VRES_LAYER);
+    /* NV1x, NV34, NV43, G73: the top 640 KB (the layer's 128 KB under the instance memory's 512 KB). */
+    n = rg_vram_reserved(0x10DE, 0x0113, 32 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK_EQ(r[0].off, 32 * MB - 640 * KB);
+    n = rg_vram_reserved(0x10DE, 0x0322, 128 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 128 * MB - 640 * KB && r[0].bytes == 640 * KB);
+    n = rg_vram_reserved(0x10DE, 0x0391, 256 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 256 * MB - 640 * KB);
+    CHECK_EQ(rg_vram_reserved(0x10DE, 0x0040, 256 * MB, r, 8), -1);     /* (an NV40 the layer doesn't drive) */
+    /* The Rage 128: nothing (its rings are in DOS memory). */
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x5046, 16 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x5245, 32 * MB, r, 8), 0);
+    /* The RV100 (R100 family): the card-dead marker's page only. */
+    n = rg_vram_reserved(0x1002, 0x5159, 64 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK(r[0].off == 64 * MB - 4 * KB && r[0].bytes == 4 * KB && r[0].flags == RG_VRES_LAYER);
+    /* The RV280 (R200): the same. */
+    n = rg_vram_reserved(0x1002, 0x5961, 128 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 128 * MB - 4 * KB);
+    /* ... with more than 256 MB, no marker (radeon_dead_marker_off's bound) */
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x5961, 512 * MB, r, 8), 0);
+    /* The X550 (RV370, the R300 family, 64 MB window): the PCIe GART's table 64 KB below the top, the marker. */
+    n = rg_vram_reserved(0x1002, 0x5B63, 64 * MB, r, 8);
+    CHECK_EQ(n, 2);
+    CHECK(r[0].off == 64 * MB - 64 * KB && r[0].bytes == 4 * KB);
+    CHECK(r[1].off == 64 * MB - 4 * KB && r[1].bytes == 4 * KB);
+    CHECK(sorted_apart(r, n, 64 * MB));
+    /* The X700 (RV410, the R400 family): its first megabyte not for drawing, then as the R300's. */
+    n = rg_vram_reserved(0x1002, 0x5E4B, 128 * MB, r, 8);
+    CHECK_EQ(n, 3);
+    CHECK(r[0].off == 0 && r[0].bytes == MB && r[0].flags == RG_VRES_NO_TARGET);
+    CHECK(r[1].off == 128 * MB - 64 * KB && r[2].off == 128 * MB - 4 * KB);
+    CHECK(sorted_apart(r, n, 128 * MB));
+    /* The X1650 Pro (RV530, the R500 family, 256 MB): the cursor's 16 KB at the top (over the marker), the GART's
+       table 64 KB below the cursor. */
+    n = rg_vram_reserved(0x1002, 0x71C6, 256 * MB, r, 8);
+    CHECK_EQ(n, 2);
+    CHECK(r[0].off == 256 * MB - 16 * KB - 64 * KB && r[0].bytes == 4 * KB);
+    CHECK(r[1].off == 256 * MB - 16 * KB && r[1].bytes == 16 * KB);
+    CHECK(sorted_apart(r, n, 256 * MB));
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x1234, 64 * MB, r, 8), -1);
+    /* The Savage4 (32 MB): the COB's 128 KB at the very end, the cursor's 4 KB (the shadow status in it) under it. */
+    n = rg_vram_reserved(0x5333, 0x8A22, 32 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK(r[0].off == 32 * MB - 128 * KB - 4 * KB && r[0].bytes == 132 * KB && r[0].flags == RG_VRES_LAYER);
+    n = rg_vram_reserved(0x5333, 0x8A22, 8 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 8 * MB - 132 * KB);
+    CHECK_EQ(rg_vram_reserved(0x5333, 0x8A01, 4 * MB, r, 8), -1);       /* (the ViRGE/DX: no DOS-GL back end) */
+    /* The SiS 6326 and the Permedia 2: their layers aren't on main yet. */
+    CHECK_EQ(rg_vram_reserved(0x1039, 0x6326, 8 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 8 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x3D3D, 0x0007, 8 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x8086, 0x2592, 8 * MB, r, 8), -1);
+    /* The count without room, and with too little */
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x5E4B, 128 * MB, NULL, 0), 3);
+    memset(r, 0, sizeof r);
+    CHECK_EQ(rg_vram_reserved(0x1002, 0x5E4B, 128 * MB, r, 1), 3);
+    CHECK(r[0].bytes == MB && r[1].bytes == 0);
+}
+
+/* ---- The memory's size --------------------------------------------------------------------------------------- */
+
+static void test_measure_regs(void)
+{
+    fresh();
+    /* NV1x on: PFB 0x10020C in MB (its low bits not the size) */
+    REG(TNT2_PFB_SIZE) = 64 * MB | 0x123;
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0322, regs, NULL, 0), 64 * MB);
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0391, regs, NULL, 0), 64 * MB);
+    /* NV4: PFB_BOOT_0's strap (bit 8) or its table */
+    REG(TNT2_PFB_BOOT0) = 0x100 | (7u << 12);
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0028, regs, NULL, 0), 16 * MB);
+    REG(TNT2_PFB_BOOT0) = 0;
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0028, regs, NULL, 0), 32 * MB);
+    REG(TNT2_PFB_BOOT0) = 2;
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x002D, regs, NULL, 0), 8 * MB);
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0040, regs, NULL, 0), 0);
+    CHECK_EQ(rg_vram_measure(0x10DE, 0x0028, NULL, NULL, 0), 0);
+    /* Radeon: CONFIG_MEMSIZE, at most the window */
+    REG(RADEON_CONFIG_MEMSIZE) = 128 * MB;
+    REG(RADEON_CONFIG_APER_SIZE) = 64 * MB;
+    CHECK_EQ(rg_vram_measure(0x1002, 0x5B63, regs, NULL, 0), 64 * MB);
+    REG(RADEON_CONFIG_APER_SIZE) = 256 * MB;
+    CHECK_EQ(rg_vram_measure(0x1002, 0x5B63, regs, NULL, 0), 128 * MB);
+    REG(RADEON_CONFIG_MEMSIZE) = 0;                                     /* (insane: 32 MB guessed) */
+    CHECK_EQ(rg_vram_measure(0x1002, 0x5159, regs, NULL, 0), 32 * MB);
+    /* Rage 128 */
+    REG(R128_CONFIG_MEMSIZE) = 32 * MB;
+    CHECK_EQ(rg_vram_measure(0x1002, 0x5046, regs, NULL, 0), 32 * MB);
+    REG(R128_CONFIG_MEMSIZE) = 128 * MB;                                /* (insane: 16 MB guessed) */
+    CHECK_EQ(rg_vram_measure(0x1002, 0x5046, regs, NULL, 0), 16 * MB);
+    CHECK_EQ(rg_vram_measure(0x1002, 0x1234, regs, NULL, 0), 0);
+    /* The Savage4: CR36's index (5: 32 MB; 1: 4 MB, or 8 with CR68's 01), the keys and indexes put back */
+    memset(cr, 0, sizeof cr), memset(sr, 0, sizeof sr);
+    cr[0x36] = 5u << 5, cr[0x39] = 0x5A, sr[0x08] = 0x11, crx = 0x0C, srx = 0x02;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A22, NULL, NULL, 0), 32 * MB);
+    CHECK(cr[0x38] == 0 && cr[0x39] == 0x5A && sr[0x08] == 0x11 && crx == 0x0C && srx == 0x02);
+    cr[0x36] = 1u << 5, cr[0x68] = 0x40;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A22, NULL, NULL, 0), 8 * MB);
+    cr[0x68] = 0x80;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A22, NULL, NULL, 0), 4 * MB);
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 0);
+    CHECK_EQ(rg_vram_measure(0x9999, 0x0001, regs, NULL, 0), 0);
+}
+
+/* The Matrox's probe on a 16 MB card in a 32 MB aperture: the upper 16 MB mirrors the lower (one memory file mapped
+   twice), every word the probe touched put back, a picture in use left as it was. */
+static void test_measure_mga(void)
+{
+    const size_t half = 16 * MB;
+    uint8_t *base, *copy;
+    uint32_t i;
+    int fd = memfd_create("vram", 0);
+    CHECK(fd >= 0);
+    if (fd < 0 || ftruncate(fd, (off_t)half) != 0)
+        return;
+    base = mmap(NULL, 2 * half, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(base != MAP_FAILED);
+    if (base == MAP_FAILED)
+        return;
+    CHECK(mmap(base, half, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == base);
+    CHECK(mmap(base + half, half, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == base + half);
+    for (i = 0; i < half / 4; i++)                  /* (a picture) */
+        ((uint32_t *)base)[i] = i * 2654435761u;
+    copy = malloc(half);
+    memcpy(copy, base, half);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 0);    /* (no HAL mapping yet) */
+    mga_fb = base;
+    mga.fb_size = 32 * MB;
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 16 * MB);
+    CHECK(memcmp(copy, base, half) == 0);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, base, 32 * MB), 16 * MB);
+    CHECK(memcmp(copy, base, half) == 0);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, base + 4096, 32 * MB), 0);    /* (not the HAL's mapping) */
+    /* the whole aperture real: 32 MB, left as it was */
+    munmap(base, 2 * half);
+    base = mmap(NULL, 2 * half, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memset(base, 0xA5, 2 * half);
+    mga_fb = base;
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0520, NULL, NULL, 0), 32 * MB);
+    for (i = 0; i < 32; i++)
+        CHECK(*(uint32_t *)(base + i * MB) == 0xA5A5A5A5u);
+    CHECK(*(uint32_t *)(base + 4) == 0xA5A5A5A5u);
+    munmap(base, 2 * half);
+    mga_fb = NULL;
+    free(copy);
+    close(fd);
+}
+
+/* ---- The engine's settle ------------------------------------------------------------------------------------- */
+
+static void nv_go_idle(void) { REG(TNT2_PGRAPH_STATUS) = 0; REG(TNT2_FIFO_GET) = REG(TNT2_FIFO_PUT); }
+static void nv_reset_clears(void) { if (REG(TNT2_PMC_ENABLE) == TNT2_PMC_ENABLE_RESET) REG(TNT2_PGRAPH_STATUS) = 0; }
+
+static void test_settle_nv(void)
+{
+    fresh();
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, regs, bus_master), RG_SETTLE_IDLE);
+    /* the NV40's idle PGRAPH keeps bit 14 */
+    REG(TNT2_PGRAPH_STATUS) = 0x4000;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0391, regs, bus_master), RG_SETTLE_IDLE);
+    /* busy, done 5 ms later */
+    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_FIFO_PUT) = 0x100;
+    idle_at = clock_us + 5000, become_idle = nv_go_idle;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, regs, bus_master), RG_SETTLE_DRAINED);
+    /* stuck: the channel stopped, PFIFO and PGRAPH reset (idle after) */
+    fresh();
+    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_FIFO_PUT) = 0x100;
+    REG(TNT2_PFIFO_CACHES) = REG(TNT2_PFIFO_CACHE1_PUSH0) = REG(TNT2_PFIFO_CACHE1_PULL0) = 1;
+    on_tick = nv_reset_clears;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0113, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(REG(TNT2_PFIFO_CACHES) == 0 && REG(TNT2_PFIFO_CACHE1_PUSH0) == 0 && REG(TNT2_PFIFO_CACHE1_PULL0) == 0);
+    CHECK_EQ(REG(TNT2_PMC_ENABLE), TNT2_PMC_ENABLE_ALL);
+    CHECK_EQ(bm_n, 0);
+    /* still busy after it: dead */
+    fresh();
+    REG(TNT2_PGRAPH_STATUS) = 1;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0322, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0040, regs, bus_master), RG_SETTLE_UNKNOWN);
+}
+
+static void radeon_go_idle(void) { REG(RADEON_RBBM_STATUS) = 64; }
+static void radeon_room_back(void) { REG(RADEON_RBBM_STATUS) = 64 | RADEON_RBBM_ACTIVE; idle_at = clock_us + 1000; become_idle = radeon_go_idle; }
+
+static void test_settle_radeon(void)
+{
+    uint64_t t0;
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64;
+    REG(RADEON_CP_CSQ_CNTL) = 0x10000000u, REG(RADEON_SCRATCH_UMSK) = 0x3F, REG(RADEON_CP_RB_CNTL) = 0x10;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5159, regs, bus_master), RG_SETTLE_IDLE);
+    CHECK(REG(RADEON_CP_CSQ_CNTL) == RADEON_CSQ_PRIDIS_INDDIS && REG(RADEON_SCRATCH_UMSK) == 0);
+    CHECK_EQ(REG(RADEON_CP_RB_CNTL), 0x10 | RADEON_RB_NO_UPDATE);
+    /* busy (the CP left running), done in 20 ms: drained, then its CP stopped */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 10 | RADEON_RBBM_ACTIVE, REG(RADEON_CP_CSQ_CNTL) = 0x10000000u;
+    idle_at = clock_us + 20000, become_idle = radeon_go_idle;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5961, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK_EQ(REG(RADEON_CP_CSQ_CNTL), RADEON_CSQ_PRIDIS_INDDIS);
+    /* never idle in the wait: the brief reset, then idle */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 10 | RADEON_RBBM_ACTIVE, REG(RADEON_HOST_PATH_CNTL) = 0x1234;
+    idle_at = clock_us + 150000, become_idle = radeon_go_idle;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5157, regs, bus_master), RG_SETTLE_RESET);
+    CHECK_EQ(REG(RADEON_HOST_PATH_CNTL), 0x1234);                     /* (its HDP reset pulsed, put back) */
+    CHECK_EQ(bm_n, 0);
+    /* stuck through the brief reset; the hard one brings the FIFO's room back: bus mastering off, then on */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = RADEON_RBBM_ACTIVE;
+    t0 = clock_us;
+    idle_at = t0 + 300000, become_idle = radeon_room_back;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5159, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    CHECK_EQ(REG(RADEON_BUS_CNTL) & RADEON_BUS_MASTER_DIS, 0);
+    /* stuck for good: dead, bus mastering left off (BUS_CNTL on the R100s; the PCI command register on any) */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = RADEON_RBBM_ACTIVE;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5159, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK(bm_n == 1 && bm_log[0] == 0);
+    CHECK(REG(RADEON_BUS_CNTL) & RADEON_BUS_MASTER_DIS);
+    fresh();
+    REG(RADEON_RBBM_STATUS) = RADEON_RBBM_ACTIVE;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, NULL), RG_SETTLE_DEAD);
+    CHECK_EQ(REG(RADEON_BUS_CNTL), 0);                                 /* (not on the R300 family: PCI Express) */
+}
+
+static void r128_go_idle(void) { REG(R128_GUI_STAT) = 64; }
+
+static void test_settle_r128(void)
+{
+    fresh();
+    REG(R128_GUI_STAT) = 64, REG(R128_PM4_MICRO_CNTL) = 1, REG(R128_PM4_BUFFER_CNTL) = 0x80000000u;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5046, regs, bus_master), RG_SETTLE_IDLE);
+    CHECK(REG(R128_PM4_MICRO_CNTL) == 0 && REG(R128_PM4_BUFFER_CNTL) == (R128_PM4_NONPM4 | R128_PM4_BUFFER_CNTL_NOUPDATE));
+    fresh();
+    REG(R128_GUI_STAT) = R128_GUI_ACTIVE | 64, REG(R128_GEN_RESET_CNTL) = 0x40;
+    idle_at = clock_us + 150000, become_idle = r128_go_idle;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5245, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    CHECK_EQ(REG(R128_GEN_RESET_CNTL), 0x40);
+    fresh();
+    REG(R128_GUI_STAT) = R128_GUI_ACTIVE;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5046, regs, NULL), RG_SETTLE_DEAD);
+}
+
+static void test_settle_savage(void)
+{
+    fresh();
+    memset(cr, 0, sizeof cr);
+    cr[0x66] = 0x01;
+    REG(SAVAGE_BCI_CNTL) = 0xFFFF, REG(SAVAGE_SHADOW_ADDR) = 0x12345679, REG(SAVAGE_FIFO_CONTROL) = 0x77;
+    REG(SAVAGE_ALT_STATUS_WORD0) = 0x00800000u;                        /* (the queue empty, the engine idle) */
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A22, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(REG(SAVAGE_BCI_CNTL) == 0x3FF0 && REG(SAVAGE_SHADOW_ADDR) == 0 && REG(SAVAGE_FIFO_CONTROL) == 0x77);
+    CHECK(cr[0x66] == 0x01 && cr[0x38] == SAVAGE_KEY_CR38 && cr[0x39] == SAVAGE_KEY_CR39 && sr[0x08] == SAVAGE_KEY_SR08);
+    CHECK(bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    CHECK(REG(SAVAGE_MONO_PAT_0) == 0xFFFFFFFFu);
+    fresh();
+    REG(SAVAGE_ALT_STATUS_WORD0) = 0x00000020u;
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A22, regs, NULL), RG_SETTLE_DEAD);
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
+}
+
+void engine_reset(void) { resets++; REG(MGAREG_STATUS) = 0; }
+
+static void mga_go_idle(void) { REG(MGAREG_STATUS) = 0; }
+
+static void test_settle_mga(void)
+{
+    fresh();
+    mga_mmio = (volatile uint8_t *)regs;
+    REG(MGAREG_FIFOSTATUS) = 1u << 9;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_IDLE);
+    REG(MGAREG_STATUS) = STATUS_DWGENGSTS;
+    idle_at = clock_us + 1000, become_idle = mga_go_idle;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DRAINED);
+    REG(MGAREG_STATUS) = STATUS_DWGENGSTS;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0521, regs, NULL), RG_SETTLE_RESET);
+    CHECK_EQ(resets, 1);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0534, regs, NULL), RG_SETTLE_UNKNOWN);   /* (the G200e: not settled here) */
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs + 1, NULL), RG_SETTLE_UNKNOWN);   /* (not the HAL's registers) */
+    mga_mmio = NULL;
+    CHECK_EQ(rg_engine_settle(0x9999, 0x0001, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, NULL, NULL), RG_SETTLE_UNKNOWN);
+}
+
+int unit_main(void)
+{
+    regs = calloc(1, REGS_BYTES);
+    test_reserved();
+    test_measure_regs();
+    test_measure_mga();
+    test_settle_nv();
+    test_settle_radeon();
+    test_settle_r128();
+    test_settle_savage();
+    test_settle_mga();
+    free((void *)regs);
+    return 0;
+}

@@ -38,7 +38,7 @@ static int pcie_gart;                   /* (the PCIe GART: an R300-family chip o
                                            RV350) takes the AIC's, as the R100s: Linux's r300_startup, D6) */
 static uint32_t saved_agp_loc_aic;      /* (MC_AGP_LOCATION as found, an AGP R300 on the AIC's GART) */
 static int aic_r300;
-#define R300_GART_TABLE_BYTES 4096u     /* (1024 entries: GART_BYTES of pages) */
+#define R300_GART_TABLE_BYTES RADEON_GART_TABLE_BYTES     /* (radeon.h) */
 
 static uint32_t pcie_rd(uint32_t i)
 {
@@ -238,7 +238,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         /* (the R500's through MC_IND, index 4: the legacy 0x148 reads 0 there; R5-2) */
         uint32_t fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
         gart = (((fbl & 0xFFFF0000u) + 0x10000u) + 0x3FFFFFu) & ~0x3FFFFFu;
-        tbl_off = (radeon.vram_bytes - 65536u) & ~4095u;    /* (the table near the aperture's top) */
+        tbl_off = RADEON_GART_TABLE_OFF(radeon.vram_bytes);     /* (the table near the aperture's top: radeon.h) */
         if (!gart || !radeon.fb || radeon.vram_bytes < (1u << 20))
             return -1;
     } else {

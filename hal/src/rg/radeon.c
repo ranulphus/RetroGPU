@@ -683,4 +683,7 @@ const rg_device rg_radeon_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+#if !defined(__WATCOMC__)
+    .win = &rg_radeon_win,
+#endif
 };

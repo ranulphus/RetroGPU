@@ -106,6 +106,7 @@ step no-3dfx               python3 tools/ci/no_3dfx.py
 step loopa-cfgcheck        make -s loopa-cfgcheck
 step bench-check           make -s bench-check
 step tests-host            tools/dev make -s tests-host
+step hal-kernel-check      tools/dev make -s hal-kernel-check  # (the files GLOS's kernel builds, with its flags)
 step gl-build              make -s -C gl lib examples conform-dos
 step gl-tests-host         make -s -C gl tests-host
 step gl-layers             sh gl/tools/layers.sh
