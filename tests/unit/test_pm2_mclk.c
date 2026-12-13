@@ -85,19 +85,28 @@ int unit_main(void)
     struct pm2_pll pll;
     uint32_t cfg;
     int cas3;
-    /* the timings for 100 MHz SGRAM at 83 MHz from the BIOS's a6002021h (TI's 50 MHz table) */
+    /* the timings for NEC's uPD481850 at 83 MHz from the BIOS's a6002021h (TI's 50 MHz table): the -A12 grade's,
+       so either grade is within its sheet */
     cfg = pm2_mclk_mem_config(0xa6002021u, 83000u, &cas3);
     CHECK_EQ(cas3, 1);
-    CHECK_EQ(cfg & 7u, 2u);                     /* tRP 30 ns: 3 clocks, less one */
+    CHECK_EQ(cfg & 7u, 2u);                     /* tRP 36 ns: 3 clocks, less one */
     CHECK_EQ((cfg >> 3) & 15u, 8u);             /* tRC 120 ns: 10 clocks, less two */
-    CHECK_EQ((cfg >> 7) & 7u, 1u);              /* tRCD 30 ns: 3 clocks, less two */
-    CHECK_EQ((cfg >> 13) & 7u, 2u);             /* tRAS 60 ns: 5 clocks, less three */
+    CHECK_EQ((cfg >> 7) & 7u, 1u);              /* tRCD 36 ns: 3 clocks, less two */
+    CHECK_EQ((cfg >> 13) & 7u, 4u);             /* tRAS 84 ns: 7 clocks, less three (the -A10's 70 ns: 6) */
     CHECK_EQ((cfg >> 16) & 1u, 1u);             /* CAS 3 above 66 MHz */
     CHECK_EQ((cfg >> 17) & 1u, 1u);             /* the dead cycle */
     CHECK_EQ((cfg >> 22) & 127u, 39u);          /* the BIOS's period: 24 at 50.11 MHz, 39 at 83 */
     CHECK_EQ(cfg & 0xE0000000u, 0xA0000000u);   /* (the banks and burst-of-one kept) */
+    CHECK_EQ(cfg, 0xa9c380c2u);
+    pm2_mclk_tras_ns = 60;                      /* (28b843e's: 5 clocks) */
+    cfg = pm2_mclk_mem_config(0xa6002021u, 83000u, &cas3);
+    CHECK_EQ((cfg >> 13) & 7u, 2u);
+    pm2_mclk_tras_ns = 0;
     cfg = pm2_mclk_mem_config(0xa6002021u, 66000u, &cas3);
-    CHECK_EQ(cas3, 0);
+    CHECK_EQ(cas3, 0);                          /* (the -A10's CAS 2 to 15 ns) */
+    cfg = pm2_mclk_mem_config(0xa6002021u, 50114u, &cas3);
+    CHECK_EQ((cfg >> 22) & 127u, 24u);          /* (the BIOS's refresh at its clock) */
+    CHECK((cfg >> 13 & 7u) >= 1u);
     /* the power-on clock measured */
     card();
     CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
@@ -107,6 +116,9 @@ int unit_main(void)
     /* to 83 MHz: the timings first, then the PLL; at or below 83 MHz; Count's rate follows */
     CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
     CHECK(pll.khz <= 83000u && pll.khz > 82000u);
+    CHECK_EQ(pll.n, 2);                         /* (the smallest N within 1%: M 23, N 2, P 1, 82.33 MHz) */
+    CHECK_EQ(pll.m, 23);
+    CHECK_EQ(pll.p, 1);
     CHECK(most_mhz <= 83.0);                    /* (no write in between asked for more) */
     CHECK_EQ(dac[PM2_DAC_MEMCLK_P] & 0x08u, 0x08u);
     CHECK(first(1) >= 0 && first(1) < first(2));
@@ -116,8 +128,9 @@ int unit_main(void)
     CHECK_EQ(pm2_mclk_raised(), 1);
     /* put back: the PLL first, then the timings; the power-on clock again */
     norder = 0, most_mhz = 0;
-    CHECK_EQ(pm2_mclk_restore(), 0);
+    CHECK_EQ(pm2_mclk_restore(), 1);
     CHECK(most_mhz <= 50.2);
+    CHECK_NEAR(pm2_mclk_restored_khz, 50114, 100);
     CHECK(first(2) >= 0 && first(2) < first(1));
     CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
     CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
@@ -128,10 +141,19 @@ int unit_main(void)
     CHECK_EQ(pm2_mclk_restore(), 0);            /* (nothing to put back) */
     /* again: raised and put back twice in one run */
     norder = 0, most_mhz = 0;
+    pm2_mclk_n = 12;                            /* (28b843e's PLL: M 139, N 12, P 1) */
     CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    CHECK_EQ(pll.n, 12);
+    CHECK_EQ(pll.m, 139);
     CHECK(most_mhz <= 83.0);
-    CHECK_EQ(pm2_mclk_restore(), 0);
+    CHECK_EQ(pm2_mclk_restore(), 1);
+    pm2_mclk_n = 0;
     CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+    /* 66 MHz: CAS 2 kept, BootAddress 20h */
+    CHECK_EQ(pm2_mclk_set(66000u, &pll), 0);
+    CHECK(pll.khz <= 66000u && pll.khz >= 65340u);
+    CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
+    CHECK_EQ(pm2_mclk_restore(), 1);
     /* a clock found other than the power-on one: refused (it couldn't be put back) */
     card();
     dac[PM2_DAC_MEMCLK_M] = 0x2E;               /* (~82 MHz, as a BIOS might leave it) */

@@ -27,6 +27,7 @@ rg_pm2_ctx rg_pm2;
 const rg_device rg_pm2_device;
 pm2_chip pm2;
 int pm2_dead;
+void pm2_stop_why(char *buf, unsigned len) { if (buf && len) buf[0] = 0; }
 int pm2_3d_lb_patch;
 
 void dgl_logf(const char *fmt, ...)

@@ -977,12 +977,15 @@ static int chroma_for(float af)
 
 static void engine_check(void)
 {
+    char why[400];
     if (!pm2_dead)
         return;
     DGL_ERR("DGL-ERR pm2: the engine stopped (a bounded wait ran out: InFIFOSpace %lu, FIFODiscon %08lx, DMACount "
             "%08lx, ErrorFlags %08lx); the program ends here. Switch the PC off and on if the card stays so.",
             (unsigned long)pm2_rd(PM2_R0_IN_FIFO_SPACE), (unsigned long)pm2_rd(PM2_R0_FIFO_DISCON),
             (unsigned long)pm2_rd(PM2_R0_DMA_COUNT), (unsigned long)pm2_rd(PM2_R0_ERROR_FLAGS));
+    pm2_stop_why(why, sizeof why);
+    DGL_ERR("DGL-ERR pm2: at the stop: %s (FIFODiscon bit 31: the GP active)", why);
     exit(3);
 }
 

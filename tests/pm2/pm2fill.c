@@ -7,7 +7,9 @@
  * the limit; many: the chip was). DOS-GL's GLQuake ran 5.95 fps on 2026-12-13 with ~1.3 million polls a second: this
  * says which part of the chip's work costs.
  *
- *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ]    (mclk: the system clock raised for the cases, 83 at most; put back)
+ *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc]] [tras=NS] [pll_n=N]
+ *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
+ *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
  *
  * Cases: flat gouraud z z-patch tex-near tex-lin tex-lin-min4 tex-lin-min4-sp tex-lin-persp tex-8888 tex-ci8 tex-z
  * tex-z-patch blend fog all all-zpatch all-backoff all-burst tiny tiny-tex-z host
@@ -25,6 +27,9 @@
 static const char *only;
 static int reps = 16;
 static unsigned mclk_mhz;                       /* mclk=N: the system clock raised to N MHz (83 at most) for the cases */
+static int soak_s;                              /* soak=N: N seconds of a GLQuake-like mix instead of the cases */
+static const char *soak_parts = "dulsv";        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
+                                                   swaps, v VRAM checks each second, c CPU checks while the GP draws */
 static int want(const char *s) { return !only || !strcmp(only, s); }
 
 typedef struct {
@@ -189,6 +194,263 @@ static void tiny_case(const char *name, int textured)
 }
 
 /* The host: register writes through the FIFO (ConstantColor's, harmless), and InFIFOSpace reads */
+/* ---- The soak: GLQuake's mix for soak_s seconds, to find what stops the engine at a raised clock ------------------
+   A frame: colour and depth cleared (block fills); 200 world triangles (70% 6-24 pixels, 30% 40-160; Z LEQUAL
+   written; fog on half; textured LINEAR from eight 256 x 256 RGB565 maps, the map changed every 25); uploads (two
+   64 x 64 lightmaps rewritten by the CPU between the passes, as GLQuake's dynamic lights, read back and compared;
+   a 256 x 256 map every 50 frames); the lightmap pass (the same triangles again, Z EQUAL, blend DST_COLOR x ZERO:
+   reads after writes); the queued flip (SuspendUntilFrameBlank, as the device). Each second: the engine synced, a
+   256 KB block written at the start and never touched read back (the refresh's test: a second between reads), a
+   256 KB scratch block written and read back; with c, a scratch block written and read while 16 large quads draw.
+   Lines: PM2FILL-SOAK each second, PM2FILL-SOAK-BAD at a mismatch (its first few), PM2FILL-SOAK-STOP if the engine
+   stops (the phase, and pm2_stop_why), PM2FILL-SOAK-END. */
+#define S_BUF_A   0x000000u
+#define S_BUF_B   0x0A0000u
+#define S_Z       0x140000u
+#define S_WORLD   0x1E0000u                     /* 8 x 128 KB */
+#define S_LMAP    0x2E0000u                     /* 8 x 8 KB */
+#define S_STATIC  0x300000u
+#define S_SCRATCH 0x340000u
+#define S_BLOCK   0x40000u
+#define S_TRIS    200
+
+static uint32_t rng_state = 12345u;
+static uint32_t rnd(void) { rng_state ^= rng_state << 13, rng_state ^= rng_state >> 17, rng_state ^= rng_state << 5; return rng_state; }
+static uint32_t pat(uint32_t seed, uint32_t i) { uint32_t x = seed * 2654435761u ^ i * 40503u; x ^= x >> 15; x *= 2246822519u; return x ^ x >> 13; }
+
+static const char *phase = "start";
+static uint32_t bad_lines;
+
+static uint32_t block_write(uint32_t off, uint32_t bytes, uint32_t seed)
+{
+    volatile uint32_t *d = (volatile uint32_t *)(pm2.fb + off);
+    uint32_t i;
+    for (i = 0; i < bytes / 4; i++)
+        d[i] = pat(seed, i);
+    return 0;
+}
+
+static uint32_t block_check(const char *what, uint32_t off, uint32_t bytes, uint32_t seed)
+{
+    volatile uint32_t *d = (volatile uint32_t *)(pm2.fb + off);
+    uint32_t i, bad = 0;
+    for (i = 0; i < bytes / 4; i++) {
+        const uint32_t v = d[i], want = pat(seed, i);
+        if (v != want) {
+            if (bad_lines < 12) {
+                say("PM2FILL-SOAK-BAD %s at %06lx: read %08lx, wrote %08lx (bits %08lx)", what,
+                    (unsigned long)(off + i * 4), (unsigned long)v, (unsigned long)want, (unsigned long)(v ^ want));
+                bad_lines++;
+            }
+            bad++;
+        }
+    }
+    return bad;
+}
+
+static int tex_upload(uint32_t base, int lw, uint32_t seed, uint16_t *buf, uint32_t *bad)
+{
+    pm2_texture t;
+    const int w = 1 << lw;
+    int i, y;
+    memset(&t, 0, sizeof t);
+    t.base = base, t.fmt = PM2_TF_565, t.lw = t.lh = lw;
+    for (i = 0; i < w * w; i++)
+        buf[i] = (uint16_t)pat(seed, (uint32_t)i);
+    if (pm2_tex_load(&t, buf) < 0)
+        return -1;
+    if (bad && strchr(soak_parts, 'v'))
+        for (y = 0; y < w; y++) {
+            const volatile uint16_t *row = (const volatile uint16_t *)(pm2.fb + base + (uint32_t)y * pm2_tex_stride(&t) * 2u);
+            int x;
+            for (x = 0; x < w; x++)
+                if (row[x] != buf[y * w + x]) {
+                    if (bad_lines < 12) {
+                        say("PM2FILL-SOAK-BAD upload at %06lx: read %04x, wrote %04x", (unsigned long)(base +
+                            (uint32_t)y * pm2_tex_stride(&t) * 2u + (uint32_t)x * 2u), row[x], buf[y * w + x]);
+                        bad_lines++;
+                    }
+                    (*bad)++;
+                }
+        }
+    return 0;
+}
+
+static void use_tex(uint32_t base, int lw)
+{
+    pm2_texture t;
+    memset(&t, 0, sizeof t);
+    t.base = base, t.fmt = PM2_TF_565, t.lw = t.lh = lw, t.linear = 1;
+    t.wrap_s = t.wrap_t = PM2_WRAP_REPEAT, t.env = PM2_ENV_MODULATE;
+    pm2_3d_texture(&t);
+}
+
+static int soak_stopped(void)
+{
+    char why[400];
+    if (!pm2_dead)
+        return 0;
+    pm2_stop_why(why, sizeof why);
+    say("PM2FILL-SOAK-STOP phase=%s InFIFOSpace %lu FIFODiscon %08lx ErrorFlags %08lx; %s", phase,
+        (unsigned long)pm2_rd(PM2_R0_IN_FIFO_SPACE), (unsigned long)pm2_rd(PM2_R0_FIFO_DISCON),
+        (unsigned long)pm2_rd(PM2_R0_ERROR_FLAGS), why);
+    check("soak", 0, "the engine stopped in phase %s", phase);
+    return 1;
+}
+
+static void soak(void)
+{
+    static pm2_vertex tri[S_TRIS][3];
+    static uint16_t buf[256 * 256];
+    const int draws = strchr(soak_parts, 'd') != NULL, ups = strchr(soak_parts, 'u') != NULL;
+    const int lmaps = strchr(soak_parts, 'l') != NULL, swaps = strchr(soak_parts, 's') != NULL;
+    const int checks = strchr(soak_parts, 'v') != NULL, conc = strchr(soak_parts, 'c') != NULL;
+    uint32_t t0, sec_t0, frames = 0, tris = 0, uploads = 0, up_kb = 0, flips = 0, f_sec = 0;
+    uint32_t static_bad = 0, scratch_bad = 0, up_bad = 0, conc_bad = 0, seed = 1, sec = 0, clock_khz = 0;
+    uint32_t back = S_BUF_B;
+    int i, k;
+    if (pm2.vram_bytes < 0x400000u) {
+        check("soak", 0, "needs 4 MB (%lu KB here)", (unsigned long)(pm2.vram_bytes >> 10));
+        return;
+    }
+    phase = "setup";
+    if (pm2_3d_zbuf(S_Z, W, 0) < 0 || pm2_3d_target(swaps ? back : S_BUF_A, W, 16, W, H) < 0)
+        return;
+    pm2_3d_smooth(1), pm2_3d_lb_patch = 0, pm2_3d_tex_subpatch = 0;
+    for (i = 0; i < 8; i++)
+        if (tex_upload(S_WORLD + (uint32_t)i * 0x20000u, 8, 100u + (uint32_t)i, buf, NULL) < 0
+            || tex_upload(S_LMAP + (uint32_t)i * 0x2000u, 6, 200u + (uint32_t)i, buf, NULL) < 0) {
+            check("soak", 0, "the textures couldn't be written");
+            return;
+        }
+    if (checks) {
+        block_write(S_STATIC, S_BLOCK, 7u);
+        static_bad += block_check("static (at once)", S_STATIC, S_BLOCK, 7u);
+    }
+    say("PM2FILL-SOAK start seconds=%d parts=%s clock_khz=%lu MemConfig %08lx BootAddress %08lx", soak_s, soak_parts,
+        (unsigned long)pm2_mclk_measure_khz(20000u), (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG),
+        (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS));
+    t0 = sec_t0 = sys_time_us();
+    while (!pm2_dead && sys_time_us() - t0 < (uint32_t)soak_s * 1000000u) {
+        /* the frame */
+        phase = "clear";
+        pm2_3d_depth(1, PM2_Z_LEQUAL, 1), pm2_3d_blend(0, 0), pm2_3d_fog(0, 0);
+        pm2_3d_clear_rect(0, 0, W, H, 1, 0, 0xFFFF, 1, 0xFFFF, 0xFFFF);
+        if (soak_stopped())
+            break;
+        if (draws) {
+            phase = "world";
+            for (i = 0; i < S_TRIS && !pm2_dead; i++) {
+                const int big = rnd() % 10 < 3;
+                const float sz = big ? (float)(40 + rnd() % 120) : (float)(6 + rnd() % 18);
+                const float x = (float)(rnd() % (unsigned)(W - 170)), y = (float)(rnd() % (unsigned)(H - 170));
+                const float q = 0.3f + (float)(rnd() % 70) / 100.0f;
+                if (i % 25 == 0) {
+                    use_tex(S_WORLD + (uint32_t)(rnd() % 8u) * 0x20000u, 8);
+                    pm2_3d_fog((i / 25) & 1, 0x406080u);
+                }
+                tri[i][0] = vx(x, y, q, x / 256.0f, y / 256.0f, 0xFFFFFFFFu, 0.5f);
+                tri[i][1] = vx(x + sz, y + sz * 0.3f, q, (x + sz) / 256.0f, (y + sz * 0.3f) / 256.0f, 0xFFC0C0C0u, 0.7f);
+                tri[i][2] = vx(x + sz * 0.2f, y + sz, q, (x + sz * 0.2f) / 256.0f, (y + sz) / 256.0f, 0xFF808080u, 1.0f);
+                if (pm2_tri(&tri[i][0], &tri[i][1], &tri[i][2]) == 0)
+                    tris++;
+            }
+            if (soak_stopped())
+                break;
+        }
+        if (ups) {
+            phase = "upload";
+            for (k = 0; k < 2; k++, uploads++, up_kb += 8)
+                (void)tex_upload(S_LMAP + (uint32_t)((frames * 2u + (uint32_t)k) % 8u) * 0x2000u, 6, ++seed, buf, &up_bad);
+            if (frames % 50 == 49) {
+                (void)tex_upload(S_WORLD + (uint32_t)(rnd() % 8u) * 0x20000u, 8, ++seed, buf, &up_bad);
+                uploads++, up_kb += 128;
+            }
+            if (soak_stopped())
+                break;
+        }
+        if (draws && lmaps) {
+            phase = "lightmap";
+            pm2_3d_fog(0, 0);
+            pm2_3d_depth(1, PM2_Z_EQUAL, 0);
+            pm2_3d_blend(1, PM2_BLEND_OP(PM2_BS_DST_COLOR, PM2_BD_ZERO));
+            for (i = 0; i < S_TRIS && !pm2_dead; i++) {
+                pm2_vertex a = tri[i][0], b = tri[i][1], c = tri[i][2];
+                if (i % 25 == 0)
+                    use_tex(S_LMAP + (uint32_t)(rnd() % 8u) * 0x2000u, 6);
+                a.u *= 0.25f, a.v *= 0.25f, b.u *= 0.25f, b.v *= 0.25f, c.u *= 0.25f, c.v *= 0.25f;
+                a.argb = b.argb = c.argb = 0xFFFFFFFFu;
+                if (pm2_tri(&a, &b, &c) == 0)
+                    tris++;
+            }
+            pm2_3d_blend(0, 0);
+            if (soak_stopped())
+                break;
+        }
+        if (swaps) {
+            phase = "flip";
+            if (pm2_queue_start(back) < 0 && soak_stopped())
+                break;
+            back = back == S_BUF_A ? S_BUF_B : S_BUF_A;
+            (void)pm2_3d_target(back, W, 16, W, H);
+            flips++;
+        }
+        frames++, f_sec++;
+        /* each second */
+        if (sys_time_us() - sec_t0 >= 1000000u) {
+            sec++;
+            if (checks) {
+                phase = "verify";
+                if (!p3_sync_ok("soak-sync") && soak_stopped())
+                    break;
+                static_bad += block_check("static", S_STATIC, S_BLOCK, 7u);
+                block_write(S_SCRATCH, S_BLOCK, 1000u + sec);
+                scratch_bad += block_check("scratch", S_SCRATCH, S_BLOCK, 1000u + sec);
+            }
+            if (conc && draws) {
+                /* (the CPU's writes and reads while the GP draws: large quads queued, no Sync) */
+                phase = "concurrent";
+                use_tex(S_WORLD, 8);
+                pm2_3d_depth(0, PM2_Z_LEQUAL, 0);
+                for (i = 0; i < 16 && !pm2_dead; i++) {
+                    pm2_vertex a = vx(64, 48, 1, 0, 0, 0xFFFFFFFFu, 1), b = vx(576, 48, 1, 2, 0, 0xFFFFFFFFu, 1);
+                    pm2_vertex c = vx(576, 432, 1, 2, 1.5f, 0xFFFFFFFFu, 1), d = vx(64, 432, 1, 0, 1.5f, 0xFFFFFFFFu, 1);
+                    (void)pm2_tri(&a, &b, &c), (void)pm2_tri(&a, &c, &d);
+                    if (i == 3) {
+                        block_write(S_SCRATCH, S_BLOCK, 5000u + sec);
+                        conc_bad += block_check("concurrent", S_SCRATCH, S_BLOCK, 5000u + sec);
+                    }
+                }
+                if (soak_stopped())
+                    break;
+            }
+            if (sec % 10 == 0)
+                clock_khz = pm2_mclk_measure_khz(20000u);
+            say("PM2FILL-SOAK t=%lu fps=%lu frames=%lu tris=%lu uploads=%lu up_kb=%lu flips=%lu static_bad=%lu "
+                "scratch_bad=%lu up_bad=%lu conc_bad=%lu clock_khz=%lu", (unsigned long)sec, (unsigned long)f_sec,
+                (unsigned long)frames, (unsigned long)tris, (unsigned long)uploads, (unsigned long)up_kb,
+                (unsigned long)flips, (unsigned long)static_bad, (unsigned long)scratch_bad, (unsigned long)up_bad,
+                (unsigned long)conc_bad, (unsigned long)clock_khz);
+            f_sec = 0, sec_t0 = sys_time_us();
+        }
+    }
+    if (!pm2_dead) {
+        phase = "end";
+        (void)p3_sync_ok("soak-end");
+        if (swaps && pm2_queue_start(S_BUF_A) == 0)
+            (void)p3_sync_ok("soak-end");
+    }
+    say("PM2FILL-SOAK-END seconds=%lu frames=%lu tris=%lu uploads=%lu up_kb=%lu flips=%lu static_bad=%lu scratch_bad=%lu "
+        "up_bad=%lu conc_bad=%lu stopped=%d phase=%s", (unsigned long)sec, (unsigned long)frames, (unsigned long)tris,
+        (unsigned long)uploads, (unsigned long)up_kb, (unsigned long)flips, (unsigned long)static_bad,
+        (unsigned long)scratch_bad, (unsigned long)up_bad, (unsigned long)conc_bad, pm2_dead, phase);
+    check("soak", !pm2_dead && !static_bad && !scratch_bad && !up_bad && !conc_bad,
+          "%lu s, %lu frames, %lu flips, %lu uploads; mismatches: static %lu, scratch %lu, uploads %lu, concurrent %lu%s",
+          (unsigned long)sec, (unsigned long)frames, (unsigned long)flips, (unsigned long)uploads,
+          (unsigned long)static_bad, (unsigned long)scratch_bad, (unsigned long)up_bad, (unsigned long)conc_bad,
+          pm2_dead ? "; the engine stopped" : "");
+}
+
 static void host_case(void)
 {
     const int n = 200000, m = 100000;
@@ -226,6 +488,10 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "reps=", 5)) reps = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "mclk=", 5)) mclk_mhz = (unsigned)atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "soak=", 5)) soak_s = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
+        else if (!strncmp(argv[i], "tras=", 5)) pm2_mclk_tras_ns = (unsigned)atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "pll_n=", 6)) pm2_mclk_n = (unsigned)atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "only=", 5)) only = argv[i] + 5;
     }
     hx_init(1, argv, "pm2fill");
@@ -258,6 +524,10 @@ int main(int argc, char **argv)
             check("mclk", r == 0, "the system clock at %lu kHz (asked %u MHz)", (unsigned long)after, mclk_mhz);
         }
     }
+    if (soak_s > 0) {
+        soak();
+        goto done;
+    }
     for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++)
         run_case(&cases[i]);
     /* the host's waits for a full FIFO: a 2 us pause between polls, then waiting for 128 words of room (bursts) */
@@ -275,11 +545,14 @@ int main(int argc, char **argv)
     tiny_case("tiny", 0);
     tiny_case("tiny-tex-z", 1);
     host_case();
-    pm2_3d_end();
+done:
+    if (!pm2_dead)
+        pm2_3d_end();
     if (pm2_mclk_raised()) {
-        (void)pm2_mclk_restore();
-        say("PM2FILL-CLOCK restored mclk_khz=%lu MemConfig %08lx", (unsigned long)pm2_mclk_measure_khz(100000u),
-            (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
+        const int r = pm2_mclk_restore();
+        say("PM2FILL-CLOCK restored %s mclk_khz=%lu MemConfig %08lx BootAddress %08lx", r > 0 ? "(locked)" : "(NO LOCK)",
+            (unsigned long)pm2_mclk_measure_khz(100000u), (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG),
+            (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS));
     }
     pm2u_end(1);
     finish(0);

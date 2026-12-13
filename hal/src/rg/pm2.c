@@ -261,6 +261,9 @@ static int cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t 
 
 static void dead_error(void)
 {
+    char why[400];
+    pm2_stop_why(why, sizeof why);
+    RG_ERR("DGL-PM2 at the stop: %s", why);
     rg_set_error("the Permedia 2's engine stopped (a bounded wait ran out): InFIFOSpace %lu, FIFODiscon %08lx, "
                  "DMACount %08lx, ErrorFlags %08lx", (unsigned long)pm2_rd(PM2_R0_IN_FIFO_SPACE),
                  (unsigned long)pm2_rd(PM2_R0_FIFO_DISCON), (unsigned long)pm2_rd(PM2_R0_DMA_COUNT),
@@ -425,7 +428,15 @@ static void close_dev(void)
                                                restore turns it on after the BIOS's mode 3) */
     pm2_3d_end();
     pm2_cursor_show(0);
-    pm2_text_mode();
+    {
+        const int raised = pm2_mclk_raised();
+        pm2_text_mode();                    /* (its first step: the clock and the memory's timings put back) */
+        if (raised)
+            RG_WARN("DGL-PM2 mclk put back: %s, measured %lu kHz, MemConfig %08lx BootAddress %08lx",
+                    pm2_mclk_raised() ? "NOT done" : pm2_mclk_restored_khz ? "the power-on clock" : "written",
+                    (unsigned long)pm2_mclk_restored_khz, (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG),
+                    (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS));
+    }
     if (pm2_close.checked && !pm2_close.idle)
         RG_WARN("DGL-PM2 the engine was not idle at close (%s; InFIFOSpace %lu of %lu, FIFODiscon %08lx, DMACount "
                 "%08lx, ErrorFlags %08lx): put back by its direct registers", pm2_close.dead ? "stopped earlier" :

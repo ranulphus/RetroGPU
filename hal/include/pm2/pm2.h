@@ -132,15 +132,23 @@ struct pm2_pll {
 /* 0, or -1: khz outside 13.75-230 MHz, or nothing within 0.5% */
 int  pm2_pll_compute(uint32_t khz, struct pm2_pll *out);
 /* The system clock (MClk: the core's and the SGRAM's; mclk.c). measure: Count's rate against the host's clock over us
-   (kHz). set: to khz (83 MHz at most; the PLL's value at or just below it), the SGRAM's timings for 100 MHz parts at
-   that clock set first; -2 when the clock found isn't the power-on 50.11 MHz (it couldn't be put back), -1 refused or
-   no lock (put back). restore: the power-on clock, then the BIOS's timings (pm2_text_mode does it). mem_config: the
-   MemConfig set would write. */
+   (kHz). set: to khz (83 MHz at most; the PLL's value at or just below it, the smallest N within 1%), the SGRAM's
+   timings (NEC uPD481850's sheet) for that clock set first; -2 when the clock found isn't the power-on 50.11 MHz (it
+   couldn't be put back), -1 refused or no lock (put back). restore: the power-on clock, then the BIOS's timings
+   (pm2_text_mode does it first); 1 put back and locked, -1 put back without a lock, 0 nothing to put back;
+   pm2_mclk_restored_khz then Count's rate (20 ms). mem_config: the MemConfig set would write. tras_ns, n: PM2FILL's
+   A/B overrides (0: 84 ns; the smallest N). */
+extern unsigned pm2_mclk_tras_ns, pm2_mclk_n;
+extern uint32_t pm2_mclk_restored_khz;
 uint32_t pm2_mclk_measure_khz(uint32_t us);
 int  pm2_mclk_set(uint32_t khz, struct pm2_pll *got);
 int  pm2_mclk_restore(void);
 int  pm2_mclk_raised(void);
 uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3);
+/* After a bounded wait ran out (pm2_dead): what the chip was doing, in words for a log line - which wait, VideoControl
+   (a queued flip pending: the GP held for a frame blank), LineCount twice 2 ms apart (the video's timing running),
+   Count twice (MClk running, its rate), the memory clock PLL's lock (RAMDAC 33h), MemConfig (fifo.c) */
+void pm2_stop_why(char *buf, unsigned len);
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p);
 
 /* Everything a mode set writes, worked out apart from the card (host-tested): X.Org's Permedia2Init. */

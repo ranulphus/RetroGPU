@@ -1074,7 +1074,8 @@ pixel a clock at 50 MHz.
 
 **`pm2_mclk_*` (hal/src/pm2/mclk.c):**
 - **measure:** Count's rate against the host's clock.
-- **set:** to at most 83 MHz, at or just below the asked frequency. 83 gives M 139, N 12, P 1: **82.93 MHz**
+- **set:** to at most 83 MHz, at or just below the asked frequency. 83 gave M 139, N 12, P 1: **82.93 MHz** (since
+  the SGRAM's sheet, below: M 23, N 2, P 1, 82.33 MHz, and the timings in its table, not this one)
   (VCO 165.9).
   - It refuses unless the clock found is the power-on 50.11 MHz, the only value it can put back exactly (the
     PLL's registers are write-only).
@@ -1149,3 +1150,94 @@ pixel a clock at 50 MHz.
   - or knowing the evicted blocks' last use is finished (the queued swap's suspension passed), so the write can
     go ahead.
   - Neither is worth it until uploads are a visible share of the frame: the DGL-PM2TEX lines give the counts.
+
+## 28b843e on the tualatin (2026-12-13): 83 MHz fast, GLQuake stopped after 9 s; the SGRAM's sheet
+
+**The runs (the owner watching):**
+- **ROM:** no MClk writes (no `mov al,30h/31h/32h` group). MemConfig's a6002021h sits at offset 02C8h in a register
+  table (10C0h = a6002021h, 1080h = 20h, ...), so the BIOS sets the timings for the power-on clock and never raises
+  it.
+- **PM2FILL:**
+  - at 50 MHz: as before, Count 50,108 kHz;
+  - with mclk=83: M 139, N 12, P 1, Count 82,917 kHz, MemConfig a9c340c2h, put back to 50,108 kHz and a6002021h
+    after; every check passed.
+
+  | Mpixels/s | 50 MHz | 83 MHz | Gain |
+  |---|---|---|---|
+  | flat | 49.4 | 81.6 | ×1.65 |
+  | tex-lin | 18.9 | 25.9 | ×1.37 |
+  | tex-near | 24.9 | 41.3 | ×1.66 |
+  | tex-8888 | 9.4 | 11.1 | ×1.18 |
+  | tex-ci8 | 24.0 | 37.3 | ×1.55 |
+  | blend | 14.1 | 20.0 | ×1.42 |
+  | all | 10.6 | 15.4 | ×1.45 |
+
+- **GLQuake demo1:**
+  - at 50 MHz: 6.17 fps, 1,725 uploads (36.7 MB), 288 evictions;
+  - at 83 MHz: 9.7, 13.4, 7.5, 12.7, 6.9 ... fps a second (the same seconds at 50: 6.3, 8.9, 8.0, 5.2); then, after
+    about 85 frames, "the engine stopped": InFIFOSpace 31, FIFODiscon 80000000h. FIFODiscon's bit 31 is "Graphics
+    Processor Active" (HRM 3.2.14), so the GP was busy with work queued and took nothing from the FIFO for the
+    second the wait allows: a stall inside the chip, not the host.
+  - The close put the clock back (`pm2_text_mode`'s first step) but said nothing; the prompt came back. The device
+    now says it at every close (`DGL-PM2 mclk put back: ..., measured <kHz>`).
+
+**NEC's sheet for the SGRAM** (the owner read NEC 10 ns parts on the board):
+- The part is the uPD481850: 8 Mbit, 128K x 32 x 2 banks, 100-pin QFP (NEC M12052EJ4V0DS00, preliminary, 4th
+  edition, September 1997; retrocdn.net's copy).
+- Grades: -A10 (10 ns, 100 MHz) and -A12 (12 ns, 83 MHz).
+
+  | | -A10 | -A12 | 28b843e at 82.93 MHz | Now at 82.33 MHz |
+  |---|---|---|---|---|
+  | tCK at CAS 3 | 10 ns | 12 ns | 12.06 ns, CAS 3 | 12.15 ns, CAS 3 |
+  | tCK at CAS 2 | 15 ns (66.7 MHz) | 18 ns (55 MHz) | | |
+  | tRCD | 30 ns | 36 ns | 3 clocks, 36.2 ns | 3 clocks, 36.4 ns |
+  | tRP | 30 ns | 36 ns | 3 clocks, 36.2 ns | 3 clocks, 36.4 ns |
+  | **tRAS** | **70 ns** | **84 ns** | **5 clocks, 60.3 ns: under both** | 7 clocks, 85.0 ns |
+  | tRC | 100 ns | 120 ns | 10 clocks, 120.6 ns | 10 clocks, 121.5 ns |
+  | tRRD | 20 ns | 24 ns | the controller's (not in MemConfig) | |
+  | Refresh | 1,024 in 16 ms (15.6 us) | | 39: 15.1 us (or 7.5) | 39: 15.2 us (or 7.6) |
+
+- **28b843e's tRAS (60 ns, my "a -10 part's" guess) was under the sheet's 70 ns.** A row closed before its
+  minimum active time can lose what the sense amplifiers were restoring.
+  - It bites on short row openings: single accesses in a fresh row, then elsewhere. That is GLQuake's small
+    triangles over many textures, lightmaps and Z. PM2FILL's large quads stay in a row (page hits).
+  - It's the one setting outside the sheet. It explains corruption better than a stall, so the soak (below)
+    checks memory as well as the engine.
+- **The timings now** are the -A12's (tRCD and tRP 36 ns, tRAS 84, tRC 120), so either grade is within its sheet:
+  MemConfig **a9c380c2h** at 82.33 MHz (28b843e's a9c340c2h with tRAS 7 clocks), BootAddress 30h.
+  At 83 MHz that is one clock of tRAS more than the -A10 needs. CAS 3 above 66.7 MHz (the -A10's tCK 15 ns at
+  CAS 2).
+- **X's 80 MHz settings (CAS 2, tRCD 2 clocks) are outside this part's sheet** (CAS 2 needs 15 ns; tRCD 2 clocks
+  is 25 ns against 30). There's no variant for them. The in-sheet way to CAS 2 is `mclk=66`: 65.86 MHz, CAS 2,
+  BootAddress 20h.
+- **Refresh, the coordinator's first suspect, is inside the sheet either way.**
+  - TI's HRM gives the count's unit as 32 clocks (3.3.4) and as 16 (4.1.8).
+  - TI's own tables (48 at 50 MHz, 65 at 66) make 15.4 us only in 16s, so 16 is the likelier. The BIOS's 24 then
+    refreshes every 7.7 us, twice what the part needs.
+  - The scaled count (the BIOS's period kept) is 15.1 us in 32s and 7.5 us in 16s, both under the part's 15.6
+    us. The soak's static block (written once, read back once a second) would show a refresh that's short.
+- **The PLL:** 28b843e's N 12 put the reference at 1.19 MHz into the phase detector. The set now takes the smallest
+  N within 1% below the target: N 2 (7.16 MHz), as TI's power-on 1Ch/02h/02h, at **82.33 MHz** (M 23, P 1, VCO
+  164.7 MHz).
+
+**What the next stop will say** (`pm2_stop_why`, in the back end's `DGL-ERR pm2: at the stop:` line, the
+device's, and PM2FILL's): which wait ran out; VideoControl (bit 8: a queued flip pending, the GP held for a
+frame blank); LineCount twice 2 ms apart (the video's timing running); Count twice (MClk running, its rate); the
+memory clock PLL's lock (RAMDAC 33h bit 4); MemConfig.
+
+**PM2FILL's soak** (`soak=SECONDS`, instead of the cases): GLQuake's mix, frame after frame.
+- Colour and Z are cleared.
+- 200 world triangles: 70% of 6-24 pixels, 30% of 40-160; Z LEQUAL; fog on half; LINEAR from eight 256 x 256 maps.
+- Two 64 x 64 lightmaps are rewritten by the CPU between the passes and read back. A 256 x 256 map is rewritten
+  every 50 frames.
+- The lightmap pass: the same triangles, Z EQUAL, DST_COLOR x ZERO.
+- The queued flip.
+- Each second: a Sync, a 256 KB block written at the start and never touched read back (the refresh), and a
+  256 KB scratch block written and read.
+- `soakparts=` picks the parts: d draws, u uploads, l lightmaps, s flips, v checks (the default dulsv), c the CPU
+  writing and reading while 16 large quads draw (the device never does this).
+- `tras=NS` and `pll_n=N` give the raised clock's row-active time and PLL N, for A/B against 28b843e
+  (`tras=60 pll_n=12` is its setting exactly).
+- Lines: PM2FILL-SOAK each second (fps, frames, uploads, flips, mismatches, Count every 10 s), PM2FILL-SOAK-BAD
+  (the first 12 mismatches: address, read, written), PM2FILL-SOAK-STOP (the phase and the stop's state),
+  PM2FILL-SOAK-END.

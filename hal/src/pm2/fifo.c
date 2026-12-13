@@ -9,15 +9,20 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#include <stdio.h>
 
 int pm2_dead;
 unsigned pm2_sync_extra;
 
 #define FIFO_TIMEOUT_US 1000000u
 
+static const char *stuck_what;                  /* (the wait that ran out, and its argument: pm2_stop_why) */
+static uint32_t stuck_arg;
+
 static void stuck(const char *what, uint32_t a)
 {
     pm2_dead = 1;
+    stuck_what = what, stuck_arg = a;
     if (pm2_trace)
         pm2_trace(what, a, pm2.r0 ? pm2_rd(PM2_R0_IN_FIFO_SPACE) : 0);
 }
@@ -124,4 +129,31 @@ uint32_t pm2_gp_read(uint32_t reg)
     if (reg < 0x8000u || reg >= 0x10000u || pm2_sync(100000u) < 0)
         return 0xDEADDEADu;
     return pm2.r0[reg >> 2];
+}
+
+void pm2_stop_why(char *buf, unsigned len)
+{
+    uint32_t vc, l0, l1, c0, c1, t0, t1;
+    uint8_t lock;
+    if (!buf || !len)
+        return;
+    if (!pm2.r0) {
+        snprintf(buf, len, "region 0 not mapped");
+        return;
+    }
+    vc = pm2_rd(PM2_R0_VIDEO_CONTROL);
+    t0 = sys_time_us();
+    l0 = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu, c0 = pm2_rd(PM2_R0_COUNT);
+    sys_delay_us(2000u);
+    l1 = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu, c1 = pm2_rd(PM2_R0_COUNT);
+    t1 = sys_time_us();
+    lock = pm2_dac_read(PM2_DAC_MEMCLK_STATUS);
+    snprintf(buf, len, "the wait: %s (%lu); VideoControl %08lx (%s); LineCount %lu then %lu (the video's timing %s); "
+             "Count +%lu in %lu us (MClk %s, ~%lu kHz); the memory clock PLL %s (33h %02x); MemConfig %08lx",
+             stuck_what ? stuck_what : "none", (unsigned long)stuck_arg, (unsigned long)vc,
+             vc & PM2_VC_GP_PENDING ? "a queued flip pending: the GP held for a frame blank" : "no flip pending",
+             (unsigned long)l0, (unsigned long)l1, l0 != l1 ? "running" : "STOPPED", (unsigned long)(c1 - c0),
+             (unsigned long)(t1 - t0), c1 != c0 ? "running" : "STOPPED",
+             (unsigned long)(t1 - t0 ? (uint32_t)hal_div64((uint64_t)(c1 - c0) * 1000u, t1 - t0) : 0),
+             lock & PM2_PLL_LOCKED ? "locked" : "NOT LOCKED", lock, (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
 }

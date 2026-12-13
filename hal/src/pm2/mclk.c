@@ -22,6 +22,10 @@
 #define DEFAULT_N        0x02u
 #define DEFAULT_P        0x02u
 
+/* (PM2FILL's overrides for A/B runs: the row-active time in ns, and the PLL's N; 0 = the defaults below) */
+unsigned pm2_mclk_tras_ns, pm2_mclk_n;
+uint32_t pm2_mclk_restored_khz;                 /* (the last restore: Count's rate after it, 0 none or not measured) */
+
 static int raised;                              /* the clock and timings changed: put back at the restore */
 static uint32_t found_mem_config, found_boot;
 
@@ -95,15 +99,20 @@ static uint32_t ceil_ns(uint32_t ns, uint32_t khz)           /* clocks covering 
     return (uint32_t)hal_div64((uint64_t)ns * khz + 999999u, 1000000u);
 }
 
-/* MemConfig for 100 MHz SGRAM at khz, from the BIOS's (banks, burst, bank delay, row charge, block write kept):
-   tRCD 30 ns, tRP 30 ns, tRAS 60 ns (a -10 part's), tRC 120 ns (TI's tables' at 50 and 66 MHz), each rounded up to
-   clocks (HRM 4.1: the fields hold tRCD - 2, tRP - 1, tRC - 2, tRAS - 3); a read-to-write dead cycle (TI's tables at
-   66 MHz); CAS latency 3 above 66 MHz (TI's -12 table at 66: the -10 one keeps 2 there); the refresh period the
-   BIOS's in time (its count scaled by the clock, rounded down: TI's HRM gives the count's unit as both 16 and 32
-   clocks), and no longer than 15.6 us in 32-clock units */
+/* MemConfig for the CT6610's SGRAM at khz, from the BIOS's (banks, burst, bank delay, row charge, block write kept).
+   The owner read NEC 10 ns parts: the uPD481850 (8 Mbit, 128K x 32 x 2 banks), whose -A10 grade needs tCK 10 ns at
+   CAS latency 3 and 15 ns at 2 (so CAS 3 above 66.7 MHz), tRCD 30, tRP 30, tRAS 70, tRC 100 ns, 1,024 refreshes in
+   16 ms (NEC M12052EJ4V0DS00, 1997: Synchronous and Asynchronous Characteristics). The -A12 grade's tRCD and tRP
+   36, tRAS 84, tRC 120 ns are used, so either grade is within its sheet (at 83 MHz one clock more of tRAS than the
+   -A10 needs; 28b843e's 60 ns tRAS was under both). Each rounded up to clocks (HRM 4.1: the fields hold tRCD - 2,
+   tRP - 1, tRC - 2, tRAS - 3); a read-to-write dead cycle (TI's tables at 66 MHz); the refresh period the BIOS's in
+   time (its count scaled by the clock, rounded down), no longer than 15.6 us counted in 32 clocks: TI's HRM gives
+   the count's unit as 32 clocks (3.3.4) and as 16 (4.1.8, and TI's own tables, 48 at 50 MHz and 65 at 66, are
+   15.4 us in 16s), so the period is 15.1 us or 7.5 us at 83 MHz, both within the part's 15.6 us */
 uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3)
 {
-    uint32_t rcd = ceil_ns(30, khz), rp = ceil_ns(30, khz), rc = ceil_ns(120, khz), ras = ceil_ns(60, khz);
+    uint32_t rcd = ceil_ns(36, khz), rp = ceil_ns(36, khz), rc = ceil_ns(120, khz);
+    uint32_t ras = ceil_ns(pm2_mclk_tras_ns ? pm2_mclk_tras_ns : 84u, khz);
     uint32_t refresh = (uint32_t)hal_div64((uint64_t)15600u * khz, 1000000u * 32u), v;
     const uint32_t scaled = (uint32_t)hal_div64((uint64_t)((bios >> 22) & 0x7Fu) * khz, 50114u);
     if (scaled && scaled < refresh)
@@ -135,9 +144,10 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
         found_mem_config = pm2_rd(PM2_R0_MEM_CONFIG), found_boot = pm2_rd(PM2_R0_BOOT_ADDRESS);
         pll_now[0] = DEFAULT_M, pll_now[1] = DEFAULT_N, pll_now[2] = DEFAULT_P;
     }
-    /* (the PLL's values at khz or just below it, never above) */
+    /* (the PLL's values at khz or just below it, never above: the smallest N within 1% below, as TI's power-on N 2
+       (the reference divided by less: a faster phase detector), else the nearest; pm2_mclk_n: that N only) */
     memset(&pll, 0, sizeof pll);
-    for (n = 2; n <= 14; n++)
+    for (n = pm2_mclk_n ? pm2_mclk_n : 2; n <= (pm2_mclk_n ? pm2_mclk_n : 14u) && best > khz / 100u; n++)
         for (m = 2; m <= 255; m++) {
             const uint32_t f = PM2_REF_KHZ * m / n;
             if (f < PM2_VCO_MIN_KHZ || f > PM2_VCO_MAX_KHZ)
@@ -147,7 +157,7 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
                     best = khz - (f >> p), pll.m = (uint8_t)m, pll.n = (uint8_t)n, pll.p = (uint8_t)p,
                     pll.khz = f >> p, pll.vco_khz = f;
         }
-    if (best == 0xFFFFFFFFu || best > 1000u)
+    if (best == 0xFFFFFFFFu || best > khz / 40u)
         return -1;
     pll.hz = pm2_pll_hz(pll.m, pll.n, pll.p);
     if (pm2_sync(500000u) < 0)
@@ -178,6 +188,7 @@ int pm2_mclk_raised(void) { return raised; }
 int pm2_mclk_restore(void)
 {
     int ok;
+    pm2_mclk_restored_khz = 0;
     if (!raised || !pm2.r0)
         return 0;
     if (!pm2_dead)
@@ -188,7 +199,8 @@ int pm2_mclk_restore(void)
     pm2_wr(PM2_R0_MEM_CONFIG, found_mem_config);
     sys_delay_us(1000u);
     raised = 0;
+    pm2_mclk_restored_khz = pm2_mclk_measure_khz(20000u);
     if (pm2_trace)
         pm2_trace("mclk-restored", ok == 0, found_mem_config);
-    return ok;
+    return ok == 0 ? 1 : -1;
 }
