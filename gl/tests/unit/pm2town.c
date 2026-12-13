@@ -137,6 +137,7 @@ static uint16_t zbuf[480][640];
 /* pixels a frame by the chip's state: [textured: 0 no, 1 16-bit, 2 CI8][blended][depth-tested]; and by replay_cat
    (0 sky, 1 base, 2 lightmap, 3 halo, 4 pool): covered, passing the depth test */
 static double px_state[3][2][2], px_cat[5][2];
+static double px_walked;                        /* the triangles' whole areas: what the chip's rasteriser walks */
 void pm2_3d_blend(int on, uint32_t op) { (void)op, st_blend = on != 0; }
 void pm2_3d_chroma(int mode, uint32_t lo, uint32_t hi, int reject) { (void)mode, (void)lo, (void)hi, (void)reject; }
 void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixel, uint32_t colour_mask, int depth,
@@ -186,6 +187,7 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
     int x0, x1, y0, y1, x, y, cov = 0, pass = 0;
     if (area == 0)
         return 0;
+    px_walked += fabsf(area) * 0.5;
     x0 = (int)floorf(fminf(a->x, fminf(b->x, c->x))), x1 = (int)ceilf(fmaxf(a->x, fmaxf(b->x, c->x)));
     y0 = (int)floorf(fminf(a->y, fminf(b->y, c->y))), y1 = (int)ceilf(fmaxf(a->y, fmaxf(b->y, c->y)));
     x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0, x1 = x1 > 640 ? 640 : x1, y1 = y1 > 480 ? 480 : y1;
@@ -711,6 +713,8 @@ int main(int argc, char **argv)
             printf("  in all     %9.0f px (%.2f screens)  %6.1f / %6.1f ms: %.1f / %.1f fps at most (not replayed: "
                    "what moves, the sun, shadows)\n", all, all / (640.0 * 480.0), ms50, ms83, 1000.0 / ms50,
                    1000.0 / ms83);
+            printf("the triangles' whole areas a frame (the chip walks them, off the screen too): %.0f K px, %.2f x "
+                   "the drawn\n", px_walked / frames / 1000.0, all > 0 ? px_walked / frames / all : 0.0);
             printf("lamps' glows a frame: halos %.0f px covered, %.0f past the depth test; pools %.0f covered, %.0f "
                    "past it\n", px_cat[3][0] / frames, px_cat[3][1] / frames, px_cat[4][0] / frames,
                    px_cat[4][1] / frames);

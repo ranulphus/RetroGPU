@@ -8,7 +8,7 @@
  * says which part of the chip's work costs.
  *
  *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc]] [tras=NS] [pll_n=N]
- *           [replay=PM2CAP.BIN [replaymodes=all,noflip,notex,noz,noblend,nodraw]]
+ *           [replay=PM2CAP.BIN [replaymodes=all,clip,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
  *
@@ -30,7 +30,7 @@ static int reps = 16;
 static unsigned mclk_mhz;                       /* mclk=N: the system clock raised to N MHz (83 at most) for the cases */
 static int soak_s;                              /* soak=N: N seconds of a GLQuake-like mix instead of the cases */
 static const char *replay_file;                 /* replay=FILE: a frame the device captured (DGL_PM2_CAPTURE), timed */
-static const char *replay_modes = "all,noflip,notex,noz,noblend,nodraw";
+static const char *replay_modes = "all,clip,noflip,notex,noz,noblend,nodraw";
 static const char *soak_parts = "dulsv";        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
                                                    swaps, v VRAM checks each second, c CPU checks while the GP draws */
 static int want(const char *s) { return !only || !strcmp(only, s); }
@@ -194,6 +194,45 @@ static void tiny_case(const char *name, int textured)
         us ? n * 1000.0 / us : 0.0, us / 1000.0, n, (unsigned long)(pm2_wait_polls - polls0),
         (unsigned long)(pm2_3d_words - words0));
     check(name, us > 0, "%.1f thousand triangles a second", us ? n * 1000.0 / us : 0.0);
+}
+
+/* Off the screen: a triangle of 2.3 M pixels of which about 0.3 M are on the screen (as DOS-GL's 4.0 guard band sent
+   GLQuake's near floors), textured with depth as GLQuake's world: its time against its whole area and its screen's
+   - does the rasteriser walk the scissor's rejects? */
+static void offscreen_case(void)
+{
+    pm2_vertex a, b, c;
+    pm2_texture t;
+    uint32_t t0, us;
+    const int n = 4;
+    int i;
+    if (!want("offscreen") || pm2_dead)
+        return;
+    pm2_3d_blend(0, 0), pm2_3d_fog(0, 0);
+    pm2_3d_depth(1, PM2_Z_LEQUAL, 1);
+    pm2_3d_clear_rect(0, 0, W, H, 1, 0, 0xFFFF, 1, 0xFFFF, 0xFFFF);
+    (void)load_texture(PM2_TF_565);
+    memset(&t, 0, sizeof t);
+    t.base = TOFF, t.fmt = PM2_TF_565, t.lw = t.lh = 8, t.linear = 1, t.wrap_s = t.wrap_t = PM2_WRAP_REPEAT;
+    pm2_3d_texture(&t);
+    a = vx(-960, 1080, 1, 0, 0, 0xFFFFFFFFu, 1), b = vx(1600, 1080, 1, 10, 0, 0xFFFFFFFFu, 1);
+    c = vx(320, -720, 1, 5, 7, 0xFFFFFFFFu, 1);
+    if (!p3_sync_ok("offscreen"))
+        return;
+    t0 = sys_time_us();
+    for (i = 0; i < n && !pm2_dead; i++)
+        (void)pm2_tri(&a, &b, &c);
+    if (!p3_sync_ok("offscreen"))
+        return;
+    us = sys_time_us() - t0;
+    {
+        const double whole = 0.5 * 2560.0 * 1800.0, on = 640.0 * 480.0;      /* (the screen inside it all but corners) */
+        say("PM2FILL-OFFSCREEN ms=%.1f a triangle %.1f ms: whole %.0f K px %.1f Mpix/s, on the screen ~%.0f K px %.1f "
+            "Mpix/s", us / 1000.0, us / 1000.0 / n, whole / 1000.0, us ? whole * n / us : 0.0, on / 1000.0,
+            us ? on * n / us : 0.0);
+        check("offscreen", us > 0, "%.1f ms a triangle of %.0f K px (%.0f K on the screen)", us / 1000.0 / n,
+              whole / 1000.0, on / 1000.0);
+    }
 }
 
 /* The host: register writes through the FIFO (ConstantColor's, harmless), and InFIFOSpace reads */
@@ -466,9 +505,51 @@ static void soak(void)
    noflip the queued flip's wait for the blank; notex texturing (the texture units' enables); noz the depth test and
    the localbuffer's reads and writes; noblend the blend and the frame buffer's reads; nodraw the drawing commands
    (Render, DrawTriangle): what's left is the writes themselves. Its Syncs are the layer's (their words read). */
+/* (clip: a captured triangle clipped to the screen before it's drawn, every slot of its vertices interpolated
+   linearly in x and y as the Delta's stores are; then fanned) */
+static const int slots[] = { 0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12 };
+static void clip_draw(float v[3][16], uint32_t cmd)
+{
+    float a[9][16], b[9][16];
+    int n = 3, m, i, e, k, j;
+    for (i = 0; i < 3; i++)
+        memcpy(a[i], v[i], sizeof a[i]);
+    for (e = 0; e < 4 && n; e++) {
+        const int ax = e & 1 ? 11 : 10;
+        const float lim = e < 2 ? 0.0f : e & 1 ? (float)H : (float)W;
+        m = 0;
+        for (i = 0; i < n; i++) {
+            const float *p = a[i], *q = a[(i + 1) % n];
+            const int pin = e < 2 ? p[ax] >= lim : p[ax] <= lim, qin = e < 2 ? q[ax] >= lim : q[ax] <= lim;
+            if (pin)
+                memcpy(b[m++], p, sizeof b[0]);
+            if (pin != qin && m < 9) {
+                const float t = (lim - p[ax]) / (q[ax] - p[ax]);
+                for (k = 0; k < 16; k++)
+                    b[m][k] = p[k] + (q[k] - p[k]) * t;
+                m++;
+            }
+        }
+        memcpy(a, b, sizeof a[0] * (size_t)m), n = m;
+    }
+    for (i = 1; i + 1 < n && !pm2_dead; i++) {
+        const float *f[3];
+        f[0] = a[0], f[1] = a[i], f[2] = a[i + 1];
+        if (pm2_fifo_wait(3u * (unsigned)(sizeof slots / sizeof slots[0]) + 1u) < 0)
+            return;
+        for (k = 0; k < 3; k++)
+            for (j = 0; j < (int)(sizeof slots / sizeof slots[0]); j++) {
+                union { float f; uint32_t u; } c;
+                c.f = f[k][slots[j]];
+                pm2_wr(PM2_V0_FLOAT(slots[j]) + (uint32_t)k * 0x80u, c.u);
+            }
+        pm2_wr(PM2_DRAW_TRIANGLE, cmd);
+    }
+}
+
 static void replay(void)
 {
-    static const char *const names[] = { "all", "noflip", "notex", "noz", "noblend", "nodraw" };
+    static const char *const names[] = { "all", "clip", "noflip", "notex", "noz", "noblend", "nodraw" };
     FILE *f;
     char magic[8];
     uint32_t head[8], *w = NULL, n = 0, i;
@@ -499,6 +580,7 @@ static void replay(void)
         if (!strstr(replay_modes, names[m]) || pm2_dead)
             continue;
         for (r = 0; r < (reps < 3 ? reps : 3) && !pm2_dead; r++) {
+            static float vs[3][16];
             if (!p3_sync_ok("replay"))
                 break;
             syncs = dropped = 0;
@@ -511,17 +593,27 @@ static void replay(void)
                     syncs++;
                     continue;
                 }
-                if ((m == 1 && off == PM2_SUSPEND_UNTIL_FRAME_BLANK)
-                    || (m == 5 && (off == PM2_RENDER || off == PM2_DRAW_TRIANGLE))) {
+                if (m == 1 && off >= PM2_V0_FLOAT(0) && off < PM2_V0_FLOAT(0) + 3u * 0x80u) {
+                    union { uint32_t u; float f; } c;
+                    c.u = v;
+                    vs[(off - PM2_V0_FLOAT(0)) / 0x80u][((off - PM2_V0_FLOAT(0)) % 0x80u) / 8u] = c.f;
+                    continue;
+                }
+                if (m == 1 && off == PM2_DRAW_TRIANGLE) {
+                    clip_draw(vs, v);
+                    continue;
+                }
+                if ((m == 2 && off == PM2_SUSPEND_UNTIL_FRAME_BLANK)
+                    || (m == 6 && (off == PM2_RENDER || off == PM2_DRAW_TRIANGLE))) {
                     dropped++;
                     continue;
                 }
-                if (m == 2 && (off == PM2_TEXTURE_ADDR_MODE || off == PM2_TEXTURE_READ_MODE
+                if (m == 3 && (off == PM2_TEXTURE_ADDR_MODE || off == PM2_TEXTURE_READ_MODE
                                || off == PM2_TEXTURE_COLOR_MODE))
                     v &= ~1u;
-                if (m == 3 && (off == PM2_DEPTH_MODE || off == PM2_LB_READ_MODE || off == PM2_LB_WRITE_MODE))
+                if (m == 4 && (off == PM2_DEPTH_MODE || off == PM2_LB_READ_MODE || off == PM2_LB_WRITE_MODE))
                     v = off == PM2_LB_READ_MODE ? v & ~0x00000600u : v & ~1u;
-                if (m == 4 && (off == PM2_ALPHA_BLEND_MODE || off == PM2_FB_READ_MODE))
+                if (m == 5 && (off == PM2_ALPHA_BLEND_MODE || off == PM2_FB_READ_MODE))
                     v = off == PM2_FB_READ_MODE ? v & ~0x00000600u : v & ~1u;
                 if (pm2_fifo_wait(1) < 0)
                     break;
@@ -640,6 +732,7 @@ int main(int argc, char **argv)
         run_case(&c);
         pm2_fifo_burst = 0;
     }
+    offscreen_case();
     tiny_case("tiny", 0);
     tiny_case("tiny-tex-z", 1);
     host_case();

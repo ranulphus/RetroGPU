@@ -46,7 +46,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GUARD 4.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
+/* The clipper's planes, in NDC units either side of the viewport's centre: just beyond its edges. The chip's
+   rasteriser walks a triangle's every pixel, the scissor's rejects too, at about one a clock: with 4.0 (the guard
+   band until 2026-12-13) GLQuake's frames drew 4.9 M pixels of triangles for 0.8 M on the screen, 132 ms of the chip's
+   in a replay (PM2CAP300) where the screen's pixels cost about a third of that. DGL_PM2_GUARD=x: another (A/B) */
+static float guard_ndc = 1.01f;
+#define GUARD guard_ndc
 #define MAX_LOG2 10                     /* 1024 x 1024 (the chip's 2048 seldom fits beside the buffers) */
 #define MAX_LEVELS (MAX_LOG2 + 1)
 
@@ -1431,6 +1436,7 @@ static const double fill_rate50[3][2][2] = { { { 49.4, 45.0 }, { 49.4, 45.0 } },
 static const double fill_gain83[3][2][2] = { { { 1.65, 1.65 }, { 1.65, 1.65 } }, { { 1.37, 1.37 }, { 1.42, 1.45 } },
                                              { { 1.55, 1.55 }, { 1.42, 1.45 } } };
 static double fill_px[3][2][2];
+static double fill_walk;                /* the chip triangles' whole areas: the rasteriser walks off the screen too */
 
 /* (a triangle's area within the screen: clipped to it, Sutherland-Hodgman) */
 static double screen_area(const pm2_vertex *t)
@@ -1495,6 +1501,8 @@ static void strip(const sv *p, int n, float al, float ga)
         pieces++, cut->chip++;
         fill_px[sent_maps ? (sent_maps[sent_level < 0 ? 0 : sent_level].fmt == PM2_TF_CI8 ? 2 : 1) : 0]
                [op_of(recipe) != 0][dgl_gl.depth_test && rg_pm2.depth_bits] += screen_area(t);
+        fill_walk += fabs(((double)t[1].x - t[0].x) * ((double)t[2].y - t[0].y)
+                          - ((double)t[2].x - t[0].x) * ((double)t[1].y - t[0].y)) * 0.5;
     }
 }
 
@@ -2087,6 +2095,8 @@ static void install(void)
         split_depth = *e - '0';
     lum_only = m && !strcmp(m, "lum");
     pal_force = !(getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '0');
+    guard_ndc = getenv("DGL_PM2_GUARD") && atof(getenv("DGL_PM2_GUARD")) >= 1.0 ? (float)atof(getenv("DGL_PM2_GUARD"))
+                                                                          : 1.01f;
     grey_ci8 = !(getenv("DGL_PM2_GREYCI8") && *getenv("DGL_PM2_GREYCI8") == '0');
     shared_ci8 = !(getenv("DGL_PM2_SHARED") && *getenv("DGL_PM2_SHARED") == '0');
     lod_user_bias = getenv("DGL_PM2_LODBIAS") ? (float)atof(getenv("DGL_PM2_LODBIAS")) : 0.0f;
@@ -2218,7 +2228,7 @@ static void stats(dgl_be_stats *s)
             pc0 = pal_copies;
             {
                 /* (the pixels and the fill-bound time a frame, against the time a frame took) */
-                static double was[3][2][2];
+                static double was[3][2][2], walk_was;
                 static uint32_t f_was, t_was;
                 double ms = 0, ms83 = 0, mpx = 0;
                 int a2, b2, c2;
@@ -2233,7 +2243,7 @@ static void stats(dgl_be_stats *s)
                 if (nf && t_was)
                     DGL_ERR("DGL-PM2FILL frames=%lu mpix=%.2f a frame %.0f K px (%.2f screens), fill-bound %.1f ms at 50 MHz "
                             "(%.1f at 83); took %.1f ms: untextured %.0f K, textured %.0f K (blended %.0f K), CI8 %.0f K "
-                            "(blended %.0f K)", (unsigned long)nf, mpx, mpx * 1000.0 / nf,
+                            "(blended %.0f K); walked %.0f K", (unsigned long)nf, mpx, mpx * 1000.0 / nf,
                             mpx * 1e6 / nf / ((double)rg_pm2.width * rg_pm2.height), ms / nf,
                             ms83 / nf, (double)(now - t_was) / 1000.0 / nf,
                             (fill_px[0][0][0] + fill_px[0][0][1] + fill_px[0][1][0] + fill_px[0][1][1] - was[0][0][0]
@@ -2243,8 +2253,10 @@ static void stats(dgl_be_stats *s)
                             (fill_px[1][1][0] + fill_px[1][1][1] - was[1][1][0] - was[1][1][1]) / 1000.0 / nf,
                             (fill_px[2][0][0] + fill_px[2][0][1] + fill_px[2][1][0] + fill_px[2][1][1] - was[2][0][0]
                              - was[2][0][1] - was[2][1][0] - was[2][1][1]) / 1000.0 / nf,
-                            (fill_px[2][1][0] + fill_px[2][1][1] - was[2][1][0] - was[2][1][1]) / 1000.0 / nf);
+                            (fill_px[2][1][0] + fill_px[2][1][1] - was[2][1][0] - was[2][1][1]) / 1000.0 / nf,
+                            (fill_walk - walk_was) / 1000.0 / nf);
                 memcpy(was, fill_px, sizeof was);
+                walk_was = fill_walk;
                 f_was = frame, t_was = now;
             }
             p0 = pieces;

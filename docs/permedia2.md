@@ -1447,3 +1447,37 @@ About 105 ms of each frame is neither the modelled fill nor texture level.
 - **emit** (sinc): the layer writing a triangle's words into the FIFO, its waits for room under fifo.
 - Beside them, DOS-GL's own stages: app (GLQuake's code), xform, valid, clip, proj, setup (the back end's piece
   work), tex (texture preparation: conversion, palettes, the table), clear, drain, swap.
+
+## Found: the guard band made the chip walk 5x the screen (cb3edd1's captures, 2026-12-13)
+
+**What the replay measured (50 MHz):**
+- Frame 300 took the chip 132 ms in the replay (frame 600: 133).
+- Without texturing it took 109 ms, without depth 127, without blending 120, without the flip 125.5. With nothing
+  drawn it took 1.5 ms.
+- PROF GLQuake: the host waited for FIFO room 86% of the time. The library without its waits was 12%.
+- So the chip is the limit. But untextured, its ~1 M pixels would take ~22 ms at PM2FILL's rates.
+
+**The captures say why.**
+- Frame 300 has **292 triangles** and frame 600 has 733. WaitForCompletion appears 2 and 3 times, Sync 2, the LUT
+  4 and 2 loads, the texture state 95 and 241 changes. There's no per-primitive cost there.
+- Their vertices (the Delta's stores, rebuilt from the capture) cover **4.9 M pixels of triangles for 0.79 M on
+  the screen** (frame 600: 5.0 M for 1.0 M).
+  - The largest: (294,345) (218,1080) (−960,1080), 432 K pixels of which 14.5 K are on the screen.
+- The back end clipped at a 4.0 guard band (NDC units either side), so a near floor's triangle reached −960..1600
+  and down to 1080. The chip's rasteriser walks every pixel of it, the scissor's rejects too, at about one a clock.
+  4.9 M pixels at ~50 M a second is ~100 ms, which is the replay's 132 ms with the screen's own work.
+- (`caparea.py` in the session scratchpad rebuilt the triangles.) PM2FILL now has:
+  - an `offscreen` case: one 2.3 M-pixel triangle with ~0.3 M on the screen, textured with depth, timed against
+    both areas;
+  - a `clip` replay mode: each captured triangle clipped to the screen (its vertices' slots interpolated in x and
+    y) and fanned. That's the same frame with only the walk taken out.
+
+**The fix: clip at the viewport's edges.** The guard is now 1.01 (`DGL_PM2_GUARD=x` for A/B; 4 the old one).
+- Toy Town (pm2town): the triangles' whole area goes from 5.0 M a frame (3.25x what's drawn) to 1.57 M
+  (1.02x).
+- The pixels drawn are unchanged (1,538,216 against 1,538,217): the picture's the same.
+- DGL-PM2FILL now adds `walked` (the triangles' whole areas a frame).
+- **Expected:** GLQuake's chip time falls toward its screen's work (the fill floor said 72 ms a frame at 50
+  MHz), so about 2x. Toy Town's 3.25x walked area goes too.
+- The other back ends with a 4.0 guard band (Savage4, TNT2) may pay the same if their scissor rejects pixel by
+  pixel.
