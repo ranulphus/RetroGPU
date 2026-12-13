@@ -69,7 +69,16 @@ static inline uint32_t pm2_rd(uint32_t off)
         return 0xDEADDEADu;
     return pm2.r0[off >> 2];
 }
-static inline void pm2_wr(uint32_t off, uint32_t v) { pm2.r0[off >> 2] = v; }
+/* (a capture of the graphics registers' writes, pairs of offset and value, while pm2_cap points somewhere: the
+   device's DGL_PM2_CAPTURE, a frame's for PM2FILL's replay) */
+extern uint32_t *pm2_cap;
+extern uint32_t pm2_cap_n, pm2_cap_max;
+static inline void pm2_wr(uint32_t off, uint32_t v)
+{
+    pm2.r0[off >> 2] = v;
+    if (pm2_cap && off >= 0x8000u && pm2_cap_n + 2u <= pm2_cap_max)
+        pm2_cap[pm2_cap_n] = off, pm2_cap[pm2_cap_n + 1u] = v, pm2_cap_n += 2u;
+}
 #endif
 /* The RAMDAC's indexed registers (the index through the write address, the data at 0x4050; X's delay before a
    read), the palette (768 bytes, R G B), the VGA's sequencer and graphics controller (their index ports put

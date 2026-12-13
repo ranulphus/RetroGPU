@@ -6,6 +6,7 @@
 #include "pm2/pm2.h"
 #include "pm2/tri.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 #include <string.h>
 
 int pm2_tex_ci4_high;
@@ -43,6 +44,7 @@ int pm2_tex_load(const pm2_texture *t, const void *texels)
         return -1;
     if (!pm2_dead && !pm2_quiet)                /* (nothing queued since the last Sync: the engine is idle) */
         (void)pm2_sync(1000000u);
+    PROF_SCOPE(PROF_STRAP);                     /* (PROF=1: the CPU's writes through the aperture, "upload") */
     for (y = 0; y < h; y++, src += row) {
         volatile uint8_t *d = pm2.fb + t->base + (uint32_t)y * stride;
         if (bits == 4 && pm2_tex_ci4_high) {    /* (the even texel in the high nibble) */

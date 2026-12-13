@@ -21,6 +21,7 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -195,6 +196,44 @@ static int sync(void)
    possible for the host to update it, and for the buffer swap to happen, before PERMEDIA has completed rendering
    the last frame"). DGL_PM2_SWAP=host: the host's flip, after a Sync. The first swap after an open waits for its
    flip to be taken, then turns the output on: nothing stale or half-drawn is shown. */
+/* DGL_PM2_CAPTURE=N: the graphics registers' writes from swap N to swap N + 1 (one frame, its own swap last) kept and
+   written to DGL_PM2_CAPFILE (PM2CAP.BIN) for PM2FILL's replay, which times the chip's work alone. The file:
+   "PM2CAP01", then u32 pairs, the frame's host time (us), width, height, the buffers' offsets (front, back), the
+   localbuffer's; then pairs of offset and value. */
+static unsigned cap_at, cap_swaps;
+static uint32_t cap_t0;
+
+static void capture_step(void)
+{
+    if (!cap_at)
+        return;
+    cap_swaps++;
+    if (cap_swaps == cap_at) {
+        pm2_cap_n = 0, pm2_cap_max = 1u << 20;
+        if ((pm2_cap = (uint32_t *)malloc(pm2_cap_max * sizeof(uint32_t))) == NULL)
+            cap_at = 0, RG_ERR("DGL-PM2 capture: no memory for 4 MB");
+        cap_t0 = sys_time_us();
+    } else if (cap_swaps == cap_at + 1u && pm2_cap) {
+        const char *path = getenv("DGL_PM2_CAPFILE") ? getenv("DGL_PM2_CAPFILE") : "PM2CAP.BIN";
+        uint32_t *buf = pm2_cap, head[8];
+        FILE *f;
+        pm2_cap = NULL;
+        head[0] = pm2_cap_n / 2u, head[1] = sys_time_us() - cap_t0, head[2] = (uint32_t)st.width;
+        head[3] = (uint32_t)st.height, head[4] = st.front_off, head[5] = st.back_off, head[6] = st.z_off, head[7] = 0;
+        if ((f = fopen(path, "wb")) != NULL) {
+            (void)fwrite("PM2CAP01", 1, 8, f);
+            (void)fwrite(head, sizeof head, 1, f);
+            (void)fwrite(buf, sizeof(uint32_t), pm2_cap_n, f);
+            fclose(f);
+        }
+        RG_ERR("DGL-PM2 captured frame %u: %lu writes in %lu us (%s), %s%s", cap_at, (unsigned long)head[0],
+               (unsigned long)head[1], path, f ? "written" : "NOT written (the file couldn't be opened)",
+               pm2_cap_n >= pm2_cap_max ? "; the buffer full: cut short" : "");
+        free(buf);
+        cap_at = 0;
+    }
+}
+
 static int swap(int vsync)
 {
     uint32_t show, t0;
@@ -227,6 +266,7 @@ static int swap(int vsync)
         pm2_blank(0);                       /* (the first frame shown: the output on) */
         first_frame = 0;
     }
+    capture_step();
     return RG_SWAP_TARGET;
 }
 
@@ -343,7 +383,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
     {
         /* DGL_PM2_MCLK=MHz: the system clock raised (83 at most: the chip's 12 ns, Creative's "83MHZ clock"); the BIOS
            leaves the power-on 50.11 MHz. Put back at the close (pm2_text_mode). Off unless asked. */
-        const char *e = getenv("DGL_PM2_MCLK");
+        const char *e = getenv("DGL_PM2_MCLK"), *cap = getenv("DGL_PM2_CAPTURE");
+        cap_at = cap && atoi(cap) > 0 ? (unsigned)atoi(cap) : 0u, cap_swaps = 0;
         if (e && *e) {
             const unsigned mhz = (unsigned)atoi(e);
             struct pm2_pll pll;
@@ -422,6 +463,11 @@ static void close_dev(void)
         return;
     graphics = 0;
     st.active = 0;
+    if (pm2_cap) {                          /* (a capture cut short by the close) */
+        free(pm2_cap);
+        pm2_cap = NULL;
+    }
+    cap_at = 0;
     if (!mapped)
         return;
     pm2_blank(1);                           /* (off at once: nothing of the program's or stale shown meanwhile; the

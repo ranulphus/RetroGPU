@@ -1404,3 +1404,46 @@ DGL-PM2FILL lines will say):
   of a floor is never finer than GL's (blurrier near ends; Toy Town's reference pavement is that blurry).
 - If either buys much, the texture cache is the gap. If not, it's setup (tiny-tex-z's 260 K triangles a second) or
   the host.
+
+## GLQuake's gap: 180 ms a frame against a 72 ms fill floor (0b9c711, 2026-12-13) - the tools to split it
+
+| demo1 at 50 MHz | fps | fill-bound / took (ms a frame) | shared | uploads / evictions |
+|---|---|---|---|---|
+| default | 6.11 | 72.0 / 179.6 | 190/256, 142 levels (not 682) | 1542 / 102 |
+| SHARED=0 | 5.99 | 77.4 / 183.0 | 0 | 1725 / 288 |
+| LOD=far | 6.17 | 73.6 / 178.3 | same | 1542 / 102 |
+| LODBIAS=1 | 6.22 | 73.9 / 177.3 | same | 1542 / 102 |
+
+The table works: evictions fell 65%, for +2% fps. Coarser levels give 1–2%, so **the texture cache isn't the gap**.
+About 105 ms of each frame is neither the modelled fill nor texture level.
+- The host's InFIFOSpace reads (1.0–1.3 million a second at 0.55 us each) say it spends most of each second
+  waiting for FIFO room. That means the chip is busy, so its real cost per pixel or per triangle in GLQuake would
+  be far above PM2FILL's big quads.
+- Or the 256-word FIFO lets host and chip overlap only within a few triangles, so their times add rather than
+  overlap.
+- Two new tools tell these apart.
+
+**PM2FILL replay of a captured frame:**
+- `SET DGL_PM2_CAPTURE=N` (the device; `DGL_PM2_CAPFILE`, default PM2CAP.BIN) keeps every graphics register write
+  from swap N to swap N + 1: one frame, its own queued flip last. That's 1 M words at most (4 MB).
+  - The file: "PM2CAP01", the pairs, the frame's host time, the size, and the buffers' offsets.
+  - A `DGL-PM2 captured frame` line gives its size and host time.
+- `PM2FILL replay=FILE` writes the frame again into the FIFO as fast as the chip takes it, the layer's Syncs where
+  it had them, and times it to the end (best of 3).
+- The **chip's time for that frame alone**, against the host's time while capturing.
+- Modes take parts out:
+  - `noflip`: the queued flip's wait for the blank;
+  - `notex`: the texture units' enables;
+  - `noz`: the depth test, and the localbuffer's reads and writes;
+  - `noblend`: the blend and the frame buffer's reads;
+  - `nodraw`: Render and DrawTriangle, leaving the writes alone.
+- The textures are whatever PM2FILL left in their places: the time is right, the picture isn't.
+
+**The host's split, PROF=1** (a separate GLQuake built with the library's stage timers; `DGL_STATS=2`;
+`tools/perf/profsum.py --pm2`). The Permedia 2's layer now times:
+- **fifo:** the host waiting for FIFO room;
+- **sync** (the HAL's splane stage, unused by this chip): the host inside a Sync (texture uploads, swaps);
+- **upload** (strap): the CPU's texel writes through the aperture;
+- **emit** (sinc): the layer writing a triangle's words into the FIFO, its waits for room under fifo.
+- Beside them, DOS-GL's own stages: app (GLQuake's code), xform, valid, clip, proj, setup (the back end's piece
+  work), tex (texture preparation: conversion, palettes, the table), clear, drain, swap.

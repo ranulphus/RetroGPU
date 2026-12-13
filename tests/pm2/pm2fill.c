@@ -8,6 +8,7 @@
  * says which part of the chip's work costs.
  *
  *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc]] [tras=NS] [pll_n=N]
+ *           [replay=PM2CAP.BIN [replaymodes=all,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
  *
@@ -28,6 +29,8 @@ static const char *only;
 static int reps = 16;
 static unsigned mclk_mhz;                       /* mclk=N: the system clock raised to N MHz (83 at most) for the cases */
 static int soak_s;                              /* soak=N: N seconds of a GLQuake-like mix instead of the cases */
+static const char *replay_file;                 /* replay=FILE: a frame the device captured (DGL_PM2_CAPTURE), timed */
+static const char *replay_modes = "all,noflip,notex,noz,noblend,nodraw";
 static const char *soak_parts = "dulsv";        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
                                                    swaps, v VRAM checks each second, c CPU checks while the GP draws */
 static int want(const char *s) { return !only || !strcmp(only, s); }
@@ -456,6 +459,90 @@ static void soak(void)
           pm2_dead ? "; the engine stopped" : "");
 }
 
+/* ---- The replay: a frame of a program's own register writes (the device's DGL_PM2_CAPTURE, PM2CAP.BIN), written
+   again into the FIFO as fast as it takes them and timed to the end of its last Sync: the chip's time for that
+   frame alone, against the host's time the device measured while capturing. The frame's textures are garbage
+   (their places hold what PM2FILL left): the time, not the picture. Each mode drops a part of the chip's work:
+   noflip the queued flip's wait for the blank; notex texturing (the texture units' enables); noz the depth test and
+   the localbuffer's reads and writes; noblend the blend and the frame buffer's reads; nodraw the drawing commands
+   (Render, DrawTriangle): what's left is the writes themselves. Its Syncs are the layer's (their words read). */
+static void replay(void)
+{
+    static const char *const names[] = { "all", "noflip", "notex", "noz", "noblend", "nodraw" };
+    FILE *f;
+    char magic[8];
+    uint32_t head[8], *w = NULL, n = 0, i;
+    int m, r;
+    if (!(f = fopen(replay_file, "rb")) || fread(magic, 1, 8, f) != 8 || memcmp(magic, "PM2CAP01", 8)
+        || fread(head, sizeof head, 1, f) != 1 || !(w = (uint32_t *)malloc(head[0] * 8u + 8u))
+        || fread(w, 8, head[0], f) != head[0]) {
+        check("replay", 0, "%s: not a capture (PM2CAP01) or unreadable", replay_file);
+        if (f)
+            fclose(f);
+        free(w);
+        return;
+    }
+    fclose(f);
+    n = head[0];
+    say("PM2FILL-REPLAY %s: %lu writes, captured at %lux%lu in %lu us of the host's (front %06lx back %06lx z %06lx)",
+        replay_file, (unsigned long)n, (unsigned long)head[2], (unsigned long)head[3], (unsigned long)head[1],
+        (unsigned long)head[4], (unsigned long)head[5], (unsigned long)head[6]);
+    if (head[2] != W || head[3] != H || pm2_3d_target(head[5], W, 16, W, H) < 0
+        || (head[6] && pm2_3d_zbuf(head[6], W, 0) < 0)) {
+        check("replay", 0, "the capture's %lux%lu or its buffers don't fit PM2FILL's 640x480x16",
+              (unsigned long)head[2], (unsigned long)head[3]);
+        free(w);
+        return;
+    }
+    for (m = 0; m < (int)(sizeof names / sizeof names[0]); m++) {
+        uint32_t t0, us_best = 0xFFFFFFFFu, syncs = 0, dropped = 0;
+        if (!strstr(replay_modes, names[m]) || pm2_dead)
+            continue;
+        for (r = 0; r < (reps < 3 ? reps : 3) && !pm2_dead; r++) {
+            if (!p3_sync_ok("replay"))
+                break;
+            syncs = dropped = 0;
+            t0 = sys_time_us();
+            for (i = 0; i < n && !pm2_dead; i++) {
+                const uint32_t off = w[2 * i];
+                uint32_t v = w[2 * i + 1];
+                if (off == PM2_SYNC) {
+                    (void)pm2_sync(1000000u);
+                    syncs++;
+                    continue;
+                }
+                if ((m == 1 && off == PM2_SUSPEND_UNTIL_FRAME_BLANK)
+                    || (m == 5 && (off == PM2_RENDER || off == PM2_DRAW_TRIANGLE))) {
+                    dropped++;
+                    continue;
+                }
+                if (m == 2 && (off == PM2_TEXTURE_ADDR_MODE || off == PM2_TEXTURE_READ_MODE
+                               || off == PM2_TEXTURE_COLOR_MODE))
+                    v &= ~1u;
+                if (m == 3 && (off == PM2_DEPTH_MODE || off == PM2_LB_READ_MODE || off == PM2_LB_WRITE_MODE))
+                    v = off == PM2_LB_READ_MODE ? v & ~0x00000600u : v & ~1u;
+                if (m == 4 && (off == PM2_ALPHA_BLEND_MODE || off == PM2_FB_READ_MODE))
+                    v = off == PM2_FB_READ_MODE ? v & ~0x00000600u : v & ~1u;
+                if (pm2_fifo_wait(1) < 0)
+                    break;
+                pm2_wr(off, v);
+            }
+            if (!p3_sync_ok("replay"))
+                break;
+            if (sys_time_us() - t0 < us_best)
+                us_best = sys_time_us() - t0;
+        }
+        if (pm2_dead)
+            break;
+        say("PM2FILL-REPLAY mode=%s ms=%.1f (best of %d) writes=%lu syncs=%lu dropped=%lu; the host took %.1f ms for "
+            "this frame", names[m], us_best / 1000.0, reps < 3 ? reps : 3, (unsigned long)n, (unsigned long)syncs,
+            (unsigned long)dropped, head[1] / 1000.0);
+        check("replay", 1, "%s: %.1f ms of the chip's (the frame took the host %.1f ms)", names[m], us_best / 1000.0,
+              head[1] / 1000.0);
+    }
+    free(w);
+}
+
 static void host_case(void)
 {
     const int n = 200000, m = 100000;
@@ -494,6 +581,8 @@ int main(int argc, char **argv)
         if (!strncmp(argv[i], "reps=", 5)) reps = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "mclk=", 5)) mclk_mhz = (unsigned)atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "soak=", 5)) soak_s = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "replay=", 7)) replay_file = argv[i] + 7;
+        else if (!strncmp(argv[i], "replaymodes=", 12)) replay_modes = argv[i] + 12;
         else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
         else if (!strncmp(argv[i], "tras=", 5)) pm2_mclk_tras_ns = (unsigned)atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "pll_n=", 6)) pm2_mclk_n = (unsigned)atoi(argv[i] + 6);
@@ -531,6 +620,10 @@ int main(int argc, char **argv)
     }
     if (soak_s > 0) {
         soak();
+        goto done;
+    }
+    if (replay_file) {
+        replay();
         goto done;
     }
     for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++)

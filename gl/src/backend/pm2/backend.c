@@ -1485,7 +1485,13 @@ static void strip(const sv *p, int n, float al, float ga)
             t[k].argb = pm ? a8 | ub(v[k]->r * al) << 16 | ub(v[k]->g * al) << 8 | ub(v[k]->b * al)
                            : a8 | ub(v[k]->r) << 16 | ub(v[k]->g) << 8 | ub(v[k]->b);
         }
-        (void)pm2_tri(&t[0], &t[1], &t[2]);
+        {
+            /* (PROF=1: the layer's writes of a triangle into the FIFO, "emit" - the HAL's sinc stage; its waits for
+               room are fifo's) */
+            const int o = PROF_SWITCH(PROF_SINC);
+            (void)pm2_tri(&t[0], &t[1], &t[2]);
+            PROF_BACK(o);
+        }
         pieces++, cut->chip++;
         fill_px[sent_maps ? (sent_maps[sent_level < 0 ? 0 : sent_level].fmt == PM2_TF_CI8 ? 2 : 1) : 0]
                [op_of(recipe) != 0][dgl_gl.depth_test && rg_pm2.depth_bits] += screen_area(t);

@@ -9,6 +9,7 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#include "mga/prof.h"
 #include <stdio.h>
 
 int pm2_dead;
@@ -39,6 +40,8 @@ unsigned pm2_fifo_backoff_us, pm2_fifo_burst;
 /* (1: nothing written to the FIFO since a Sync came back, so the engine is idle and a texture write needs no Sync:
    GLQuake's uploads synced once a level, with nothing drawn between the levels) */
 int pm2_quiet;
+uint32_t *pm2_cap;
+uint32_t pm2_cap_n, pm2_cap_max;
 
 void pm2_fifo_forget(void) { room_known = 0, pm2_quiet = 0; }
 
@@ -54,22 +57,37 @@ int pm2_fifo_wait(unsigned n)
         return 0;
     }
     {
+        /* (PROF=1: the host waiting for the chip's room, "fifo") */
         const unsigned want = pm2_fifo_burst > n ? (pm2_fifo_burst < 256u ? pm2_fifo_burst : 256u) : n;
+        const int o = PROF_SWITCH(PROF_FIFO);
         while ((room = pm2_rd(PM2_R0_IN_FIFO_SPACE), pm2_fifo_reads++, room) < want) {
             if (pm2_wait_over(&w, FIFO_TIMEOUT_US, PM2_POLLS_PER_US * FIFO_TIMEOUT_US)) {
                 stuck("fifo-stuck", n);
                 room_known = 0;
+                PROF_BACK(o);
                 return -1;
             }
             if (pm2_fifo_backoff_us)
                 sys_delay_us(pm2_fifo_backoff_us);
         }
+        PROF_BACK(o);
     }
     room_known = room > 256u ? 256u - n : room - n;
     return 0;
 }
 
+/* (PROF=1: a Sync's whole wait, "sync" - the HAL's splane stage, which the Permedia 2 has no use for) */
+static int sync_body(uint32_t timeout_us);
+
 int pm2_sync(uint32_t timeout_us)
+{
+    const int o = PROF_SWITCH(PROF_SPLANE);
+    const int r = sync_body(timeout_us);
+    PROF_BACK(o);
+    return r;
+}
+
+static int sync_body(uint32_t timeout_us)
 {
     pm2_wait w = { 0, 0, 0 };
     uint32_t v;
