@@ -68,7 +68,10 @@ hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
 ct_flags = $(if $(filter t33 t45 t59,$(1)),-DCT_STENCIL=8)$(if $(filter t45,$(1)), -DCT_DEPTH=24)$(if $(filter t47 t48,$(1)), -DCT_SAMPLES=4)
-DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
+# (src/dgl/clock.c, the clock's API: the archive's last member, after the HAL's port with the clock itself, so that
+# what the two add goes after all the drawing code, which keeps its addresses: clock.c, gl/docs/dx7.md)
+DGL_LAST := src/dgl/clock.c
+DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
             $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
             $(wildcard src/backend/savage/*.c)
@@ -109,12 +112,13 @@ build/prof_mode: FORCE
 # Generated: stubs for the GL 1.1 functions not implemented, and the
 # dglGetProcAddress table (tools/gen_stubs.py; files rewritten only on change).
 GEN_SRCS := build/gen/stubs.c build/gen/procs.c
-$(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS)
+$(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS) $(DGL_LAST)
 	$(Q)python3 tools/gen_stubs.py src/gl src/dgl build/gen
 
 # It takes no function from DJGPP's libm (fdlibm, software): its maths are the x87's (mga/x87math.h), whatever
 # order a program links in. tools/nolibm.sh refuses a library that would.
-$(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS))
+$(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS)) \
+        $(DGL_LAST:%.c=build/djgpp/%.o)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  AR      $@"
 	$(Q)rm -f $@ && $(DJAR) rcs $@ $^
@@ -259,7 +263,8 @@ build/rig/%.o: %.c
 build/rig/mgahal/%.o: $(MGAHAL)/%.c
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -MMD -MP -c -o $@ $<
-build/rig/libGL.a: $(DGL_SRCS:%.c=build/rig/%.o) $(GEN_SRCS:%.c=build/rig/%.o) $(call hal_objs,rig,$(RIG_HAL))
+build/rig/libGL.a: $(DGL_SRCS:%.c=build/rig/%.o) $(GEN_SRCS:%.c=build/rig/%.o) $(call hal_objs,rig,$(RIG_HAL)) \
+                   $(DGL_LAST:%.c=build/rig/%.o)
 	$(Q)rm -f $@ && ar rcs $@ $^
 build/rig/conform/%: build/rig/libGL.a tests/conform/ct_rig.c tests/conform/ct.h $$(wildcard tests/conform/$$*_*.c)
 	@mkdir -p $(dir $@)

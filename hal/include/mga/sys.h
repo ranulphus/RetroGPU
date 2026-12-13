@@ -89,6 +89,12 @@ void *sys_real_ptr(uint16_t seg, uint16_t off);
 /* Monotonic microsecond-ish clock for timeouts (resolution varies). */
 uint32_t sys_time_us(void);
 void     sys_delay_us(uint32_t us);
+/* The same clock in nanoseconds, 64 bits (DOS-GL's dglTimeNS: SDL's timer), and what it reads, with its rate in kHz
+ * (the DJGPP port: "tsc", the CPU's time-stamp counter measured against the PIT at the first reading, "tsc (ticks)"
+ * measured by the BIOS tick where the PIT jitters, or "uclock ..." with the reason: mga/tscclock.h;
+ * DGL_CLOCK=uclock|tsc|ticks). The ports DOS-GL runs on: DJGPP, Linux, the host. */
+uint64_t sys_time_ns(void);
+const char *sys_clock_name(uint32_t *khz);
 extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock) */
 extern uint32_t sys_time_held;  /* nonzero while it is held (the last reading): times read then are behind */
 

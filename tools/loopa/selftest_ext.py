@@ -28,10 +28,12 @@ Each check runs one short job through run.py and looks at its result:
   umbpci  --boot-cfg umbpci on the bf6 (a 440BX): UMBINFO finds free upper
           memory blocks (and none on the default boot), and HELLO runs
   clock   CLOCKMON: a minute of uclock() alone, then a minute of the DJGPP
-          port's sys_time_us() alone: sys_time_us() never goes back, though
-          uclock() steps back a tick (54.9 ms) 3 to 5 times a minute, when
-          the PIT has wrapped and IRQ 0 hasn't yet counted it (the HAL's
-          waits took that for a timeout)
+          port's sys_time_us() and sys_time_ns() alone: neither goes back,
+          though uclock() steps back a tick (54.9 ms) 3 to 5 times a minute,
+          when the PIT has wrapped and IRQ 0 hasn't yet counted it (the
+          HAL's waits took that for a timeout); the clock is the TSC (its
+          rate measured against the PIT: hal/include/mga/tscclock.h) and
+          keeps the BIOS tick's time to 0.2%
 
   es1371  ESDAC with --sound es1371 (local patch 0142): each DAC's first
           interrupt after a start, and after a stop and a start again, comes
@@ -281,7 +283,7 @@ def check_clock():
     st, serial = job("selftest-clock", "--exe", "build/djgpp/CLOCKMON.EXE", "--args", "60")
     stat = next((l for l in serial.split("\n") if l.startswith("HX-STAT clock ")), "")
     f = dict(kv.split("=") for kv in stat.split()[2:])
-    good = st == "PASS" and f.get("backs") == "0"
+    good = st == "PASS" and f.get("backs") == "0" and f.get("ns_backs") == "0" and f.get("source") == "tsc"
     return report("clock", good, "CLOCKMON %s: %s" % (st, stat[len("HX-STAT clock "):] or "no clock line"))
 
 

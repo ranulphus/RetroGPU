@@ -41,7 +41,11 @@ UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c
 # (test_x87math includes hal/src/x87math.c itself: its x87 forms in the 32-bit build, mga/x87math.h)
 build/host/tests/test_x87math build/host32/tests/test_x87math: hal/src/x87math.c hal/include/mga/x87math.h
-UNIT32_TESTS := test_trap test_setupgold test_fp test_edges test_softcov test_softfmt test_softtile test_x87math
+# (test_tscclock: the DJGPP port's clock arithmetic, mga/tscclock.h alone; 32-bit too, as DOS does 64-bit sums)
+UNIT_test_tscclock :=
+build/host/tests/test_tscclock build/host32/tests/test_tscclock: hal/include/mga/tscclock.h
+UNIT32_TESTS := test_trap test_setupgold test_fp test_edges test_softcov test_softfmt test_softtile test_x87math \
+                test_tscclock
 
 # The software core's speed by class of state (gl/docs/b2.md B2.8): 32-bit, x87, the DOS library's flags.
 SOFTBENCH_CFLAGS := -std=gnu99 -O2 -march=i586 -mtune=pentium2 -m32 -mfpmath=387 -Wall -Wextra -Werror -Ihal/include

@@ -1,0 +1,232 @@
+diff --git a/src/audio/dos/SDL_dosaudio_sb.c b/src/audio/dos/SDL_dosaudio_sb.c
+index 2da7d5c..1ed8e0c 100644
+--- a/src/audio/dos/SDL_dosaudio_sb.c
++++ b/src/audio/dos/SDL_dosaudio_sb.c
+@@ -207,7 +207,7 @@ static bool DOSSOUNDBLASTER_WaitDevice(SDL_AudioDevice *device)
+                                                  "is it on IRQ %d (BLASTER)? Giving it up.", soundblaster_irq);
+             return false;
+         }
+-        DOS_Yield();
++        (void)DOS_YieldIdle(); // (waiting for the card: another thread's SDL_Delay may sleep meanwhile)
+         hidden->last_yield_ns = SDL_GetTicksNS();
+     }
+ }
+diff --git a/src/audio/dos/SDL_glosaudio.c b/src/audio/dos/SDL_glosaudio.c
+index 576eff9..60c8c74 100644
+--- a/src/audio/dos/SDL_glosaudio.c
++++ b/src/audio/dos/SDL_glosaudio.c
+@@ -140,7 +140,7 @@ static bool GLOSAUDIO_WaitDevice(SDL_AudioDevice *device)
+         if (s->bytes - (s->write - s->read) >= (unsigned)hidden->chunk_size) {
+             return true;
+         }
+-        DOS_Yield();
++        (void)DOS_YieldIdle(); // (waiting for the mixer: another thread's SDL_Delay may sleep meanwhile)
+     }
+     return true;
+ }
+diff --git a/src/core/dos/SDL_dos_scheduler.c b/src/core/dos/SDL_dos_scheduler.c
+index 6800b7a..19de6a8 100644
+--- a/src/core/dos/SDL_dos_scheduler.c
++++ b/src/core/dos/SDL_dos_scheduler.c
+@@ -41,6 +41,8 @@
+ static DOS_ThreadContext threads[DOS_MAX_THREADS];
+ static int current_thread = 0; // Index of currently running thread
+ static bool scheduler_initialized = false;
++static unsigned busy_yields;      // DOS_Yield calls by threads with work to do (not DOS_YieldIdle's)
++static bool yielding_idle;        // set by DOS_YieldIdle around its DOS_Yield
+ 
+ // Find the next runnable thread using round-robin scheduling.
+ // Returns thread ID, or -1 if no other thread is runnable.
+@@ -190,6 +192,12 @@ void DOS_Yield(void)
+         return;
+     }
+ 
++    if (yielding_idle) {
++        yielding_idle = false;
++    } else {
++        busy_yields++;
++    }
++
+     int next = FindNextRunnable(current_thread);
+     if (next < 0) {
+         return; // No other runnable thread, continue current
+@@ -216,6 +224,17 @@ void DOS_Yield(void)
+     // else: we've been switched back to — just return
+ }
+ 
++bool DOS_YieldIdle(void)
++{
++    // Round robin: every other runnable thread has its turn before this one's
++    // comes again, so one with work has yielded with DOS_Yield meanwhile.
++    const unsigned before = busy_yields;
++    yielding_idle = true;
++    DOS_Yield();
++    yielding_idle = false;
++    return busy_yields == before;
++}
++
+ void DOS_ExitThread(int status)
+ {
+     DOS_ThreadContext *ctx = &threads[current_thread];
+diff --git a/src/core/dos/SDL_dos_scheduler.h b/src/core/dos/SDL_dos_scheduler.h
+index bb1d085..06c2619 100644
+--- a/src/core/dos/SDL_dos_scheduler.h
++++ b/src/core/dos/SDL_dos_scheduler.h
+@@ -81,6 +81,15 @@ int DOS_CreateThread(int (*fn)(void *), void *arg, size_t stack_size);
+ // immediately (no-op). This is the core cooperative scheduling primitive.
+ void DOS_Yield(void);
+ 
++// Yield as a thread with nothing to do until some time comes or a device is
++// ready (a delay, an audio device's full buffer). Returns true when every
++// other thread is waiting too (none yielded with DOS_Yield while this one was
++// away): the program as a whole may then give the CPU up for a while
++// (SDL_Delay's sleeps). A thread that yields with work to do (DOS_Yield: the
++// game's frame, its event pump, DOS-GL's wait for the drawing engine) is never
++// held up by another's sleep.
++bool DOS_YieldIdle(void);
++
+ // Mark a thread as finished and yield. Called when a thread's entry
+ // function returns.
+ void DOS_ExitThread(int status);
+diff --git a/src/core/dos/SDL_glos.h b/src/core/dos/SDL_glos.h
+index ca34d53..ae3ab1a 100644
+--- a/src/core/dos/SDL_glos.h
++++ b/src/core/dos/SDL_glos.h
+@@ -39,6 +39,7 @@
+ #define GLOS_CORE_CLOSE GLOS_FN(0, 2)
+ #define GLOS_CORE_SET GLOS_FN(0, 4)
+ #define GLOS_CORE_EVENT GLOS_FN(0, 5)
++#define GLOS_CORE_SLEEP GLOS_FN(0, 9)
+ #define GLOS_WIN_CREATE GLOS_FN(1, 0)
+ #define GLOS_WIN_SHOW GLOS_FN(1, 1)
+ #define GLOS_WIN_PLACE GLOS_FN(1, 2)
+@@ -94,6 +95,11 @@ typedef struct
+     unsigned size, handle;
+ } GLOS_Close;
+ 
++typedef struct
++{
++    unsigned size, ms, left;
++} GLOS_Sleep; // (an app's alone: GLOS refuses it to other programs)
++
+ typedef struct
+ {
+     unsigned size, handle, prop;
+diff --git a/src/timer/dos/SDL_systimer.c b/src/timer/dos/SDL_systimer.c
+index 551c27d..63e7528 100644
+--- a/src/timer/dos/SDL_systimer.c
++++ b/src/timer/dos/SDL_systimer.c
+@@ -26,20 +26,69 @@
+ #include <time.h> /* uclock, uclock_t, UCLOCKS_PER_SEC */
+ 
+ #include "../../core/dos/SDL_dos_scheduler.h"
++#include "../../core/dos/SDL_glos.h"
+ 
+-/* DJGPP's uclock() reprograms PIT channel 0 for a higher tick rate on first
+-   call, giving ~1.19 MHz resolution (UCLOCKS_PER_SEC == 1193180).  This is
+-   the same approach SDL2-dos used and gives sub-microsecond precision without
+-   any extra setup. */
++#ifdef SDL_VIDEO_OPENGL_DOSGL
++#include <GL/dosgl.h>
++#endif
++
++/* With DOS-GL (1.11 or later), its clock: the CPU's time-stamp counter on a
++   Pentium or later, its rate measured once against the PIT when first read
++   (DGL_CLOCK=uclock or tsc chooses; dglClockSource says which), uclock()
++   on a 486. uclock() latches and reads the PIT: three port accesses each
++   time, and under a virtual machine monitor each one traps (in a GLOS
++   machine they were most of what a machine added to a game: SDL_GetTicks at
++   every event pump, the waits polling it). The counter is read without a
++   trap, and it is the clock DOS-GL times its own work by (DGL_STATS). */
++#if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x010B
++#define DOS_CLOCK_DOSGL 1
++#endif
++
++/* Without it: DJGPP's uclock() reprograms PIT channel 0 for a higher tick
++   rate on first call, giving ~1.19 MHz resolution (UCLOCKS_PER_SEC ==
++   1193180). This is the same approach SDL2-dos used and gives sub-microsecond
++   precision without any extra setup. */
+ 
+ Uint64 SDL_GetPerformanceCounter(void)
+ {
++#ifdef DOS_CLOCK_DOSGL
++    return (Uint64)dglTimeNS();
++#else
+     return (Uint64)uclock();
++#endif
+ }
+ 
+ Uint64 SDL_GetPerformanceFrequency(void)
+ {
++#ifdef DOS_CLOCK_DOSGL
++    return SDL_NS_PER_SECOND;
++#else
+     return (Uint64)UCLOCKS_PER_SEC;
++#endif
++}
++
++/* A millisecond or so given up: under GLOS by its SLEEP, for a program that
++   is a GLOS app; otherwise (plain DOS, or a program that isn't an app, which
++   GLOS refuses it to) by the BIOS's wait, DJGPP's delay() (INT 15h AH=86h),
++   which halts on plain DOS and which GLOS answers with a sleep in its
++   machines as well. */
++static void DOS_SleepAMillisecond(void)
++{
++    static int glos_sleep = -1; // -1 not tried; 1 GLOS's; 0 refused (tried again now and then: the program may become an app)
++    static unsigned refused;
++
++    if (glos_sleep != 0 || ++refused % 1024 == 0) {
++        GLOS_Sleep q;
++        SDL_zero(q);
++        q.size = sizeof(q);
++        q.ms = 1;
++        if ((glos_sleep != -1 || GLOS_Caps() != 0) && GLOS_Call(GLOS_CORE_SLEEP, &q) == 0) {
++            glos_sleep = 1;
++            return;
++        }
++        glos_sleep = 0;
++    }
++    delay(1);
+ }
+ 
+ void SDL_SYS_DelayNS(Uint64 ns)
+@@ -49,20 +98,27 @@ void SDL_SYS_DelayNS(Uint64 ns)
+         return;
+     }
+ 
+-    const uclock_t delay_start = uclock();
+-    const uclock_t target_ticks = (uclock_t)((ns * UCLOCKS_PER_SEC) / SDL_NS_PER_SECOND);
++    /* The clock above, read alone (no PIT polling with DOS-GL's). */
++    const Uint64 end = SDL_GetTicksNS() + ns;
+ 
+-    while ((uclock() - delay_start) < target_ticks) {
+-        /* Always yield first so cooperative threads can run. */
+-        DOS_Yield();
++    for (;;) {
++        /* Always yield first so cooperative threads can run: as a thread with
++           nothing to do until then (DOS_YieldIdle). */
++        const bool idle = DOS_YieldIdle();
++        const Uint64 now = SDL_GetTicksNS();
++        if (now >= end) {
++            break;
++        }
+ 
+-        /* If more than 1 ms remains, do a short sleep to avoid burning
+-           100% CPU when no other threads need to run.  DJGPP's delay()
+-           is a busy-wait but it does halt-loop on the PIT, which is
+-           lighter than a tight uclock() poll. */
+-        uclock_t remaining = target_ticks - (uclock() - delay_start);
+-        if (remaining > (UCLOCKS_PER_SEC / 1000)) {
+-            delay(1);
++        /* If more than 1 ms remains and every other thread is waiting too,
++           sleep a millisecond rather than burn 100% CPU (and under GLOS give
++           the CPU to its other programs). Not while another thread has work:
++           a game's thread that yields in its frame (its event pump, DOS-GL's
++           wait for the drawing engine) would wait out the sleep, a
++           millisecond or two at every yield, while an audio thread sat out
++           SDL_Delay between buffers (the dummy driver). */
++        if (idle && end - now > SDL_NS_PER_MS) {
++            DOS_SleepAMillisecond();
+         }
+     }
+ }

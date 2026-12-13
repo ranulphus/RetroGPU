@@ -41,6 +41,8 @@ void dgl_regcrc(const char *at);          /* REGCRC=1: a DGL-REGCRC line (contex
 #endif
 void dgl_snap_init(void);                 /* snap.c: read DGL_SNAP, DGL_SNAPDIR */
 void dgl_snap_frame(unsigned long swap);  /* capture if swap is listed */
+/* clock.c: DGL_STATS's DGL-CLOCK line, the clock DOS-GL (and SDL, through dglTimeNS) times by. */
+void dgl_log_clock(void);
 /* ftrace.c: DGL_FRAMES, a line per frame written at exit. */
 extern int dgl_ftrace_on;
 extern uint32_t dgl_ftrace_tex_us, dgl_ftrace_drain_us;   /* this frame's, so far */
