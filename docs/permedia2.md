@@ -1241,3 +1241,58 @@ memory clock PLL's lock (RAMDAC 33h bit 4); MemConfig.
 - Lines: PM2FILL-SOAK each second (fps, frames, uploads, flips, mismatches, Count every 10 s), PM2FILL-SOAK-BAD
   (the first 12 mismatches: address, read, written), PM2FILL-SOAK-STOP (the phase and the stop's state),
   PM2FILL-SOAK-END.
+
+## Toy Town's light lost its colour: the heap's luminance fall (2026-12-13, GLBENCH review frames)
+
+**Seen:**
+- Against OSMesa, Toy Town's warm sunset light on the houses, pavement and cobbles came out neutral grey on the
+  card (frames 240 and 330; up to 21% of pixels off). Shapes, textures and the light's brightness were right.
+- The lamp and sun glows were weaker too.
+- Canyon matched.
+
+**The cause:**
+- The shots run's log says it: `DGL-WARN pm2: the texture heap is short: a colour blend's texture (a lightmap) by
+  its luminance`, with lum_falls 5–6 a second.
+- A colour blend (DST_COLOR x ZERO, Toy Town's lightmap pass on one texture unit) needs three CI8 copies of its
+  texture, one a channel: 3 bytes a texel.
+- Toy Town's 21 lightmap pages are 786 K texels, 2.3 MB as three copies. Its base textures are 2.9 MB at 16 bits
+  with mipmaps. The heap beside two 640x480x16 buffers and Z is 2.2 MB.
+- So each page whose three copies didn't fit (with only cold textures evicted) fell to one luminance copy, kept
+  so to stop it reloading: grey light.
+
+**The fix: one copy through the page's own palette.**
+- Where three copies don't fit, the copy is one CI8 map (1 byte a texel, as the luminance was) whose index is a
+  256-colour palette made for that texture: median cut on its levels' RGB555 histogram, each colour its box's mean
+  of the real texels.
+- Each channel's pass loads the LUT with that channel of the palette under the recipe's transform (MOD: alpha
+  255 - c, colour black). That is 257 FIFO words a pass, about 46 K words (6 ms) a frame for Toy Town's ~60
+  lightmap draws at PM2FILL's 8.1 M words/s.
+- The luminance copy remains only for a palette that can't be made (host memory).
+- `DGL_PM2_PAL=1` makes every colour blend's colour texture paletted (A/B, and the tests).
+- The DGL-PM2TEX line counts `pal_copies`.
+- **The palette's error on Toy Town's pages** (pm2town): mean 0.4–1.3 of 255 a channel; worst 5–27 on a few
+  texels where a box is wide.
+- **What it costs:** colour is three passes of the lightmap layer where the grey fall drew one. pm2town's colour
+  passes go from 1,318 to 2,256 a frame (chip triangles 1,726 to 2,950), so expect Toy Town's fps to drop at 50
+  MHz. That's the fill cost of coloured light on a chip without DST_COLOR.
+- **Not proven on the card:** that the chip looks a CI8 texel up in the LUT before it filters. TI says CI
+  textures are "indexed through" the LUT, and GLINT-family paletted textures filter, but the existing channel
+  copies can't tell, because their LUT is linear in the index.
+  - If the order were the other way, a LINEAR-filtered paletted page would show colour noise at texel edges.
+  - Toy Town's shots will show it at once.
+- `test_pm2be`:
+  - the textured colour recipes paletted (DGL_PM2_PAL), within the three copies' tolerances (worst 0–3.3 of 255
+    on its 16 x 16);
+  - the heap case makes paletted copies, not luminance falls, and reloads nothing.
+
+**The glows' weakness** is probably separate and not changed here. Toy Town's glows are ONE, ONE (exact, R_ADD) or
+SRC_ALPHA, ONE of a texture with alpha, which needs a premultiplied copy. With no room for that copy it's drawn
+without the texel's alpha (warning 11, not in this run's log). A weaker glow over grey light also reads weaker.
+
+**PM2FILL soak's seconds:** c548119 counted each second from after that second's checks (about 0.17 s), so 60 s
+of soak read as 51. The seconds now run from each one's start, and the END line gives the wall time.
+
+**PM2MODE's fault:** the page fault "in the clear step" was PM2MODE's list of the mode's writes. Its table of kind
+names stopped before 28b843e's new PM2_W_CLEAR, so it printed through a pointer read past the table's end. The
+table now names every kind (a build-time check against PM2_W_KINDS), and a kind past it prints by number. The
+clear itself writes only within `pm2.fb`, which `pm2_map` maps whole (vram_bytes) for every probe and the device.

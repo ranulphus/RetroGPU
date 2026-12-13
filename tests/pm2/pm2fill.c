@@ -431,7 +431,11 @@ static void soak(void)
                 (unsigned long)frames, (unsigned long)tris, (unsigned long)uploads, (unsigned long)up_kb,
                 (unsigned long)flips, (unsigned long)static_bad, (unsigned long)scratch_bad, (unsigned long)up_bad,
                 (unsigned long)conc_bad, (unsigned long)clock_khz);
-            f_sec = 0, sec_t0 = sys_time_us();
+            /* (the next second from this one's start, not from here: c548119 counted from after the checks, ~0.17 s
+               a second, so 60 s read as 51) */
+            f_sec = 0, sec_t0 += 1000000u;
+            if (sys_time_us() - sec_t0 >= 1000000u)
+                sec_t0 = sys_time_us();
         }
     }
     if (!pm2_dead) {
@@ -440,8 +444,9 @@ static void soak(void)
         if (swaps && pm2_queue_start(S_BUF_A) == 0)
             (void)p3_sync_ok("soak-end");
     }
-    say("PM2FILL-SOAK-END seconds=%lu frames=%lu tris=%lu uploads=%lu up_kb=%lu flips=%lu static_bad=%lu scratch_bad=%lu "
-        "up_bad=%lu conc_bad=%lu stopped=%d phase=%s", (unsigned long)sec, (unsigned long)frames, (unsigned long)tris,
+    say("PM2FILL-SOAK-END wall_s=%.1f seconds=%lu frames=%lu tris=%lu uploads=%lu up_kb=%lu flips=%lu static_bad=%lu scratch_bad=%lu "
+        "up_bad=%lu conc_bad=%lu stopped=%d phase=%s", (sys_time_us() - t0) / 1e6, (unsigned long)sec,
+        (unsigned long)frames, (unsigned long)tris,
         (unsigned long)uploads, (unsigned long)up_kb, (unsigned long)flips, (unsigned long)static_bad,
         (unsigned long)scratch_bad, (unsigned long)up_bad, (unsigned long)conc_bad, pm2_dead, phase);
     check("soak", !pm2_dead && !static_bad && !scratch_bad && !up_bad && !conc_bad,

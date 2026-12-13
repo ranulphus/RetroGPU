@@ -5,7 +5,10 @@
  * alpha-tested), then its lightmap page as a second pass (DST_COLOR, ZERO, no depth writes, white fog). Not
  * replayed: what moves (vehicles, people, trees and props' instances, the sails), the sun, glows and shadows.
  *
- *   build/host/pm2town GTOWN.PAK [frames=N] [lum] [split=0..4]
+ *   build/host/pm2town GTOWN.PAK [frames=N] [lum] [pal] [split=0..4]
+ *
+ * (pal: DGL_PM2_PAL=1, every colour blend's texture paletted.) After the frames: the colour copies made (three
+ * channels, paletted, luminance) and each lightmap page's palette error (its own 256 colours against its texels).
  *
  * The camera at N times along the story's keyed flight (12 s on, street level at its start, the overview at its
  * end), each as its own frame of a 640x480x16 context's heap. Per frame and in all: GL's triangles in, after fog's
@@ -486,6 +489,8 @@ int main(int argc, char **argv)
             frames = atoi(argv[a] + 7);
         else if (!strcmp(argv[a], "lum"))
             setenv("DGL_PM2_MODULATE", "lum", 1);
+        else if (!strcmp(argv[a], "pal"))
+            setenv("DGL_PM2_PAL", "1", 1);
         else if (!strncmp(argv[a], "split=", 6))
             setenv("DGL_PM2_SPLIT", argv[a] + 6, 1);
     }
@@ -557,8 +562,33 @@ int main(int argc, char **argv)
             }
             printf("a frame, on average:\n");
             say_cuts("", d, frames);
-            printf("uploads %lu in all; texture sends %.0f a frame\n", (unsigned long)(uploads_ - up0),
-                   (double)tex_sends / frames);
+            printf("uploads %lu in all; texture sends %.0f a frame; colour copies: lum_falls %lu, paletted %lu\n",
+                   (unsigned long)(uploads_ - up0), (double)tex_sends / frames, (unsigned long)lum_falls,
+                   (unsigned long)pal_copies);
+        }
+        /* each page's palette: its 256 colours against its level 0's texels (mean and worst over the channels) */
+        for (i = (int)first_page; i < ntexs; i++) {
+            xtex px;
+            const dgl_level *l = &texs[i].level[0];
+            double sum = 0;
+            int worst = 0;
+            long k;
+            memset(&px, 0, sizeof px);
+            px.levels = 1;
+            if (!l->rgba || quantize(&texs[i], &px) != 0)
+                continue;
+            for (k = 0; k < (long)l->w * l->h; k++) {
+                const uint8_t *q = l->rgba + 4 * k;
+                const uint8_t *c = px.pal + 3 * pal_map[(q[0] >> 3) << 10 | (q[1] >> 3) << 5 | q[2] >> 3];
+                int j;
+                for (j = 0; j < 3; j++) {
+                    const int d = q[j] > c[j] ? q[j] - c[j] : c[j] - q[j];
+                    sum += d, worst = d > worst ? d : worst;
+                }
+            }
+            printf("page %2d %4dx%-4d palette error: mean %.2f, worst %d (of 255)\n", i, l->w, l->h,
+                   sum / (3.0 * l->w * l->h), worst);
+            free(px.pal);
         }
     }
     return 0;

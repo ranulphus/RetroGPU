@@ -87,14 +87,22 @@ static void print_plan(const struct pm2_mode *m)
 
 static void print_writes(const char *tag, const struct pm2_write *w, int n)
 {
+    /* (one name a PM2_W_ kind, in pm2.h's order; a kind past the table printed by number: 28b843e's PM2_W_CLEAR
+       read past the old table's end and faulted here on bench E, 2026-12-13) */
     static const char *const kind[] = { "step", "r0", "dac", "sr", "gr", "palette", "lock", "vram", "sync", "bios",
-                                        "dacmask", "gp" };
+                                        "dacmask", "gp", "clear" };
+    static const char one_name_a_kind[sizeof kind / sizeof kind[0] == PM2_W_KINDS ? 1 : -1] = { 0 };  /* (a new kind:
+                                                                                                 name it) */
     int i;
+    (void)one_name_a_kind;
     for (i = 0; i < n; i++)
         if (w[i].kind == PM2_W_STEP)
             say("%s %2d step %s", tag, i, w[i].name);
-        else
+        else if (w[i].kind < sizeof kind / sizeof kind[0])
             say("%s %2d %-7s %04x = %08lx  %s", tag, i, kind[w[i].kind], w[i].reg, (unsigned long)w[i].value,
+                w[i].name);
+        else
+            say("%s %2d kind%-3u %04x = %08lx  %s", tag, i, (unsigned)w[i].kind, w[i].reg, (unsigned long)w[i].value,
                 w[i].name);
 }
 

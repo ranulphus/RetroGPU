@@ -651,19 +651,22 @@ static void heap_cases(void)
         heap_free(&heap_tex[k]);
 
     /* Coloured lightmaps (the odd ones, DST_COLOR, ZERO: no plain copy, three CI8 channels: 48 KB) beside bases (32
-       KB) in 140 KB: the channels would evict what the frame draws with, so a lightmap's copy is its luminance (16
-       KB), kept so; then nothing reloads */
+       KB) in 140 KB: the channels would evict what the frame draws with, so a lightmap's copy is one through its own
+       palette (16 KB; until 2026-12-13 its luminance: Toy Town's light grey on the card), kept so; then nothing
+       reloads */
     for (k = 0; k < 4; k++)
         heap_texture(&heap_tex[k], 128, 128, 0, 0);
     nall = 4;
     for (k = 0; k < 4; k++)
         all[k] = &heap_tex[k];
     tex_reset(4096, 4096 + 140u * 1024u);
-    lum_falls = 0;
+    lum_falls = 0, pal_copies = 0;
     for (f = 0; f < 3; f++)
         heap_frame(4, 1);
-    CHECK(lum_falls >= 1);
+    CHECK(pal_copies >= 1);
+    CHECK(lum_falls == 0);
     CHECK(((xtex *)heap_tex[1].be) != NULL && !((xtex *)heap_tex[1].be)->plain);
+    CHECK(((xtex *)heap_tex[3].be) != NULL && ((xtex *)heap_tex[3].be)->chans == CH_PAL);
     u0 = uploads_;
     heap_frame(4, 1);
     CHECK(uploads_ - u0 == 0);
@@ -746,6 +749,36 @@ void unit_run(void)
     e = draw(tri_a, GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 1, 3, &twice);
     CHECK(e <= 5.0f);
     if (e > 5.0f) fprintf(stderr, "textured ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
+
+    /* The same through a paletted copy (DGL_PM2_PAL=1: as the heap short makes it): one CI8 map, the LUT the palette's
+       channel a pass; the 16 x 16's colours within the palette's RGB555 cells */
+    pal_force = 1;
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_white, GL_ZERO, GL_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
+    CHECK(e <= 2.0f);
+    CHECK(npasses_masked == 3);
+    CHECK(gltex.be && ((xtex *)gltex.be)->chans == CH_PAL);
+    if (e > 2.0f) fprintf(stderr, "paletted ZERO, SRC_COLOR (REPLACE): worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_DST_COLOR, GL_ZERO, GL_MODULATE, 1, 6, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "paletted DST_COLOR, ZERO (MODULATE): worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 1, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "paletted ZERO, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_MODULATE, 1, 3, &twice);
+    CHECK(e <= 5.0f);
+    if (e > 5.0f) fprintf(stderr, "paletted ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
+    pal_force = 0;
+
+    /* Toy Town's glows: ONE, ONE of an RGB texture under coloured vertices (MODULATE), one pass through 81 with the
+       source's alpha 0 */
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ONE, GL_ONE, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 2.0f);
+    if (e > 2.0f) fprintf(stderr, "textured ONE, ONE (MODULATE): worst %.1f\n", (double)e);
 
     /* GLQuake's lightmaps: a luminance texture, ZERO, ONE_MINUS_SRC_COLOR, one pass with no masks */
     texture(DGL_IF_LUMINANCE, GL_LUMINANCE, 1);

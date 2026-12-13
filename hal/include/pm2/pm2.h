@@ -195,7 +195,7 @@ int  pm2_restore_clock(const struct pm2_state *s, uint8_t mnp[3]);
    the layer writes. */
 enum { PM2_W_STEP, PM2_W_R0, PM2_W_DAC, PM2_W_SR, PM2_W_GR, PM2_W_PALETTE, PM2_W_LOCK, PM2_W_VRAM, PM2_W_SYNC,
        PM2_W_BIOS, PM2_W_DAC_MASK, PM2_W_GP,
-       PM2_W_CLEAR };   /* (video memory black by the CPU, value bytes from reg's 4 KB pages; reg PM2_CLEAR_SHOWN: from
+       PM2_W_CLEAR, PM2_W_KINDS };   /* (video memory black by the CPU, value bytes from reg's 4 KB pages; reg PM2_CLEAR_SHOWN: from
                            what ScreenBase shows now) */
 #define PM2_CLEAR_SHOWN 0xFFFFu
 struct pm2_write {

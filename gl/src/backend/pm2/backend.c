@@ -20,7 +20,9 @@
  *     through 81 with the source's alpha 0; ZERO, ONE_MINUS_SRC_ALPHA and the modulates through 84 with a black source).
  *     The colour pairs (ZERO, SRC_COLOR, ZERO, ONE_MINUS_SRC_COLOR, ONE, ONE_MINUS_SRC_COLOR) a channel a pass
  *     through the SGRAM's write masks, a texture's channel through a CI8 copy and the LUT (chan_passes; one pass for
- *     a grey source; DGL_PM2_MODULATE=lum: one pass by the luminance). docs/permedia2.md "Blending for PM4" and "PM4
+ *     a grey source; where the heap can't hold three copies, one CI8 copy through a 256-colour palette of its own,
+ *     the LUT loaded a channel a pass; DGL_PM2_PAL=1 that always; DGL_PM2_MODULATE=lum: one pass by the luminance).
+ *     docs/permedia2.md "Blending for PM4" and "PM4
  *     on the card" have the tables;
  *   - luminance, alpha and intensity textures as CI8 through the texel LUT (and the modulate recipes' alphas through
  *     it too); RGB565, ARGB1555, ARGB4444, ARGB8888 otherwise;
@@ -59,8 +61,12 @@ typedef struct {
     int      plain;                     /* lvl's maps made and written (a colour blend's source needs none) */
     int      skip;                      /* GL's levels left out at the top (the heap short): lvl[0] is GL's skip */
     int      lum_kept;                  /* its colour-blend copy made by the luminance for want of room: kept so */
+    int      pal_kept;                  /* its colour-blend copy paletted for want of room: kept so */
+    uint8_t *pal;                       /* (chans CH_PAL) the palette, RGB a colour; pal_id: the LUT's signature */
+    unsigned pal_id;
     unsigned used;                      /* the frame it was last drawn with */
-    /* the colour recipes' CI8 copies through the LUT: the index R, G and B (chans 3), or the luminance (chans 1) */
+    /* the colour recipes' CI8 copies through the LUT: the index R, G and B (chans 3), the luminance (chans 1), or a
+       palette's index (chans CH_PAL: one map, chan[1] and chan[2] the same, the LUT a channel of the palette a pass) */
     uint32_t chan_block;
     int      chans;
     pm2_texture chan[3][MAX_LEVELS];
@@ -75,10 +81,13 @@ enum { LK_NONE, LK_L, LK_A, LK_I };                 /* a CI8 copy's base LUT: lu
    black with i (ZERO, ONE_MINUS_SRC_COLOR), i in every channel and alpha (ONE, ONE_MINUS_SRC_COLOR) */
 enum { LT_NONE, LT_MOD, LT_MODINV, LT_SCREEN, LT_PM };      /* (LT_PM: the base premultiplied, SRC_ALPHA, ONE) */
 /* how a level is written: as it is, one channel's or the luminance's CI8 index, premultiplied */
-enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM };
+enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM, UP_PAL };
+#define CH_PAL 4                        /* xtex.chans: one paletted copy */
 
 static unsigned stamp, frame;           /* (frame: a count of the device's swaps, or of depth clears single-buffered) */
-static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls;
+static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls, pal_copies;
+static int pal_force;                   /* DGL_PM2_PAL=1: every colour blend's colour texture paletted (A/B, tests) */
+static uint8_t *pal_map;                /* (the palette being written: RGB555 to its index) */
 /* Where the pieces come from, by the draw's kind (0 plain, 1 a colour blend's passes, 2 blended by alpha): GL's
    triangles in, after fog's splits, the fans' triangles (the class splits' roots), after the class splits (level,
    filter), the passes drawn, the slices drawn (flat alpha), the chip's triangles (DGL-PM2CUT; pm2town's breakdown) */
@@ -86,11 +95,11 @@ typedef struct { uint32_t tris_in, fog_tris, roots, cls, passes, slices, chip; }
 pm2_cuts pm2_cut[3];
 static int cut_kind(void);
 static uint32_t tris, pieces, lines_, points_;
-static int warned[24];
+static int warned[32];
 
 static void warn_once(int k, const char *what)
 {
-    if (!warned[k]) {
+    if (k >= 0 && k < (int)(sizeof warned / sizeof warned[0]) && !warned[k]) {
         warned[k] = 1;
         DGL_WARN("DGL-WARN pm2: %s", what);
     }
@@ -166,6 +175,7 @@ static void tex_drop(dgl_texture *t)
                 dgl_vram_sync_done();
                 dgl_vram_free(b[i]);
             }
+        free(x->pal);
         free(x);
         t->be = NULL;
     }
@@ -271,7 +281,8 @@ static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, i
             ((uint32_t *)tmp)[i] = (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
             break;
         case PM2_TF_CI8:
-            tmp[i] = how >= UP_R && how <= UP_B ? c[how - UP_R] : how == UP_LUM ? (uint8_t)lum_of(c[0], c[1], c[2])
+            tmp[i] = how == UP_PAL ? pal_map[(c[0] >> 3) << 10 | (c[1] >> 3) << 5 | c[2] >> 3]
+                   : how >= UP_R && how <= UP_B ? c[how - UP_R] : how == UP_LUM ? (uint8_t)lum_of(c[0], c[1], c[2])
                    : lut == LK_A ? c[3] : lut == LK_L || lut == LK_I ? c[0] : (uint8_t)lum_of(c[0], c[1], c[2]);
             break;
         case PM2_TF_565:
@@ -452,39 +463,164 @@ static xtex *prepare(dgl_texture *t, int chan)
     return x;
 }
 
-/* The colour recipes' CI8 copies: want 3, one a channel (the index R, G, B); 1, the luminance. -1: no room (soft:
-   with cold textures evicted alone). */
+/* A texture's 256 colours (median cut on its levels' RGB555 histogram, each colour its box's mean of the texels'
+   own values) and pal_map (RGB555 to the nearest), for its paletted copy. x->pal: 256 x RGB. 0, or -1 (memory). */
+static int quantize(dgl_texture *t, xtex *x)
+{
+    typedef struct { uint8_t lo[3], hi[3]; uint32_t n; } box;
+    const dgl_palette *gp = t->level[0].idx ? dgl_palette_for(t) : NULL;
+    uint32_t *hist = (uint32_t *)calloc(32768u, 4u * sizeof(uint32_t));      /* (count, then R, G, B sums) */
+    box b[256];
+    int nb = 1, i, k, c;
+    if (!hist || (!x->pal && !(x->pal = (uint8_t *)malloc(256u * 3u))) || (!pal_map && !(pal_map = (uint8_t *)malloc(32768u)))) {
+        free(hist);
+        return -1;
+    }
+    for (i = 0; i < x->levels; i++) {
+        const dgl_level *l = &t->level[i + x->skip];
+        unsigned char *ex;
+        const uint8_t *src = level_src(t, i + x->skip, gp, &ex);
+        long n;
+        for (n = 0; src && n < (long)l->w * l->h; n++) {
+            const uint8_t *q = src + 4 * n;
+            uint32_t *h = &hist[4u * (uint32_t)((q[0] >> 3) << 10 | (q[1] >> 3) << 5 | q[2] >> 3)];
+            h[0]++, h[1] += q[0], h[2] += q[1], h[3] += q[2];
+        }
+        free(ex);
+    }
+    dgl_level_rgba_done();
+    /* (one box round every colour, then the most-filled box that can be split, split at its longest side's median) */
+    for (k = 0; k < 3; k++)
+        b[0].lo[k] = 31, b[0].hi[k] = 0;
+    b[0].n = 0;
+    for (c = 0; c < 32768; c++)
+        if (hist[4 * c]) {
+            const int v[3] = { c >> 10, (c >> 5) & 31, c & 31 };
+            for (k = 0; k < 3; k++) {
+                if (v[k] < b[0].lo[k]) b[0].lo[k] = (uint8_t)v[k];
+                if (v[k] > b[0].hi[k]) b[0].hi[k] = (uint8_t)v[k];
+            }
+            b[0].n += hist[4 * c];
+        }
+    while (nb < 256) {
+        int pick = -1, axis = 0, len = 0, r, g, bl, cut;
+        uint32_t best = 0, run = 0, along[32];
+        for (i = 0; i < nb; i++)
+            for (k = 0; k < 3; k++)
+                if (b[i].hi[k] > b[i].lo[k] && (uint64_t)b[i].n * (uint32_t)(b[i].hi[k] - b[i].lo[k]) > best)
+                    best = (uint32_t)((uint64_t)b[i].n * (uint32_t)(b[i].hi[k] - b[i].lo[k]) > 0xFFFFFFFFu ? 0xFFFFFFFFu
+                           : (uint64_t)b[i].n * (uint32_t)(b[i].hi[k] - b[i].lo[k])),
+                    pick = i, axis = k, len = b[i].hi[k] - b[i].lo[k];
+        if (pick < 0 || !len)
+            break;
+        memset(along, 0, sizeof along);
+        for (r = b[pick].lo[0]; r <= b[pick].hi[0]; r++)
+            for (g = b[pick].lo[1]; g <= b[pick].hi[1]; g++)
+                for (bl = b[pick].lo[2]; bl <= b[pick].hi[2]; bl++)
+                    along[axis == 0 ? r : axis == 1 ? g : bl] += hist[4 * (r << 10 | g << 5 | bl)];
+        for (cut = b[pick].lo[axis]; cut < b[pick].hi[axis] - 1 && run + along[cut] < b[pick].n / 2; cut++)
+            run += along[cut];
+        b[nb] = b[pick];
+        b[pick].hi[axis] = (uint8_t)cut, b[nb].lo[axis] = (uint8_t)(cut + 1);
+        for (k = 0; k < 2; k++) {               /* (each half's count, its bounds shrunk to what it holds) */
+            box *o = &b[k ? nb : pick];
+            uint8_t lo[3] = { 31, 31, 31 }, hi[3] = { 0, 0, 0 };
+            o->n = 0;
+            for (r = o->lo[0]; r <= o->hi[0]; r++)
+                for (g = o->lo[1]; g <= o->hi[1]; g++)
+                    for (bl = o->lo[2]; bl <= o->hi[2]; bl++)
+                        if (hist[4 * (r << 10 | g << 5 | bl)]) {
+                            const int v[3] = { r, g, bl };
+                            int j;
+                            o->n += hist[4 * (r << 10 | g << 5 | bl)];
+                            for (j = 0; j < 3; j++) {
+                                if (v[j] < lo[j]) lo[j] = (uint8_t)v[j];
+                                if (v[j] > hi[j]) hi[j] = (uint8_t)v[j];
+                            }
+                        }
+            if (o->n)
+                memcpy(o->lo, lo, 3), memcpy(o->hi, hi, 3);
+        }
+        nb++;
+    }
+    /* (each box's colour the mean of its texels; then every colour present to the nearest) */
+    memset(x->pal, 0, 256u * 3u);
+    for (i = 0; i < nb; i++) {
+        uint64_t sum[3] = { 0, 0, 0 }, n = 0;
+        int r, g, bl;
+        for (r = b[i].lo[0]; r <= b[i].hi[0]; r++)
+            for (g = b[i].lo[1]; g <= b[i].hi[1]; g++)
+                for (bl = b[i].lo[2]; bl <= b[i].hi[2]; bl++) {
+                    const uint32_t *h = &hist[4 * (r << 10 | g << 5 | bl)];
+                    n += h[0], sum[0] += h[1], sum[1] += h[2], sum[2] += h[3];
+                }
+        for (k = 0; n && k < 3; k++)
+            x->pal[3 * i + k] = (uint8_t)((sum[k] + n / 2) / n);
+    }
+    for (c = 0; c < 32768; c++)
+        if (hist[4 * c]) {
+            const uint32_t n = hist[4 * c];
+            const int v[3] = { (int)((hist[4 * c + 1] + n / 2) / n), (int)((hist[4 * c + 2] + n / 2) / n),
+                               (int)((hist[4 * c + 3] + n / 2) / n) };
+            int near_ = 0, d0 = 1 << 30;
+            for (i = 0; i < nb; i++) {
+                const int dr = v[0] - x->pal[3 * i], dg = v[1] - x->pal[3 * i + 1], db = v[2] - x->pal[3 * i + 2];
+                const int d = dr * dr + dg * dg + db * db;
+                if (d < d0)
+                    d0 = d, near_ = i;
+            }
+            pal_map[c] = (uint8_t)near_;
+        }
+    free(hist);
+    return 0;
+}
+
+/* The colour recipes' CI8 copies: want 3, one a channel (the index R, G, B); 1, the luminance; CH_PAL, one through a
+   palette of its own. -1: no room (soft: with cold textures evicted alone). */
 static int chan_copy(dgl_texture *t, xtex *x, int want, int soft)
 {
     const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
     pm2_texture probe[MAX_LEVELS];
     uint32_t one, base;
     int i, k;
+    const int copies = want == CH_PAL ? 1 : want;
     if (x->chans == want)
         return 0;
     block_drop(x->chan_block);
     x->chan_block = 0, x->chans = 0;
     one = lay_out(probe, x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, 0);
-    if (room(one * (uint32_t)want + 64u, &x->chan_block, t, soft) != 0) {
+    if (room(one * (uint32_t)copies + 64u, &x->chan_block, t, soft) != 0) {
+        x->chan_block = 0;
+        return -1;
+    }
+    if (want == CH_PAL && quantize(t, x) != 0) {
+        block_drop(x->chan_block);
         x->chan_block = 0;
         return -1;
     }
     base = (x->chan_block + 63u) & ~63u;
-    for (k = 0; k < want; k++)
+    for (k = 0; k < copies; k++)
         (void)lay_out(x->chan[k], x->levels, PM2_TF_CI8, x->lvl[0].lw, x->lvl[0].lh, base + (uint32_t)k * one);
     for (i = 0; i < x->levels; i++) {
         const dgl_level *l = &t->level[i + x->skip];
         unsigned char *ex;
         const uint8_t *src = level_src(t, i + x->skip, pal, &ex);
-        for (k = 0; k < want && src; k++)
-            upload_level(&x->chan[k][i], src, l->w, l->h, LK_NONE, want == 3 ? UP_R + k : UP_LUM);
+        for (k = 0; k < copies && src; k++)
+            upload_level(&x->chan[k][i], src, l->w, l->h, LK_NONE,
+                         want == CH_PAL ? UP_PAL : want == 3 ? UP_R + k : UP_LUM);
         free(ex);
     }
     dgl_level_rgba_done();
-    uploads_++, upload_kb += (one * (uint32_t)want) >> 10;
-    for (k = 0; k < want; k++)
+    uploads_++, upload_kb += (one * (uint32_t)copies) >> 10;
+    for (k = 0; k < copies; k++)
         for (i = 0; i < x->levels; i++)
             x->chan[k][i].lut = 1;
+    if (want == CH_PAL) {
+        static unsigned ids;
+        memcpy(x->chan[1], x->chan[0], sizeof x->chan[0]);
+        memcpy(x->chan[2], x->chan[0], sizeof x->chan[0]);
+        x->pal_id = ++ids & 0xFFFFFu;
+    }
     x->chans = want;
     return 0;
 }
@@ -518,13 +654,29 @@ static int pm_copy(dgl_texture *t, xtex *x)
 }
 
 /* ---- The LUT: a CI8 copy's base entries, under a colour recipe's transform; sent when it changes */
-static int lut_sig = -1;
+static uint32_t lut_sig = 0xFFFFFFFFu;
+
+/* A paletted copy's LUT for the pass of channel chan: the palette's channel through the colour recipe's transform */
+static void lut_load_pal(const xtex *x, int chan, int transform)
+{
+    uint32_t e[256];
+    unsigned i;
+    const uint32_t sig = 0x40000000u | x->pal_id << 8 | (uint32_t)chan << 4 | (uint32_t)transform;
+    if (sig == lut_sig || !x->pal)
+        return;
+    for (i = 0; i < 256; i++) {
+        const unsigned c = x->pal[3 * i + (unsigned)chan];
+        e[i] = transform == LT_MOD ? (255u - c) << 24 : transform == LT_MODINV ? c << 24 : c * 0x01010101u;
+    }
+    pm2_3d_lut(0, e, 256);
+    lut_sig = sig;
+}
 
 static void lut_load(int kind, int transform)
 {
     uint32_t e[256];
     unsigned i;
-    const int sig = kind * 8 + transform;
+    const uint32_t sig = (uint32_t)(kind * 8 + transform);
     if (sig == lut_sig)
         return;
     for (i = 0; i < 256; i++) {
@@ -828,9 +980,17 @@ static void validate(void)
                     cur_x = NULL;
                 if (cur_x && !cur_x->grey && lum_only)
                     warn_once(13, "a colour blend of a colour texture by its luminance (DGL_PM2_MODULATE=lum)");
-            } else if (chan_copy(t0, cur_x, 3, 1) == 0)
+            } else if (!pal_force && !cur_x->pal_kept && chan_copy(t0, cur_x, 3, 1) == 0)
                 cur_maps = cur_x->chan[0], tex_grey = 0;
-            else if (chan_copy(t0, cur_x, 1, 0) == 0) {
+            else if (chan_copy(t0, cur_x, CH_PAL, 0) == 0) {
+                /* (the heap short for three: one copy through its own palette, a LUT a channel's pass) */
+                cur_maps = cur_x->chan[0], tex_grey = 0;
+                if (!cur_x->pal_kept)
+                    cur_x->pal_kept = 1, pal_copies++;
+                if (!pal_force)
+                    warn_once(24, "the texture heap is short: a colour blend's texture (a lightmap) through a 256-colour "
+                                  "palette of its own");
+            } else if (chan_copy(t0, cur_x, 1, 0) == 0) {
                 /* (the heap short: three bytes a texel would evict what this frame draws with) */
                 cur_maps = cur_x->chan[0], cur_x->lum_kept = 1, lum_falls++;
                 warn_once(23, "the texture heap is short: a colour blend's texture (a lightmap) by its luminance");
@@ -842,7 +1002,7 @@ static void validate(void)
         }
     }
     if (cur_x) {
-        if (cur_x->lut != LK_NONE || tex_lut_transform)
+        if ((cur_x->lut != LK_NONE || tex_lut_transform) && !(chan_recipe && cur_x->chans == CH_PAL))
             lut_load(chan_recipe ? LK_L : cur_x->lut, tex_lut_transform);
         sent_level = -1, sent_linear = -1, sent_maps = NULL;
         lod_bias = 0;
@@ -1343,8 +1503,11 @@ static void chan_flush(void)
         if (cur_x && untex && sent_maps) {
             pm2_3d_texture(NULL);
             sent_maps = NULL;
-        } else if (cur_x && !untex)
+        } else if (cur_x && !untex) {
             cur_maps = tex_grey || chan < 0 ? cur_maps : cur_x->chan[chan];
+            if (cur_x->chans == CH_PAL && chan >= 0)
+                lut_load_pal(cur_x, chan, tex_lut_transform);     /* (the palette's channel for this pass) */
+        }
         for (j = 0; j < ncb && !pm2_dead; j++) {
             if (cur_x && !untex) {
                 if (cb[j].cls >= 0)
@@ -1741,10 +1904,11 @@ static void install(void)
 {
     const char *e = getenv("DGL_PM2_SPLIT"), *m = getenv("DGL_PM2_MODULATE"), *zp = getenv("DGL_PM2_ZPATCH");
     valid_ok = 0;
-    lut_sig = -1;
+    lut_sig = 0xFFFFFFFFu;
     if (e && *e >= '0' && *e <= '4')
         split_depth = *e - '0';
     lum_only = m && !strcmp(m, "lum");
+    pal_force = getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '1';
     pm2_3d_lb_patch = zp && *zp == '1';     /* (the localbuffer patched: PM2FILL's z-patch cases say whether it pays) */
     if (pm2_3d_begin() != 0)
         warn_once(5, "the 3D state couldn't be sent: nothing will be drawn");
@@ -1838,7 +2002,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     int i, n = dgl_texture_count();
     dgl_texture *t;
     valid_ok = 0;
-    lut_sig = -1;
+    lut_sig = 0xFFFFFFFFu;
     for (i = 0; i < n; i++)
         if ((t = dgl_texture_nth(i)) && t->be) {
             free(t->be);
@@ -1858,11 +2022,14 @@ static void stats(dgl_be_stats *s)
         static uint32_t t_last, f0, u0, k0, e0, c0, l0, p0;
         const uint32_t now = sys_time_us();
         if (now - t_last >= 900000u) {
+            static uint32_t pc0;
             DGL_ERR("DGL-PM2TEX frames=%lu uploads=%lu upload_kb=%lu evictions=%lu colour_passes=%lu lum_falls=%lu "
-                    "pieces=%lu (since the last)", (unsigned long)(frame - f0), (unsigned long)(uploads_ - u0),
-                    (unsigned long)(upload_kb - k0), (unsigned long)(evicts_ - e0), (unsigned long)(chan_draws - c0),
-                    (unsigned long)(lum_falls - l0), (unsigned long)(pieces - p0));
+                    "pal_copies=%lu pieces=%lu (since the last)", (unsigned long)(frame - f0),
+                    (unsigned long)(uploads_ - u0), (unsigned long)(upload_kb - k0), (unsigned long)(evicts_ - e0),
+                    (unsigned long)(chan_draws - c0), (unsigned long)(lum_falls - l0),
+                    (unsigned long)(pal_copies - pc0), (unsigned long)(pieces - p0));
             t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
+            pc0 = pal_copies;
             p0 = pieces;
             {
                 static const char *const kind[3] = { "plain", "colour", "alpha" };
