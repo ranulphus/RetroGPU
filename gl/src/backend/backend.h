@@ -59,6 +59,9 @@ typedef struct {
     int fbo_blit;                   /* GL_EXT_framebuffer_blit (the back end's blit; else the front end copies) */
     int fbo_samples;                /* GL_EXT_framebuffer_multisample: renderbuffers of up to this many samples
                                      * (GL_MAX_SAMPLES_EXT); 0: not offered */
+    int fog_coord;                  /* GL_EXT_fog_coord: the back end fogs each vertex by dgl_cvtx.eye_d on its CPU
+                                     * path (the front end puts the vertex's fog coordinate there, its sign kept, and
+                                     * gives such draws neither its tnl nor its fast hook: gl/src/gl/fogcoord.c) */
 } dgl_caps;
 
 /* D7/D8: what a program costs on the card (GL_PROGRAM_NATIVE_*), from the back end's compile (prog_native) */

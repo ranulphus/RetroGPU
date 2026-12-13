@@ -1323,9 +1323,10 @@ static void project(const dgl_cvtx *c, float *v, const dgl_cvtx *colour)
         p[0] = g ? c->s1 : c->s, p[1] = g ? c->t1 : c->t, p[2] = g ? c->tr1 : c->tr;
         p[3] = dgl_gl.tex_proj >> g & 1u ? (g ? c->q1 : c->q) : 1.0f;
     }
-    if (fogging) {                      /* (the distance: the factor per pixel in the fragment program) */
+    if (fogging) {                      /* (the distance: the factor per pixel in the fragment program; GL_EXT_fog_coord's
+                                         * coordinate as given, its sign too) */
         float *p = v + 8 + 4 * nunits;
-        p[0] = fabsf(c->eye_d), p[1] = 0.0f, p[2] = 0.0f, p[3] = 1.0f;
+        p[0] = dgl_gl.fogc_live ? c->eye_d : fabsf(c->eye_d), p[1] = 0.0f, p[2] = 0.0f, p[3] = 1.0f;
     }
 }
 
@@ -3521,6 +3522,7 @@ static void caps(dgl_caps *c)
         }
     }
     c->hw_tnl = tnl_enabled();                  /* (D4, D6: GL_DGL_hw_tnl while the card's transform draws) */
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: |eye_d| per pixel) */
 }
 
 /* (D3) The buffers for `samples` on the NV40 (2 or 4: the closest at or below the count asked; DGL_MSAA_MAX caps it,

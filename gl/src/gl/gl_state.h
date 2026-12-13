@@ -251,6 +251,16 @@ typedef struct {
     unsigned tq_live;
     int     tq_used;
     int     texture_rect[2];            /* (D10b) GL_TEXTURE_RECTANGLE_ARB per unit (below cube maps, above 2D) */
+    /* GL_EXT_fog_coord (fogcoord.c): the fog's source (GL_FRAGMENT_DEPTH_EXT or GL_FOG_COORDINATE_EXT), the current
+     * coordinate and its array (size 1). fogc_live: the fixed function fogs by the vertices' own coordinates (that
+     * source, fog on, no vertex program): vertex.c's general path puts each vertex's coordinate in eye_d, where every
+     * back end's fog reads it, and no card's transform engine or fast path takes the draw (they fog by eye z).
+     * fogc_given: a coordinate was given (display lists then keep them); ext_fogc: the context offers the extension
+     * (the caps' fog_coord: its names GL_INVALID_ENUM without); attrib_depth: glPushAttrib's stack (GL_FOG_BIT) */
+    GLenum  fog_src;
+    GLfloat cur_fogc;
+    dgl_array fca;
+    int     fogc_live, fogc_given, ext_fogc, attrib_depth;
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;
@@ -304,9 +314,9 @@ void dgl_color_material_apply(void);
 extern int dgl_nm_ok;                  /* the normal matrix is the modelview's (dgl_mvp clears it) */
 void dgl_normal_matrix(float out[3][3]);   /* the normal matrix the vertices are lit with (rows: n_eye = nm n) */
 /* The state needs the general vertex path (a back end's fast path transforms without it): lighting, clip
- * planes, texture-coordinate generation. */
+ * planes, texture-coordinate generation, fog by the vertices' own coordinates (GL_EXT_fog_coord). */
 #define DGL_VTX_EXTRA() (dgl_gl.lighting | dgl_gl.clip_enabled | dgl_gl.texgen_on[0] | dgl_gl.texgen_on[1] | \
-                         dgl_gl.texture_cube[0] | dgl_gl.texture_cube[1])
+                         dgl_gl.texture_cube[0] | dgl_gl.texture_cube[1] | dgl_gl.fogc_live)
 void dgl_eye_normal(const float n[3], float out[3]);       /* light.c: n into eye coordinates (normalised if asked) */
 
 /* texgen.c */
@@ -387,6 +397,19 @@ int dgl_mvp_nonfinite(void);            /* nonfinite.c: the MVP matrix not all f
  * divides' results at any x87 precision.) */
 extern const float dgl_ub_f[256];
 #define DGL_UB(c) (dgl_ub_f[(unsigned char)(c)])
+
+/* GL_EXT_fog_coord (fogcoord.c; out of line and, under DJGPP, after all other code: -ffunction-sections) */
+void  dgl_fogc_update(void);            /* after the fog's enable or source, or the vertex program's enable, changes */
+int   dgl_fogc_source(GLfloat v);       /* glFog*'s source (raster.c): 1 set, 0 refused (GL_INVALID_ENUM) */
+float dgl_fogc_vertex(GLint i, const void *imm);   /* the draw's vertex i's coordinate (imm: its immediate vertices) */
+float dgl_fogc_eye(GLint i);            /* ... the general path's (vertex.c: in eye_d; the draw's source by its plans) */
+void  dgl_fogc_element(GLint i);        /* glArrayElement: the coordinate array's element i made current */
+void  dgl_fogc_keep(int index);         /* immediate mode's vertex index: the current coordinate kept with it */
+float *dgl_fogc_snapshot_imm(int count);            /* (lists.c) a compiled primitive's coordinates, or NULL: none */
+float *dgl_fogc_snapshot_arrays(GLint lo, GLint hi);
+void  dgl_fogc_list_use(const float *snap, int n);  /* (lists.c) a list's primitive plays: its coordinates */
+void  dgl_fogc_list_done(void);
+int   dgl_fogc_query(GLenum p, double *v);          /* (get.c) glGet* of its state; 0: not its name */
 
 /* D8: units and coordinate sets (ext.c, vertex.c, matrix.c) */
 extern int dgl_progs_on;                /* vertex.c: bit 0 vertex, bit 1 fragment programs on (raster.c keeps it) */

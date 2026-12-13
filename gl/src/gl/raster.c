@@ -119,6 +119,8 @@ static void set_cap(GLenum cap, int on)
             dgl_progs_on = (dgl_gl.vp_enabled ? 1 : 0) | (dgl_gl.fp_enabled ? 2 : 0);
             dgl_imm_keep_now();
         }
+        if (cap == GL_FOG || cap == GL_VERTEX_PROGRAM_ARB)
+            dgl_fogc_update();                  /* (GL_EXT_fog_coord: whether the vertices' coordinates fog) */
     }
 }
 
@@ -142,6 +144,11 @@ GLboolean APIENTRY glIsEnabled(GLenum cap)
     case GL_COLOR_ARRAY:         return (GLboolean)dgl_gl.ca.enabled;
     case GL_TEXTURE_COORD_ARRAY: return (GLboolean)dgl_tc_array(dgl_gl.client_unit)->enabled;
     case GL_NORMAL_ARRAY:        return (GLboolean)dgl_gl.na.enabled;
+    case GL_FOG_COORDINATE_ARRAY_EXT:           /* (GL_EXT_fog_coord, where offered) */
+        if (dgl_gl.ext_fogc)
+            return (GLboolean)dgl_gl.fca.enabled;
+        dgl_gl_error(GL_INVALID_ENUM);
+        return GL_FALSE;
     case GL_POINT_SMOOTH: case GL_LINE_SMOOTH: case GL_POLYGON_SMOOTH:
     case GL_LINE_STIPPLE: case GL_POLYGON_STIPPLE: case GL_POLYGON_OFFSET_POINT: case GL_POLYGON_OFFSET_LINE:
     case GL_TEXTURE_1D:
@@ -353,6 +360,10 @@ static void fog_param(GLenum pname, const GLfloat *v)
         dgl_gl.fog_color[2] = clampf(v[2]); dgl_gl.fog_color[3] = clampf(v[3]);
         break;
     case GL_FOG_INDEX: break;
+    case GL_FOG_COORDINATE_SOURCE_EXT:          /* (GL_EXT_fog_coord, where offered: fogcoord.c) */
+        if (!dgl_fogc_source(v[0]))
+            return;
+        break;
     default: dgl_gl_error(GL_INVALID_ENUM); return;
     }
     dgl_gl.dirty |= DGL_DIRTY_FOG;

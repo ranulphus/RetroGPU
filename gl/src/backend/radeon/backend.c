@@ -2661,6 +2661,7 @@ static void caps(dgl_caps *c)
     c->dot3 = 1;
     c->cube = 1;
     c->hw_tnl = dgl_radeon_tnl_active();
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: the CPU path's eye_d) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */

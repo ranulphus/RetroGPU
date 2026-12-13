@@ -255,5 +255,8 @@
  },
  "t82": {
   "_why": "The NV30 and R300 back ends' kept copies (gl/src/backend/mga/kcache.h) churned through their smallest block (the test sets DGL_TNL_VBO_MB=4: 4 MB, 256 slots): 32 GL_STATIC_DRAW buffers rebuilt by glBufferSubData while drawn, copies made again bigger, eight frames without glFinish (the CPU waits for the card); about 80 MB of copies. Other cards draw the same quads by the CPU's path."
+ },
+ "t83": {
+  "_why": "GL_EXT_fog_coord (gl/src/gl/fogcoord.c): fog from each vertex's own coordinate in place of its depth, as NFSIISE (NFS II SE's Glide on OpenGL) draws its fog table: linear from 0 to 1, a coordinate a vertex in immediate mode under a glOrtho; GL_EXP and GL_EXP2 on a floor whose coordinates run against its depth, from arrays (floats, doubles with a stride, a buffer object), elements and glArrayElement; display lists (immediate and indexed) keeping their coordinates; GL_FOG_BIT's push and pop; the depth again. The coordinate's sign kept (no fog for a negative one in GL_LINEAR from 0), as the extension and Mesa have it. Each back end fogs it on its CPU path (the card's transform engine and fast paths refuse such draws). Skips itself without the extension."
  }
 }

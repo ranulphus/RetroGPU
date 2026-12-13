@@ -578,6 +578,32 @@ typedef ptrdiff_t GLsizeiptrARB;
 #define GL_SAMPLES_PASSED_ARB                       0x8914
 #endif
 
+/* GL_EXT_fog_coord: the fog's distance from each vertex's own coordinate (offered where the back end draws it:
+ * GL_EXTENSIONS says), with GL 1.4's names for the same values (NFSIISE's Glide-on-OpenGL uses them) */
+#ifndef GL_FOG_COORDINATE_SOURCE_EXT
+#define GL_FOG_COORDINATE_SOURCE_EXT                0x8450
+#define GL_FOG_COORDINATE_EXT                       0x8451
+#define GL_FRAGMENT_DEPTH_EXT                       0x8452
+#define GL_CURRENT_FOG_COORDINATE_EXT               0x8453
+#define GL_FOG_COORDINATE_ARRAY_TYPE_EXT            0x8454
+#define GL_FOG_COORDINATE_ARRAY_STRIDE_EXT          0x8455
+#define GL_FOG_COORDINATE_ARRAY_POINTER_EXT         0x8456
+#define GL_FOG_COORDINATE_ARRAY_EXT                 0x8457
+#endif
+#ifndef GL_FOG_COORDINATE_SOURCE
+#define GL_FOG_COORDINATE_SOURCE                    0x8450
+#define GL_FOG_COORDINATE                           0x8451
+#define GL_FRAGMENT_DEPTH                           0x8452
+#define GL_CURRENT_FOG_COORDINATE                   0x8453
+#define GL_FOG_COORDINATE_ARRAY_TYPE                0x8454
+#define GL_FOG_COORDINATE_ARRAY_STRIDE              0x8455
+#define GL_FOG_COORDINATE_ARRAY_POINTER             0x8456
+#define GL_FOG_COORDINATE_ARRAY                     0x8457
+#endif
+#ifndef GL_FOG_COORDINATE_ARRAY_BUFFER_BINDING_ARB
+#define GL_FOG_COORDINATE_ARRAY_BUFFER_BINDING_ARB  0x889D
+#endif
+
 /* Entry points DOS-GL implements, reached through dglGetProcAddress or
  * declared here when GL_GLEXT_PROTOTYPES is defined (as with Mesa's glext.h;
  * programs that keep their own function pointers never see them). */
@@ -734,6 +760,12 @@ void APIENTRY glEndQueryARB(GLenum target);
 void APIENTRY glGetQueryivARB(GLenum target, GLenum pname, GLint *params);
 void APIENTRY glGetQueryObjectivARB(GLuint id, GLenum pname, GLint *params);
 void APIENTRY glGetQueryObjectuivARB(GLuint id, GLenum pname, GLuint *params);
+/* GL_EXT_fog_coord */
+void APIENTRY glFogCoordfEXT(GLfloat coord);
+void APIENTRY glFogCoordfvEXT(const GLfloat *coord);
+void APIENTRY glFogCoorddEXT(GLdouble coord);
+void APIENTRY glFogCoorddvEXT(const GLdouble *coord);
+void APIENTRY glFogCoordPointerEXT(GLenum type, GLsizei stride, const GLvoid *pointer);
 #ifdef __cplusplus
 }
 #endif

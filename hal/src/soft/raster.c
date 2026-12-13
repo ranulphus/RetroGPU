@@ -255,7 +255,7 @@ static uint8_t stencil_op(int op, uint8_t sv)
 static double fog_factor(double d)
 {
     double f;
-    if (d < 0)
+    if (d < 0 && !S.fog_signed)
         d = -d;
     switch (S.fog_mode) {
     case SOFT_FOG_LINEAR: f = S.fog_end != S.fog_start ? (S.fog_end - d) / (S.fog_end - S.fog_start) : 1.0; break;
