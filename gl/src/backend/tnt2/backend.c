@@ -24,8 +24,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GUARD 4.0f                      /* NDC units either side: the clipper's planes beyond the viewport (x and y
-                                           stay within +-2048 at 640 wide) */
+/* NDC units either side: the clipper's planes beyond the viewport (x and y stay within +-2048 at 640 wide). 4.0 kept:
+   docs/tnt2.md's GLQuake runs barely moved with the resolution and gained with the band at 4 (the clipping it spares
+   the P3), so the TNT2's rasteriser seems not to walk what its 3D clip rejects - unlike the Permedia 2's, which walked
+   five screens a GLQuake frame at 4.0 (docs/permedia2.md, 2026-12-13). DGL_TNT2_GUARD=x (>= 1; 1.01: the viewport's
+   edges) for the A/B on the card. */
+static float guard_ndc = 4.0f;
+#define GUARD guard_ndc
 
 /* The chip's words (docs/tnt2.md). */
 #define F_DMA_A      0x00000001u
@@ -1000,6 +1005,8 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 static void install(void)
 {
+    const char *g = getenv("DGL_TNT2_GUARD");
+    guard_ndc = g && atof(g) >= 1.0 ? (float)atof(g) : 4.0f;
     valid_ok = 0;
     dgl_sink.begin = tb_begin;
     dgl_sink.triangle = tb_triangle;

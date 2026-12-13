@@ -7,7 +7,7 @@
  * the limit; many: the chip was). DOS-GL's GLQuake ran 5.95 fps on 2026-12-13 with ~1.3 million polls a second: this
  * says which part of the chip's work costs.
  *
- *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc]] [tras=NS] [pll_n=N]
+ *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc] [soakidle=MS]] [tras=NS] [pll_n=N]
  *           [replay=PM2CAP.BIN [replaymodes=all,clip,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
@@ -31,7 +31,10 @@ static unsigned mclk_mhz;                       /* mclk=N: the system clock rais
 static int soak_s;                              /* soak=N: N seconds of a GLQuake-like mix instead of the cases */
 static const char *replay_file;                 /* replay=FILE: a frame the device captured (DGL_PM2_CAPTURE), timed */
 static const char *replay_modes = "all,clip,noflip,notex,noz,noblend,nodraw";
-static const char *soak_parts = "dulsv";        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
+static const char *soak_parts = "dulsv";
+static int soak_idle_ms;                        /* soakidle=MS: the chip idle that long after each frame (its duty
+                                                   lowered: a stop by heat or by work comes later, one by time not) */
+static uint32_t soak_t0;                        /* (the soak's start: the stop's time) */        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
                                                    swaps, v VRAM checks each second, c CPU checks while the GP draws */
 static int want(const char *s) { return !only || !strcmp(only, s); }
 
@@ -333,7 +336,8 @@ static int soak_stopped(void)
     if (!pm2_dead)
         return 0;
     pm2_stop_why(why, sizeof why);
-    say("PM2FILL-SOAK-STOP phase=%s InFIFOSpace %lu FIFODiscon %08lx ErrorFlags %08lx; %s", phase,
+    say("PM2FILL-SOAK-STOP t=%.2f s phase=%s InFIFOSpace %lu FIFODiscon %08lx ErrorFlags %08lx; %s",
+        (sys_time_us() - soak_t0) / 1e6, phase,
         (unsigned long)pm2_rd(PM2_R0_IN_FIFO_SPACE), (unsigned long)pm2_rd(PM2_R0_FIFO_DISCON),
         (unsigned long)pm2_rd(PM2_R0_ERROR_FLAGS), why);
     check("soak", 0, "the engine stopped in phase %s", phase);
@@ -372,7 +376,7 @@ static void soak(void)
     say("PM2FILL-SOAK start seconds=%d parts=%s clock_khz=%lu MemConfig %08lx BootAddress %08lx", soak_s, soak_parts,
         (unsigned long)pm2_mclk_measure_khz(20000u), (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG),
         (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS));
-    t0 = sec_t0 = sys_time_us();
+    t0 = sec_t0 = soak_t0 = sys_time_us();
     while (!pm2_dead && sys_time_us() - t0 < (uint32_t)soak_s * 1000000u) {
         /* the frame */
         phase = "clear";
@@ -438,6 +442,12 @@ static void soak(void)
             flips++;
         }
         frames++, f_sec++;
+        if (soak_idle_ms) {
+            phase = "idle";
+            if (!p3_sync_ok("soak-idle") && soak_stopped())
+                break;
+            sys_delay_us((uint32_t)soak_idle_ms * 1000u);
+        }
         /* each second */
         if (sys_time_us() - sec_t0 >= 1000000u) {
             sec++;
@@ -676,6 +686,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "replay=", 7)) replay_file = argv[i] + 7;
         else if (!strncmp(argv[i], "replaymodes=", 12)) replay_modes = argv[i] + 12;
         else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
+        else if (!strncmp(argv[i], "soakidle=", 9)) soak_idle_ms = atoi(argv[i] + 9);
         else if (!strncmp(argv[i], "tras=", 5)) pm2_mclk_tras_ns = (unsigned)atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "pll_n=", 6)) pm2_mclk_n = (unsigned)atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "only=", 5)) only = argv[i] + 5;

@@ -391,7 +391,8 @@ static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, i
             break;
         }
     }
-    (void)pm2_tex_load(m, tmp);
+    (void)pm2_tex_load_ex(m, tmp, 0);   /* (no Sync: a block from the heap has no drawing queued on it - those given
+                                           back are retired until a Sync: tex_drop, block_drop, room) */
 }
 
 /* Whether GL's minification filter reads more than the base level */
@@ -2243,7 +2244,7 @@ static void stats(dgl_be_stats *s)
                 if (nf && t_was)
                     DGL_ERR("DGL-PM2FILL frames=%lu mpix=%.2f a frame %.0f K px (%.2f screens), fill-bound %.1f ms at 50 MHz "
                             "(%.1f at 83); took %.1f ms: untextured %.0f K, textured %.0f K (blended %.0f K), CI8 %.0f K "
-                            "(blended %.0f K); walked %.0f K", (unsigned long)nf, mpx, mpx * 1000.0 / nf,
+                            "(blended %.0f K); walked=%.0fK", (unsigned long)nf, mpx, mpx * 1000.0 / nf,
                             mpx * 1e6 / nf / ((double)rg_pm2.width * rg_pm2.height), ms / nf,
                             ms83 / nf, (double)(now - t_was) / 1000.0 / nf,
                             (fill_px[0][0][0] + fill_px[0][0][1] + fill_px[0][1][0] + fill_px[0][1][1] - was[0][0][0]

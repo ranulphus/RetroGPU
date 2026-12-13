@@ -159,6 +159,9 @@ int      pm2_tex_stride(const pm2_texture *t);  /* texels a row */
 uint32_t pm2_tex_bytes(const pm2_texture *t);
 /* rows of 2^lw texels packed as the format (CI4: two a byte), by the CPU through the aperture after a Sync. 0, -1 */
 int      pm2_tex_load(const pm2_texture *t, const void *texels);
+/* The same without its Sync (sync 0): for a caller whose blocks no queued drawing can still read - DOS-GL's heap,
+   whose blocks given back are retired until a Sync before they're handed out again */
+int      pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync);
 extern int pm2_tex_ci4_high;
 
 #endif

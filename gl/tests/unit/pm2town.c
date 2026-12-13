@@ -131,6 +131,7 @@ uint32_t pm2_tex_bytes(const pm2_texture *t)
     return (w < 32 ? 32 : w) * h * (uint32_t)pm2_tex_bits(t->fmt) / 8u;      /* (rows of 32 texels at least) */
 }
 int pm2_tex_load(const pm2_texture *t, const void *texels) { (void)t, (void)texels; return 0; }
+int pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync) { (void)t, (void)texels, (void)sync; return 0; }
 int pm2_3d_begin(void) { return 0; }
 static int st_blend, st_test, st_func, st_write, st_tex, st_ci8, replay_cat;
 static uint16_t zbuf[480][640];

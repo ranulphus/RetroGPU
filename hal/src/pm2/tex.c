@@ -32,7 +32,9 @@ uint32_t pm2_tex_bytes(const pm2_texture *t)
     return (uint32_t)pm2_tex_stride(t) * (1u << (t->lh & 15)) * (uint32_t)pm2_tex_bits(t->fmt) / 8u;
 }
 
-int pm2_tex_load(const pm2_texture *t, const void *texels)
+int pm2_tex_load(const pm2_texture *t, const void *texels) { return pm2_tex_load_ex(t, texels, 1); }
+
+int pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync)
 {
     const int bits = pm2_tex_bits(t->fmt), w = 1 << (t->lw & 15), h = 1 << (t->lh & 15);
     const uint32_t stride = (uint32_t)pm2_tex_stride(t) * (uint32_t)bits / 8u;
@@ -42,7 +44,7 @@ int pm2_tex_load(const pm2_texture *t, const void *texels)
     if (!pm2.fb || !bits || t->lw > 11 || t->lh > 11 || !stride || (t->base * 8u) % (uint32_t)bits
         || t->base + pm2_tex_bytes(t) > pm2.vram_bytes)
         return -1;
-    if (!pm2_dead && !pm2_quiet)                /* (nothing queued since the last Sync: the engine is idle) */
+    if (sync && !pm2_dead && !pm2_quiet)        /* (nothing queued since the last Sync: the engine is idle) */
         (void)pm2_sync(1000000u);
     PROF_SCOPE(PROF_STRAP);                     /* (PROF=1: the CPU's writes through the aperture, "upload") */
     for (y = 0; y < h; y++, src += row) {

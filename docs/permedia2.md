@@ -1481,3 +1481,85 @@ About 105 ms of each frame is neither the modelled fill nor texture level.
   MHz), so about 2x. Toy Town's 3.25x walked area goes too.
 - The other back ends with a 4.0 guard band (Savage4, TNT2) may pay the same if their scissor rejects pixel by
   pixel.
+
+## d5aec5a on the card (2026-12-13): the guard fix measured; the overlap next; 83 MHz stops again
+
+**Measured at 50 MHz:**
+- **Replay:** frame 300 went from 132.1 to 43.7 ms with each triangle clipped to the screen; frame 600 from 133.4
+  to 45.3.
+- **Offscreen:** 57.9 ms for one 2.3 M-pixel triangle, 39.8 Mpixels/s walked. The chip pays for every scissored
+  pixel.
+- **GLQuake demo1:** 13.16 fps (from 6.11): fill-bound 65.8 ms, took 89.6.
+- **GTOWN:** 7.66 fps (from 4.11). Its fill-bound now matches what it took (135 against 131 ms), so its fill model
+  is right.
+- **Conformance:** 76/76.
+- `walked` was printed as "walked 1859 K"; it's `walked=1859K` now, for the parsers.
+
+**The overlap: a plan for DMA.**
+- GLQuake's host does ~18 ms of work a frame (PROF: the library 20% of 83 ms, the program 1.8%), and the chip
+  ~44–66 ms. Yet a frame takes 89.6 ms: host and chip nearly add. The FIFO holds 256 words, a few triangles, so the
+  chip idles whenever the host spends longer than that on anything else (transform, clipping, a texture's
+  preparation and upload).
+- TI's DMA controller (PRM 3.2.4) reads command buffers from host memory into the FIFO by itself: a buffer of
+  under 64 K words, its PCI address in DMAAddress (0x28), its length in DMACount (0x30). It's one transfer at a
+  time; the next address may be loaded while one runs. Formats: hold, increment and indexed tags.
+  1. **The layer's emitter:** `pm2_fifo_wait` and `pm2_wr` go to a host buffer instead of the FIFO, in increment
+     format where the tags run (the vertex stores are consecutive), else tag/data pairs. A ring of 4 x 64 KB.
+     When a buffer fills, or at a point that must be ordered (a Sync, the swap's queued flip, a read), wait for
+     DMACount 0 and kick the next. The host runs ahead of the chip by up to the ring's size (about a frame).
+  2. **Memory:** the ring locked and physically contiguous: `sys_dos_alloc` (below 1 MB, physical =
+     segment x 16 in plain DOS), or VDS (`vds_lock_life`, hal/src/vds.c) for GLOS's machines, where segment x 16
+     isn't physical (the memory notes' native-machine DMA lesson). Bus mastering is enabled in the PCI command
+     register (bit 2), and put back at close.
+  3. **Syncs and reads:** pm2_sync flushes the ring and waits for the DMA before its Sync tag. Texture uploads need
+     no Sync now (below), which is the one that would have drained the ring mid-frame.
+  4. **Safety:**
+     - bounded waits on DMACount, with pm2_dead on a stuck transfer;
+     - at close, and in the probes' hooks, the DMA stopped (DMACount 0, wait, bus mastering off) before the ring
+       is freed;
+     - **GLOS's pm2guard must do the same before it frees a killed program's memory: tell me if it must** (a
+       killed program's chip may still be reading its ring).
+  5. **Tests:** the emitter on a model (formats, wrap, kicks, flushes at Syncs). PM2FILL's replay through DMA
+     against through the FIFO, with times and pictures. A DMA soak.
+- **Estimate.** GLQuake's frame would approach the larger of host and chip: ~66 ms (15 fps, +15%) at 50 MHz. At 83
+  MHz the chip's ~45 ms against the host's ~18 gives ~22 fps, where without DMA it's ~45 + ~24 = ~69 ms (14.5 fps).
+  So DMA is worth most at the raised clock. Two to three days, with the card.
+- **Done now:** a texture's upload no longer syncs (`pm2_tex_load_ex(..., 0)`). DOS-GL's heap hands out no block
+  that queued drawing can still read: blocks given back are retired until a Sync (tex_drop, block_drop, room).
+  PROF had upload 3.9% and sync 0.6%. The gain without DMA is small (the FIFO's few triangles of overlap), but
+  with DMA it's what keeps the ring full.
+
+**The guard band for the TNT2 and the Savage4: kept at 4.0, with a switch.** `DGL_TNT2_GUARD` and
+`DGL_SAVAGE_GUARD` (≥ 1; 1.01 = the viewport's edges) are for A/B on the card. By the docs' own numbers neither
+walks the scissor's rejects:
+- **Savage4:** its GLQuake ran 61–68 fps at 640x480 with the 4.0 band. That's ≤ 16 ms a frame, which couldn't
+  include walking ~5 M pixels at the Savage4's fill rate.
+- **TNT2:** going to a band of 4 helped its CPU-bound P3 run (docs/tnt2.md), and its fill "hardly mattered".
+- Its t11/t35 failures (the 3D clip's minimum edge ignored) might also go with the viewport's edges, with the
+  switch at 1.0, which is worth one conformance run when a TNT2 is in a bench.
+- The other back ends use 2.0 (R128, the Radeons, NV30, R300: chips with a hardware guard band) or the software
+  renderer's 8.0.
+
+**83 MHz with the datasheet's timings: the core stops at ~9 s, and the memory is clean.**
+- t11's soak: 82.32 MHz, 9 s and 183 frames, 0 mismatches of any kind, then the GP stopped in the world phase.
+  FIFODiscon showed the GP active; MClk was running at 82.2 MHz; the PLL locked; no flip was pending; the video
+  was running.
+- GLQuake's stop (28b843e) was also at ~9 s, after ~85 frames.
+- **What TI's manuals say:**
+  - The core and the SGRAM share MClk, with its cycle ≥ 12 ns (83.3 MHz; 8.3.1). 82.3 MHz is inside that, by 1%.
+  - The Delta's setup clock (SClk) is ChipConfig's bits 10–11; this card's 0x26 says PClk (33 MHz), so the
+    Delta isn't at MClk.
+  - The memory outputs are valid up to 12.5 ns after MEMCKOUT (8.3.6), longer than a 12.15 ns cycle. That
+    margin is gone at 82 MHz, though the memory checks didn't catch it.
+  - Nothing on core timing between 66 and 83 MHz, and no core-specific setting for a high MClk.
+- **Readings:**
+  - Two stops near 9 s isn't yet a period. A core path failing now and then at 99% of its rated clock gives
+    stops whose mean depends on the work done.
+  - Heat from a cold or warm start under a steady load gives consistent times too.
+  - A counter can't explain it: Count wraps after 52 s, the refresh is per row.
+- **What separates them:**
+  - lower clocks (a timing margin cures a marginal path; it cures heat less sharply);
+  - a lower duty at 83 MHz (`soakidle=MS`, new: the chip idle that long after each frame): heat stops later in
+    time, a per-operation fault after the same work, a timer after the same time;
+  - a soak without uploads or without draws, for the parts.
+- The stop's line now carries its time (`PM2FILL-SOAK-STOP t=...`).

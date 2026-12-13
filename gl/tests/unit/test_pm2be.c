@@ -84,6 +84,7 @@ int pm2_tex_load(const pm2_texture *t, const void *texels)
     memcpy(vram + t->base, texels, pm2_tex_bytes(t));
     return 0;
 }
+int pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync) { (void)sync; return pm2_tex_load(t, texels); }
 int pm2_3d_begin(void) { return 0; }
 void pm2_3d_blend(int on, uint32_t op) { blend_on = on, blend_op = op; }
 void pm2_3d_chroma(int mode, uint32_t lo, uint32_t hi, int reject) { (void)mode, (void)lo, (void)hi, (void)reject; }
