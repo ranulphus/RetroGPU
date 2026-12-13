@@ -25,7 +25,9 @@
  *     docs/permedia2.md "Blending for PM4" and "PM4
  *     on the card" have the tables;
  *   - luminance, alpha and intensity textures as CI8 through the texel LUT (and the modulate recipes' alphas through
- *     it too); RGB565, ARGB1555, ARGB4444, ARGB8888 otherwise;
+ *     it too), opaque grey ones too; an opaque texture's levels as CI8 through one table shared by every texture
+ *     (the global table: 256 colours, filled by base images whose colours fit, a mipmap level only where its colours
+ *     are all there already), exact; RGB565, ARGB1555, ARGB4444, ARGB8888 otherwise;
  *   - the one-bit stencil with Z15 (the device's, when stencil is asked for), the colour mask per bit (the SGRAM's
  *     write masks), fog per vertex in TI's direction (f = 1 none), triangles split where it changes fast.
  * Lines and points are drawn as quads. Clears are block fills under the 3D state through the write masks. Textures
@@ -61,6 +63,8 @@ typedef struct {
     int      plain;                     /* lvl's maps made and written (a colour blend's source needs none) */
     int      skip;                      /* GL's levels left out at the top (the heap short): lvl[0] is GL's skip */
     int      lum_kept;                  /* its colour-blend copy made by the luminance for want of room: kept so */
+    int      fmt0;                      /* the chip's format for its levels not in the global table */
+    uint8_t  glev[MAX_LEVELS];          /* (lut LK_G) the levels CI8 through the global table */
     int      pal_kept;                  /* its colour-blend copy paletted for want of room: kept so */
     uint8_t *pal;                       /* (chans CH_PAL) the palette, RGB a colour; pal_id: the LUT's signature */
     unsigned pal_id;
@@ -76,7 +80,8 @@ typedef struct {
     unsigned stamp;
 } xtex;
 
-enum { LK_NONE, LK_L, LK_A, LK_I };                 /* a CI8 copy's base LUT: luminance, alpha, intensity */
+enum { LK_NONE, LK_L, LK_A, LK_I, LK_G };           /* a CI8 copy's base LUT: luminance, alpha, intensity; the
+                                                       global table (some of its levels: glev) */
 /* the LUT's transform for the colour recipes (the index i the texel's value): black with 1 - i (ZERO, SRC_COLOR),
    black with i (ZERO, ONE_MINUS_SRC_COLOR), i in every channel and alpha (ONE, ONE_MINUS_SRC_COLOR) */
 enum { LT_NONE, LT_MOD, LT_MODINV, LT_SCREEN, LT_PM };      /* (LT_PM: the base premultiplied, SRC_ALPHA, ONE) */
@@ -92,6 +97,70 @@ static int pal_force = 1;               /* every colour blend's colour texture p
 static int grey_ci8 = 1;                /* opaque grey RGB textures as CI8 through the luminance LUT (8 bits a channel,
                                            1 byte a texel); DGL_PM2_GREYCI8=0: as 16-bit */
 static uint8_t *pal_map;                /* (the palette being written: RGB555 to its index) */
+static int shared_ci8 = 1;              /* DGL_PM2_SHARED=0: no global table */
+
+/* ---- The global table: up to 256 opaque colours (RGB, the texels as the front end holds them) for every texture's
+   CI8 levels, loaded as the LUT whole; a texture's base image joins when its new colours fit, a mipmap level when it
+   has none (a filtered level's averages would fill the table with colours no base image uses); never shrinks while
+   the heap lives (tex_reset clears it, with every copy) */
+static uint32_t gtab[256];              /* 0xFFRRGGBB */
+static unsigned gtab_n;
+static uint16_t gtab_hash[1024];        /* index + 1, open addressing on the colour */
+static uint32_t gtab_levels, gtab_misses;
+
+static unsigned gtab_slot(uint32_t c) { return (unsigned)((c * 2654435761u) >> 22); }
+
+static int gtab_find(uint32_t c)
+{
+    unsigned h = gtab_slot(c);
+    while (gtab_hash[h]) {
+        if (gtab[gtab_hash[h] - 1] == c)
+            return gtab_hash[h] - 1;
+        h = (h + 1) & 1023u;
+    }
+    return -1;
+}
+
+static void gtab_add(uint32_t c)
+{
+    unsigned h = gtab_slot(c);
+    while (gtab_hash[h])
+        h = (h + 1) & 1023u;
+    gtab[gtab_n] = c;
+    gtab_hash[h] = (uint16_t)(++gtab_n);
+}
+
+static void gtab_reset(void)
+{
+    gtab_n = 0;
+    memset(gtab_hash, 0, sizeof gtab_hash);
+}
+
+/* Whether a level (RGBA texels) goes CI8 through the table: its colours all there, or (may_add) its new ones added
+   while the table has room. 1: it does (the table holds them now). */
+static int gtab_level(const uint8_t *src, long n, int may_add)
+{
+    uint32_t fresh[256];
+    uint16_t seen[512];
+    unsigned nf = 0, room = 256u - gtab_n, k;
+    long i;
+    memset(seen, 0, sizeof seen);
+    for (i = 0; i < n; i++) {
+        const uint32_t c = 0xFF000000u | (uint32_t)src[4 * i] << 16 | (uint32_t)src[4 * i + 1] << 8 | src[4 * i + 2];
+        unsigned h;
+        if (gtab_find(c) >= 0)
+            continue;
+        if (!may_add || nf >= room)
+            return 0;
+        for (h = (unsigned)((c * 2654435761u) >> 23); seen[h] && fresh[seen[h] - 1] != c; h = (h + 1) & 511u)
+            ;
+        if (!seen[h])
+            fresh[nf] = c, seen[h] = (uint16_t)(++nf);
+    }
+    for (k = 0; k < nf; k++)
+        gtab_add(fresh[k]);
+    return 1;
+}
 /* Where the pieces come from, by the draw's kind (0 plain, 1 a colour blend's passes, 2 blended by alpha): GL's
    triangles in, after fog's splits, the fans' triangles (the class splits' roots), after the class splits (level,
    filter), the passes drawn, the slices drawn (flat alpha), the chip's triangles (DGL-PM2CUT; pm2town's breakdown) */
@@ -239,6 +308,22 @@ static int fits_soft(uint32_t size, const dgl_texture *keep)
     return 1;
 }
 
+/* The plain copy's levels laid out from base: each its format (CI8 where glev, else fmt) at a 64-byte boundary */
+static uint32_t lay_out_x(pm2_texture *m, const xtex *x, int fmt, uint32_t base)
+{
+    const int lw = x->lvl[0].lw, lh = x->lvl[0].lh;
+    uint32_t off = 0;
+    int i;
+    for (i = 0; i < x->levels; i++) {
+        memset(&m[i], 0, sizeof m[i]);
+        m[i].fmt = x->lut == LK_G && x->glev[i] ? PM2_TF_CI8 : fmt;
+        m[i].lw = lw - i > 0 ? lw - i : 0, m[i].lh = lh - i > 0 ? lh - i : 0;
+        m[i].base = base + off;
+        off += (pm2_tex_bytes(&m[i]) + 63u) & ~63u;
+    }
+    return off;
+}
+
 /* The levels laid out from base: each map at a 64-byte boundary */
 static uint32_t lay_out(pm2_texture *m, int n, int fmt, int lw, int lh, uint32_t base)
 {
@@ -286,6 +371,7 @@ static void upload_level(const pm2_texture *m, const uint8_t *s, int w, int h, i
             break;
         case PM2_TF_CI8:
             tmp[i] = how == UP_PAL ? pal_map[(c[0] >> 3) << 10 | (c[1] >> 3) << 5 | c[2] >> 3]
+                   : lut == LK_G ? (uint8_t)gtab_find(0xFF000000u | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2])
                    : how >= UP_R && how <= UP_B ? c[how - UP_R] : how == UP_LUM ? (uint8_t)lum_of(c[0], c[1], c[2])
                    : lut == LK_A ? c[3] : lut == LK_L || lut == LK_I ? c[0] : (uint8_t)lum_of(c[0], c[1], c[2]);
             break;
@@ -345,27 +431,28 @@ static int ensure_plain(dgl_texture *t, xtex *x)
     const dgl_palette *pal = t->level[0].idx ? dgl_palette_for(t) : NULL;
     pm2_texture probe[MAX_LEVELS];
     uint32_t size;
-    int i, fmt = x->lvl[0].fmt;
+    int i, fmt = x->fmt0;
     if (x->plain)
         return 0;
-    size = lay_out(probe, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
+    size = lay_out_x(probe, x, fmt, 0);
     if (room(size + 64u, &x->block, t, 0) != 0 && fmt == PM2_TF_8888) {
         /* (the heap can't hold it at 32 bits, as t27's 1024 x 512 frame at 640x480x32: at 16, by its alpha) */
-        fmt = fmt16_of(t, x->levels, pal);
-        size = lay_out(probe, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, 0);
+        fmt = x->fmt0 = fmt16_of(t, x->levels, pal);
+        size = lay_out_x(probe, x, fmt, 0);
         if (room(size + 64u, &x->block, t, 0) != 0)
             return x->block = 0, -1;
         warn_once(18, "a texture stored at 16 bits a texel: the heap couldn't hold it at 32");
     } else if (!x->block)
         return -1;
-    (void)lay_out(x->lvl, x->levels, fmt, x->lvl[0].lw, x->lvl[0].lh, (x->block + 63u) & ~63u);
+    (void)lay_out_x(x->lvl, x, fmt, (x->block + 63u) & ~63u);
     for (i = 0; i < x->levels; i++) {
         const dgl_level *l = &t->level[i + x->skip];
+        const int g = x->lut == LK_G && x->glev[i];
         unsigned char *ex;
         const uint8_t *src = level_src(t, i + x->skip, pal, &ex);
         if (src)
-            upload_level(&x->lvl[i], src, l->w, l->h, x->lut, UP_PLAIN);
-        x->lvl[i].lut = x->lut != LK_NONE;
+            upload_level(&x->lvl[i], src, l->w, l->h, x->lut == LK_G ? (g ? LK_G : LK_NONE) : x->lut, UP_PLAIN);
+        x->lvl[i].lut = g || (x->lut != LK_NONE && x->lut != LK_G);
         free(ex);
     }
     dgl_level_rgba_done();
@@ -390,7 +477,7 @@ static xtex *prepare(dgl_texture *t, int chan)
     int fmt, lut, n, i, lw, lh, skip = 0;
     if (x && !t->dirty && !pal && (x->mm || !mipmapped(t->min_filter))) {
         x->stamp = ++stamp, x->used = frame;
-        if ((!chan || x->lut != LK_NONE) && !x->plain && ensure_plain(t, x) != 0) {
+        if ((!chan || (x->lut != LK_NONE && x->lut != LK_G)) && !x->plain && ensure_plain(t, x) != 0) {
             warn_once(2, "out of texture memory: a texture drawn untextured");
             return NULL;
         }
@@ -459,13 +546,33 @@ static xtex *prepare(dgl_texture *t, int chan)
         fmt = PM2_TF_CI8, lut = LK_L;
         (void)lay_out(x->lvl, x->levels, fmt, lw - skip > 0 ? lw - skip : 0, lh - skip > 0 ? lh - skip : 0, 0);
     }
+    x->fmt0 = fmt;
+    if (shared_ci8 && lut == LK_NONE && fmt != PM2_TF_CI8 && !x->has_alpha) {
+        /* (the global table: the base image's colours may join, a mipmap level's must all be there) */
+        int any = 0;
+        for (i = 0; i < x->levels; i++) {
+            const dgl_level *l = &t->level[i + skip];
+            unsigned char *ex;
+            const uint8_t *src = level_src(t, i + skip, pal, &ex);
+            x->glev[i] = (uint8_t)(src && gtab_level(src, (long)l->w * l->h, i + skip == 0));
+            any |= x->glev[i];
+            gtab_levels += x->glev[i], gtab_misses += !x->glev[i];
+            free(ex);
+        }
+        dgl_level_rgba_done();
+        if (any) {
+            lut = LK_G;
+            x->lut = LK_G;              /* (lay_out_x reads it) */
+            (void)lay_out_x(x->lvl, x, fmt, 0);
+        }
+    }
     x->mm = mipmapped(t->min_filter);
     x->lut = lut;
     x->ifc = pal ? DGL_IF_RGBA : l0->ifc;
     x->stamp = ++stamp, x->used = frame;
     t->be = x;
     t->dirty = 0;
-    if ((!chan || lut != LK_NONE) && ensure_plain(t, x) != 0) {
+    if ((!chan || (lut != LK_NONE && lut != LK_G)) && ensure_plain(t, x) != 0) {
         tex_drop(t);
         warn_once(2, "out of texture memory: a texture drawn untextured");
         return NULL;
@@ -686,8 +793,9 @@ static void lut_load(int kind, int transform)
 {
     uint32_t e[256];
     unsigned i;
-    const uint32_t sig = (uint32_t)(kind * 8 + transform);
-    if (sig == lut_sig)
+    const uint32_t sig_g = (uint32_t)(kind * 8 + transform) + (kind == LK_G ? gtab_n << 8 : 0u);  /* (the table's
+                                                                                         size: entries only added) */
+    if (sig_g == lut_sig)
         return;
     for (i = 0; i < 256; i++) {
         unsigned a = 255, r = i, g = i, b = i, l;
@@ -695,6 +803,8 @@ static void lut_load(int kind, int transform)
             a = i, r = g = b = 255;
         else if (kind == LK_I)
             a = i;
+        else if (kind == LK_G)
+            r = (gtab[i] >> 16) & 255u, g = (gtab[i] >> 8) & 255u, b = gtab[i] & 255u;
         l = lum_of(r, g, b);
         if (transform == LT_MOD)
             a = 255u - l, r = g = b = 0;
@@ -707,7 +817,7 @@ static void lut_load(int kind, int transform)
         e[i] = a << 24 | r << 16 | g << 8 | b;
     }
     pm2_3d_lut(0, e, 256);
-    lut_sig = sig;
+    lut_sig = sig_g;
 }
 
 /* ---- Blending: GL's pair as one of the chip's three blends or a recipe on them -------------------------------- */
@@ -788,6 +898,11 @@ static GLenum cur_min, cur_mag;
 static int cur_env, chip_env, env_white, tex_lut_transform, sent_level, sent_linear, cur_level, cur_linear;
 static const pm2_texture *cur_maps, *sent_maps;    /* the level maps drawn from (lvl, pm, chan[k]) and as sent */
 static float lod_bias;
+/* A/B knobs for the texture cache (minified pieces read scattered texels): DGL_PM2_LODBIAS=x added to every lambda
+   (GL's LOD bias's place: coarser levels for x > 0); DGL_PM2_LOD=far, an unsplit triangle's level its coarsest
+   corner's (or centroid's) rather than its centroid's (the far end of a floor not finer than GL's) */
+static float lod_user_bias;
+static int lod_far;
 /* DGL_PM2_SPLIT: 0 (the default since 2026-12-13): one level a triangle, its centroid's; 1-4: cut along lambda a slice a
    level (piece). The owner saw horizontal lines along the slices' boundaries on walls and floors that SPLIT=0 didn't
    show, at 6.08 fps against 6.17: slicing stays an opt-in until it is crack-free (shared vertices on shared edges) */
@@ -1015,7 +1130,7 @@ static void validate(void)
         if ((cur_x->lut != LK_NONE || tex_lut_transform) && !(chan_recipe && cur_x->chans == CH_PAL))
             lut_load(chan_recipe ? LK_L : cur_x->lut, tex_lut_transform);
         sent_level = -1, sent_linear = -1, sent_maps = NULL;
-        lod_bias = 0;
+        lod_bias = lod_user_bias;
         cur_level = 0, cur_linear = cur_mag == GL_LINEAR;
         send_texture(0, cur_mag == GL_LINEAR);
     } else {
@@ -1287,7 +1402,6 @@ static int class_of(double lambda)
     return level << 1 | linear;
 }
 
-static int class_at(const planes *P, double px, double py) { return class_of(lambda_at(P, px, py)); }
 
 /* A vertex as sent: the recipe's colour and alpha (al), and GL's alpha (ga, the alpha test's) */
 typedef struct { float x, y, z, q, u, v, f, r, g, b, al, ga; } sv;
@@ -1653,7 +1767,12 @@ static void piece(const wv *a, const wv *b, const wv *c, int depth)
     }
     planes_of(&P, a, b, c);
     if (!split_depth) {
-        draw_piece(a, b, c, class_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0));
+        double l = lambda_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0);
+        if (lod_far) {
+            const double la = lambda_at(&P, a->x, a->y), lb = lambda_at(&P, b->x, b->y), lc = lambda_at(&P, c->x, c->y);
+            l = la > l ? la : l, l = lb > l ? lb : l, l = lc > l ? lc : l;
+        }
+        draw_piece(a, b, c, class_of(l));
         return;
     }
     t[0] = a, t[1] = b, t[2] = c;
@@ -1963,6 +2082,9 @@ static void install(void)
     lum_only = m && !strcmp(m, "lum");
     pal_force = !(getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '0');
     grey_ci8 = !(getenv("DGL_PM2_GREYCI8") && *getenv("DGL_PM2_GREYCI8") == '0');
+    shared_ci8 = !(getenv("DGL_PM2_SHARED") && *getenv("DGL_PM2_SHARED") == '0');
+    lod_user_bias = getenv("DGL_PM2_LODBIAS") ? (float)atof(getenv("DGL_PM2_LODBIAS")) : 0.0f;
+    lod_far = getenv("DGL_PM2_LOD") && !strcmp(getenv("DGL_PM2_LOD"), "far");
     pm2_3d_lb_patch = zp && *zp == '1';     /* (the localbuffer patched: PM2FILL's z-patch cases say whether it pays) */
     if (pm2_3d_begin() != 0)
         warn_once(5, "the 3D state couldn't be sent: nothing will be drawn");
@@ -2059,9 +2181,11 @@ static void tex_reset(uint32_t start, uint32_t end)
     lut_sig = 0xFFFFFFFFu;
     for (i = 0; i < n; i++)
         if ((t = dgl_texture_nth(i)) && t->be) {
+            free(((xtex *)t->be)->pal);
             free(t->be);
             t->be = NULL;
         }
+    gtab_reset();
     dgl_vram_init(start, end);
 }
 
@@ -2078,10 +2202,12 @@ static void stats(dgl_be_stats *s)
         if (now - t_last >= 900000u) {
             static uint32_t pc0;
             DGL_ERR("DGL-PM2TEX frames=%lu uploads=%lu upload_kb=%lu evictions=%lu colour_passes=%lu lum_falls=%lu "
-                    "pal_copies=%lu pieces=%lu (since the last)", (unsigned long)(frame - f0),
+                    "pal_copies=%lu pieces=%lu shared=%u/256 shared_levels=%lu (not %lu) (since the last)",
+                    (unsigned long)(frame - f0),
                     (unsigned long)(uploads_ - u0), (unsigned long)(upload_kb - k0), (unsigned long)(evicts_ - e0),
                     (unsigned long)(chan_draws - c0), (unsigned long)(lum_falls - l0),
-                    (unsigned long)(pal_copies - pc0), (unsigned long)(pieces - p0));
+                    (unsigned long)(pal_copies - pc0), (unsigned long)(pieces - p0), gtab_n,
+                    (unsigned long)gtab_levels, (unsigned long)gtab_misses);
             t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
             pc0 = pal_copies;
             {

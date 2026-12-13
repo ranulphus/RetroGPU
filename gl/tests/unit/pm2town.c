@@ -684,9 +684,10 @@ int main(int argc, char **argv)
             }
             printf("a frame, on average:\n");
             say_cuts("", d, frames);
-            printf("uploads %lu in all; texture sends %.0f a frame; colour copies: lum_falls %lu, paletted %lu\n",
-                   (unsigned long)(uploads_ - up0), (double)tex_sends / frames, (unsigned long)lum_falls,
-                   (unsigned long)pal_copies);
+            printf("uploads %lu in all; texture sends %.0f a frame; colour copies: lum_falls %lu, paletted %lu; the global "
+                   "table %u colours, levels through it %lu, not %lu\n", (unsigned long)(uploads_ - up0),
+                   (double)tex_sends / frames, (unsigned long)lum_falls, (unsigned long)pal_copies, gtab_n,
+                   (unsigned long)gtab_levels, (unsigned long)gtab_misses);
         }
         /* the pixels a frame by the chip's state, and a fill-bound frame time at PM2FILL's rates (the back end's
            fill_rate50 and fill_gain83: the tualatin 2026-12-13) */

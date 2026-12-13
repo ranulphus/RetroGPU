@@ -1359,3 +1359,48 @@ Each channel's product is dst x (1 - a) through write masks, with a the LUT's (1
 far end too. The reference's per-pixel mipmapping blurs there.
 - The slices that fixed it drew the lines (SPLIT=0 is the default).
 - A coarser per-triangle choice (the far vertex's level) would trade the near end's detail. It's not changed here.
+
+## The global table: CI8 base textures through one shared LUT (2026-12-13, for GLQuake)
+
+**What DOS-GL and GLQuake offered:**
+- DOS-GL's front end has GL_EXT_paletted_texture and GL_EXT_shared_texture_palette. Until now this back end
+  expanded paletted textures to ARGB8888.
+- The DOS-Ports GLQuake has the 8-bit path (`GL_Upload8_EXT`, COLOR_INDEX8 with the shared palette), but only
+  with `-8bit` on its command line. Its author left it off ("looks rather silly from far distances": its mipmaps
+  are made in 8 bits, each texel the palette's nearest).
+- So that route needs a game flag and changes GLQuake's picture. The general rule below needs neither.
+
+**The rule (a driver rule, nothing per game):**
+- One table of up to 256 opaque colours is shared by every texture and loaded as the LUT whole.
+- A texture's **base image** joins when its new colours fit, all or none.
+- A **mipmap level** goes through the table only when every colour it has is there already, because a filtered
+  level's averages would fill the table with colours no base image uses.
+- Levels that don't qualify keep the texture's format (RGB565 and so on), level by level (`xtex.glev`, `fmt0`).
+- Only opaque textures; alpha and grey ones keep their own LUT kinds.
+- The table never shrinks while the heap lives (`tex_reset` clears it with every copy). The LUT is keyed on the
+  table's size, since entries are only added.
+- **The colours are exact:** the LUT holds the texels as the front end holds them. Unsized GL_RGB is RGB565 there,
+  so a texture that fits draws exactly as it did at 565, at 1 byte a texel and tex-ci8's rate.
+- `DGL_PM2_SHARED=0` turns it off. DGL-PM2TEX gives `shared=N/256` and the levels through it (and not).
+
+**For GLQuake:** its textures come from Quake's one 256-colour palette (about 240 colours once held at 565), so
+every base image should fit and draw CI8. The levels made by filtering stay at 565: Quake's texels at 8 bits
+read, half the memory for the largest level, fewer evictions (288 a demo1). In Toy Town (pm2town) 25 levels go
+through it and 320 don't: its base images have thousands of colours.
+
+**Tests (test_pm2be):**
+- An RGB texture of 256 colours goes CI8 through the table (LUT = table), drawn within 2 of 255.
+- The rules on synthetic levels:
+  - 200 join;
+  - 100 more with 56 places don't, and the table is unchanged;
+  - a level within the table goes, while a level with 10 new colours doesn't;
+  - 56 new with exactly that room join.
+
+**A/B knobs for GLQuake's remaining gap** (its 162 ms a frame against a fill floor I'd put near half that; the
+DGL-PM2FILL lines will say):
+- `DGL_PM2_LODBIAS=x` adds x to every lambda (GL's LOD bias): coarser levels, fewer texture-cache misses on
+  minified pieces.
+- `DGL_PM2_LOD=far` gives an unsplit triangle its coarsest corner's level rather than its centroid's, so the far end
+  of a floor is never finer than GL's (blurrier near ends; Toy Town's reference pavement is that blurry).
+- If either buys much, the texture cache is the gap. If not, it's setup (tiny-tex-z's 260 K triangles a second) or
+  the host.

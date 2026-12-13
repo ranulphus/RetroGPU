@@ -774,6 +774,35 @@ void unit_run(void)
     if (e > 5.0f) fprintf(stderr, "paletted ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
     pal_force = 0;
 
+    /* The global table: an opaque RGB texture of 256 colours goes CI8 through it (the LUT the table), drawn as GL
+       would; the rules on synthetic levels: a base image's new colours join while there's room, all or none; a
+       mipmap level only with every colour there already */
+    {
+        uint8_t lv[4 * 300];
+        int k2;
+        texture(DGL_IF_RGB, GL_RGB8, 0);
+        e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
+        CHECK(e <= 2.0f);
+        CHECK(gltex.be && ((xtex *)gltex.be)->lut == LK_G && ((xtex *)gltex.be)->lvl[0].fmt == PM2_TF_CI8);
+        CHECK(gtab_n >= 1 && lut[0] == gtab[0] && lut[gtab_n - 1] == gtab[gtab_n - 1]);
+        if (e > 2.0f) fprintf(stderr, "RGB through the global table: worst %.1f\n", (double)e);
+        tex_drop(&gltex);
+        gtab_reset();
+        for (k2 = 0; k2 < 300; k2++)
+            lv[4 * k2] = (uint8_t)k2, lv[4 * k2 + 1] = (uint8_t)(k2 >> 8), lv[4 * k2 + 2] = 7, lv[4 * k2 + 3] = 255;
+        CHECK(gtab_level(lv, 200, 1) == 1);             /* (200 colours join) */
+        CHECK(gtab_n == 200);
+        CHECK(gtab_level(lv, 300, 1) == 0);             /* (100 new: 56 places) */
+        CHECK(gtab_n == 200);
+        CHECK(gtab_level(lv, 150, 0) == 1);             /* (a mipmap level within the table) */
+        CHECK(gtab_level(lv + 4 * 150, 60, 0) == 0);    /* (ten new colours: a mipmap level can't add) */
+        CHECK(gtab_n == 200);
+        CHECK(gtab_level(lv + 4 * 190, 66, 1) == 1);    /* (56 new: exactly the room) */
+        CHECK(gtab_n == 256);
+        CHECK(gtab_find(0xFF000000u | 255u << 16 | 7u) == 255);
+        gtab_reset();
+    }
+
     /* An opaque grey RGB texture: CI8 through the luminance LUT (8 bits a channel), drawn plain and as a glow */
     texture(DGL_IF_RGB, GL_RGB8, 1);
     e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
