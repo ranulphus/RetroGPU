@@ -82,6 +82,7 @@ uint8_t pm2_sr_read(uint8_t index) { (void)index; return 0; }
 void pm2_sr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
 uint8_t pm2_gr_read(uint8_t index) { (void)index; return 0; }
 void pm2_gr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
+int pm2_mclk_restore(void) { return 0; }
 int pm2_ports_real(uint8_t *was, uint8_t *seen) { (void)was, (void)seen; return 1; }
 uint32_t pm2_chip_config(void) { return PM2_CC_VGA_ENABLE; }
 int pm2_vga_on(void) { return 1; }
@@ -534,6 +535,23 @@ static void test_tex_layout(void)
     CHECK_EQ(pm2_tex_load(&t, src), 0);
     CHECK_EQ(vram[0x100000], (uint8_t)(src[0] << 4 | src[0] >> 4));
     pm2_tex_ci4_high = 0;
+    {
+        /* a Sync before a texture write only when something was queued since the last (a chain's levels: one) */
+        int k, syncs = 0;
+        nlog = 0;
+        CHECK_EQ(pm2_tex_load(&t, src), 0);
+        CHECK_EQ(pm2_tex_load(&t, src), 0);
+        for (k = 0; k < nlog; k++)
+            syncs += log_regs[k] == PM2_SYNC;
+        CHECK_EQ(syncs, 0);                     /* (the loads above already synced, nothing queued since) */
+        CHECK_EQ(pm2_fifo_wait(1), 0);          /* (something queued) */
+        nlog = 0;
+        CHECK_EQ(pm2_tex_load(&t, src), 0);
+        CHECK_EQ(pm2_tex_load(&t, src), 0);
+        for (k = 0, syncs = 0; k < nlog; k++)
+            syncs += log_regs[k] == PM2_SYNC;
+        CHECK_EQ(syncs, 1);
+    }
     t.fmt = PM2_TF_565, t.lw = 12;              /* (above 2048) */
     CHECK_EQ(pm2_tex_load(&t, src), -1);
     t.lw = 11, t.lh = 11, t.base = 3u << 20;    /* (8 MB past the 4) */

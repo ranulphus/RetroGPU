@@ -105,6 +105,7 @@ int  pm2_fifo_wait(unsigned n);     /* room for n words (n <= 256), waited for u
 int  pm2_sync(uint32_t timeout_us);
 int  pm2_idle(void);                /* 1: no DMA, the FIFO empty, the GP not active (a look: no Sync) */
 extern unsigned pm2_sync_extra;     /* words other than the Sync tag the last pm2_sync drained */
+extern int pm2_quiet;               /* nothing written to the FIFO since the last pm2_sync came back (the engine idle) */
 uint32_t pm2_error_flags(int clear);/* ErrorFlags (bit 0: a write to a full FIFO), cleared if asked */
 uint32_t pm2_gp_read(uint32_t reg); /* a graphics register after a Sync; 0xDEADDEAD if the Sync failed */
 
@@ -130,6 +131,16 @@ struct pm2_pll {
 };
 /* 0, or -1: khz outside 13.75-230 MHz, or nothing within 0.5% */
 int  pm2_pll_compute(uint32_t khz, struct pm2_pll *out);
+/* The system clock (MClk: the core's and the SGRAM's; mclk.c). measure: Count's rate against the host's clock over us
+   (kHz). set: to khz (83 MHz at most; the PLL's value at or just below it), the SGRAM's timings for 100 MHz parts at
+   that clock set first; -2 when the clock found isn't the power-on 50.11 MHz (it couldn't be put back), -1 refused or
+   no lock (put back). restore: the power-on clock, then the BIOS's timings (pm2_text_mode does it). mem_config: the
+   MemConfig set would write. */
+uint32_t pm2_mclk_measure_khz(uint32_t us);
+int  pm2_mclk_set(uint32_t khz, struct pm2_pll *got);
+int  pm2_mclk_restore(void);
+int  pm2_mclk_raised(void);
+uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3);
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p);
 
 /* Everything a mode set writes, worked out apart from the card (host-tested): X.Org's Permedia2Init. */
@@ -175,7 +186,10 @@ int  pm2_restore_clock(const struct pm2_state *s, uint8_t mnp[3]);
 /* A mode set and its restore as lists of writes, built first and then run as built: what a probe prints is what
    the layer writes. */
 enum { PM2_W_STEP, PM2_W_R0, PM2_W_DAC, PM2_W_SR, PM2_W_GR, PM2_W_PALETTE, PM2_W_LOCK, PM2_W_VRAM, PM2_W_SYNC,
-       PM2_W_BIOS, PM2_W_DAC_MASK, PM2_W_GP };
+       PM2_W_BIOS, PM2_W_DAC_MASK, PM2_W_GP,
+       PM2_W_CLEAR };   /* (video memory black by the CPU, value bytes from reg's 4 KB pages; reg PM2_CLEAR_SHOWN: from
+                           what ScreenBase shows now) */
+#define PM2_CLEAR_SHOWN 0xFFFFu
 struct pm2_write {
     uint8_t kind;                   /* PM2_W_ */
     uint16_t reg;                   /* region 0's offset, the RAMDAC's or the VGA's index, a graphics register's */

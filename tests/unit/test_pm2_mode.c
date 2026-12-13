@@ -97,6 +97,7 @@ uint8_t pm2_gr_read(uint8_t index) { return gr[index]; }
 static int ports_virtual;                       /* (a GLOS machine's virtual VGA: the mode set refuses) */
 uint32_t pm2_chip_config(void) { return pm2_rd(PM2_R0_CHIP_CONFIG); }
 int pm2_vga_on(void) { return (pm2_chip_config() & PM2_CC_VGA_ENABLE) != 0; }
+int pm2_mclk_restore(void) { return 0; }
 int pm2_ports_real(uint8_t *was, uint8_t *seen)
 {
     if (was)
@@ -438,6 +439,14 @@ static void test_set_restore(void)
     CHECK_EQ(pm2_in_mode(), 1);
     CHECK_EQ(engine_inits, 1);
     CHECK_EQ(pm2_vram_saved, 4u << 20);
+    {
+        /* (the screen's memory black before the GP showed it: the CPU's clear, in the list before the switch) */
+        int black = 1;
+        for (i = 0; i < 640 * 480 * 2 && black; i++)
+            black = ((uint8_t *)pm2.fb)[i] == 0;
+        CHECK(black);
+        CHECK(step_pos("clear") >= 0 && step_pos("clear") < step_pos("switch"));
+    }
     CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x04);    /* (the SVGA off, PCI retry on) */
     CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x43);
     CHECK_EQ(r0[PM2_R0_VIDEO_CONTROL >> 2], 0x10029);
@@ -505,7 +514,10 @@ static void test_set_restore(void)
     CHECK(pos(0x80000000u | PM2_DAC_COLOR_MODE) < pos(PM2_R0_VIDEO_CONTROL));
     CHECK(pos(PM2_R0_VIDEO_CONTROL) < pos(PM2_R0_CHIP_CONFIG));
     CHECK(pos(PM2_R0_CHIP_CONFIG) < pos(0x40000000u | PM2_SR_VGA_CONTROL));
-    CHECK(step_pos("vram") < step_pos("clock"));
+    /* (DACPowerDown doesn't blank the board: what the GP shows cleared black before the clock, video memory back only
+       once the VGA's display is on again) */
+    CHECK(step_pos("clear") >= 0 && step_pos("clear") < step_pos("clock"));
+    CHECK(step_pos("vram") > pos(0x40000000u | PM2_SR_VGA_CONTROL));
     CHECK(last_pos(0x80000000u | PM2_DAC_CURSOR_CONTROL) > step_pos("palette"));
     CHECK(pos(PM2_FB_HARD_WRITE_MASK) >= 0 && pos(PM2_FB_HARD_WRITE_MASK) < step_pos("blank"));
     CHECK(step_pos("bios") > masks);

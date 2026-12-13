@@ -41,7 +41,7 @@ int pm2_tex_load(const pm2_texture *t, const void *texels)
     if (!pm2.fb || !bits || t->lw > 11 || t->lh > 11 || !stride || (t->base * 8u) % (uint32_t)bits
         || t->base + pm2_tex_bytes(t) > pm2.vram_bytes)
         return -1;
-    if (!pm2_dead)
+    if (!pm2_dead && !pm2_quiet)                /* (nothing queued since the last Sync: the engine is idle) */
         (void)pm2_sync(1000000u);
     for (y = 0; y < h; y++, src += row) {
         volatile uint8_t *d = pm2.fb + t->base + (uint32_t)y * stride;

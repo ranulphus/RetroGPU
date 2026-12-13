@@ -626,7 +626,10 @@ static GLenum cur_min, cur_mag;
 static int cur_env, chip_env, env_white, tex_lut_transform, sent_level, sent_linear, cur_level, cur_linear;
 static const pm2_texture *cur_maps, *sent_maps;    /* the level maps drawn from (lvl, pm, chan[k]) and as sent */
 static float lod_bias;
-static int split_depth = 4;             /* DGL_PM2_SPLIT: how deep a triangle splits for its levels (0: the centroid's) */
+/* DGL_PM2_SPLIT: 0 (the default since 2026-12-13): one level a triangle, its centroid's; 1-4: cut along lambda a slice a
+   level (piece). The owner saw horizontal lines along the slices' boundaries on walls and floors that SPLIT=0 didn't
+   show, at 6.08 fps against 6.17: slicing stays an opt-in until it is crack-free (shared vertices on shared edges) */
+static int split_depth = 0;
 /* the alpha test: off, by the chroma test on the texel, or on the CPU (each piece's flat alpha) */
 static int at_mode;                     /* 0 off, 1 chroma, 2 CPU, 3 never */
 static GLenum at_func;

@@ -43,6 +43,9 @@ UNIT_CFLAGS_test_pm2_2d := -Itests/hal
 build/host/tests/test_pm2_2d: hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h
 # (test_pm2_tri likewise includes fifo.c, mode.c, engine2d.c, tri.c and tex.c, on its model of the Delta's stores)
 UNIT_test_pm2_tri := hal/src/mode/timing.c hal/src/pm2/wait.c
+# (test_pm2_mclk includes mclk.c itself, on its model of Count, the memory clock's PLL, MemConfig and BootAddress)
+UNIT_test_pm2_mclk := hal/src/mode/timing.c
+build/host/tests/test_pm2_mclk: hal/src/pm2/mclk.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h
 build/host/tests/test_pm2_tri: hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/tri.c \
                                hal/src/pm2/tex.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h hal/include/pm2/tri.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c

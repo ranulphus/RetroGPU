@@ -264,6 +264,11 @@ int pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *s, struct 
     ADD(PM2_W_R0, PM2_R0_DAC_PIXEL_MASK, 0xFF, "RAMDAC pixel mask");
     ADD(PM2_W_STEP, 0, 0, "palette");
     ADD(PM2_W_PALETTE, 0, m->bpp, "the palette (768 bytes from index 0)");
+    /* (black before it's shown: DACPowerDown doesn't blank this board (the owner, 2026-12-13: stale frames at every
+       switch), so what the GP will show is cleared first, by the CPU (the bypass's mask all ones above); the VGA's text
+       goes black meanwhile, its memory being the same) */
+    ADD(PM2_W_STEP, 0, 0, "clear");
+    ADD(PM2_W_CLEAR, 0, m->fb_bytes, "the screen's memory black before the GP shows it");
     ADD(PM2_W_STEP, 0, 0, "switch");
     ADD(PM2_W_R0, PM2_R0_VIDEO_CONTROL, m->video_control, "VideoControl (on, syncs active high, Data64 above 8 bits)");
     ADD(PM2_W_SR, PM2_SR_VGA_CONTROL, (uint32_t)((s->sr05 & ~PM2_SR05_VGA_DISPLAY) | PM2_SR05_VTG),
@@ -281,6 +286,8 @@ int pm2_mode_writes(const struct pm2_mode *m, const struct pm2_state *s, struct 
    after the palette (its bits 3-2 are the cursor RAM's address bits 9-8, carried into by the shared write address:
    a palette of 256 entries moves them by one, PM2MODE's 00 -> 04 and 08 -> 0C); then the timing; the VGA last;
    the BIOS's mode; the output on. */
+static struct pm2_mode cur;                     /* (the mode up, its buffers cleared at the restore) */
+
 int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w, int max)
 {
     uint8_t clk[3];
@@ -295,8 +302,11 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | PM2_MC_DAC_POWER_DOWN,
         "RAMDAC 1Eh DACPowerDown set: the output off until the BIOS's mode set has returned");
     ADD(PM2_W_DAC, PM2_DAC_CURSOR_CONTROL, 0, "RAMDAC 06h cursor control (off meanwhile)");
-    ADD(PM2_W_STEP, 0, 0, "vram");
-    ADD(PM2_W_VRAM, 0, 1, "video memory written back (blank; the mode's masks and apertures still on)");
+    /* (DACPowerDown doesn't blank this board: what the GP shows, and the first two buffers (ScreenBase goes back to
+       its found 0 in the timing step), black by the CPU, so the GP shows black until the VGA's display takes over) */
+    ADD(PM2_W_STEP, 0, 0, "clear");
+    ADD(PM2_W_CLEAR, PM2_CLEAR_SHOWN, cur.fb_bytes, "what the GP shows, black");
+    ADD(PM2_W_CLEAR, 0, 2u * ((cur.fb_bytes + 4095u) & ~4095u), "the first two buffers (the device's A and B), black");
     ADD(PM2_W_STEP, 0, 0, "clock");
     ADD(PM2_W_R0, PM2_R0_VCLK_CTL, s->vclk_ctl, "VClkCtl");
     ADD(PM2_W_DAC, PM2_DAC_PIXCLK_A_M, clk[0], "RAMDAC 20h pixel clock A: M");
@@ -327,6 +337,10 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     ADD(PM2_W_R0, PM2_R0_CHIP_CONFIG, s->chip_config, "ChipConfig (the SVGA on again)");
     ADD(PM2_W_SR, PM2_SR_VGA_CONTROL, s->sr05, "SR05 (the VGA's display)");
     ADD(PM2_W_GR, PM2_GR_MODE640, s->gr09, "GR09");
+    /* (video memory back now the VGA shows (its text black meanwhile: its memory was cleared with the GP's), while
+       the mode's BypassWriteMask (all ones) and apertures are still on) */
+    ADD(PM2_W_STEP, 0, 0, "vram");
+    ADD(PM2_W_VRAM, 0, 1, "video memory written back (the VGA showing; the mode's masks and apertures still on)");
     ADD(PM2_W_STEP, 0, 0, "memory");
     ADD(PM2_W_R0, PM2_R0_APERTURE_ONE, s->aperture_one, "ApertureOne");
     ADD(PM2_W_R0, PM2_R0_APERTURE_TWO, s->aperture_two, "ApertureTwo");
@@ -436,6 +450,20 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
         case PM2_W_VRAM:
             if (vram_copy && pm2.fb)
                 memcpy((void *)pm2.fb, vram_copy, pm2_vram_saved);
+            break;
+        case PM2_W_CLEAR:
+            if (pm2.fb) {
+                uint32_t off = w[i].reg == PM2_CLEAR_SHOWN ? pm2_rd(PM2_R0_SCREEN_BASE) << 3 : (uint32_t)w[i].reg << 12;
+                uint32_t len = w[i].value, k;
+                off &= ~3u;
+                if (off < pm2.vram_bytes) {
+                    if (len > pm2.vram_bytes - off)
+                        len = pm2.vram_bytes - off;
+                    for (k = 0; k + 4 <= len; k += 4)
+                        *(volatile uint32_t *)(pm2.fb + off + k) = 0;
+                    trace("cleared", off, len);
+                }
+            }
             break;
         case PM2_W_SYNC:
             if (!pm2_dead && pm2_sync(w[i].value) < 0)
@@ -646,6 +674,7 @@ void pm2_text_mode_ex(int bios)
         return;
     in_mode = 0;                                /* (once: the exit and fault hooks may call it again) */
     close_check();
+    (void)pm2_mclk_restore();                   /* (the power-on clock and the BIOS's timings, before anything else) */
     n = pm2_restore_writes(&found, bios, w, PM2_MAX_WRITES);
     if (n < 0)
         return;

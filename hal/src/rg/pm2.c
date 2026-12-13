@@ -337,6 +337,26 @@ static int open_screen(const rg_open *o, rg_opened *out)
                          "ports virtual)", st.width, st.height, bpp, (unsigned long)pm2_lock_us);
         return -1;                          /* (the caller closes: the screen goes back) */
     }
+    {
+        /* DGL_PM2_MCLK=MHz: the system clock raised (83 at most: the chip's 12 ns, Creative's "83MHZ clock"); the BIOS
+           leaves the power-on 50.11 MHz. Put back at the close (pm2_text_mode). Off unless asked. */
+        const char *e = getenv("DGL_PM2_MCLK");
+        if (e && *e) {
+            const unsigned mhz = (unsigned)atoi(e);
+            struct pm2_pll pll;
+            const uint32_t was = pm2_mclk_measure_khz(50000u);
+            const int r = mhz > 83 || mhz < 40 ? -1 : pm2_mclk_set(mhz * 1000u, &pll);
+            if (r == 0)
+                RG_ERR("DGL-PM2 mclk %lu kHz (was %lu): M %u N %u P %u, MemConfig %08lx BootAddress %08lx, measured "
+                       "%lu kHz", (unsigned long)pll.khz, (unsigned long)was, pll.m, pll.n, pll.p,
+                       (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG), (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS),
+                       (unsigned long)pm2_mclk_measure_khz(50000u));
+            else
+                RG_ERR("DGL-PM2 mclk %u MHz refused (%s; the clock stays at %lu kHz)", mhz,
+                       mhz > 83 ? "83 MHz at most" : r == -2 ? "the clock found isn't the power-on 50.11 MHz"
+                                                         : "out of range, or the PLL didn't lock", (unsigned long)was);
+        }
+    }
     st.heap_off = ALIGN4K(end);
     st.heap_end = info.vram_bytes;
     if (o->heap_kb && st.heap_off + o->heap_kb * 1024u < st.heap_end)

@@ -107,6 +107,9 @@
 #define PM2_DAC_PIXCLK_A_P      0x22u
 #define   PM2_PLL_ENABLE          0x08u
 #define PM2_DAC_PIXCLK_STATUS   0x29u           /* bit 4: locked */
+#define PM2_DAC_MEMCLK_M        0x30u           /* the memory clock (MClk): M, N, P (bits 1-0), write only */
+#define PM2_DAC_MEMCLK_N        0x31u
+#define PM2_DAC_MEMCLK_P        0x32u
 #define PM2_DAC_MEMCLK_STATUS   0x33u
 #define   PM2_PLL_LOCKED          0x10u
 #define PM2_DAC_KEY_CONTROL     0x40u

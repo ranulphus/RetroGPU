@@ -212,6 +212,8 @@ static const char *bar_kind(uint32_t b)
 __attribute__((used)) char __pm2_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
 
 static volatile uint32_t *r0;
+static uint32_t seen_mem_config;                /* (MemConfig as region 0 read it: looked for in the BIOS image) */
+static int have_mem_config;
 static int ports_real = -1;             /* -1 not known (region 0 not read), 0 virtual, 1 the card's */
 static long chip_config = -1;           /* ChipConfig as region 0 read it (-1: not read) */
 
@@ -367,6 +369,7 @@ static int region0(uint32_t bar0, int *mem_kb, int *sgram)
     mc = rd0(R0_MEM_CONTROL);
     boot = rd0(R0_BOOT_ADDRESS);
     mcf = rd0(R0_MEM_CONFIG);
+    seen_mem_config = mcf, have_mem_config = 1;
     *mem_kb = (int)((((mcf >> 29) & 3u) + 1u) * 2048u);
     *sgram = !((mc >> 4) & 1u);
     say("PM2PROBE-MEM mem_control=%08lx (%s) boot_address=%08lx (mode register: burst %lu, CAS %lu) mem_config=%08lx "
@@ -684,6 +687,57 @@ static void bios_lines(uint32_t id, uint32_t subsys, uint32_t rom_bar)
         say("PM2PROBE-PCIR no PCI data structure at %04x", pcir);
     check("bios", ok, "55AA, %u KB, PCI data structure %s", size / 1024u,
           ok ? "names this chip" : "missing or for another ID");
+
+    /* The image kept (<out>\PM2ROM.BIN, for the host), and where it may set the memory clock or the memory's timings:
+       the RAMDAC's indices 30h-32h (MClk's M, N, P) as immediates (B0 30 / B0 31 / B0 32: mov al, imm) within 64
+       bytes of each other, and the MemConfig value read (as a dword) with the bytes around it */
+    {
+        char path[200];
+        FILE *f;
+        unsigned k, found = 0;
+        snprintf(path, sizeof path, "%s\\PM2ROM.BIN", hx_args.out);
+        if ((f = fopen(path, "wb")) != NULL) {
+            for (k = 0; k < size; k++)
+                fputc(rom[k], f);
+            fclose(f);
+            say("PM2PROBE-ROM image %u bytes in %s", size, path);
+        }
+        for (k = 0; k + 1 < size && found < 8; k++)
+            if (rom[k] == 0xB0 && rom[k + 1] == 0x30) {
+                unsigned j, n31 = 0, n32 = 0;
+                for (j = k + 2; j + 1 < size && j < k + 64; j++)
+                    n31 |= rom[j] == 0xB0 && rom[j + 1] == 0x31, n32 |= rom[j] == 0xB0 && rom[j + 1] == 0x32;
+                if (n31 && n32) {
+                    char line[160];
+                    int len = snprintf(line, sizeof line, "PM2PROBE-ROMMCLK mov al,30h at %04x (31h, 32h follow):", k);
+                    for (j = k; j < k + 24 && j < size && len < 150; j++)
+                        len += snprintf(line + len, sizeof line - (size_t)len, " %02x", rom[j]);
+                    say("%s", line);
+                    found++;
+                }
+            }
+        if (!found)
+            say("PM2PROBE-ROMMCLK no mov al,30h/31h/32h group: the BIOS may not set MClk (it ran at the power-on 50.11 "
+                "MHz)");
+        if (have_mem_config) {
+            const uint32_t mc = seen_mem_config;
+            unsigned hits = 0;
+            for (k = 0; k + 4 <= size && hits < 4; k++)
+                if (rom[k] == (mc & 0xFFu) && rom[k + 1] == ((mc >> 8) & 0xFFu) && rom[k + 2] == ((mc >> 16) & 0xFFu)
+                    && rom[k + 3] == mc >> 24) {
+                    char line[200];
+                    unsigned j;
+                    int len = snprintf(line, sizeof line, "PM2PROBE-ROMMEMCFG %08lx at %04x:", (unsigned long)mc, k);
+                    for (j = k >= 16 ? k - 16 : 0; j < k + 20 && j < size && len < 190; j++)
+                        len += snprintf(line + len, sizeof line - (size_t)len, " %02x", rom[j]);
+                    say("%s", line);
+                    hits++;
+                }
+            if (!hits)
+                say("PM2PROBE-ROMMEMCFG %08lx not in the image (the board's straps, or built at run time)",
+                    (unsigned long)mc);
+        }
+    }
 
     /* The readable strings: the first eight of 10+ characters, then up to four later ones that look like versions */
     for (i = 0; i < size; ) {

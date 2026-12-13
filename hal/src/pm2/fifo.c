@@ -31,7 +31,11 @@ uint32_t pm2_fifo_reads;
    so writes go in bursts. 0: neither, as before) */
 unsigned pm2_fifo_backoff_us, pm2_fifo_burst;
 
-void pm2_fifo_forget(void) { room_known = 0; }
+/* (1: nothing written to the FIFO since a Sync came back, so the engine is idle and a texture write needs no Sync:
+   GLQuake's uploads synced once a level, with nothing drawn between the levels) */
+int pm2_quiet;
+
+void pm2_fifo_forget(void) { room_known = 0, pm2_quiet = 0; }
 
 int pm2_fifo_wait(unsigned n)
 {
@@ -39,6 +43,7 @@ int pm2_fifo_wait(unsigned n)
     uint32_t room;
     if (pm2_dead || !pm2.r0)
         return -1;
+    pm2_quiet = 0;
     if (room_known >= n) {
         room_known -= n;
         return 0;
@@ -90,6 +95,7 @@ int pm2_sync(uint32_t timeout_us)
         }
     }
     pm2_sync_extra = extra;
+    pm2_quiet = 1;
     return 0;
 }
 

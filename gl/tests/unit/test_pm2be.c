@@ -440,6 +440,7 @@ static void lod_case(void)
     lod_tex.min_filter = GL_NEAREST_MIPMAP_NEAREST, lod_tex.mag_filter = GL_NEAREST;
     lod_tex.wrap_s = lod_tex.wrap_t = GL_REPEAT, lod_tex.dirty = 1;
     bound = &lod_tex, all[0] = &lod_tex, nall = 1;
+    split_depth = 4;                    /* (the slices: an opt-in, DGL_PM2_SPLIT) */
     tex_reset(4096, 4096 + 512u * 1024u);
     /* the floor through a 60-degree projection, square */
     for (i = 0; i < 4; i++) {
@@ -492,6 +493,7 @@ static void lod_case(void)
     if (getenv("PM2BE_WHERE") || wrong * 100 > covered * 6 || far_off)
         fprintf(stderr, "levels: %d of %d pixels at another level than GL's (%d more than one off)\n", wrong, covered,
                 far_off);
+    split_depth = 0;
     for (l = 0; l < DGL_MAX_LEVELS; l++)
         free(lod_tex.level[l].rgba), lod_tex.level[l].rgba = NULL;
     tex_drop(&lod_tex);

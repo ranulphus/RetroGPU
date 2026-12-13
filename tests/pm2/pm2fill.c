@@ -7,7 +7,7 @@
  * the limit; many: the chip was). DOS-GL's GLQuake ran 5.95 fps on 2026-12-13 with ~1.3 million polls a second: this
  * says which part of the chip's work costs.
  *
- *   PM2FILL [reps=N] [only=CASE]
+ *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ]    (mclk: the system clock raised for the cases, 83 at most; put back)
  *
  * Cases: flat gouraud z z-patch tex-near tex-lin tex-lin-min4 tex-lin-min4-sp tex-lin-persp tex-8888 tex-ci8 tex-z
  * tex-z-patch blend fog all all-zpatch all-backoff all-burst tiny tiny-tex-z host
@@ -24,6 +24,7 @@
 
 static const char *only;
 static int reps = 16;
+static unsigned mclk_mhz;                       /* mclk=N: the system clock raised to N MHz (83 at most) for the cases */
 static int want(const char *s) { return !only || !strcmp(only, s); }
 
 typedef struct {
@@ -224,6 +225,7 @@ int main(int argc, char **argv)
     int i;
     for (i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "reps=", 5)) reps = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "mclk=", 5)) mclk_mhz = (unsigned)atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "only=", 5)) only = argv[i] + 5;
     }
     hx_init(1, argv, "pm2fill");
@@ -238,6 +240,24 @@ int main(int argc, char **argv)
         finish(1);
     }
     check("mode", 1, "640x480x16, 3D on; %d quads a case", reps);
+    /* the system clock (Count, which runs on MClk, against the host's clock over 100 ms), then raised if asked */
+    {
+        const uint32_t before = pm2_mclk_measure_khz(100000u);
+        say("PM2FILL-CLOCK before mclk_khz=%lu", (unsigned long)before);
+        if (mclk_mhz) {
+            struct pm2_pll pll;
+            const int r = mclk_mhz > 83 ? -1 : pm2_mclk_set(mclk_mhz * 1000u, &pll);
+            const uint32_t after = r == 0 ? pm2_mclk_measure_khz(100000u) : before;
+            say("PM2FILL-CLOCK set mclk=%u MHz: %s; M %u N %u P %u (%lu kHz) MemConfig %08lx BootAddress %08lx; "
+                "measured mclk_khz=%lu", mclk_mhz, r == 0 ? "done" : r == -2 ? "refused (the clock found isn't the "
+                "power-on 50.11 MHz)" : mclk_mhz > 83 ? "refused (83 MHz at most: the chip's 12 ns, this card's "
+                "rating)" : "refused or no lock (put back)", r == 0 ? pll.m : 0, r == 0 ? pll.n : 0,
+                r == 0 ? pll.p : 0, (unsigned long)(r == 0 ? pll.khz : 0),
+                (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG), (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS),
+                (unsigned long)after);
+            check("mclk", r == 0, "the system clock at %lu kHz (asked %u MHz)", (unsigned long)after, mclk_mhz);
+        }
+    }
     for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++)
         run_case(&cases[i]);
     /* the host's waits for a full FIFO: a 2 us pause between polls, then waiting for 128 words of room (bursts) */
@@ -256,6 +276,11 @@ int main(int argc, char **argv)
     tiny_case("tiny-tex-z", 1);
     host_case();
     pm2_3d_end();
+    if (pm2_mclk_raised()) {
+        (void)pm2_mclk_restore();
+        say("PM2FILL-CLOCK restored mclk_khz=%lu MemConfig %08lx", (unsigned long)pm2_mclk_measure_khz(100000u),
+            (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
+    }
     pm2u_end(1);
     finish(0);
     return 0;

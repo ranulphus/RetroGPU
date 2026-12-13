@@ -1,0 +1,148 @@
+/* test_pm2_mclk.c - the Permedia 2's system clock (hal/src/pm2/mclk.c) on a model: Count running at the PLL's
+ * frequency against a host clock, the RAMDAC's memory clock registers, MemConfig and BootAddress. The timings for
+ * 100 MHz SGRAM at 83 MHz; refused above 83 MHz, or when the clock found isn't the power-on 50.11 MHz; the timings
+ * written before the clock is raised, the clock put back before the timings; a PLL that doesn't lock put back. */
+#include "unit.h"
+#include <math.h>
+#include <string.h>
+#define PM2_IO
+#include "pm2/pm2.h"
+#include "pm2/regs_pm2.h"
+#include "mga/sys.h"
+#define CHECK_NEAR(a, b, eps) CHECK(fabs((double)(a) - (double)(b)) <= (eps))
+
+pm2_chip pm2;
+int pm2_dead;
+void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
+static uint32_t r0[0x2000 / 4];
+static uint8_t dac[256];
+static uint64_t now_us;
+static double count;
+static int locks = 1;
+static int order[64], norder;                   /* (writes: 1 the timings, 2 the PLL) */
+static double most_mhz;                         /* (the highest clock the PLL's registers asked for) */
+
+static double mclk_mhz(void)
+{
+    return 14.31818 * dac[PM2_DAC_MEMCLK_M] / dac[PM2_DAC_MEMCLK_N] / (double)(1u << (dac[PM2_DAC_MEMCLK_P] & 3u));
+}
+
+uint32_t sys_time_us(void) { now_us += 7; count += 7 * mclk_mhz(); return (uint32_t)now_us; }
+void sys_delay_us(uint32_t us) { now_us += us; count += us * mclk_mhz(); }
+uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p) { return (uint32_t)(14318180ull * m / n) >> (p & 3u); }
+int pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls)
+{
+    (void)min_polls;
+    if (!w->polls++)
+        w->t0 = sys_time_us();
+    return sys_time_us() - w->t0 >= timeout_us;
+}
+int pm2_sync(uint32_t timeout_us) { (void)timeout_us; return 0; }
+uint8_t pm2_dac_read(uint8_t index)
+{
+    if (index == PM2_DAC_MEMCLK_STATUS)
+        return locks ? PM2_PLL_LOCKED : 0;
+    return dac[index];
+}
+void pm2_dac_write(uint8_t index, uint8_t value)
+{
+    dac[index] = value;
+    if (index >= PM2_DAC_MEMCLK_M && index <= PM2_DAC_MEMCLK_P && norder < 64)
+        order[norder++] = 2;
+    if (index >= PM2_DAC_MEMCLK_M && index <= PM2_DAC_MEMCLK_P && mclk_mhz() > most_mhz)
+        most_mhz = mclk_mhz();
+}
+static uint32_t pm2_rd(uint32_t off) { return off == PM2_R0_COUNT ? (uint32_t)(uint64_t)count : r0[off >> 2]; }
+static void pm2_wr(uint32_t off, uint32_t v)
+{
+    r0[off >> 2] = v;
+    if ((off == PM2_R0_MEM_CONFIG || off == PM2_R0_BOOT_ADDRESS) && norder < 64)
+        order[norder++] = 1;
+}
+
+#include "../../hal/src/pm2/mclk.c"
+
+static void card(void)
+{
+    memset(r0, 0, sizeof r0);
+    dac[PM2_DAC_MEMCLK_M] = 0x1C, dac[PM2_DAC_MEMCLK_N] = 0x02, dac[PM2_DAC_MEMCLK_P] = 0x02;
+    r0[PM2_R0_MEM_CONFIG >> 2] = 0xa6002021u, r0[PM2_R0_BOOT_ADDRESS >> 2] = 0x20;
+    pm2.r0 = (volatile uint32_t *)r0;
+    pm2_dead = 0, locks = 1, norder = 0, most_mhz = 0;
+}
+
+static int first(int kind)
+{
+    int i;
+    for (i = 0; i < norder; i++)
+        if (order[i] == kind)
+            return i;
+    return -1;
+}
+
+int unit_main(void)
+{
+    struct pm2_pll pll;
+    uint32_t cfg;
+    int cas3;
+    /* the timings for 100 MHz SGRAM at 83 MHz from the BIOS's a6002021h (TI's 50 MHz table) */
+    cfg = pm2_mclk_mem_config(0xa6002021u, 83000u, &cas3);
+    CHECK_EQ(cas3, 1);
+    CHECK_EQ(cfg & 7u, 2u);                     /* tRP 30 ns: 3 clocks, less one */
+    CHECK_EQ((cfg >> 3) & 15u, 8u);             /* tRC 120 ns: 10 clocks, less two */
+    CHECK_EQ((cfg >> 7) & 7u, 1u);              /* tRCD 30 ns: 3 clocks, less two */
+    CHECK_EQ((cfg >> 13) & 7u, 2u);             /* tRAS 60 ns: 5 clocks, less three */
+    CHECK_EQ((cfg >> 16) & 1u, 1u);             /* CAS 3 above 66 MHz */
+    CHECK_EQ((cfg >> 17) & 1u, 1u);             /* the dead cycle */
+    CHECK_EQ((cfg >> 22) & 127u, 39u);          /* the BIOS's period: 24 at 50.11 MHz, 39 at 83 */
+    CHECK_EQ(cfg & 0xE0000000u, 0xA0000000u);   /* (the banks and burst-of-one kept) */
+    cfg = pm2_mclk_mem_config(0xa6002021u, 66000u, &cas3);
+    CHECK_EQ(cas3, 0);
+    /* the power-on clock measured */
+    card();
+    CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+    /* refused above 83 MHz */
+    CHECK_EQ(pm2_mclk_set(90000u, &pll), -1);
+    CHECK_EQ(norder, 0);
+    /* to 83 MHz: the timings first, then the PLL; at or below 83 MHz; Count's rate follows */
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    CHECK(pll.khz <= 83000u && pll.khz > 82000u);
+    CHECK(most_mhz <= 83.0);                    /* (no write in between asked for more) */
+    CHECK_EQ(dac[PM2_DAC_MEMCLK_P] & 0x08u, 0x08u);
+    CHECK(first(1) >= 0 && first(1) < first(2));
+    CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x30u);   /* (CAS 3 in the mode register) */
+    CHECK_EQ((r0[PM2_R0_MEM_CONFIG >> 2] >> 16) & 1u, 1u);
+    CHECK_NEAR(pm2_mclk_measure_khz(100000u), (double)pll.khz, 100);
+    CHECK_EQ(pm2_mclk_raised(), 1);
+    /* put back: the PLL first, then the timings; the power-on clock again */
+    norder = 0, most_mhz = 0;
+    CHECK_EQ(pm2_mclk_restore(), 0);
+    CHECK(most_mhz <= 50.2);
+    CHECK(first(2) >= 0 && first(2) < first(1));
+    CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
+    CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
+    CHECK_EQ(dac[PM2_DAC_MEMCLK_M], 0x1C);
+    CHECK_EQ(dac[PM2_DAC_MEMCLK_N], 0x02);
+    CHECK_EQ(dac[PM2_DAC_MEMCLK_P], 0x0A);
+    CHECK_EQ(pm2_mclk_raised(), 0);
+    CHECK_EQ(pm2_mclk_restore(), 0);            /* (nothing to put back) */
+    /* again: raised and put back twice in one run */
+    norder = 0, most_mhz = 0;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    CHECK(most_mhz <= 83.0);
+    CHECK_EQ(pm2_mclk_restore(), 0);
+    CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+    /* a clock found other than the power-on one: refused (it couldn't be put back) */
+    card();
+    dac[PM2_DAC_MEMCLK_M] = 0x2E;               /* (~82 MHz, as a BIOS might leave it) */
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), -2);
+    CHECK_EQ(norder, 0);
+    /* a PLL that doesn't lock: everything put back */
+    card();
+    locks = 0;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), -1);
+    CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
+    CHECK_EQ(dac[PM2_DAC_MEMCLK_M], 0x1C);
+    CHECK_EQ(pm2_mclk_raised(), 0);
+    return 0;
+}

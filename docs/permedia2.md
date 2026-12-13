@@ -973,3 +973,179 @@ Two causes found in TI's manual, both fixed:
 - **At the close:** the output goes off at once (`pm2_blank(1)`), before the engine check and the restore. The
   restore turns it on after the BIOS's mode 3, as before.
 - `test_pm2_mode` checks the kept blank, its release, and the restore's unblank.
+
+## c189cd9 on the tualatin (2026-12-13): the lines are the slices; a blank that works; the speed ceiling
+
+**The lines are the mip-level slicing.**
+- GLQuake with `DGL_PM2_SPLIT=0` showed none (the owner confirmed), at 6.17 fps against 6.08 with the slices.
+- One level per triangle (its centroid's) is now the default. `DGL_PM2_SPLIT=1..4` keeps the slices as an opt-in
+  until they're crack-free.
+- Their vertices on an edge a neighbour shares are the slicer's own, so they're T-junctions against the
+  neighbour's. Each slice also re-sends the texture with its own repeat shift.
+- The read wait (TI 5.10.1) and the queued swap stay: both are TI's rules.
+
+**DACPowerDown doesn't blank this board.** Junk frames still showed at every switch and at exit, so nothing relies
+on it now. Instead, whatever the GP will show is cleared black by the CPU before it can be shown:
+- **The mode set:** a "clear" step just before the "switch" (VideoControl on, SR05 the GP's display, ChipConfig the
+  SVGA off).
+  - It zeroes the mode's screen memory (buffer A) through the aperture; the bypass's mask is already all ones.
+  - The VGA's text goes black meanwhile, its memory being the same.
+  - The device then clears B and the localbuffer with the engine, as before. The first swap shows the first frame.
+- **The restore:** a "clear" step right after the RAMDAC's (ineffective) blank and the cursor's off.
+  - It zeroes what ScreenBase shows, and the first two buffers (the device's A and B, where ScreenBase goes back
+    to its found 0 in the timing step).
+  - The GP shows black through the clock, RAMDAC, palette and timing steps.
+  - The video memory write-back moves to after the "vga" step (ChipConfig's SVGA on, SR05 the VGA's display), so
+    the VGA shows its text coming back (black until then), not the GP showing it as pixels.
+  - Then the memory step (apertures, BypassWriteMask), the BIOS's mode 3 and the (ineffective) unblank.
+  - The write-back still comes before BypassWriteMask goes back to the found 69ADF30Eh (all bits through).
+- VideoControl's enable off was the other choice. It loses the sync, and the monitor takes a moment to find it
+  again; the clears don't.
+- `test_pm2_mode`: the screen's memory black after the mode set, its clear before the switch, the restore's clear
+  before the clock, the write-back after SR05; the restore leaves video memory exactly as found, as before.
+
+**The speed: PM2FILL's rates (Mpixels a second at 640x480x16).**
+
+| case | Mpix/s | case | Mpix/s |
+|---|---|---|---|
+| flat | 49.4 | tex LINEAR minified 4:1 | 12.2 (subpatch 8.4) |
+| Gouraud | 49.4 | tex in perspective | 15.8 |
+| depth (patched) | 44.9 (44.3) | tex ARGB8888 | 9.4 |
+| tex NEAREST (565) | 24.9 | tex CI8 (LUT) | 24.0 |
+| tex LINEAR (565) | 18.9 | tex + depth | 15.1 |
+| blend | 14.1 | fog | 18.9 |
+| all (perspective, depth, fog, blend) | 10.6 | the same with patched Z, backoff, burst | 10.6 |
+
+Other rates: tiny triangles 367 K a second (260 K textured with depth); the host 8.1 M words a second; an
+InFIFOSpace read 0.55 us.
+
+What this shows:
+- **It's fill-bound.** Not set-up (367 K triangles a second), not the host's writes (8 M words a second).
+- The memory layouts don't help: patched depth is the same, and subpatch is worse.
+- The FIFO waits' variants change nothing.
+
+**The levers left, and the ceiling:**
+- **CI8 textures through one shared LUT.**
+  - Bilinear CI8 runs at 24.0 against RGB565's 18.9: +27% on the textured passes.
+  - GLQuake's textures (and its models' skins) all come from Quake's 256-colour palette.
+  - DOS-GL could keep any texture whose colours fit one shared palette as CI8, the LUT reloaded only between the
+    textured passes and the lightmap pass's.
+  - About +15% on GLQuake's frame.
+- **Overlapping the host and the chip.**
+  - The FIFO holds ~6 triangles, so the host's transform and set-up and the chip's fill mostly take turns.
+  - At ~1.3 M polls a second x 0.55 us, the host is busy ~28% of each second, serial with the chip.
+  - A command buffer the chip fetches itself (DMA from DOS memory, VDS in a GLOS machine) would overlap them.
+  - At most ~+25-35%. This is the one place DMA pays: not for the host's write speed, which is plenty, but for
+    the overlap.
+- **Avoiding ARGB8888.** It runs at 9.4 Mpix/s.
+  - RGB stays 565 and RGBA goes 4444/1555 at 16 bits already.
+  - 32-bit contexts still use 8888 for RGBA; that's the 32-bit tier's cost.
+- **Fewer passes.**
+  - GLQuake's luminance lightmaps are already one pass.
+  - Coloured lightmaps (Quake 2) take three; `DGL_PM2_MODULATE=lum` takes them to one.
+  - The single-unit lightmap pass itself can't go.
+- **Resolution.** Fill scales with pixels: 512x384 is 64% of 640x480 (×1.5), 400x300 39% (×2.2).
+- **The ceiling at 640x480 for GLQuake, with all of the above:**
+  - ~1-1.5 Mpixels a frame: the textured pass with depth at ~19 Mpix/s (CI8), the blended lightmap pass at ~12,
+    the rest at ~15.
+  - Roughly **10-13 fps**, against 6.2 now.
+  - 20 fps at 640x480 isn't in this chip's fill rate with bilinear filtering, depth and a blended lightmap pass.
+  - It is at 512x384 or below, or with point sampling (NEAREST at 24.9: GLQuake's own `gl_texturemode`).
+
+## The clock (2026-12-13): the chip ran at its power-on 50 MHz
+
+PM2PROBE read Count, which runs on MClk (TI HRM 3.3.7), at **50.137 MHz**. That is TI's power-on default, 50.11
+MHz from the 14.318 MHz crystal with the memory clock PLL at 1Ch/02h/02h (HRM 3.6.28-30, 5.9.2).
+
+**Where the rating comes from:**
+- TI: MClk's cycle is 12 ns at least, so 83 MHz (HRM 8.3.1).
+- Creative's page: "Permedia2 graphics processor with 83MHZ clock", "4MB 100MHz SGRAM"; AnandTech: "100MHz SGRAM
+  (83MHz Clock)".
+- The owner: this card ran at 83 MHz.
+- X.Org: sets the clock only on Alpha's secondary Gloria Synergy cards: 80 MHz (M 7Bh, N 0Bh, P 09h), BootAddress
+  20h and MemConfig e6002021h. Those are the same timings as this card's a6002021h with 8 MB: CAS 2, tRCD 2 clocks
+  (pm2_dac.c).
+- Creative's BIOS leaves the power-on clock. Its Windows driver presumably raised it; it isn't archived.
+- The BIOS image hasn't been read on the host. PM2PROBE now keeps it (below); **if it holds another clock, that
+  goes to the owner before anything uses it.**
+
+MClk is the graphics core's clock as well as the SGRAM's (HRM 4.1). PM2FILL's 49.4 Mpixels a second flat is one
+pixel a clock at 50 MHz.
+
+**`pm2_mclk_*` (hal/src/pm2/mclk.c):**
+- **measure:** Count's rate against the host's clock.
+- **set:** to at most 83 MHz, at or just below the asked frequency. 83 gives M 139, N 12, P 1: **82.93 MHz**
+  (VCO 165.9).
+  - It refuses unless the clock found is the power-on 50.11 MHz, the only value it can put back exactly (the
+    PLL's registers are write-only).
+  - The engine is synced, then the SGRAM's timings for the new clock are written while the clock is still low:
+    BootAddress (the mode register's CAS latency), then MemConfig, which reboots the memory. This is TI's order:
+    "load the boot address, then change this register to match" (3.3.4).
+  - Then M, N and P, one at a time, in the order whose in-between clocks stay lowest: raising, N, M, P (nothing
+    above 83); lowering, M, P, N (nothing above 50). P goes with bit 3 set, as X writes it.
+  - Then the lock is waited for (33h bit 4, 1 ms then up to 100 ms). No lock: everything is put back.
+- **The timings at 83 MHz** (MemConfig a6002021h becomes **a9c340c2h**, BootAddress 20h becomes 30h): each a time
+  rounded up to clocks, with the fields as HRM 4.1 defines them:
+
+  | Timing | Time | Clocks at 83 MHz | Field | Source |
+  |---|---|---|---|---|
+  | tRCD | 30 ns | 3 | 1 | a -10 part's |
+  | tRP | 30 ns | 3 | 2 | a -10 part's |
+  | tRAS | 60 ns | 5 | 2 | a -10 part's |
+  | tRC | 120 ns | 10 | 8 | TI's 50 and 66 MHz tables |
+  | CAS latency | | 3 | | TI's -12 table at 66 MHz (the -10 one keeps 2) |
+  | Read-to-write dead cycle | | | on | TI's 66 MHz tables |
+  | Refresh period | the BIOS's | 24 becomes 39 | | |
+
+  - The refresh period is kept the BIOS's in time and never longer: the count is scaled by the clock and rounded
+    down. The HRM gives the count's unit as both 32 clocks (3.3.4) and 16 clocks (4.1.8); scaling works either way.
+  - The banks, burst-of-one, bank delay, row charge and block write are kept as the BIOS set them.
+  - This is slower than X's 80 MHz settings (CAS 2, tRCD 2): stability first. X's are the faster step to try once
+    83 MHz has proven itself.
+- **restore:** the power-on clock (1Ch/02h/0Ah, lock waited for), then the BIOS's BootAddress and MemConfig, so the
+  timings always suit the clock running.
+  - `pm2_text_mode` does this first in its restore. That covers the device's close, the probes' exit, Ctrl-Break
+    and fault hooks, and the restore after a failed mode set.
+- **`DGL_PM2_MCLK=83`** (the device, after its mode set): off unless asked. A DGL-PM2 line gives the clock set, the
+  timings and Count's rate measured, or why it refused (above 83, or a clock found that isn't the power-on one).
+- **PM2FILL `mclk=83`:** a PM2FILL-CLOCK line measures the clock before (Count over 100 ms), then it's set and
+  measured again, the cases run, and the clock is put back and measured once more.
+- **PM2PROBE** keeps the BIOS image (`<out>\PM2ROM.BIN`), lists any `mov al,30h` / `31h` / `32h` group (where the
+  BIOS might program MClk) and finds MemConfig's value in it with the bytes around it.
+- **`test_pm2_mclk`** (host, on a model of Count, the PLL and the memory registers) checks:
+  - the timings at 83 MHz;
+  - refusal above 83 MHz, and when the clock found isn't the power-on one;
+  - the timings written before the PLL, and the PLL put back before the timings;
+  - no write in between asking for more than 83 MHz (or 50 when lowering);
+  - Count's rate following each change;
+  - set and restore twice in one run;
+  - a PLL that doesn't lock, put back.
+- **A killed program** leaves the clock raised, with timings that suit it. The next open refuses to raise it again,
+  because it can't know the power-on value. **GLOS's guard should put it back the same way:**
+  1. RAMDAC 30h = 1Ch, 32h = 0Ah, 31h = 02h (the lowering order); wait for 33h bit 4.
+  2. BootAddress 20h.
+  3. MemConfig as found (a6002021h on this card).
+
+**The texture path's other settings:**
+- TextureReadMode has no speed options beyond the filter.
+- TextureMapFormat's subpatch was slower in PM2FILL (8.4 against 12.2 minified).
+- FBReadMode's patching is for buffers that aren't shown, and the patched localbuffer gained nothing.
+- MemConfig's single-cycle block write (bit 21) is off as the BIOS left it. It only speeds the block fills (the
+  clears) and depends on the SGRAM, so it stays off.
+
+**Texture uploads (2026-12-13):**
+- Each level's write synced first (`pm2_tex_load`), so a mip chain drained the engine once a level, with nothing
+  drawn between the levels.
+- The FIFO module now keeps `pm2_quiet`: set when a Sync comes back, cleared by any FIFO write. A texture write
+  syncs only when something was queued since, so a chain costs one Sync.
+- c189cd9's GLQuake demo1 made 1,725 uploads in 970 frames (about 1.8 a frame, five or six levels each), so about
+  nine Syncs a frame become two. Each Sync stalls the CPU until the chip drains, and the chip idles while the CPU
+  writes.
+- The writes themselves are the CPU's, through the aperture: 38 KB a frame on average (320 KB in the busiest
+  second).
+- What would remove the remaining stall:
+  - the texels through the FIFO, ordered behind the drawing, so no Sync at all, at one FIFO word per one or two
+    texels;
+  - or knowing the evicted blocks' last use is finished (the queued swap's suspension passed), so the write can
+    go ahead.
+  - Neither is worth it until uploads are a visible share of the frame: the DGL-PM2TEX lines give the counts.

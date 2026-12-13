@@ -180,6 +180,7 @@ uint8_t pm2_sr_read(uint8_t index) { (void)index; return 0; }
 void pm2_sr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
 uint8_t pm2_gr_read(uint8_t index) { (void)index; return 0; }
 void pm2_gr_write(uint8_t index, uint8_t value) { (void)index, (void)value; }
+int pm2_mclk_restore(void) { return 0; }
 int pm2_ports_real(uint8_t *was, uint8_t *seen) { (void)was, (void)seen; return 1; }
 uint32_t pm2_chip_config(void) { return PM2_CC_VGA_ENABLE; }
 int pm2_vga_on(void) { return 1; }
