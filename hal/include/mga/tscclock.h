@@ -194,6 +194,28 @@ MGA_INLINE uint64_t tsc_measure_ticks(const tsc_reads *r, uint64_t *tsc_at)
     return 0;
 }
 
+/* GLOS's SYS STAT, STAT SYSTEM (API 2.22; any program, before INIT; no GLOS or an older one: the call fails, or its
+ * structure ends before the field): struct glos_sys_system's `machine`, 0 for the system VM, else the native machine
+ * the program runs in, whose virtual PIT jitters (the quick route never holds together there): the port goes
+ * straight to the tick route then. The numbers are GLOS's include/glos/api.h's (gl/src/dgl/clock.c checks them
+ * against it). */
+#define TSC_GLOS_SYS_STAT    0x00020E00u    /* GLOS_SYS_STAT: GLOS_FN(GLOS_AREA_SYS, 0) */
+#define TSC_GLOS_STAT_SYSTEM 0u             /* GLOS_STAT_SYSTEM */
+#define TSC_GLOS_MACHINE_AT  312u           /* offsetof(struct glos_sys_system, machine) */
+
+MGA_INLINE uint32_t tsc_le32(const unsigned char *b)
+{
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+/* The machine's number from what STAT SYSTEM wrote: `length` bytes, the structure's size first. */
+MGA_INLINE uint32_t tsc_glos_machine(const unsigned char *buf, uint32_t length)
+{
+    if (length < TSC_GLOS_MACHINE_AT + 4u || tsc_le32(buf) < TSC_GLOS_MACHINE_AT + 4u)
+        return 0;
+    return tsc_le32(buf + TSC_GLOS_MACHINE_AT);
+}
+
 /* Either: the quick route, then (refused) the tick route; TSC_ROUTE_TICKS in `force` the tick route alone. The route
  * taken in *route. 0: both refused, or the tick stopped (one wait of TSC_WAIT_MAX counts, then no more). */
 #define TSC_ROUTE_PIT   0

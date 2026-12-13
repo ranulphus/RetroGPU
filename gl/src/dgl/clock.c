@@ -10,6 +10,16 @@
  * code, which keeps the addresses it had (a game moved 1-3% with its code's addresses alone: gl/docs/dx7.md). */
 #include "dgl.h"
 #include "mga/sys.h"
+#include "mga/tscclock.h"
+#include <glos/api.h>
+#include <stddef.h>
+
+/* The HAL's port asks GLOS's SYS STAT whether the program runs in a machine (the tick route at once there) with its
+ * own copy of GLOS's numbers (mga/tscclock.h: the HAL has no GLOS header): checked here against GLOS's own. */
+_Static_assert(TSC_GLOS_SYS_STAT == GLOS_SYS_STAT && TSC_GLOS_STAT_SYSTEM == GLOS_STAT_SYSTEM, "GLOS's SYS STAT");
+#if GLOS_MINOR >= 22
+_Static_assert(TSC_GLOS_MACHINE_AT == offsetof(struct glos_sys_system, machine), "glos_sys_system's machine");
+#endif
 
 #define CLOCK_TEXT __attribute__((section(".text.clock")))
 static const char clock_fmt[] __attribute__((section(".text.clockro"))) = "DGL-CLOCK %s %lu.%03lu MHz";

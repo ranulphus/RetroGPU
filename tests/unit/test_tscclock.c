@@ -335,8 +335,27 @@ static void test_watch_machine(void)
     CHECK_EQ(fast, 0);
 }
 
+/* STAT SYSTEM's answer: the machine's number from GLOS 2.22's structure; nothing from an older (shorter) one. */
+static void test_glos_machine(void)
+{
+    unsigned char b[400];
+    memset(b, 0, sizeof b);
+    b[0] = 316 & 0xFF, b[1] = 316 >> 8;                 /* (2.22's size) */
+    b[TSC_GLOS_MACHINE_AT] = 3;
+    CHECK_EQ(tsc_glos_machine(b, 316), 3);
+    CHECK_EQ(tsc_glos_machine(b, 400), 3);
+    b[TSC_GLOS_MACHINE_AT] = 0;                         /* (the system VM) */
+    CHECK_EQ(tsc_glos_machine(b, 316), 0);
+    b[TSC_GLOS_MACHINE_AT] = 7;
+    b[0] = 312 & 0xFF, b[1] = 312 >> 8;                 /* (2.21's, ending before the field) */
+    CHECK_EQ(tsc_glos_machine(b, 312), 0);
+    b[0] = 316 & 0xFF, b[1] = 316 >> 8;
+    CHECK_EQ(tsc_glos_machine(b, 200), 0);              /* (cut short) */
+}
+
 int unit_main(void)
 {
+    test_glos_machine();
     test_calibrate_ticks();
     test_routes();
     test_watch_machine();

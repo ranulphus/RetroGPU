@@ -12,6 +12,7 @@
 #include <pc.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/exceptn.h>
 #include <sys/farptr.h>
@@ -353,8 +354,10 @@ int sys_cache_query(uint32_t lin, uint32_t bytes)
  * clock in every engine wait, the swap and the statistics, SDL's timer through dglTimeNS. So the TSC
  * (mga/tscclock.h): its rate measured at the first reading, then read alone. The quick route against uclock() (110 to
  * 170 ms: three samples a BIOS tick apart); where that never holds together (a GLOS machine's virtual PIT), the tick
- * route on the BIOS tick alone (about 0.9 s: 8 ticks and 8 more). Without a TSC (the 486s), with RDTSC faulting
- * (CR4.TSD), with neither route holding (two more tries, 2 s apart), or with DGL_CLOCK=uclock: uclock(), as before.
+ * route on the BIOS tick alone (about 0.9 s: 8 ticks and 8 more), and in a GLOS machine at once (GLOS's SYS STAT
+ * names the machine: glos_machine; plain DOS and the system VM ask the quick route first). Without a TSC (the 486s),
+ * with RDTSC faulting (CR4.TSD), with neither route holding (two more tries, 2 s apart), or with DGL_CLOCK=uclock:
+ * uclock(), as before.
  * DGL_CLOCK=tsc: the TSC without the watch; DGL_CLOCK=ticks: the tick route alone (tests, and machines).
  *
  * The watch: every 2 s of counts, a look at the BIOS tick (0x46C, memory: no trap) against the counter since the
@@ -375,8 +378,9 @@ static const char clk_names[][40] CLK_RO = {
     "tsc", "uclock (DGL_CLOCK=uclock)", "uclock (no TSC)", "uclock (RDTSC faults)",
     "uclock (the TSC's rate not measured)", "uclock (the TSC went back)", "uclock (the TSC ran slow)"
 };
-static const char clk_more[][32] CLK_RO = { " (ticks)", " (measured again)", " (DGL_CLOCK=tsc: not watched)" };
-static const char clk_env[][10] CLK_RO = { "DGL_CLOCK", "tsc", "uclock", "ticks" };
+static const char clk_more[][32] CLK_RO = { " (ticks)", " (measured again)", " (DGL_CLOCK=tsc: not watched)",
+                                            " (ticks, machine %u)" };
+static const char clk_env[][10] CLK_RO = { "DGL_CLOCK", "tsc", "uclock", "ticks", "GLOS" };
 
 static struct {
     int mode;
@@ -393,6 +397,7 @@ static struct {
     int force;                  /* TSC_ROUTE_TICKS with DGL_CLOCK=ticks */
     int route;                  /* the route that measured the rate: TSC_ROUTE_ */
     int again;                  /* the rate measured again by the watch */
+    uint32_t machine;           /* GLOS's native machine the program runs in (glos_machine), 0 none */
     int tries;                  /* measures left to try after both refused (uclock's clock meanwhile) */
     uint32_t try_us;            /* ... the next at this time */
     uint32_t uc_us;             /* uclock's clock: its readings plus these (going on from the TSC's) */
@@ -447,6 +452,32 @@ static CLK_COLD int tsc_reads_ok(void)
     signal(SIGSEGV, segv);
     signal(SIGILL, ill);
     return ok;
+}
+
+/* GLOS's native machine this program runs in (SYS STAT, STAT SYSTEM: tsc_glos_machine), 0 for the system VM or
+ * plain DOS. Through the entry DPMI 0A00h "GLOS" gives (as sys_cache_type's), with GLOS's numbers from
+ * mga/tscclock.h: no GLOS header here, and on plain DOS only the DPMI call that finds no GLOS. */
+static CLK_COLD uint32_t glos_machine(void)
+{
+    struct { unsigned long off; unsigned short sel; } __attribute__((packed)) entry;
+    struct { unsigned size, kind, buffer, room, length, count; } q;
+    unsigned char buf[1024], failed;    /* (room for the structure as GLOS grows it: fields only ever join its end) */
+    unsigned a = TSC_GLOS_SYS_STAT, b = (unsigned)&q, c = 0, d = 0;
+    char name[sizeof clk_env[4]];
+    __dpmi_paddr p;
+    memcpy(name, clk_env[4], sizeof name);
+    if (__dpmi_get_vendor_specific_api_entry_point(name, &p) != 0)
+        return 0;
+    entry.off = p.offset32;
+    entry.sel = p.selector;
+    memset(buf, 0, sizeof buf);
+    q.size = sizeof q, q.kind = TSC_GLOS_STAT_SYSTEM, q.buffer = (unsigned)buf, q.room = sizeof buf;
+    q.length = q.count = 0;
+    __asm__ __volatile__("lcall *%[e]\n\tsetc %[f]"
+                         : "+a"(a), "+b"(b), "+c"(c), "+d"(d), [f] "=m"(failed)
+                         : [e] "m"(entry)
+                         : "esi", "edi", "cc", "memory");
+    return failed ? 0 : tsc_glos_machine(buf, q.length);
 }
 
 /* The rate by the routes (tsc_measure; `force` TSC_ROUTE_TICKS for the tick route alone), the route in *route: 0
@@ -518,6 +549,8 @@ static CLK_COLD void clk_start(void)
     clk.watch = !(e && !strcmp(e, clk_env[1]));
     clk.force = e && !strcmp(e, clk_env[3]) ? TSC_ROUTE_TICKS : TSC_ROUTE_PIT;
     clk.fast_left = 3;
+    if (!(e && !strcmp(e, clk_env[2])) && (clk.machine = glos_machine()) != 0)
+        clk.force = TSC_ROUTE_TICKS;    /* (a GLOS machine: its virtual PIT jitters, the quick route would only fail) */
     if (e && !strcmp(e, clk_env[2]))
         clk_to_uclock(NM_UC_ENV, 0);
     else if (!cpu_tsc())
@@ -624,8 +657,8 @@ CLK_TEXT uint64_t sys_time_ns(void)
     return clk_slow_ns();
 }
 
-/* "tsc", with " (ticks)" after the tick route, " (measured again)" after the watch's, and DGL_CLOCK=tsc's; or uclock
- * and why. */
+/* "tsc", with " (ticks)" after the tick route (" (ticks, machine 3)" when GLOS's machine 3 chose it), " (measured
+ * again)" after the watch's, and DGL_CLOCK=tsc's; or uclock and why. */
 CLK_COLD const char *sys_clock_name(uint32_t *khz)
 {
     if (clk.mode == CLK_START)
@@ -634,7 +667,10 @@ CLK_COLD const char *sys_clock_name(uint32_t *khz)
         *khz = clk.mode == CLK_TSC ? (uint32_t)((clk.hz + 500u) / 1000u) : UCLOCKS_PER_SEC / 1000u;
     strcpy(clk.text, clk_names[clk.name]);
     if (clk.mode == CLK_TSC) {
-        if (clk.route == TSC_ROUTE_TICKS)
+        if (clk.route == TSC_ROUTE_TICKS && clk.machine)
+            snprintf(clk.text + strlen(clk.text), sizeof clk.text - strlen(clk.text), clk_more[3],
+                     (unsigned)clk.machine);
+        else if (clk.route == TSC_ROUTE_TICKS)
             strcat(clk.text, clk_more[0]);
         if (clk.again)
             strcat(clk.text, clk_more[1]);

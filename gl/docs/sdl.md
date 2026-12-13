@@ -105,7 +105,7 @@ SDL's clock (`SDL_GetTicks`, `SDL_GetPerformanceCounter` at 10^9 a second,
 `SDL_Delay`) is DOS-GL's (patch 0017, `dglTimeNS`, DOS-GL 1.11): the CPU's
 time-stamp counter on a Pentium or later, its rate measured once when first
 read (against the PIT, 110 to 170 ms; in a GLOS machine, whose virtual PIT
-jitters, by the BIOS tick, about a second more), uclock() on a 486;
+jitters, by the BIOS tick, about a second), uclock() on a 486;
 `DGL_CLOCK=uclock`, `tsc` or `ticks` chooses, and `DGL_STATS` logs which
 (`DGL-CLOCK`). Stock SDL read
 uclock(), which latches and reads the PIT: under a virtual machine monitor

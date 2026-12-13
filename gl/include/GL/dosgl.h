@@ -112,11 +112,11 @@ const DGLStats *dglGetStats(void);
 /* v1.11: DOS-GL's clock, the one its own timing reads (DGL_STATS, the swap, its waits): nanoseconds from no
  * particular start, never going back; callable before dglInit. The CPU's time-stamp counter where it has one (a
  * Pentium or later), its rate measured at the first reading, against the PIT (110 to 170 ms: the first call waits
- * that long) or, where the PIT jitters (a GLOS machine), by the BIOS tick (about a second more), else DJGPP's
+ * that long) or, where the PIT jitters (a GLOS machine), by the BIOS tick (about a second), else DJGPP's
  * uclock(); DGL_CLOCK=uclock, tsc or ticks in the environment chooses. uclock() reads
  * the PIT's ports, which trap under a virtual machine monitor such as GLOS's machines; the counter doesn't. SDL's DOS
- * timer reads this (SDL_GetTicks, SDL_Delay). dglClockSource says what it reads: "tsc", "tsc (ticks)", or "uclock"
- * and why (no TSC, ...), its rate in kHz in *khz (may be NULL). */
+ * timer reads this (SDL_GetTicks, SDL_Delay). dglClockSource says what it reads: "tsc", "tsc (ticks)", "tsc (ticks,
+ * machine N)" in GLOS's machine N, or "uclock" and why (no TSC, ...), its rate in kHz in *khz (may be NULL). */
 unsigned long long dglTimeNS(void);
 const char *dglClockSource(unsigned long *khz);
 
