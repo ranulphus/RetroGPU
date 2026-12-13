@@ -433,6 +433,8 @@ static void after_init(const DGLConfig *cp)
         dgl_ftrace_init();
         e = getenv("DGL_STATS");
         stats_on = e ? atoi(e) : 0;
+        if (stats_on)
+            dgl_log_clock();
         stats_t0 = sys_time_us();
         stats_tris0 = be_tris();
         stats_tnl0 = be_tris_tnl();
