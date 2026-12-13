@@ -143,14 +143,17 @@ dglShutdown();
   functions DOS-GL implements (for programs that bind GL at run time).
 - **The clock** (v1.11: `dglTimeNS`, `dglClockSource`; SDL's timer reads it): DOS-GL's timing (its waits for the
   engine and their time-outs, the swap, `DGL_STATS`, `DGL_FRAMES`) reads the CPU's time-stamp counter on a Pentium or
-  later, its rate measured against the PIT at the first reading (110 to 170 ms; RetroGPU's
-  `hal/include/mga/tscclock.h`), and DJGPP's uclock() on a 486. uclock() latches and reads the PIT, and under a virtual
-  machine monitor each of its three port accesses traps: in a GLOS machine they were most of what the machine added to
-  a game (Fifth Wheel's FW1, 2026-12-13). Every 2 s the counter is compared with the BIOS tick: a drift of 3% has its
-  rate measured again (an AMD K8's counter runs at its P-state's clock), and a counter that ran slow though its rate
-  measures as before (a K8's slowing in its halts) goes back to uclock(); one that ran fast saw ticks lost and carries
-  on. `DGL_CLOCK=uclock` keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch. `dglClockSource` says
-  which (`tsc`, or `uclock` and why).
+  later, and DJGPP's uclock() on a 486. uclock() latches and reads the PIT, and under a virtual machine monitor each of
+  its three port accesses traps: in a GLOS machine they were most of what the machine added to a game (Fifth Wheel's
+  FW1, 2026-12-13). The counter's rate is measured at the first reading (RetroGPU's `hal/include/mga/tscclock.h`):
+  against the PIT (110 to 170 ms), or, where that never holds together (a GLOS machine's virtual PIT jitters by its
+  thread's lateness), by the BIOS tick alone (about 0.9 s more: two windows of 8 ticks; `tsc (ticks)`). Every 2 s the
+  counter is compared with the BIOS tick: a drift of 3% in two windows running (a late tick shows in one window, the
+  other way in the next) has its rate measured again if the counter ran slow (an AMD K8's counter runs at its P-state's
+  clock), and one that measures as before (a K8's slowing in its halts) goes back to uclock(). A counter that ran fast
+  saw ticks lost and carries on (measured again at most three times a run, never by the tick route). `DGL_CLOCK=uclock`
+  keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch; `DGL_CLOCK=ticks` measures by the BIOS tick
+  alone. `dglClockSource` says which (`tsc`, `tsc (ticks)`, or `uclock` and why).
 - Test hooks, over COM1:
   - `DGL_EXIT_AFTER=n` ends the program after n swaps (0: no limit). With
     it set, `dglInit` logs `DGL-START` and every way out logs

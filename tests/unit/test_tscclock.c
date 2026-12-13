@@ -1,8 +1,11 @@
-/* The TSC clock's arithmetic (mga/tscclock.h; the DJGPP port's sys_time_us and sys_time_ns): the scales against
- * exact arithmetic from 4 MHz to 5 GHz and over days of counts, continuous across the 32-bit halves of a count; the
- * measure's verdicts on samples as uclock() and the TSC give them (clean, jittered, a window a tick out, counts not
- * rising, too slow a counter); the BIOS tick over midnight; the watch's drift and the rate measured again. Built
- * 64-bit and 32-bit (the DOS build's arithmetic: 64-bit products in 32-bit registers). */
+/* The TSC clock's arithmetic and measure (mga/tscclock.h; the DJGPP port's sys_time_us and sys_time_ns): the scales
+ * against exact arithmetic from 4 MHz to 5 GHz and over days of counts, continuous across the 32-bit halves of a
+ * count; the quick route's verdicts on samples as uclock() and the TSC give them (clean, jittered, a window a tick
+ * out, counts not rising, too slow a counter), the tick route's; both routes on simulated machines (plain DOS; a GLOS
+ * machine whose virtual PIT reads up to 2 ms behind and whose BIOS tick comes up to 1 ms late; a stopped tick); the
+ * BIOS tick over midnight; the watch's drift, its verdicts over an hour of late ticks, lost ones and a slowed
+ * counter, and the rate measured again. Built 64-bit and 32-bit (the DOS build's arithmetic: 64-bit products in
+ * 32-bit registers). */
 #include "unit.h"
 #include "mga/tscclock.h"
 
@@ -152,8 +155,191 @@ static void test_watch(void)
     CHECK(!tsc_rate_changed(1000000000u, 0, 1));
 }
 
+/* ---- A simulated machine for the measure (tsc_measure): its time advances with each read; the TSC exact; the BIOS
+ * tick each up to tick_late ns late (a fixed lateness per tick); uclock() read up to pit_lag ns behind, a new lag
+ * each read (a GLOS machine: the virtual PIT's base taken when its thread gets to a GLOS tick, ROSS 2026-12-13). */
+static struct {
+    uint64_t ns;
+    uint64_t hz;
+    uint32_t tick_late, pit_lag, lost;
+    int stopped;
+    uint32_t seed;
+} sim;
+
+static uint32_t hash32(uint32_t x)
+{
+    x ^= x >> 16, x *= 0x7feb352du, x ^= x >> 15, x *= 0x846ca68bu, x ^= x >> 16;
+    return x;
+}
+
+static uint32_t sim_rand(void)
+{
+    sim.seed = sim.seed * 1103515245u + 12345u;
+    return sim.seed >> 8;
+}
+
+static uint64_t sim_tsc(void)
+{
+    sim.ns += 1000u;                                    /* (a read: a microsecond) */
+    return (uint64_t)((long double)sim.ns * (long double)sim.hz / 1e9L);
+}
+
+static uint32_t sim_tick(void)
+{
+    uint64_t k;
+    sim.ns += 1000u;
+    if (sim.stopped)
+        return 1234u;
+    k = sim.ns / TSC_TICK_NS;
+    if (sim.tick_late && sim.ns < k * TSC_TICK_NS + hash32((uint32_t)k) % sim.tick_late)
+        k--;                                            /* (tick k not seen yet) */
+    return (uint32_t)k - sim.lost;
+}
+
+static uint64_t sim_pit(void)
+{
+    uint64_t t;
+    sim.ns += 10000u;                                   /* (three trapped port accesses) */
+    t = sim.ns - (sim.pit_lag ? sim_rand() % sim.pit_lag : 0u);
+    return (uint64_t)((long double)t * TSC_PIT_HZ / 1e9L);
+}
+
+static const tsc_reads sim_reads = { sim_tsc, sim_pit, sim_tick };
+
+static void sim_machine(uint64_t hz, uint32_t tick_late, uint32_t pit_lag)
+{
+    memset(&sim, 0, sizeof sim);
+    sim.ns = 1000000000ull + 12345678u;                 /* (somewhere in a tick) */
+    sim.hz = hz, sim.tick_late = tick_late, sim.pit_lag = pit_lag, sim.seed = 1;
+}
+
+static void test_routes(void)
+{
+    uint64_t hz, t, pit, start;
+    int route, k, refused;
+    /* plain DOS: the quick route, to a few parts in 10^6, in about 110-170 ms */
+    sim_machine(349994000u, 20000u, 0);
+    start = sim.ns;
+    hz = tsc_measure(&sim_reads, TSC_ROUTE_PIT, &t, &pit, &route);
+    CHECK_EQ(route, TSC_ROUTE_PIT);
+    CHECK(within_ppm(hz, 349994000u, 20));
+    CHECK(sim.ns - start < 200000000u);
+    /* a GLOS machine: uclock() up to 2 ms behind, the BIOS tick up to 1 ms late. The quick route never holds
+       together; the tick route measures to 0.2% in about 0.9 s (each of 8 machines) */
+    refused = 0;
+    for (k = 0; k < 8; k++) {
+        sim_machine(349994000u + 7919u * (uint32_t)k, 1000000u, 2000000u);
+        sim.seed = 77u + (uint32_t)k;
+        if (tsc_measure_pit(&sim_reads, &t, &pit) == 0)
+            refused++;
+        sim_machine(349994000u + 7919u * (uint32_t)k, 1000000u, 2000000u);
+        sim.seed = 77u + (uint32_t)k;
+        start = sim.ns;
+        hz = tsc_measure(&sim_reads, TSC_ROUTE_PIT, &t, &pit, &route);
+        CHECK_EQ(route, TSC_ROUTE_TICKS);
+        CHECK(within_ppm(hz, 349994000u + 7919u * (uint32_t)k, 2000));
+        CHECK(sim.ns - start < 3000000000ull);
+    }
+    CHECK_EQ(refused, 8);
+    /* DGL_CLOCK=ticks on plain DOS: the tick route alone */
+    sim_machine(1666000000u, 20000u, 0);
+    hz = tsc_measure(&sim_reads, TSC_ROUTE_TICKS, &t, &pit, &route);
+    CHECK_EQ(route, TSC_ROUTE_TICKS);
+    CHECK(within_ppm(hz, 1666000000u, 100));
+    /* a tick 30 ms late at a window's end: that try refused, the next taken */
+    sim_machine(400000000u, 30000000u, 0);
+    hz = tsc_measure(&sim_reads, TSC_ROUTE_TICKS, &t, &pit, &route);
+    CHECK(hz == 0 || within_ppm(hz, 400000000u, 2000));
+    /* a tick that never moves: refused after one wait of TSC_WAIT_MAX counts, no more */
+    sim_machine(400000000u, 0, 0);
+    sim.stopped = 1;
+    start = sim.ns;
+    hz = tsc_measure(&sim_reads, TSC_ROUTE_PIT, &t, &pit, &route);
+    CHECK_EQ(hz, 0);
+    CHECK(sim.ns - start < (uint64_t)((long double)TSC_WAIT_MAX * 1e9L / 400000000.0L) + 100000000u);
+    sim.stopped = 1;
+    hz = tsc_measure(&sim_reads, TSC_ROUTE_TICKS, &t, &pit, &route);
+    CHECK_EQ(hz, 0);
+}
+
+static void test_calibrate_ticks(void)
+{
+    uint64_t tsc[3];
+    uint32_t tick[3] = { 100, 108, 116 };
+    const uint64_t per = 400000000ull * TSC_TICK_NS / 1000000000ull;    /* (counts a tick at 400 MHz) */
+    tsc[0] = 1000, tsc[1] = 1000 + 8 * per, tsc[2] = 1000 + 16 * per;
+    CHECK(within_ppm(tsc_calibrate_ticks(tsc, tick), 400000000u, 5));
+    tsc[1] += per / 100;                                /* (a window's end 0.5 ms late: still within 1/200) */
+    CHECK(tsc_calibrate_ticks(tsc, tick) != 0);
+    tsc[1] += per / 10;                                 /* (6 ms: refused) */
+    CHECK_EQ(tsc_calibrate_ticks(tsc, tick), 0);
+    tsc[1] = 1000 + 9 * per, tick[1] = 109;             /* (a late tick caught up: the ticks moved count) */
+    tsc[2] = 1000 + 17 * per, tick[2] = 117;
+    CHECK(within_ppm(tsc_calibrate_ticks(tsc, tick), 400000000u, 5));
+    tick[0] = TSC_DAY_TICKS - 4u, tick[1] = 5, tick[2] = 13;          /* (over midnight) */
+    CHECK(within_ppm(tsc_calibrate_ticks(tsc, tick), 400000000u, 5));
+    tick[0] = 100, tick[1] = 104, tick[2] = 116;                      /* (a window under 8 ticks) */
+    CHECK_EQ(tsc_calibrate_ticks(tsc, tick), 0);
+}
+
+/* The watch as the port runs it (a look every 2 s, a new window after a first sighting, a fast or slow verdict, or
+ * 4096 ticks), over an hour of a machine whose ticks come late, are lost, or whose counter slows: the verdicts seen. */
+static void watch_run(uint32_t late_ns, uint32_t lose_every, unsigned slow_pct, int *slow, int *fast)
+{
+    const uint64_t hz = 350000000u;
+    const uint32_t mult = tsc_mult(hz, 1000000u, TSC_US_SHIFT);
+    uint64_t real_ns = 0, tsc = 0, w_tsc = 0;
+    uint32_t lost = 0, w_tick = 0, tick;
+    int seen = 0, step;
+    *slow = *fast = 0;
+    sim.seed = 5;
+    while (real_ns < 3600ull * 1000000000ull) {
+        real_ns += 2000000000ull;                       /* (two seconds of counts between looks) */
+        tsc += (uint64_t)((long double)2e9L * hz / 1e9L * (100u - slow_pct) / 100u);
+        if (lose_every && sim_rand() % lose_every == 0)
+            lost += 1u + sim_rand() % 20u;              /* (a machine not run a while: ticks lost) */
+        tick = (uint32_t)((real_ns - (late_ns ? sim_rand() % late_ns : 0u)) / TSC_TICK_NS) - lost;
+        step = tsc_watch_look(tsc_to_us(tsc - w_tsc, mult), tick - w_tick, &seen);
+        *slow += step == TSC_WATCH_SLOW;
+        *fast += step == TSC_WATCH_FAST;
+        if (step != TSC_WATCH_KEEP || tick - w_tick >= 4096u)
+            w_tsc = tsc, w_tick = tick;
+    }
+}
+
+static void test_watch_machine(void)
+{
+    int slow, fast, seen = 0;
+    /* the verdicts in turn: once is a new window, twice the same way acts, the other way starts again */
+    CHECK_EQ(tsc_watch_step(0, &seen), TSC_WATCH_KEEP);
+    CHECK_EQ(tsc_watch_step(1, &seen), TSC_WATCH_RESTART);
+    CHECK_EQ(tsc_watch_step(-1, &seen), TSC_WATCH_RESTART);
+    CHECK_EQ(tsc_watch_step(1, &seen), TSC_WATCH_RESTART);
+    CHECK_EQ(tsc_watch_step(1, &seen), TSC_WATCH_SLOW);
+    CHECK_EQ(tsc_watch_step(-1, &seen), TSC_WATCH_RESTART);
+    CHECK_EQ(tsc_watch_step(-1, &seen), TSC_WATCH_FAST);
+    CHECK_EQ(tsc_watch_step(-1, &seen), TSC_WATCH_RESTART);
+    CHECK_EQ(tsc_watch_look(0, TSC_WATCH_TICKS - 1u, &seen), TSC_WATCH_KEEP);   /* (too soon: seen kept) */
+    CHECK_EQ(seen, -1);
+    /* ticks up to 50 ms late: nothing, ever */
+    watch_run(50000000u, 0, 0, &slow, &fast);
+    CHECK_EQ(slow, 0);
+    CHECK_EQ(fast, 0);
+    /* ticks lost now and then (a machine not run up to a second): only fast verdicts, never slow (so never uclock();
+       the port measures again for those only by the quick route, at most three times) */
+    watch_run(5000000u, 40u, 0, &slow, &fast);
+    CHECK_EQ(slow, 0);
+    /* a counter 10% slow (halts): slow verdicts */
+    watch_run(5000000u, 0, 10u, &slow, &fast);
+    CHECK(slow > 0);
+    CHECK_EQ(fast, 0);
+}
+
 int unit_main(void)
 {
+    test_calibrate_ticks();
+    test_routes();
+    test_watch_machine();
     test_scales();
     test_continuous();
     test_pit();

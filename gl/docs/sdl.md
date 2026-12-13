@@ -103,9 +103,11 @@ the device logs `SoundBlaster: U of N chunks underran`.
 
 SDL's clock (`SDL_GetTicks`, `SDL_GetPerformanceCounter` at 10^9 a second,
 `SDL_Delay`) is DOS-GL's (patch 0017, `dglTimeNS`, DOS-GL 1.11): the CPU's
-time-stamp counter on a Pentium or later, its rate measured against the PIT
-once when first read (110 to 170 ms), uclock() on a 486; `DGL_CLOCK=uclock`
-or `tsc` chooses, and `DGL_STATS` logs which (`DGL-CLOCK`). Stock SDL read
+time-stamp counter on a Pentium or later, its rate measured once when first
+read (against the PIT, 110 to 170 ms; in a GLOS machine, whose virtual PIT
+jitters, by the BIOS tick, about a second more), uclock() on a 486;
+`DGL_CLOCK=uclock`, `tsc` or `ticks` chooses, and `DGL_STATS` logs which
+(`DGL-CLOCK`). Stock SDL read
 uclock(), which latches and reads the PIT: under a virtual machine monitor
 each of its three port accesses traps (in a GLOS machine they were most of
 what a machine added to a game's run), and SDL and DOS-GL now time things by

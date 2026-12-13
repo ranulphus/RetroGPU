@@ -1,8 +1,9 @@
 /* clock.c - DOS-GL's clock for programs (v1.11, dosgl.h: dglTimeNS, dglClockSource) and its DGL-CLOCK line.
  *
  * The clock is the HAL's (hal/port/djgpp.c, mga/tscclock.h): the CPU's time-stamp counter where there is one, its
- * rate measured against the PIT at the first reading; uclock() otherwise. SDL's DOS timer reads it for SDL_GetTicks
- * and its waits (gl/tools/sdl/patches/0017), so that neither reads the PIT, whose ports trap in a GLOS machine.
+ * rate measured at the first reading (against the PIT, or by the BIOS tick where the PIT jitters: a GLOS machine);
+ * uclock() otherwise. SDL's DOS timer reads it for SDL_GetTicks and its waits (gl/tools/sdl/patches/0017), so that
+ * neither reads the PIT, whose ports trap in a GLOS machine.
  *
  * This file is the archive's last member (gl/Makefile, DGL_LAST), after the HAL's port, and its code and strings are
  * in sections of their own (DJGPP's strings are .text's otherwise): with the clock's, they go after all the drawing
