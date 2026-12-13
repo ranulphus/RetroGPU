@@ -6,6 +6,7 @@
  * before calling into the HAL. */
 #include "mga/sys.h"
 #include "mga/mtrr.h"
+#include "mga/tscclock.h"
 #include <dpmi.h>
 #include <go32.h>
 #include <pc.h>
@@ -13,6 +14,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/exceptn.h>
+#include <sys/farptr.h>
 #include <string.h>
 #include <sys/nearptr.h>
 #include <time.h>
@@ -89,29 +91,34 @@ void sys_dos_free(void *p)
     }
 }
 
-/* uclock() reads a tick (54.9 ms) behind when the PIT has wrapped but IRQ 0
+/* ---- The clock: the CPU's time-stamp counter, or DJGPP's uclock() (mga/tscclock.h) ----------------------------
+ *
+ * uclock() reads a tick (54.9 ms) behind when the PIT has wrapped but IRQ 0
  * hasn't yet counted it at 0x46C: in 86Box 3 or 4 times a minute of reading,
  * on plain DOS as under GLOS. A wait's (uint32_t)(now - start) then reads as
  * 71 minutes, a false timeout. So the clock stands still until uclock()
  * passes its last reading; sys_time_backs counts the steps back. */
 uint32_t sys_time_backs;
 uint32_t sys_time_held;
+static uclock_t uc_last;        /* (uclock_us's latest reading, held) */
+static int uc_behind;
 
-uint32_t sys_time_us(void)
+/* (sys_time_us as it was, kept in .text where it was: the clock without a TSC; the new code goes after all other
+   code, .text.clock and .text.unlikely, so that the layout before it stays: gl/docs/dx7.md, a game moved 1-3% with
+   its code's addresses alone) */
+static __attribute__((noinline)) uint32_t uclock_us(void)
 {
-    static uclock_t last;
-    static int behind;
     uclock_t t = uclock();
-    if (t < last) {
-        if (!behind)
+    if (t < uc_last) {
+        if (!uc_behind)
             sys_time_backs++;
-        behind = 1;
-        t = last;
+        uc_behind = 1;
+        t = uc_last;
     } else {
-        behind = 0;
+        uc_behind = 0;
     }
-    last = t;
-    sys_time_held = (uint32_t)behind;
+    uc_last = t;
+    sys_time_held = (uint32_t)uc_behind;
     return (uint32_t)((unsigned long long)t * 1000000ull / UCLOCKS_PER_SEC);
 }
 
@@ -338,4 +345,295 @@ int sys_cache_query(uint32_t lin, uint32_t bytes)
 {
     uint32_t b = lin & ~0xFFFu;
     return sys_cache_type(b, ((lin + bytes + 0xFFFu) & ~0xFFFu) - b, 0x100u);  /* (whole pages; q.type the answer) */
+}
+
+/* ---- The clock (sys_time_us, sys_time_ns): the CPU's time-stamp counter where it has one -----------------------
+ *
+ * uclock() latches and reads the PIT; in GLOS's machines each of its three port accesses traps, and DOS-GL reads its
+ * clock in every engine wait, the swap and the statistics, SDL's timer through dglTimeNS. So the TSC
+ * (mga/tscclock.h): its rate measured against uclock() at the first reading (about 110 to 170 ms: three samples a
+ * BIOS tick apart), then read alone. Without one (the 486s), with RDTSC faulting (CR4.TSD), with no measure that
+ * holds together (two more tries, 2 s apart), or with DGL_CLOCK=uclock: uclock(), as before. DGL_CLOCK=tsc: the TSC
+ * without the watch.
+ *
+ * The watch: every 2 s of counts, a look at the BIOS tick (0x46C, memory: no trap) against the counter since the
+ * watch began (begun again every 4096 ticks, 3.75 min). A drift of 3% (tsc_drifted) and the rate is measured again:
+ * taken if it changed that way (a K8's counter runs at its P-state's clock: nothing changes that under DOS or GLOS,
+ * but nothing promises it). Otherwise, a counter slower than the BIOS tick though not while busy slows in the CPU's
+ * halts (a K8's in C1E, GLOS idle): uclock()'s clock from then on; one faster means BIOS ticks were lost (interrupts
+ * held off a while, a machine GLOS didn't run): the counter goes on, the watch begun again. Every change goes on from
+ * where the clock was. */
+#define CLK_TEXT __attribute__((noinline, section(".text.clock")))
+#define CLK_COLD __attribute__((cold, noinline))
+#define CLK_RO __attribute__((section(".text.clockro")))     /* (DJGPP's strings go in .text: these after it) */
+
+enum { CLK_START, CLK_TSC, CLK_UCLOCK };
+enum { NM_TSC, NM_TSC_UNWATCHED, NM_TSC_AGAIN, NM_UC_ENV, NM_UC_NONE, NM_UC_FAULTS, NM_UC_REFUSED, NM_UC_BACK,
+       NM_UC_DRIFT };
+static const char clk_names[][40] CLK_RO = {
+    "tsc", "tsc (DGL_CLOCK=tsc: not watched)", "tsc (its rate measured again)", "uclock (DGL_CLOCK=uclock)",
+    "uclock (no TSC)", "uclock (RDTSC faults)", "uclock (the TSC's rate not measured)", "uclock (the TSC went back)",
+    "uclock (the TSC ran slow)"
+};
+static const char clk_env[][10] CLK_RO = { "DGL_CLOCK", "tsc", "uclock" };
+
+static struct {
+    int mode;
+    uint32_t base_us, mult_us, mult_ns;
+    uint64_t base_tsc;          /* the counter where the clock read base_us and base_ns */
+    uint64_t span;              /* counts past base_tsc before a look: the watch's, or a counter gone back */
+    uint64_t base_ns;
+    uint64_t hz;                /* the counter's measured rate */
+    uint64_t watch_tsc;         /* the counter and the BIOS tick read together: the watch's start */
+    uint32_t watch_tick;
+    int watch;                  /* 0 with DGL_CLOCK=tsc */
+    int tries;                  /* measures left to try after one refused (uclock's clock meanwhile) */
+    uint32_t try_us;            /* ... the next at this time */
+    uint32_t uc_us;             /* uclock's clock: its readings plus these (going on from the TSC's) */
+    uint64_t uc_ns;
+    int name;                   /* sys_clock_name: NM_ */
+    jmp_buf *jb;                /* tsc_reads' */
+} clk __attribute__((section(".bss.clock")));   /* (after all .data, before .bss: .bss keeps its layout) */
+
+static inline uint64_t rd_tsc(void)
+{
+    uint32_t lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return (uint64_t)hi << 32 | lo;
+}
+
+static CLK_COLD uint32_t bios_tick(void) { return _farpeekl(_dos_ds, 0x46C); }
+
+/* CPUID says a TSC (leaf 1, EDX bit 4); a CPU without CPUID (EFLAGS.ID fixed: a 386, most 486s) has none. */
+static CLK_COLD int cpu_tsc(void)
+{
+    uint32_t a, b, r[4];
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tmovl %0, %1\n\txorl $0x200000, %0\n\tpushl %0\n\tpopfl\n\t"
+                         "pushfl\n\tpopl %0\n\tpushl %1\n\tpopfl" : "=&r"(a), "=&r"(b) :: "cc");
+    if (!((a ^ b) & 0x200000u))
+        return 0;
+    __asm__ __volatile__("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(1u), "c"(0u));
+    return (r[3] >> 4) & 1u;
+}
+
+/* RDTSC tried once with SIGSEGV and SIGILL caught (CR4.TSD set by the host: #GP outside ring 0), the handlers as
+ * they were after. */
+static CLK_COLD void clk_trap(int sig)
+{
+    (void)sig;
+    longjmp(*clk.jb, 1);
+}
+
+static CLK_COLD int tsc_reads(void)
+{
+    jmp_buf jb;
+    void (*segv)(int) = signal(SIGSEGV, clk_trap), (*ill)(int) = signal(SIGILL, clk_trap);
+    volatile int ok = 0;
+    clk.jb = &jb;
+    if (!setjmp(jb)) {
+        (void)rd_tsc();
+        ok = 1;
+    }
+    signal(SIGSEGV, segv);
+    signal(SIGILL, ill);
+    return ok;
+}
+
+/* A sample of the counter against uclock(), just after the BIOS tick has changed: then uclock() can't read a tick
+ * behind (IRQ 0 has counted the PIT's wrap), unless the reading came late, which its count since the wrap says (a
+ * quarter tick at most here) or the measure's two windows will. The narrowest of three readings, the counter halfway
+ * through it. 0, or -1 (late, or no tick within 2^31 counts: IRQ 0 not counted). */
+static CLK_COLD int clk_sample(uint64_t *tsc, uint64_t *pit)
+{
+    uint64_t a, b, best = ~0ull, t0 = rd_tsc();
+    uint32_t tick = bios_tick();
+    uclock_t u = 0;
+    int i;
+    while (bios_tick() == tick)
+        if (rd_tsc() - t0 > 0x80000000ull)
+            return -1;
+    for (i = 0; i < 3; i++) {
+        a = rd_tsc();
+        u = uclock();
+        b = rd_tsc();
+        if (b - a < best) {
+            best = b - a;
+            *tsc = a + (b - a) / 2;
+            *pit = (uint64_t)u;
+        }
+    }
+    return ((uint64_t)u & 0xFFFFu) < 0x4000u ? 0 : -1;
+}
+
+/* The counter's rate (tsc_calibrate on three samples a tick apart), up to three tries; 0 refused. *tsc_at and
+ * *pit_at: the last sample's. */
+static CLK_COLD uint64_t clk_measure(uint64_t *tsc_at, uint64_t *pit_at)
+{
+    uint64_t tsc[3], pit[3], hz;
+    int i, n;
+    (void)uclock();                     /* (its first call sets the PIT counting linearly, mode 2, and waits a tick) */
+    for (n = 0; n < 3; n++) {
+        for (i = 0; i < 3 && clk_sample(&tsc[i], &pit[i]) == 0; i++)
+            ;
+        if (i == 3 && (hz = tsc_calibrate(tsc, pit)) != 0) {
+            *tsc_at = tsc[2];
+            *pit_at = pit[2];
+            return hz;
+        }
+    }
+    return 0;
+}
+
+/* The counter at hz from counter t on, the clock there us and ns; the watch begun. */
+static CLK_COLD void clk_tsc(uint64_t hz, uint64_t t, uint32_t us, uint64_t ns)
+{
+    clk.hz = hz;
+    clk.mult_us = tsc_mult(hz, 1000000u, TSC_US_SHIFT);
+    clk.mult_ns = tsc_mult(hz, 1000000000u, TSC_NS_SHIFT);
+    clk.base_tsc = t;
+    clk.base_us = us;
+    clk.base_ns = ns;
+    clk.span = clk.watch ? 2u * hz : 1ull << 62;
+    clk.watch_tsc = t;
+    clk.watch_tick = bios_tick();
+    clk.mode = CLK_TSC;
+}
+
+/* The TSC's clock from now on, going on from uclock's (or starting where uclock() reads): 0, or -1 when the
+ * measure was refused. */
+static CLK_COLD int clk_to_tsc(void)
+{
+    uint64_t t, pit, hz = clk_measure(&t, &pit);
+    if (!hz)
+        return -1;
+    clk_tsc(hz, t, (uint32_t)(pit * 1000000ull / UCLOCKS_PER_SEC) + clk.uc_us, tsc_pit_to_ns(pit) + clk.uc_ns);
+    clk.name = clk.watch ? NM_TSC : NM_TSC_UNWATCHED;
+    return 0;
+}
+
+/* uclock's clock from now on, or until a try at the TSC (tries left, 2 s apart), going on from where the clock is
+ * (at the start, uclock's own readings: as before). */
+static CLK_COLD void clk_to_uclock(int name, int tries)
+{
+    if (clk.mode == CLK_TSC) {
+        uint64_t d = rd_tsc() - clk.base_tsc;
+        if (d >= clk.span)
+            d = clk.span;               /* (a counter gone back: on from the latest it could have read) */
+        clk.uc_us = clk.base_us + (uint32_t)tsc_to_us(d, clk.mult_us) - uclock_us();
+        clk.uc_ns = clk.base_ns + tsc_to_ns(d, clk.mult_ns) - tsc_pit_to_ns((uint64_t)uc_last);
+    }
+    clk.mode = CLK_UCLOCK;
+    clk.name = name;
+    clk.tries = tries;
+    clk.try_us = uclock_us() + clk.uc_us + 2000000u;
+}
+
+static CLK_COLD void clk_start(void)
+{
+    const char *e = getenv(clk_env[0]);
+    clk.watch = !(e && !strcmp(e, clk_env[1]));
+    if (e && !strcmp(e, clk_env[2]))
+        clk_to_uclock(NM_UC_ENV, 0);
+    else if (!cpu_tsc())
+        clk_to_uclock(NM_UC_NONE, 0);
+    else if (!tsc_reads())
+        clk_to_uclock(NM_UC_FAULTS, 0);
+    else if (clk_to_tsc() != 0)
+        clk_to_uclock(NM_UC_REFUSED, 2);
+}
+
+/* The watch's look, every 2 s of counts (and a counter gone back). */
+static CLK_COLD void clk_look(void)
+{
+    uint64_t t = rd_tsc(), d = t - clk.base_tsc, us;
+    uint32_t tick, ticks;
+    int drift;
+    if (d >= 1ull << 63) {
+        clk_to_uclock(NM_UC_BACK, 0);
+        return;
+    }
+    clk.span = d + 2u * clk.hz;
+    if (!clk.watch)
+        return;
+    tick = bios_tick();
+    ticks = tsc_ticks_between(clk.watch_tick, tick);
+    us = tsc_to_us(t - clk.watch_tsc, clk.mult_us);
+    if (!(drift = tsc_drifted(us, ticks))) {
+        if (ticks >= 4096u) {
+            clk.watch_tsc = t;
+            clk.watch_tick = tick;
+        }
+        return;
+    }
+    {
+        uint64_t te, pe, hz = clk_measure(&te, &pe);
+        if (tsc_rate_changed(clk.hz, hz, drift)) {
+            t = rd_tsc();
+            d = t - clk.base_tsc;
+            clk_tsc(hz, t, clk.base_us + (uint32_t)tsc_to_us(d, clk.mult_us), clk.base_ns + tsc_to_ns(d, clk.mult_ns));
+            clk.name = NM_TSC_AGAIN;
+        } else if (drift > 0) {
+            clk_to_uclock(NM_UC_DRIFT, 0);      /* (slow in the halts) */
+        } else {
+            clk.watch_tsc = rd_tsc();           /* (BIOS ticks lost) */
+            clk.watch_tick = bios_tick();
+        }
+    }
+}
+
+/* What the readings below leave to here: the start, a look, a try at the TSC again. */
+static CLK_COLD void clk_service(void)
+{
+    if (clk.mode == CLK_START)
+        clk_start();
+    else if (clk.mode == CLK_TSC)
+        clk_look();
+    else if (clk.tries && (int32_t)(uclock_us() + clk.uc_us - clk.try_us) >= 0 && clk_to_tsc() != 0
+             && --clk.tries)
+        clk.try_us = uclock_us() + clk.uc_us + 2000000u;
+}
+
+static CLK_COLD uint32_t clk_slow_us(void)
+{
+    if (clk.mode != CLK_UCLOCK || clk.tries)
+        clk_service();
+    if (clk.mode == CLK_UCLOCK)
+        return uclock_us() + clk.uc_us;
+    return clk.base_us + (uint32_t)tsc_to_us(rd_tsc() - clk.base_tsc, clk.mult_us);
+}
+
+static CLK_COLD uint64_t clk_slow_ns(void)
+{
+    if (clk.mode != CLK_UCLOCK || clk.tries)
+        clk_service();
+    if (clk.mode == CLK_UCLOCK) {
+        (void)uclock_us();
+        return tsc_pit_to_ns((uint64_t)uc_last) + clk.uc_ns;
+    }
+    return clk.base_ns + tsc_to_ns(rd_tsc() - clk.base_tsc, clk.mult_ns);
+}
+
+CLK_TEXT uint32_t sys_time_us(void)
+{
+    uint64_t d;
+    if (__builtin_expect(clk.mode == CLK_TSC, 1) && __builtin_expect((d = rd_tsc() - clk.base_tsc) < clk.span, 1))
+        return clk.base_us + (uint32_t)tsc_to_us(d, clk.mult_us);
+    return clk_slow_us();
+}
+
+CLK_TEXT uint64_t sys_time_ns(void)
+{
+    uint64_t d;
+    if (__builtin_expect(clk.mode == CLK_TSC, 1) && __builtin_expect((d = rd_tsc() - clk.base_tsc) < clk.span, 1))
+        return clk.base_ns + tsc_to_ns(d, clk.mult_ns);
+    return clk_slow_ns();
+}
+
+CLK_COLD const char *sys_clock_name(uint32_t *khz)
+{
+    if (clk.mode == CLK_START)
+        (void)sys_time_us();
+    if (khz)
+        *khz = clk.mode == CLK_TSC ? (uint32_t)((clk.hz + 500u) / 1000u) : UCLOCKS_PER_SEC / 1000u;
+    return clk_names[clk.name];
 }
