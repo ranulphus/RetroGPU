@@ -1733,12 +1733,13 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 static void install(void)
 {
-    const char *e = getenv("DGL_PM2_SPLIT"), *m = getenv("DGL_PM2_MODULATE");
+    const char *e = getenv("DGL_PM2_SPLIT"), *m = getenv("DGL_PM2_MODULATE"), *zp = getenv("DGL_PM2_ZPATCH");
     valid_ok = 0;
     lut_sig = -1;
     if (e && *e >= '0' && *e <= '4')
         split_depth = *e - '0';
     lum_only = m && !strcmp(m, "lum");
+    pm2_3d_lb_patch = zp && *zp == '1';     /* (the localbuffer patched: PM2FILL's z-patch cases say whether it pays) */
     if (pm2_3d_begin() != 0)
         warn_once(5, "the 3D state couldn't be sent: nothing will be drawn");
     dgl_sink.begin = tb_begin;

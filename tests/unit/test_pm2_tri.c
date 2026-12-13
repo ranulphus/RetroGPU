@@ -544,11 +544,86 @@ static void test_tex_layout(void)
     CHECK_EQ(pm2_tex_bits(t.fmt), 0);
 }
 
+/* TI 5.10.1: reads turned on (blending after an opaque pass, the depth test after none) are followed by a
+   WaitForCompletion before the next primitive; not again while they stay on. The localbuffer patched: LBReadMode bit 19,
+   its block fill's FBReadMode bit 18. */
+static int wait_after(uint32_t reg, uint32_t bit)
+{
+    int i, seen = -1;
+    for (i = 0; i < nlog; i++) {
+        if (log_regs[i] == reg && (log_vals[i] & bit))
+            seen = i;
+        if (seen >= 0 && log_regs[i] == PM2_WAIT_FOR_COMPLETION)
+            return 1;
+        if (seen >= 0 && log_regs[i] == PM2_DRAW_TRIANGLE)
+            return 0;
+    }
+    return 0;
+}
+
+static void test_read_hazard(void)
+{
+    pm2_vertex a = { 10, 10, 0.5f, 1, 0xFF808080u, 1, 0, 0 }, b = { 100, 12, 0.5f, 1, 0xFF808080u, 1, 1, 0 };
+    pm2_vertex c = { 30, 90, 0.5f, 1, 0xFF808080u, 1, 0, 1 };
+    int i, waits;
+    setup();
+    small_room = 0;
+    CHECK_EQ(pm2_3d_target(0x1000, 640, 16, 640, 480), 0);
+    CHECK_EQ(pm2_3d_zbuf(1u << 20, 640, 0), 0);
+    CHECK_EQ(pm2_3d_begin(), 0);
+    CHECK_EQ(pm2_tri(&a, &b, &c), 0);           /* (opaque) */
+    nlog = 0;
+    pm2_3d_blend(1, PM2_BLEND_TI_BLEND);
+    CHECK_EQ(pm2_tri(&a, &b, &c), 0);
+    CHECK(wait_after(PM2_FB_READ_MODE, PM2_FBRM_READ_DEST));
+    nlog = 0;
+    pm2_3d_blend(1, PM2_BLEND_TI_PREMULT);      /* (reads already on: no wait) */
+    CHECK_EQ(pm2_tri(&a, &b, &c), 0);
+    for (i = waits = 0; i < nlog; i++)
+        waits += log_regs[i] == PM2_WAIT_FOR_COMPLETION;
+    CHECK_EQ(waits, 0);
+    nlog = 0;
+    pm2_3d_depth(1, PM2_Z_LESS, 1);             /* (the localbuffer's reads on) */
+    CHECK_EQ(pm2_tri(&a, &b, &c), 0);
+    CHECK(wait_after(PM2_LB_READ_MODE, PM2_LBRM_READ_DEST));
+    /* a clear: the target's reads on again before its wait */
+    nlog = 0;
+    pm2_3d_clear_rect(0, 0, 64, 64, 1, 0, 0xFFFF, 1, 0xFFFF, 0xFFFF);
+    {
+        int last_read = -1, wait = -1;
+        for (i = 0; i < nlog; i++) {
+            if (log_regs[i] == PM2_FB_READ_MODE)
+                last_read = i;
+            if (log_regs[i] == PM2_WAIT_FOR_COMPLETION)
+                wait = i;
+        }
+        CHECK(last_read >= 0 && wait > last_read);
+        CHECK(log_vals[last_read] & PM2_FBRM_READ_DEST);
+    }
+    /* the localbuffer patched */
+    pm2_3d_lb_patch = 1;
+    nlog = 0;
+    pm2_3d_depth(1, PM2_Z_LESS, 1);
+    CHECK(reg(PM2_LB_READ_MODE) & PM2_LBRM_PATCH);
+    nlog = 0;
+    pm2_3d_clear_rect(0, 0, 64, 64, 0, 0, 0xFFFF, 1, 0xFFFF, 0xFFFF);
+    {
+        int patched = 0;
+        for (i = 0; i < nlog; i++)
+            patched |= log_regs[i] == PM2_FB_READ_MODE && (log_vals[i] & PM2_FBRM_PATCH);
+        CHECK(patched);
+    }
+    pm2_3d_lb_patch = 0;
+    pm2_3d_end();
+    small_room = 1;
+}
+
 int unit_main(void)
 {
     test_state();
     test_triangles();
     test_clear();
+    test_read_hazard();
     test_tex_layout();
     return 0;
 }

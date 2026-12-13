@@ -526,9 +526,26 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
         pm2_fill(0, 0, (int)m->width, (int)m->height, 0);
         (void)pm2_sync(1000000u);
     }
-    trace("unblank", 0, 0);
-    pm2_dac_write(PM2_DAC_MISC_CONTROL, m->misc_control);
+    if (pm2_keep_blank) {                       /* (the device's: the output on with its first frame) */
+        trace("still-blank", 0, 0);
+        pm2_dac_write(PM2_DAC_MISC_CONTROL, (uint8_t)(m->misc_control | PM2_MC_DAC_POWER_DOWN));
+    } else {
+        trace("unblank", 0, 0);
+        pm2_dac_write(PM2_DAC_MISC_CONTROL, m->misc_control);
+    }
     return pm2_dead ? -1 : 0;
+}
+
+int pm2_keep_blank;
+
+void pm2_blank(int on)
+{
+    uint8_t v;
+    if (!pm2.r0)
+        return;
+    v = pm2_dac_read(PM2_DAC_MISC_CONTROL);
+    pm2_dac_write(PM2_DAC_MISC_CONTROL, (uint8_t)(on ? v | PM2_MC_DAC_POWER_DOWN : v & ~PM2_MC_DAC_POWER_DOWN));
+    trace(on ? "blank" : "unblank", v, pm2_dac_read(PM2_DAC_MISC_CONTROL));
 }
 
 int pm2_set_mode(unsigned w, unsigned h, unsigned bpp)

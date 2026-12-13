@@ -193,12 +193,13 @@ DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
 # blend code, the LUT's formats, the chroma test), both against tests/pm2/pm2ref.c.
 DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
+DJ_SRC_PM2FILL := tests/pm2/pm2fill.c build/djgpp/libpm2.a
 # GLOS's window mark (GLOS-GLW in .data): GLOS (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA
 # ports are virtual until it goes full screen; the probes that drive a card's registers carry the mark and run in
 # GLOS's system VM with the card's own ports. `make glw-check` builds them and checks each carries it (the string,
 # its NUL and version 1: the mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
-            PM2TRI.EXE RGDEV.EXE)
+            PM2TRI.EXE PM2FILL.EXE RGDEV.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -328,6 +329,7 @@ build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c tests/pm2/pm2util.h build/djgpp/lib
 build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c tests/pm2/pm2util.h build/djgpp/libpm2.a
 build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
                          build/djgpp/libpm2.a
+build/djgpp/PM2FILL.EXE: tests/pm2/pm2fill.c tests/pm2/pm2util.h build/djgpp/libpm2.a
 build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
                         build/djgpp/libpm2.a
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c

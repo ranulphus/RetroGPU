@@ -22,16 +22,40 @@ static void stuck(const char *what, uint32_t a)
         pm2_trace(what, a, pm2.r0 ? pm2_rd(PM2_R0_IN_FIFO_SPACE) : 0);
 }
 
+/* The room last read, less what callers have reserved since: the room can only have grown, so a reservation within
+   it needs no read across the bus (each InFIFOSpace read is a PCI read, ~0.5-1 us, and they were one a triangle).
+   Callers write no more than they reserve, as before. pm2_fifo_forget: unknown again (a map, a reset). */
+static unsigned room_known;
+uint32_t pm2_fifo_reads;
+/* (PM2FILL's variants: a pause between polls of a full FIFO (us), and waiting for this much room once it was short,
+   so writes go in bursts. 0: neither, as before) */
+unsigned pm2_fifo_backoff_us, pm2_fifo_burst;
+
+void pm2_fifo_forget(void) { room_known = 0; }
+
 int pm2_fifo_wait(unsigned n)
 {
     pm2_wait w = { 0, 0, 0 };
+    uint32_t room;
     if (pm2_dead || !pm2.r0)
         return -1;
-    while (pm2_rd(PM2_R0_IN_FIFO_SPACE) < n)
-        if (pm2_wait_over(&w, FIFO_TIMEOUT_US, PM2_POLLS_PER_US * FIFO_TIMEOUT_US)) {
-            stuck("fifo-stuck", n);
-            return -1;
+    if (room_known >= n) {
+        room_known -= n;
+        return 0;
+    }
+    {
+        const unsigned want = pm2_fifo_burst > n ? (pm2_fifo_burst < 256u ? pm2_fifo_burst : 256u) : n;
+        while ((room = pm2_rd(PM2_R0_IN_FIFO_SPACE), pm2_fifo_reads++, room) < want) {
+            if (pm2_wait_over(&w, FIFO_TIMEOUT_US, PM2_POLLS_PER_US * FIFO_TIMEOUT_US)) {
+                stuck("fifo-stuck", n);
+                room_known = 0;
+                return -1;
+            }
+            if (pm2_fifo_backoff_us)
+                sys_delay_us(pm2_fifo_backoff_us);
         }
+    }
+    room_known = room > 256u ? 256u - n : room - n;
     return 0;
 }
 

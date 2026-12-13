@@ -140,6 +140,12 @@ void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixe
 extern float pm2_3d_xy_bias, pm2_3d_st_mul, pm2_3d_st_bias, pm2_3d_colour_scale;
 extern int pm2_3d_st_texels, pm2_3d_persp, pm2_3d_tex_param, pm2_3d_packed, pm2_3d_flat_const, pm2_3d_subpixel;
 extern int pm2_3d_blend_type, pm2_3d_lb_update_off;
+/* pm2_3d_lb_patch     1: the localbuffer patched (LBReadMode bit 19; its block fills through the frame buffer unit in
+                       patch mode 0 likewise). TI: "typically results in more efficient memory bandwidth utilization".
+                       Only the chip touches the localbuffer (the device's open fills it with one value, any layout).
+   pm2_3d_tex_subpatch 1: TextureMapFormat's subpatch mode (bit 17). The texels must be laid out so, which the host
+                       doesn't yet do: PM2FILL's timing alone. */
+extern int pm2_3d_lb_patch, pm2_3d_tex_subpatch;
 
 /* What the layer sent last (for the probes' logs and the host test) */
 extern uint32_t pm2_3d_delta_mode, pm2_3d_draw_cmd;

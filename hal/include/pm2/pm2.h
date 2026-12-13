@@ -93,7 +93,10 @@ typedef struct { uint32_t polls, t0, elapsed; } pm2_wait;
 int  pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls);
 #define PM2_POLLS_PER_US    4u      /* min_polls a microsecond of the bound: a poll of one register */
 #define PM2_DAC_POLLS_PER_US 1u     /* ... of a RAMDAC indexed register (a write and six reads) */
-extern uint32_t pm2_wait_polls, pm2_wait_clocks;    /* counted since the start (the probes print them) */
+extern uint32_t pm2_wait_polls, pm2_wait_clocks;
+extern uint32_t pm2_fifo_reads;     /* InFIFOSpace reads by pm2_fifo_wait (it remembers the room: pm2_fifo_forget) */
+void pm2_fifo_forget(void);
+extern unsigned pm2_fifo_backoff_us, pm2_fifo_burst;   /* (PM2FILL's variants; 0 by default) */    /* counted since the start (the probes print them) */
 
 /* ---- fifo.c: the input FIFO, the Sync */
 int  pm2_fifo_wait(unsigned n);     /* room for n words (n <= 256), waited for up to 1 s: 0, or -1 (dead) */
@@ -196,6 +199,10 @@ int  pm2_restore_writes(const struct pm2_state *found, int bios, struct pm2_writ
    2D engine's state (pm2_engine_init), the screen cleared black by the engine, and the RAMDAC's output back on.
    found: the state a caller read and printed (NULL: read now). 0, or -1. */
 int  pm2_set_mode(unsigned w, unsigned h, unsigned bpp);
+/* pm2_keep_blank 1: the mode set leaves the RAMDAC's output off (DACPowerDown) for the caller to turn on with its first
+   frame (the device: nothing stale shown while a program opens, 2026-12-13); pm2_blank turns it off or on. */
+extern int pm2_keep_blank;
+void pm2_blank(int on);
 int  pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *found);
 /* Back to the state found: the engine checked (pm2_close), then the restore list, blanked throughout: video memory
    written back first (the mode's masks still on), the clock and the RAMDAC before the timing, the VGA last, the

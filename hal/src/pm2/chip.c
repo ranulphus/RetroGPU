@@ -71,6 +71,7 @@ int pm2_map(void)
         return -1;
     }
     pm2_dead = 0;
+    pm2_fifo_forget();
     return 0;
 }
 

@@ -19,6 +19,7 @@ rg_pm2_ctx rg_pm2;
 const rg_device rg_pm2_device;
 pm2_chip pm2;
 int pm2_dead;
+int pm2_3d_lb_patch;
 
 void dgl_logf(const char *fmt, ...) { (void)fmt; }
 uint32_t rg_pm2_color_off(int front) { (void)front; return 0; }

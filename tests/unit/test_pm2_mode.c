@@ -583,6 +583,20 @@ static void test_set_restore(void)
     CHECK(step_pos("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)") >= 0);
     CHECK_EQ(memcmp(before, r0, sizeof before), 0);
 
+    /* the device's open: the mode set leaves the output off (pm2_keep_blank) until its first frame; pm2_blank */
+    card();
+    pm2_keep_blank = 1;
+    CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
+    CHECK(dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN);
+    CHECK(step_pos("still-blank") >= 0);
+    pm2_blank(0);
+    CHECK(!(dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN));
+    pm2_blank(1);
+    CHECK(dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN);
+    pm2_keep_blank = 0;
+    pm2_text_mode();
+    CHECK(!(dac[PM2_DAC_MISC_CONTROL] & PM2_MC_DAC_POWER_DOWN));    /* (the restore's unblank after the BIOS) */
+
     /* ChipConfig's VGA bit clear at the first mode set (a program killed in a mode left it so): refused before any
        write, no BIOS call */
     card();

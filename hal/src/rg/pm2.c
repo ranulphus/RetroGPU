@@ -21,6 +21,7 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#include <stdlib.h>
 #include <string.h>
 
 #define ALIGN4K(x) (((x) + 4095u) & ~4095u)
@@ -32,6 +33,7 @@ rg_pm2_ctx rg_pm2;
 static struct pm2_mode cur;
 static rg_open hooks;
 static int found;                           /* 0 not yet, 1 found, -1 none, RG_PROBE_STOP its VGA off */
+static int first_frame, host_flip;          /* (the output off until the first frame's flip; DGL_PM2_SWAP=host) */
 static int mapped, graphics;
 static rg_info info;
 static rg_mode modes[MAX_MODES];
@@ -186,6 +188,13 @@ static int sync(void)
     return 0;
 }
 
+/* The swap: SuspendUntilFrameBlank through the FIFO (PM2FLIP's red phase on the card: 240 frames, its data in
+   ScreenBase's 8-byte units). The chip finishes the frame's writes, waits for the blank, shows the buffer, and holds
+   later frame buffer writes until then, while the host goes on. The swap until 2026-12-13 wrote ScreenBase from the
+   host at the blank, with the frame's last triangles maybe still queued: an unfinished frame shown (TI 4.4.2: "it is
+   possible for the host to update it, and for the buffer swap to happen, before PERMEDIA has completed rendering
+   the last frame"). DGL_PM2_SWAP=host: the host's flip, after a Sync. The first swap after an open waits for its
+   flip to be taken, then turns the output on: nothing stale or half-drawn is shown. */
 static int swap(int vsync)
 {
     uint32_t show, t0;
@@ -195,14 +204,29 @@ static int swap(int vsync)
         return 0;
     show = st.front_is_a ? st.back_off : st.front_off;
     t0 = sys_time_us();
-    if (hooks.wait)
-        hooks.wait();
-    (void)pm2_vsync_wait(100000u);          /* (the blank's start, then ScreenBase: taken within 31 us) */
-    (void)pm2_set_start(show);
-    while (pm2_start_pending() && !pm2_wait_over(&w, 50000u, PM2_POLLS_PER_US * 50000u))
-        ;
+    if (!host_flip && pm2_queue_start(show) == 0) {
+        if (first_frame) {
+            if (hooks.wait)
+                hooks.wait();
+            (void)pm2_sync(500000u);        /* (the suspension reached: then its flip waited out) */
+            while (pm2_queued_pending() && !pm2_wait_over(&w, 60000u, PM2_POLLS_PER_US * 60000u))
+                ;
+        }
+    } else {
+        if (hooks.wait)
+            hooks.wait();
+        (void)pm2_sync(500000u);            /* (the frame finished before it is shown) */
+        (void)pm2_vsync_wait(100000u);      /* (the blank's start, then ScreenBase: taken within 31 us) */
+        (void)pm2_set_start(show);
+        while (pm2_start_pending() && !pm2_wait_over(&w, 50000u, PM2_POLLS_PER_US * 50000u))
+            ;
+    }
     retrace_us += sys_time_us() - t0;
     st.front_is_a = !st.front_is_a;
+    if (first_frame) {
+        pm2_blank(0);                       /* (the first frame shown: the output on) */
+        first_frame = 0;
+    }
     return RG_SWAP_TARGET;
 }
 
@@ -304,6 +328,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     mapped = 1;
     graphics = 1;                           /* (about to leave text mode) */
+    pm2_keep_blank = 1;                     /* (blank until the first frame is drawn and shown: swap) */
     if (pm2_set_mode_ex(&cur, NULL) != 0) {
         if (pm2_dead)
             dead_error();
@@ -334,6 +359,15 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     (void)pm2_set_start(st.front_off);
+    first_frame = 1;
+    if (!st.double_buffer) {                /* (no swap to wait for: the cleared screen shown now) */
+        pm2_blank(0);
+        first_frame = 0;
+    }
+    {
+        const char *e = getenv("DGL_PM2_SWAP");
+        host_flip = e && !strcmp(e, "host");
+    }
     RG_INFO("DGL-PM2 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx (%s), textures %06lx..%06lx", st.width, st.height,
             st.bpp, st.pitch_px, (unsigned long)st.front_off, (unsigned long)st.back_off, (unsigned long)st.z_off,
             st.stencil_bits ? "Z15 + S1" : "Z16", (unsigned long)st.heap_off, (unsigned long)st.heap_end);
@@ -367,6 +401,8 @@ static void close_dev(void)
     st.active = 0;
     if (!mapped)
         return;
+    pm2_blank(1);                           /* (off at once: nothing of the program's or stale shown meanwhile; the
+                                               restore turns it on after the BIOS's mode 3) */
     pm2_3d_end();
     pm2_cursor_show(0);
     pm2_text_mode();
@@ -440,18 +476,18 @@ static void get_info(rg_info *i)
 /* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-PM2 line) */
 static void get_stats(rg_stats *s)
 {
-    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0;
+    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0, reads0;
     const uint32_t now = sys_time_us();
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
     s->timeouts = pm2_dead ? 1u : 0u;
     if (st.active && now - t_last >= 900000u) {
-        RG_ERR("DGL-PM2 tris=%lu words=%lu polls=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
+        RG_ERR("DGL-PM2 tris=%lu words=%lu polls=%lu fifo_reads=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
                (unsigned long)(pm2_3d_triangles - tris0), (unsigned long)(pm2_3d_words - words0),
-               (unsigned long)(pm2_wait_polls - polls0), (unsigned long)(pm2_wait_clocks - clocks0),
-               (unsigned long)((retrace_us - retrace0) / 1000));
+               (unsigned long)(pm2_wait_polls - polls0), (unsigned long)(pm2_fifo_reads - reads0),
+               (unsigned long)(pm2_wait_clocks - clocks0), (unsigned long)((retrace_us - retrace0) / 1000));
         t_last = now, tris0 = pm2_3d_triangles, words0 = pm2_3d_words, polls0 = pm2_wait_polls;
-        clocks0 = pm2_wait_clocks, retrace0 = retrace_us;
+        clocks0 = pm2_wait_clocks, retrace0 = retrace_us, reads0 = pm2_fifo_reads;
     }
 }
 

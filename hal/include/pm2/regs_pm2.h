@@ -223,6 +223,7 @@
 #define   PM2_LBF_DEPTH15         0x00000003u
 #define   PM2_LBF_STENCIL1        0x0000000Cu
 #define   PM2_LBRM_READ_DEST      0x00000400u   /* LBReadMode: read the destination (depth or stencil tests) */
+#define   PM2_LBRM_PATCH          0x00080000u   /* LBReadMode bit 19: patched addressing of the localbuffer */
 #define PM2_LB_WRITE_FORMAT     PM2_TAG(0x119)
 #define PM2_STENCIL_DATA        PM2_TAG(0x132)  /* bit 0 reference, 8 compare mask, 16 write mask */
 #define PM2_STENCIL             PM2_TAG(0x133)
@@ -233,6 +234,7 @@
 #define PM2_DZDY_DOM_U          PM2_TAG(0x13A)
 #define PM2_DZDY_DOM_L          PM2_TAG(0x13B)
 #define   PM2_FBRM_READ_DEST      0x00000400u   /* FBReadMode: read the destination (blending) */
+#define   PM2_FBRM_PATCH          0x00040000u   /* FBReadMode bit 18: patched addressing (mode, bits 25-26: 0 patch) */
 #define   PM2_DITHER_RGB          0x00000400u   /* DitherMode's ColorOrder RGB (bit 10) */
 #define   PM2_ABM_NO_ALPHA_BUFFER 0x00001000u   /* AlphaBlendMode: the destination's alpha reads 1 */
 #define   PM2_ABM_RGB             0x00002000u   /* AlphaBlendMode's ColorOrder RGB (bit 13) */

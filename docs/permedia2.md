@@ -893,3 +893,83 @@ pass.
 GTOWN's heap is now steady: no uploads a frame, one luminance fall-back in the run. It would cost three LUT loads
 (768 words) per lightmap draw, ~28 K words a frame. It's worth doing only if a game's heap is short with the
 three copies.
+
+## Speed, lines and mode switches (bdd749a on the tualatin, 2026-12-13; the owner watching)
+
+**What the run showed:**
+- GLQuake in an NDOS machine (GLOS's `pci_lfb_range` now knows the card): 5.95 fps.
+- GLBENCH: GCANY 10.99 fps, GTOWN 5.90. Conformance 16: 76/76.
+- The CPU alone (DOS-GL's software renderer into memory, same PC): GLQuake 3.37 fps, GCANY 7.12. The card is only
+  1.5-1.8x faster.
+- The owner saw three things:
+  - the speed;
+  - horizontal lines on walls and buildings, some flickering at different rows, others fixed on a texture and
+    moving with it;
+  - stale pictures at mode switches (a still frame of Canyon at the end of Toy Town, before text).
+
+### Where the time goes (A)
+- **The chip is the limit, not the host.** Every scene's DGL-PM2 line shows ~1.2-1.4 million polls of InFIFOSpace a
+  second, whatever its triangle count:
+  - GLQuake: ~2,500-7,700 chip triangles and ~100-280 K FIFO words a second;
+  - Canyon: ~12-14 K and ~480 K.
+  - At ~0.5 us a PCI read, the host spends most of each second waiting for room in the FIFO.
+- GLQuake's frame (~1 M pixels written at 640x480: the walls, their lightmap pass, the models) at 5.95 fps is
+  ~6 Mpixels a second. A Permedia 2 should texture several times faster.
+- **So the per-pixel work costs too much.** TI names two layouts for this:
+  - textures in subpatch mode ("improves the performance of typical texture mapping", TextureMapFormat bit 17);
+  - a patched localbuffer ("typically results in more efficient memory bandwidth utilization", LBReadMode
+    bit 19).
+  - Neither was used. SGRAM pages are 2 KB, and linear textures and depth break pages on every step down a span.
+- **PM2FILL (new)** measures the chip's rates case by case at 640x480x16, so the next run says which costs:
+  - big triangles flat, Gouraud, with depth (plain, patched);
+  - textured NEAREST and LINEAR, 1:1, minified 4:1, in perspective;
+  - RGB565, ARGB8888, CI8 through the LUT;
+  - minified with subpatch mode (picture wrong, time right);
+  - blended, fogged, all at once (GLQuake's lightmap pass), all with the localbuffer patched;
+  - the same with the host's FIFO waits changed (a pause between polls; waiting for 128 words of room);
+  - tiny triangles (set-up and host rates);
+  - the host's words a second and the cost of an InFIFOSpace read.
+- **DMA** (TI's DMAAddress/DMACount from DOS memory) wouldn't be the win:
+  - it would free the host while the chip works, but the host already waits most of the time;
+  - the gain is bounded by the host's share of a frame (maybe a fifth to a third), against the 3-4x the 20 fps
+    aim needs;
+  - in a GLOS machine its physical addresses need VDS.
+  - It stays for after PM2FILL, if the chip's rates turn out good and the host's work is what's left.
+- **Done meanwhile:**
+  - **The FIFO's room remembered** (`pm2_fifo_wait`): a reservation within the room last read, less what's been
+    reserved since, needs no read. That was one PCI read per triangle. The DGL-PM2 line counts `fifo_reads`;
+    the layer test's overrun check holds.
+  - `pm2_fifo_backoff_us` and `pm2_fifo_burst` (0 by default) are the FIFO variants PM2FILL tries.
+  - **`DGL_PM2_ZPATCH=1`** patches the localbuffer (`pm2_3d_lb_patch`; its block fills through the frame buffer
+    unit in patch mode 0). Only the chip touches the localbuffer, and the device's open fills it with one value,
+    so it's safe in any layout. It stays off until PM2FILL's z-patch cases say it pays.
+
+### The lines (B)
+Two causes found in TI's manual, both fixed:
+1. **Stale destination reads after reads were turned on** (TI 5.10.1): "Incorrect data can be read if reads are
+   enabled but the same data had just been written with reads disabled. To avoid this problem, a
+   WaitForCompletion command should be sent after enabling reads, but prior to the next primitive."
+   - Every blended pass after an opaque one did exactly that: GLQuake's lightmaps over its walls, Toy Town's over
+     its houses.
+   - The first spans of each such pass blended onto stale pixels. They sit fixed where the same draw order
+     repeats, and flicker where the timing doesn't.
+   - The layer now sends a WaitForCompletion after each FBReadMode (and LBReadMode) write that turns reads on.
+   - `pm2_3d_clear_rect` now turns the target's reads back on before its wait, not after.
+   - The layer test checks both, and that no wait is sent while reads stay on.
+2. **Unfinished frames shown** (TI 4.4.2): the swap wrote ScreenBase from the host at the blank, while the frame's
+   last triangles could still be queued: "it is possible for the host to update it, and for the buffer swap to
+   happen, before PERMEDIA has completed rendering the last frame".
+   - The swap is now **SuspendUntilFrameBlank through the FIFO** (PM2FLIP's red phase proved it on the card, its
+     data in ScreenBase's 8-byte units). The chip finishes the frame's writes, waits for the blank, shows the
+     buffer and holds later frame-buffer writes until then, while the host goes on.
+   - `DGL_PM2_SWAP=host` is the host's flip, now after a Sync.
+
+### Mode switches (C)
+- **At the open:** the mode set leaves the RAMDAC's output off (`pm2_keep_blank`, DACPowerDown).
+  - Both colour buffers and the localbuffer are cleared, as before.
+  - The output comes on only with the first frame: after the first swap's flip has been taken (a Sync, then
+    GPPending waited out, bounded).
+  - Single-buffered contexts come on at the open, cleared.
+- **At the close:** the output goes off at once (`pm2_blank(1)`), before the engine check and the restore. The
+  restore turns it on after the BIOS's mode 3, as before.
+- `test_pm2_mode` checks the kept blank, its release, and the restore's unblank.

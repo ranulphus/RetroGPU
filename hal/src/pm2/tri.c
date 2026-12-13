@@ -19,6 +19,9 @@
 float pm2_3d_xy_bias = 0.0f, pm2_3d_st_mul = 1.0f / 2048.0f, pm2_3d_st_bias = 0.0f, pm2_3d_colour_scale = 255.0f;
 int pm2_3d_st_texels = 1, pm2_3d_persp = 1, pm2_3d_tex_param = 2, pm2_3d_packed = 0, pm2_3d_flat_const = 0;
 int pm2_3d_subpixel = 1, pm2_3d_blend_type = -1, pm2_3d_lb_update_off = 0;
+int pm2_3d_lb_patch = 0, pm2_3d_tex_subpatch = 0;
+/* (the read enables last sent: a WaitForCompletion follows each that turns reads on, TI 5.10.1) */
+static int fb_reading = -1, lb_reading = -1;
 uint32_t pm2_3d_delta_mode, pm2_3d_draw_cmd, pm2_3d_triangles, pm2_3d_words;
 
 static struct {
@@ -130,6 +133,13 @@ static void send(const uint32_t (*p)[2], int n)
 static int fb_regs(uint32_t (*r)[2], int n)
 {
     R(PM2_FB_READ_MODE, st.fb_pp | (st.blend ? PM2_FBRM_READ_DEST : 0u));
+    /* (TI 5.10.1: "Incorrect data can be read if reads are enabled but the same data had just been written with
+       reads disabled": a WaitForCompletion after enabling reads, before the next primitive. A blended pass over what an
+       opaque one had just drawn (GLQuake's lightmaps over its walls) read stale pixels without it: the owner's
+       horizontal lines, 2026-12-13) */
+    if (st.blend && fb_reading != 1)
+        R(PM2_WAIT_FOR_COMPLETION, 0);
+    fb_reading = st.blend;
     R(PM2_FB_READ_PIXEL, st.bpp == 16 ? 1u : 2u);
     R(PM2_FB_WINDOW_BASE, st.fb_base);
     R(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
@@ -143,7 +153,10 @@ static int fb_regs(uint32_t (*r)[2], int n)
 static int lb_regs(uint32_t (*r)[2], int n)
 {
     const uint32_t fmt = st.stencil ? PM2_LBF_DEPTH15 | PM2_LBF_STENCIL1 : 0u;
-    R(PM2_LB_READ_MODE, st.lb_pp | (lb_reads() ? PM2_LBRM_READ_DEST : 0u));
+    R(PM2_LB_READ_MODE, st.lb_pp | (lb_reads() ? PM2_LBRM_READ_DEST : 0u) | (pm2_3d_lb_patch ? PM2_LBRM_PATCH : 0u));
+    if (lb_reads() && lb_reading != 1)  /* (the same for the localbuffer's reads, though TI says they're ordered) */
+        R(PM2_WAIT_FOR_COMPLETION, 0);
+    lb_reading = lb_reads();
     R(PM2_LB_READ_FORMAT, fmt);
     R(PM2_LB_WRITE_FORMAT, fmt);
     R(PM2_LB_WINDOW_BASE, st.lb_base);
@@ -177,7 +190,7 @@ static int tex_regs(uint32_t (*r)[2], int n)
     R(PM2_TEXTURE_ADDR_MODE, st.tam = 1u | (pm2_3d_persp ? 2u : 0u));
     R(PM2_TEXTURE_READ_MODE, 1u | (uint32_t)(t->wrap_s & 3) << 1 | (uint32_t)(t->wrap_t & 3) << 3
                              | (uint32_t)(t->lw & 15) << 9 | (uint32_t)(t->lh & 15) << 13 | (t->linear ? 1u << 17 : 0u));
-    R(PM2_TEXTURE_MAP_FORMAT, pp | tex_texel_size(t->fmt) << 19);
+    R(PM2_TEXTURE_MAP_FORMAT, pp | tex_texel_size(t->fmt) << 19 | (pm2_3d_tex_subpatch ? 1u << 17 : 0u));
     R(PM2_TEXTURE_DATA_FORMAT, (uint32_t)(t->fmt & 15) | (t->no_alpha ? 1u << 4 : 0u) | 1u << 5
                                | (uint32_t)(t->fmt >> 4 & 1) << 6 | (uint32_t)(t->alpha_map & 3) << 7);
     R(PM2_TEXTURE_BASE_ADDRESS, tex_base(t) & 0xFFFFFFu);
@@ -200,6 +213,7 @@ int pm2_3d_begin(void)
     int n = 0;
     if (pm2_dead || !pm2.r0)
         return -1;
+    fb_reading = lb_reading = -1;
     R(PM2_RASTERIZER_MODE, 0);          /* (BiasCoordinates 0 with the Delta: TI 5.2.5) */
     R(PM2_SCISSOR_MODE, 1);             /* (the user scissor: the target) */
     R(PM2_SCREEN_SIZE, 0x0FFF0FFFu);
@@ -242,7 +256,7 @@ int pm2_3d_target(uint32_t off, int pitch_px, int bpp, int w, int h)
     st.fb_base = off / (uint32_t)bytes, st.fb_pp = pp, st.bpp = bpp, st.w = (uint32_t)w, st.h = (uint32_t)h;
     st.cx0 = st.cy0 = 0, st.cx1 = w, st.cy1 = h;
     if (st.on) {
-        uint32_t r[8][2];
+        uint32_t r[12][2];
         int n = fb_regs(r, 0);
         send((const uint32_t (*)[2])r, n);
     }
@@ -284,7 +298,7 @@ void pm2_3d_stencil(int test, int func, int ref, int sfail, int dpfail, int dppa
 static void send_fb(void)
 {
     if (st.on) {
-        uint32_t r[8][2];
+        uint32_t r[12][2];
         int n = fb_regs(r, 0);
         send((const uint32_t (*)[2])r, n);
     }
@@ -543,7 +557,7 @@ void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixe
     if (depth && st.have_lb) {          /* (the localbuffer as a 16-bit frame buffer for the fill) */
         R(PM2_FB_WINDOW_BASE, st.lb_base);
         R(PM2_FB_READ_PIXEL, 1);
-        R(PM2_FB_READ_MODE, st.lb_pp);
+        R(PM2_FB_READ_MODE, st.lb_pp | (pm2_3d_lb_patch ? PM2_FBRM_PATCH : 0u));  /* (patch mode 0: the localbuffer's) */
         R(PM2_FB_HARD_WRITE_MASK, (z_mask & 0xFFFFu) * 0x00010001u);
         R(PM2_WAIT_FOR_COMPLETION, 0);
         R(PM2_FB_BLOCK_COLOR, (z & 0xFFFFu) * 0x00010001u);
@@ -553,8 +567,10 @@ void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixe
         R(PM2_FB_WINDOW_BASE, st.fb_base);
         R(PM2_FB_READ_PIXEL, st.bpp == 16 ? 1u : 2u);
     }
-    R(PM2_WAIT_FOR_COMPLETION, 0);      /* (before the next primitive reads the localbuffer: TI 5.5) */
     R(PM2_FB_READ_MODE, st.fb_pp | (st.blend ? PM2_FBRM_READ_DEST : 0u));
+    R(PM2_WAIT_FOR_COMPLETION, 0);      /* (after the reads are on again, before the next primitive reads the
+                                           localbuffer or the target: TI 5.5, 5.10.1) */
+    fb_reading = st.blend;
     R(PM2_FB_HARD_WRITE_MASK, st.wmask);
     R(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
     R(PM2_SCISSOR_MAX_XY, (uint32_t)st.cy1 << 16 | (uint32_t)st.cx1);
