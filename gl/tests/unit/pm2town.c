@@ -10,6 +10,13 @@
  * (pal: DGL_PM2_PAL=1, every colour blend's texture paletted.) After the frames: the colour copies made (three
  * channels, paletted, luminance) and each lightmap page's palette error (its own 256 colours against its texels).
  *
+ * The chip's triangles are rasterised for coverage and depth (Z16 = z x 65536, the test and write the back end
+ * set; the depth cleared each frame): the pixels a frame by the chip's state (textured or not, CI8 or 16-bit,
+ * blended, depth-tested), and from them a fill-bound frame time at PM2FILL's rates (50 and 83 MHz, tualatin
+ * 2026-12-13); and the lamps' glows as t_town.c draws them after the world (a halo facing the camera and, within 90,
+ * its pool on the ground 0.06 above it: GT_T_GLOW, ONE, ONE, depth tested, not written), their pixels covered and
+ * passing the depth test. Not replayed still: what moves, the sun, shadows, the vehicles' lamps.
+ *
  * The camera at N times along the story's keyed flight (12 s on, street level at its start, the overview at its
  * end), each as its own frame of a 640x480x16 context's heap. Per frame and in all: GL's triangles in, after fog's
  * splits, the class splits' roots, after the class splits, the passes, the slices, the chip's triangles, for each
@@ -125,7 +132,12 @@ uint32_t pm2_tex_bytes(const pm2_texture *t)
 }
 int pm2_tex_load(const pm2_texture *t, const void *texels) { (void)t, (void)texels; return 0; }
 int pm2_3d_begin(void) { return 0; }
-void pm2_3d_blend(int on, uint32_t op) { (void)on, (void)op; }
+static int st_blend, st_test, st_func, st_write, st_tex, st_ci8, replay_cat;
+static uint16_t zbuf[480][640];
+/* pixels a frame by the chip's state: [textured: 0 no, 1 16-bit, 2 CI8][blended][depth-tested]; and by replay_cat
+   (0 sky, 1 base, 2 lightmap, 3 halo, 4 pool): covered, passing the depth test */
+static double px_state[3][2][2], px_cat[5][2];
+void pm2_3d_blend(int on, uint32_t op) { (void)op, st_blend = on != 0; }
 void pm2_3d_chroma(int mode, uint32_t lo, uint32_t hi, int reject) { (void)mode, (void)lo, (void)hi, (void)reject; }
 void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixel, uint32_t colour_mask, int depth,
                        uint32_t z, uint32_t z_mask)
@@ -134,7 +146,7 @@ void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixe
     (void)z_mask;
 }
 void pm2_3d_clip(int x0, int y0, int x1, int y1) { (void)x0, (void)y0, (void)x1, (void)y1; }
-void pm2_3d_depth(int test, int func, int write) { (void)test, (void)func, (void)write; }
+void pm2_3d_depth(int test, int func, int write) { st_test = test, st_func = func, st_write = write; }
 void pm2_3d_dither(int on) { (void)on; }
 void pm2_3d_fog(int on, uint32_t rgb) { (void)on, (void)rgb; }
 void pm2_3d_lut(int first, const uint32_t *argb, int n) { (void)first, (void)argb, (void)n; }
@@ -150,10 +162,56 @@ int pm2_3d_target(uint32_t off, int pitch_px, int bpp, int w, int h)
     return 0;
 }
 static unsigned long tex_sends;
-void pm2_3d_texture(const pm2_texture *t) { (void)t, tex_sends++; }
+void pm2_3d_texture(const pm2_texture *t) { tex_sends++, st_tex = t != NULL, st_ci8 = t && t->fmt == PM2_TF_CI8; }
 void pm2_3d_write_mask(uint32_t raw) { (void)raw; }
 int pm2_3d_zbuf(uint32_t off, int pitch_px, int stencil) { (void)off, (void)pitch_px, (void)stencil; return 0; }
-int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c) { (void)a, (void)b, (void)c; return 0; }
+static int zpass(uint32_t z, uint32_t d)
+{
+    switch (st_func) {
+    case PM2_Z_NEVER: return 0;
+    case PM2_Z_LESS: return z < d;
+    case PM2_Z_EQUAL: return z == d;
+    case PM2_Z_LEQUAL: return z <= d;
+    case PM2_Z_GREATER: return z > d;
+    case PM2_Z_NOTEQUAL: return z != d;
+    case PM2_Z_GEQUAL: return z >= d;
+    default: return 1;
+    }
+}
+
+/* (coverage at pixel centres, the top-left rule loosely; z linear in screen space as the chip's) */
+int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
+{
+    const float area = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
+    int x0, x1, y0, y1, x, y, cov = 0, pass = 0;
+    if (area == 0)
+        return 0;
+    x0 = (int)floorf(fminf(a->x, fminf(b->x, c->x))), x1 = (int)ceilf(fmaxf(a->x, fmaxf(b->x, c->x)));
+    y0 = (int)floorf(fminf(a->y, fminf(b->y, c->y))), y1 = (int)ceilf(fmaxf(a->y, fmaxf(b->y, c->y)));
+    x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0, x1 = x1 > 640 ? 640 : x1, y1 = y1 > 480 ? 480 : y1;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            const float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            const float w0 = ((b->x - px) * (c->y - py) - (c->x - px) * (b->y - py)) / area;
+            const float w1 = ((c->x - px) * (a->y - py) - (a->x - px) * (c->y - py)) / area;
+            const float w2 = 1.0f - w0 - w1;
+            float zf;
+            uint32_t z;
+            if (w0 < 0 || w1 < 0 || w2 < 0)
+                continue;
+            cov++;
+            zf = w0 * a->z + w1 * b->z + w2 * c->z;
+            z = zf <= 0 ? 0u : zf >= 65535.0f / 65536.0f ? 65535u : (uint32_t)(zf * 65536.0f);
+            if (st_test && !zpass(z, zbuf[y][x]))
+                continue;
+            pass++;
+            if (st_test && st_write)
+                zbuf[y][x] = (uint16_t)z;
+        }
+    px_state[st_tex ? 1 + st_ci8 : 0][st_blend][st_test] += cov;
+    px_cat[replay_cat][0] += cov, px_cat[replay_cat][1] += pass;
+    return 0;
+}
 
 /* ---- The pack (glbench/gtown.h's layout) --------------------------------------------------------------------- */
 typedef struct { float pos[3], nrm[3]; uint8_t rgba[4]; float uv0[2], uv1[2]; } gt_vtx;
@@ -391,6 +449,64 @@ static int base_tex(int mat)
     }
 }
 
+typedef struct { float pos[3]; uint8_t rgba[4]; float ground; } gt_lamp;
+static const gt_lamp *lamps;
+static uint32_t nlamps;
+
+/* t_town.c's sprite: a quad round c along rx (w) and ry (h), uv 0..1, its colour */
+static void sprite(const float *ctr, const float *rx, const float *ry, float w, float h, const uint8_t *rgb)
+{
+    static const int tri[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+    dgl_cvtx q[4];
+    int k, j;
+    for (k = 0; k < 4; k++) {
+        const float sx = (k == 1 || k == 2) ? 1.0f : -1.0f, sy = k >= 2 ? 1.0f : -1.0f;
+        float p[4], e[4], cl[4];
+        for (j = 0; j < 3; j++)
+            p[j] = ctr[j] + rx[j] * sx * w + ry[j] * sy * h;
+        p[3] = 1;
+        xform(view, p, e), xform(proj, e, cl);
+        memset(&q[k], 0, sizeof q[k]);
+        q[k].x = cl[0], q[k].y = cl[1], q[k].z = cl[2], q[k].w = cl[3];
+        q[k].r = rgb[0] / 255.0f, q[k].g = rgb[1] / 255.0f, q[k].b = rgb[2] / 255.0f, q[k].a = 1;
+        q[k].s = sx > 0 ? 1.0f : 0.0f, q[k].t = sy > 0 ? 0.0f : 1.0f, q[k].eye_d = -e[2];
+    }
+    if (!tb_begin())
+        return;
+    for (k = 0; k < 2; k++)
+        tb_triangle(&q[tri[k][0]], &q[tri[k][1]], &q[tri[k][2]], &q[tri[k][2]]);
+    tb_end();
+}
+
+/* the street lamps' glows as t_town.c draws them: a halo (1.7) facing the camera, and its pool (5.5) on the ground
+   within 90; ONE, ONE of GT_T_GLOW, depth tested, not written, culled as the rest */
+static void glows(const float *eye, float fog_start, float fog_end)
+{
+    static const float zero[3] = { 0, 0, 0 }, gx[3] = { 1, 0, 0 }, gz[3] = { 0, 0, 1 };
+    const float rx[3] = { view[0], view[4], view[8] }, ry[3] = { view[1], view[5], view[9] };
+    uint32_t k;
+    for (k = 0; k < nlamps; k++) {
+        const gt_lamp *lp = &lamps[k];
+        const float dx = lp->pos[0] - eye[0], dy = lp->pos[1] - eye[1], dz = lp->pos[2] - eye[2];
+        const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        float fade = 1.0f - (d - fog_start) / (fog_end - fog_start), g[3];
+        uint8_t c[3];
+        fade = (fade > 1 ? 1 : fade < 0 ? 0 : fade) * 0.9f;
+        c[0] = (uint8_t)(lp->rgba[0] * fade), c[1] = (uint8_t)(lp->rgba[1] * fade), c[2] = (uint8_t)(lp->rgba[2] * fade);
+        state(&texs[GT_T_GLOW], GL_ONE, GL_ONE, 0, 1, 0, 0, 1, zero);
+        replay_cat = 3;
+        sprite(lp->pos, rx, ry, 1.7f, 1.7f, c);
+        if (d < 90.0f) {
+            const float k2 = fade * (d < 60.0f ? 1.0f : (90.0f - d) / 30.0f);
+            g[0] = lp->pos[0], g[1] = lp->ground + 0.06f, g[2] = lp->pos[2];
+            c[0] = (uint8_t)(185 * k2), c[1] = (uint8_t)(132 * k2), c[2] = (uint8_t)(66 * k2);
+            replay_cat = 4;
+            sprite(g, gz, gx, 5.5f, 5.5f, c);
+        }
+    }
+    replay_cat = 0;
+}
+
 static void town_frame(float t)
 {
     static const float zero[3] = { 0, 0, 0 }, white[3] = { 1, 1, 1 }, haze[3] = { 0.8f, 0.7f, 0.6f };
@@ -402,6 +518,8 @@ static void town_frame(float t)
     look(eye, at);
     persp(fovy, 640.0f / 480.0f, 1.0f, 900.0f);
     rg_pm2.front_is_a ^= 1;                     /* (the swap: a new frame for the heap) */
+    memset(zbuf, 0xFF, sizeof zbuf);            /* (the depth cleared to its far end) */
+    replay_cat = 0;
     /* the sky round the eye: its dome (colours), then its clouds (blended by alpha), no depth, no cull, no fog */
     for (pass = 0; pass < 2; pass++)
         for (c = sky_cell; c < sky_cell + nsky; c++) {
@@ -438,6 +556,7 @@ static void town_frame(float t)
                 if (pass == 1 && !lit)
                     continue;
                 at_on = b->material == GT_M_PROPS;
+                replay_cat = pass == 1 ? 2 : 1;
                 if (pass == 1) {
                     state(&texs[first_page + (uint32_t)cell->page], GL_DST_COLOR, GL_ZERO, 0, 1, fogged, fog_start,
                           fog_end, white);
@@ -449,6 +568,7 @@ static void town_frame(float t)
                 at_on = 0;
             }
     }
+    glows(eye, fog_start, fog_end);
 }
 
 static void say_cuts(const char *what, const pm2_cuts *c, double frames)
@@ -502,6 +622,8 @@ int main(int argc, char **argv)
     verts = (const gt_vtx *)section("GTVX", NULL);
     idx = (const uint16_t *)section("GTIX", NULL);
     im = section("GTIM", &sz);
+    lamps = (const gt_lamp *)section("GTLA", &sz);
+    nlamps = lamps ? sz / (uint32_t)sizeof(gt_lamp) : 0;
     texs = (dgl_texture *)calloc(nimages, sizeof *texs);
     for (i = 0; i < (int)nimages; i++)
         make_texture(&texs[i], (const gt_image *)im + i, im);
@@ -565,6 +687,32 @@ int main(int argc, char **argv)
             printf("uploads %lu in all; texture sends %.0f a frame; colour copies: lum_falls %lu, paletted %lu\n",
                    (unsigned long)(uploads_ - up0), (double)tex_sends / frames, (unsigned long)lum_falls,
                    (unsigned long)pal_copies);
+        }
+        /* the pixels a frame by the chip's state, and a fill-bound frame time at PM2FILL's rates (the back end's
+           fill_rate50 and fill_gain83: the tualatin 2026-12-13) */
+        {
+            static const double (*const r50)[2][2] = fill_rate50, (*const gain)[2][2] = fill_gain83;
+            static const char *const tk[3] = { "untextured", "16-bit", "CI8" };
+            double ms50 = 0, ms83 = 0, all = 0;
+            int a2, b2, c2;
+            printf("pixels a frame by the chip's state (fill-bound ms at 50 / 83 MHz):\n");
+            for (a2 = 0; a2 < 3; a2++)
+                for (b2 = 0; b2 < 2; b2++)
+                    for (c2 = 0; c2 < 2; c2++) {
+                        const double px = px_state[a2][b2][c2] / frames;
+                        const double m50 = px / (r50[a2][b2][c2] * 1000.0), m83 = m50 / gain[a2][b2][c2];
+                        if (px < 1)
+                            continue;
+                        printf("  %-10s %-8s %-9s %9.0f px  %6.1f / %6.1f ms\n", tk[a2], b2 ? "blended" : "opaque",
+                               c2 ? "depth" : "no depth", px, m50, m83);
+                        ms50 += m50, ms83 += m83, all += px;
+                    }
+            printf("  in all     %9.0f px (%.2f screens)  %6.1f / %6.1f ms: %.1f / %.1f fps at most (not replayed: "
+                   "what moves, the sun, shadows)\n", all, all / (640.0 * 480.0), ms50, ms83, 1000.0 / ms50,
+                   1000.0 / ms83);
+            printf("lamps' glows a frame: halos %.0f px covered, %.0f past the depth test; pools %.0f covered, %.0f "
+                   "past it\n", px_cat[3][0] / frames, px_cat[3][1] / frames, px_cat[4][0] / frames,
+                   px_cat[4][1] / frames);
         }
         /* each page's palette: its 256 colours against its level 0's texels (mean and worst over the channels) */
         for (i = (int)first_page; i < ntexs; i++) {

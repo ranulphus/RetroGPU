@@ -1296,3 +1296,66 @@ of soak read as 51. The seconds now run from each one's start, and the END line 
 names stopped before 28b843e's new PM2_W_CLEAR, so it printed through a pointer read past the table's end. The
 table now names every kind (a build-time check against PM2_W_KINDS), and a kind past it prints by number. The
 clear itself writes only within `pm2.fb`, which `pm2_map` maps whole (vram_bytes) for every probe and the device.
+
+## 7155cfc on the tualatin (2026-12-13): the colour back; where Toy Town's time goes; the glows
+
+**The runs (50 MHz):**
+- PM2MODE: passes, with no fault.
+- Conformance 16: 76/76.
+- GTOWN against OSMesa:
+  - The warm light is back: mean |diff| 5.7–7.7, at most 9.8% of pixels off (from 21%).
+  - There's no colour noise at the lightmaps' texel edges, so **the chip looks a CI8 texel up in the LUT before it
+    filters.**
+  - fps 4.26 (from 6.31): pal_copies 80, uploads 201, evictions 167.
+  - With DGL_PM2_PAL=1: frames identical, 4.24 fps, pal_copies 49, uploads 75, evictions 40.
+  - Still different: the lamp's pool is weaker and pinker, the headlights' glows are fainter, and the pavement is
+    sharper than the reference.
+
+**Now the defaults:**
+- **Colour blends' colour textures paletted always.** The frames are identical, a third of the heap, and fewer
+  uploads. `DGL_PM2_PAL=0` gives the three channel copies where they fit.
+- **Opaque grey RGB textures as CI8 through the luminance LUT.** That's 8 bits in every channel where RGB565 kept 5
+  in red and blue, at 1 byte a texel, at tex-ci8's rate (24.0 against tex-lin's 18.9 Mpixels/s). Toy Town's glow
+  texture is one; its faint edges were the 5-bit channels' first loss. `DGL_PM2_GREYCI8=0` gives the old way.
+- test_pm2be: grey RGB as CI8, plain and as ONE, ONE, within 2 of 255.
+
+**pm2town now rasterises the chip's triangles** (coverage and Z16, the back end's depth state, the depth cleared
+each frame).
+- It counts the pixels a frame by the chip's state and gives a fill-bound frame time at PM2FILL's rates.
+- It also replays the street lamps' glows as t_town.c draws them: the halo, and within 90 its pool 0.06 above the
+  ground.
+
+| Toy Town (static world, 8 frames of the keyed flight) | Pixels a frame | ms at 50 MHz | ms at 83 MHz |
+|---|---|---|---|
+| untextured (the sky), no depth | 271 K | 5.5 | 3.3 |
+| textured opaque, depth (the base pass) | 322 K | 21.3 | 15.6 |
+| textured blended (clouds, props) | 68 K | 5.5 | 3.9 |
+| CI8 blended, depth (the three lightmap passes and the glows) | 905 K | 85.4 | 58.9 |
+| **in all** | 1.54 M (5.0 screens) | **115** (8.7 fps) | **80** (12.5 fps) |
+
+- The three lightmap passes are three quarters of the fill. The card's 235 ms a frame (4.26 fps) is about twice the
+  static world's fill floor. The rest is what moves (vehicles, people, trees), shadows, setup and the host. The
+  back end now prints a `DGL-PM2FILL` line once a second (pixels a frame by state, fill-bound ms at 50 and 83 MHz,
+  and the ms a frame took), so the card's runs give the real split.
+- **The pools pass the depth test** in the replay: 17.5 K of 19.2 K pixels a frame (the halos 9.2 K of 9.7 K). So
+  Z16 doesn't hide them.
+  - What made them faint: the glow texture at RGB565 (fixed above), and a 16-bit frame buffer adding dim light
+    (5 bits of red and blue; OSMesa's reference has 8).
+  - The pool's "pinker" is its orange over a lit pavement that's itself pinker than the reference's.
+  - The headlights are on the vehicles, which aren't replayed.
+
+**Coloured light can't be fewer than three passes on this chip.** No blend multiplies by the destination's colour.
+Each channel's product is dst x (1 - a) through write masks, with a the LUT's (1 - channel).
+- One pass is exact only where the texels under a triangle are grey, and Toy Town's sunset pages are coloured
+  throughout (chroma ~48).
+- Splitting luminance from chroma doesn't remove a pass, since factors above 1 can't be applied.
+- The lightmap pass needs its depth test, because it follows the cells' base passes.
+- So for Toy Town the levers are:
+  - the clock: ×1.45 on the blended passes;
+  - `DGL_PM2_MODULATE=lum`: one grey pass, 6.3 fps at 50 MHz, the colour lost;
+  - fewer pixels: a smaller mode.
+
+**The pavement's sharpness** is the per-triangle level. A large floor triangle takes its centroid's level for its
+far end too. The reference's per-pixel mipmapping blurs there.
+- The slices that fixed it drew the lines (SPLIT=0 is the default).
+- A coarser per-triangle choice (the far vertex's level) would trade the near end's detail. It's not changed here.

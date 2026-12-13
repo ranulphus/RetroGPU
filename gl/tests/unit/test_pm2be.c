@@ -703,6 +703,7 @@ void unit_run(void)
     dgl_gl.shade_model = GL_SMOOTH;
     dgl_vram_init(4096, sizeof vram);
     install();
+    pal_force = 0;                      /* (the three channel copies first; the paletted copy below) */
 
     /* Flat alpha: SRC_ALPHA, ONE_MINUS_SRC_ALPHA with alpha 0 to 1 across, sliced to 1/32 (half a slice: 4 of 255) */
     e = draw(tri_a, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_MODULATE, 0, 1, &twice);
@@ -750,8 +751,8 @@ void unit_run(void)
     CHECK(e <= 5.0f);
     if (e > 5.0f) fprintf(stderr, "textured ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
 
-    /* The same through a paletted copy (DGL_PM2_PAL=1: as the heap short makes it): one CI8 map, the LUT the palette's
-       channel a pass; the 16 x 16's colours within the palette's RGB555 cells */
+    /* The same through a paletted copy (the default; DGL_PM2_PAL=0 gave the three copies above): one CI8 map, the LUT
+       the palette's channel a pass; the 16 x 16's colours within the palette's RGB555 cells */
     pal_force = 1;
     texture(DGL_IF_RGB, GL_RGB8, 0);
     e = draw(tri_white, GL_ZERO, GL_SRC_COLOR, GL_REPLACE, 1, 3, &twice);
@@ -772,6 +773,17 @@ void unit_run(void)
     CHECK(e <= 5.0f);
     if (e > 5.0f) fprintf(stderr, "paletted ONE, 1-SRC_COLOR: worst %.1f\n", (double)e);
     pal_force = 0;
+
+    /* An opaque grey RGB texture: CI8 through the luminance LUT (8 bits a channel), drawn plain and as a glow */
+    texture(DGL_IF_RGB, GL_RGB8, 1);
+    e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 2.0f);
+    CHECK(gltex.be && ((xtex *)gltex.be)->lvl[0].fmt == PM2_TF_CI8 && ((xtex *)gltex.be)->lut == LK_L);
+    if (e > 2.0f) fprintf(stderr, "grey RGB as CI8 (MODULATE): worst %.1f\n", (double)e);
+    texture(DGL_IF_RGB, GL_RGB8, 1);
+    e = draw(tri_a, GL_ONE, GL_ONE, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 2.0f);
+    if (e > 2.0f) fprintf(stderr, "grey RGB as CI8 (ONE, ONE): worst %.1f\n", (double)e);
 
     /* Toy Town's glows: ONE, ONE of an RGB texture under coloured vertices (MODULATE), one pass through 81 with the
        source's alpha 0 */

@@ -86,7 +86,11 @@ enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM, UP_PAL };
 
 static unsigned stamp, frame;           /* (frame: a count of the device's swaps, or of depth clears single-buffered) */
 static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls, pal_copies;
-static int pal_force;                   /* DGL_PM2_PAL=1: every colour blend's colour texture paletted (A/B, tests) */
+static int pal_force = 1;               /* every colour blend's colour texture paletted (the default since GTOWN's
+                                           frames came out identical with it, its uploads 75 against 201: tualatin
+                                           2026-12-13); DGL_PM2_PAL=0: three channel copies where they fit */
+static int grey_ci8 = 1;                /* opaque grey RGB textures as CI8 through the luminance LUT (8 bits a channel,
+                                           1 byte a texel); DGL_PM2_GREYCI8=0: as 16-bit */
 static uint8_t *pal_map;                /* (the palette being written: RGB555 to its index) */
 /* Where the pieces come from, by the draw's kind (0 plain, 1 a colour blend's passes, 2 blended by alpha): GL's
    triangles in, after fog's splits, the fans' triangles (the class splits' roots), after the class splits (level,
@@ -449,6 +453,12 @@ static xtex *prepare(dgl_texture *t, int chan)
         free(ex);
     }
     dgl_level_rgba_done();
+    if (grey_ci8 && !pal && lut == LK_NONE && fmt != PM2_TF_CI8 && x->grey && !x->has_alpha) {
+        /* (an opaque grey texture: its luminance as CI8 through the luminance LUT, 8 bits where RGB565 kept 5 in red
+           and blue: Toy Town's glow, its faint edges, 2026-12-13) */
+        fmt = PM2_TF_CI8, lut = LK_L;
+        (void)lay_out(x->lvl, x->levels, fmt, lw - skip > 0 ? lw - skip : 0, lh - skip > 0 ? lh - skip : 0, 0);
+    }
     x->mm = mipmapped(t->min_filter);
     x->lut = lut;
     x->ifc = pal ? DGL_IF_RGBA : l0->ifc;
@@ -1297,6 +1307,47 @@ static void svlerp(sv *o, const sv *p, const sv *q, float s)
     o->v = qs != 0 ? (p->v * qp + q->v * qq) / qs : p->v + (q->v - p->v) * s;
 }
 
+/* ---- Fill accounting: each chip triangle's pixels on the screen by the chip's state, and the frame's fill-bound
+   time at PM2FILL's rates (Mpixels/s, the tualatin 2026-12-13 at 50 MHz; the 83 MHz gains measured likewise):
+   [texture: 0 none, 1 16-bit or 32-bit, 2 CI8][blended][depth-tested]. Untextured: z 45.0 / flat 49.4; 16-bit:
+   tex-z 15.1 / tex-lin 18.9; CI8: those x 24.0 / 18.9; blended: all 10.6 with depth, blend 14.1 without. A floor:
+   texture cache misses (minification), setup and the host aren't in it. DGL-PM2FILL once a second. */
+static const double fill_rate50[3][2][2] = { { { 49.4, 45.0 }, { 49.4, 45.0 } }, { { 18.9, 15.1 }, { 14.1, 10.6 } },
+                                             { { 24.0, 19.2 }, { 14.1, 10.6 } } };
+static const double fill_gain83[3][2][2] = { { { 1.65, 1.65 }, { 1.65, 1.65 } }, { { 1.37, 1.37 }, { 1.42, 1.45 } },
+                                             { { 1.55, 1.55 }, { 1.42, 1.45 } } };
+static double fill_px[3][2][2];
+
+/* (a triangle's area within the screen: clipped to it, Sutherland-Hodgman) */
+static double screen_area(const pm2_vertex *t)
+{
+    float a[9][2], b[9][2];
+    int n = 3, m, i, e;
+    double s = 0;
+    for (i = 0; i < 3; i++)
+        a[i][0] = t[i].x, a[i][1] = t[i].y;
+    for (e = 0; e < 4 && n; e++) {
+        const int ax = e & 1;
+        const float lim = e < 2 ? 0.0f : ax ? (float)rg_pm2.height : (float)rg_pm2.width;
+        m = 0;
+        for (i = 0; i < n; i++) {
+            const float *p = a[i], *q = a[(i + 1) % n];
+            const int pin = e < 2 ? p[ax] >= lim : p[ax] <= lim, qin = e < 2 ? q[ax] >= lim : q[ax] <= lim;
+            if (pin)
+                b[m][0] = p[0], b[m][1] = p[1], m++;
+            if (pin != qin && m < 9) {
+                const float k = (lim - p[ax]) / (q[ax] - p[ax]);
+                b[m][0] = p[0] + (q[0] - p[0]) * k, b[m][1] = p[1] + (q[1] - p[1]) * k, m++;
+            }
+        }
+        memcpy(a, b, sizeof a[0] * (size_t)m), n = m;
+    }
+    for (i = 1; i + 1 < n; i++)
+        s += ((double)a[i][0] - a[0][0]) * ((double)a[i + 1][1] - a[0][1])
+             - ((double)a[i + 1][0] - a[0][0]) * ((double)a[i][1] - a[0][1]);
+    return fabs(s) * 0.5;
+}
+
 /* A convex polygon of sent vertices with one alpha: the alpha test (the host's on ga, or the chroma test's bounds
    for it), then its fan */
 static void strip(const sv *p, int n, float al, float ga)
@@ -1322,6 +1373,8 @@ static void strip(const sv *p, int n, float al, float ga)
         }
         (void)pm2_tri(&t[0], &t[1], &t[2]);
         pieces++, cut->chip++;
+        fill_px[sent_maps ? (sent_maps[sent_level < 0 ? 0 : sent_level].fmt == PM2_TF_CI8 ? 2 : 1) : 0]
+               [op_of(recipe) != 0][dgl_gl.depth_test && rg_pm2.depth_bits] += screen_area(t);
     }
 }
 
@@ -1908,7 +1961,8 @@ static void install(void)
     if (e && *e >= '0' && *e <= '4')
         split_depth = *e - '0';
     lum_only = m && !strcmp(m, "lum");
-    pal_force = getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '1';
+    pal_force = !(getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '0');
+    grey_ci8 = !(getenv("DGL_PM2_GREYCI8") && *getenv("DGL_PM2_GREYCI8") == '0');
     pm2_3d_lb_patch = zp && *zp == '1';     /* (the localbuffer patched: PM2FILL's z-patch cases say whether it pays) */
     if (pm2_3d_begin() != 0)
         warn_once(5, "the 3D state couldn't be sent: nothing will be drawn");
@@ -2030,6 +2084,37 @@ static void stats(dgl_be_stats *s)
                     (unsigned long)(pal_copies - pc0), (unsigned long)(pieces - p0));
             t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
             pc0 = pal_copies;
+            {
+                /* (the pixels and the fill-bound time a frame, against the time a frame took) */
+                static double was[3][2][2];
+                static uint32_t f_was, t_was;
+                double ms = 0, ms83 = 0, mpx = 0;
+                int a2, b2, c2;
+                const uint32_t nf = frame - f_was;
+                for (a2 = 0; a2 < 3; a2++)
+                    for (b2 = 0; b2 < 2; b2++)
+                        for (c2 = 0; c2 < 2; c2++) {
+                            const double px = fill_px[a2][b2][c2] - was[a2][b2][c2];
+                            ms += px / (fill_rate50[a2][b2][c2] * 1000.0), mpx += px / 1e6;
+                            ms83 += px / (fill_rate50[a2][b2][c2] * fill_gain83[a2][b2][c2] * 1000.0);
+                        }
+                if (nf && t_was)
+                    DGL_ERR("DGL-PM2FILL frames=%lu mpix=%.2f a frame %.0f K px (%.2f screens), fill-bound %.1f ms at 50 MHz "
+                            "(%.1f at 83); took %.1f ms: untextured %.0f K, textured %.0f K (blended %.0f K), CI8 %.0f K "
+                            "(blended %.0f K)", (unsigned long)nf, mpx, mpx * 1000.0 / nf,
+                            mpx * 1e6 / nf / ((double)rg_pm2.width * rg_pm2.height), ms / nf,
+                            ms83 / nf, (double)(now - t_was) / 1000.0 / nf,
+                            (fill_px[0][0][0] + fill_px[0][0][1] + fill_px[0][1][0] + fill_px[0][1][1] - was[0][0][0]
+                             - was[0][0][1] - was[0][1][0] - was[0][1][1]) / 1000.0 / nf,
+                            (fill_px[1][0][0] + fill_px[1][0][1] + fill_px[1][1][0] + fill_px[1][1][1] - was[1][0][0]
+                             - was[1][0][1] - was[1][1][0] - was[1][1][1]) / 1000.0 / nf,
+                            (fill_px[1][1][0] + fill_px[1][1][1] - was[1][1][0] - was[1][1][1]) / 1000.0 / nf,
+                            (fill_px[2][0][0] + fill_px[2][0][1] + fill_px[2][1][0] + fill_px[2][1][1] - was[2][0][0]
+                             - was[2][0][1] - was[2][1][0] - was[2][1][1]) / 1000.0 / nf,
+                            (fill_px[2][1][0] + fill_px[2][1][1] - was[2][1][0] - was[2][1][1]) / 1000.0 / nf);
+                memcpy(was, fill_px, sizeof was);
+                f_was = frame, t_was = now;
+            }
             p0 = pieces;
             {
                 static const char *const kind[3] = { "plain", "colour", "alpha" };
