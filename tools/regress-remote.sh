@@ -8,7 +8,8 @@
 # It sends COMMIT (default HEAD; uncommitted changes are not sent), keeps in
 # step on the other machine what the tiers read (the toolchains, the emulator
 # build and its ROMs, the fixtures, traces and game images, DOS-GL's mirrors
-# and its ports' local repositories, GLOS's headers: rsync, so only changes
+# and its ports' local repositories, GLOS's headers, and for DOS-Ports' builds
+# dgk and GLOS's FM driver and SDK sources: rsync, so only changes
 # travel), runs the tier there inside the dev container with the whole home
 # mounted (nothing is built on that machine's own system), and brings the
 # logs back to out/regress-remote/. Exit status: the tier's.
@@ -40,12 +41,14 @@ optdir() { show config.mk | sed -n "s|^$1 *?= *\$(HOME)/||p"; }
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)"
        .cache/mga-glide/86box/roms .cache/mga-glide/fixtures .cache/mga-glide/traces .cache/mga-glide/loopa
        .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors
-       DOS-Ports GLOS/include DOSGAMES)
+       DOS-Ports GLOS/include DOSGAMES
+       dgk GLOS/kernel/drv GLOS/kernel/include GLOS/sdk)   # (DOS-Ports' check-deps: dgk, and GLOS's FM driver and
+                                                           # sdk/libglos that dgk's libraries build from; never GLOS-gate)
 [ -x "$HOME/.cache/mga-glide/86box/bin/86Box-$key" ] && paths+=(".cache/mga-glide/86box/bin/86Box-$key")
 present=()
 for p in "${paths[@]}"; do [ -e "$HOME/$p" ] && present+=("$p"); done
 echo "regress-remote: syncing ${#present[@]} paths to $host"
-( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude /DOS-Ports/build --exclude /DOS-Ports/out \
+( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude /DOS-Ports/build --exclude /DOS-Ports/out --exclude /dgk/build \
     --exclude /DOS-Ports/dist "${present[@]}" "$host:" )
 
 # ---- the commit, checked out there --------------------------------------------
