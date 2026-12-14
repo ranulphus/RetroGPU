@@ -2329,6 +2329,37 @@ static void stats(dgl_be_stats *s)
     }
 }
 
+/* (D10) The window's depths, GL's rows up (glReadPixels of GL_DEPTH_COMPONENT, depth copies: conform t80): the
+   localbuffer at the device's z_off, linear, rows top down at the colour buffers' pitch in pixels, two bytes a pixel;
+   Z16 read back over 65535 (the chip's z x 65536, clamped), or with the one-bit stencil Z15 (bits 0-14) over 32767.
+   Read through the aperture after a sync. DGL_COLD: after the drawing code, which keeps its addresses */
+static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
+{
+    const int z15 = rg_pm2.stencil_bits != 0;
+    const uint32_t pitch = (uint32_t)rg_pm2.pitch_px * 2u;
+    uint32_t zmax = z15 ? 0x7FFFu : 0xFFFFu;
+    int r, c;
+    if (pm2_3d_lb_patch)
+        warn_once(25, "depths read back from a patched localbuffer (DGL_PM2_ZPATCH): read as linear, wrong");
+    __asm__("" : "+r"(zmax));                   /* (no floating-point constants in this file's hot text) */
+    dgl_sync();
+    for (r = 0; r < h; r++) {
+        const int sy = rg_pm2.height - 1 - (y + r);
+        const volatile uint16_t *row = NULL;
+        if ((r & 15) == 15)
+            dgl_yield_maybe(0);
+        if (rg_pm2.depth_bits && sy >= 0 && sy < rg_pm2.height)
+            row = (const volatile uint16_t *)(pm2.fb + rg_pm2.z_off + (uint32_t)sy * pitch);
+        for (c = 0; c < w; c++) {
+            const int sx = x + c;
+            float v = 0;
+            if (row && sx >= 0 && sx < rg_pm2.width)
+                v = (float)((double)(row[sx] & zmax) / (double)zmax);
+            out[(size_t)r * (size_t)w + (size_t)c] = v;
+        }
+    }
+}
+
 const dgl_backend dgl_pm2_backend = {
     .name = "pm2",
     .dev = &rg_pm2_device,
@@ -2343,4 +2374,5 @@ const dgl_backend dgl_pm2_backend = {
     .tex_store = tex_store,
     .tex_change = NULL,
     .stats = stats,
+    .read_depth = read_depth,
 };

@@ -87,13 +87,17 @@ static int verify(uint32_t cfg, uint32_t boot, uint32_t khz)
 static uint32_t found_mem_config, found_boot;
 
 /* (each Count read between two reads of the host's clock, timed at their middle: a GLOS machine paused between a
-   clock read and a Count read would otherwise skew it) */
+   clock read and a Count read would otherwise skew it; and each just after the clock moved on: a clock in coarse steps
+   - the Open Watcom port's, the BIOS's 54.9 ms tick: Glide's runtime read 49.887 MHz, t31 - is then read at its
+   edges, its steps whole in the time measured. A clock in microseconds moves at once.) */
 uint32_t pm2_mclk_measure_khz(uint32_t us)
 {
-    uint32_t c0, c1, t0a, t0b, t1a, t1b, dt;
+    uint32_t c0, c1, t0a, t0b, t1a, t1b, dt, e, n = 0;
     if (!pm2.r0)
         return 0;
-    t0a = sys_time_us();
+    e = sys_time_us();
+    while ((t0a = sys_time_us()) == e && ++n < 100000000u)    /* (bounded: a clock that never moves) */
+        ;
     c0 = pm2_rd(PM2_R0_COUNT);
     t0b = sys_time_us();
     do

@@ -47,6 +47,9 @@ typedef struct {
                                   DOS-GL's; 83 at most; 0 or 50 the power-on 50.11 MHz) */
     int  pm2_pitch;            /* the Permedia 2: 1024 opens at the Voodoo's stride, LFB locks straight into video
                                   memory and 1.1 MB of textures at 640x480; 0 (default) the mode's own, the shadow */
+    int  pm2_bias[2];          /* the Permedia 2: vertices moved by this many 64ths of a pixel (pm2_bias=X,Y; -1,-1 by
+                                  default: set pm2_bias_set) */
+    int  pm2_bias_set;
     int  wc;                   /* the frame buffer write-combining by an MTRR where the game is at ring 0 (DOS/4GW
                                   without a memory manager): 0 never, 1 cards checked with it (default), 2 any */
 } mg_config_t;

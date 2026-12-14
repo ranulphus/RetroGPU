@@ -2167,3 +2167,50 @@ SiS 6326's pattern, with DOS-GL's findings on this chip.
 - Whether a warm boot keeps the TVP4020's PLL (the put-back is there either way).
 - Glide on the card: its conformance, the GTA and Screamer Rally replays, and a conformance class where measured.
 - 1024x768 (the layer can set it; no run has shown it).
+
+## t31 (c2d8ca4 on the card) and the fixes after it (2026-12-14)
+
+**DOS-GL:**
+- GLQuake at 75 MHz: 17.76 fps with DMA, 15.45 through the FIFO.
+- Conformance at 16 bits: 83 of 84, in machines without DMA and in the system VM with it.
+- **t80 (depths read back) failed.** The back end had no `read_depth`, so `glReadPixels` of GL_DEPTH_COMPONENT was
+  refused. It now reads the localbuffer back:
+  - linear, at the device's `z_off`, rows top down at the colour buffers' pitch;
+  - Z16 over 65535, or Z15 over 32767 under the one-bit stencil;
+  - after a sync;
+  - a patched localbuffer (`DGL_PM2_ZPATCH`) is said to read wrongly.
+  - test_pm2be checks the rows, the scales, the stencil bit and the edges.
+
+**Glide's clock default was refused.** The runtime's clock is the BIOS tick (54.9 ms) and read 49.887 MHz, so the
+100 ms measurement fell outside the power-on window. `pm2_mclk_measure_khz` now starts and ends on the host clock's
+edges, which makes a coarse clock's steps whole in the time measured. test_pm2_mclk measures the power-on clock to
+60 kHz with a 54.9 ms clock from anywhere in a tick.
+
+**Glide conformance: 21 of 27.**
+
+| Test | Off by | Cause | Now |
+|---|---|---|---|
+| t04 | 0.08% | coverage on edges | **fixed (to check)**: vertices a 64th up and left |
+| t08 | 0.05% | coverage on edges | as t04 |
+| t07 | 10.5% | W in Z16 | a `pm2` class, not gated, as every 16-bit card |
+| t13 | 22.9% | frame 0: cells 8 and 10-15 need an add, the subtraction or a texel-alpha lerp | those cells approximate in the class; frame 1's vertex-alpha cells by the slices (to check) |
+| t14 | 9.4% | an iterated alpha ramp drawn as two flat triangles | **fixed (to check)**: alpha slices |
+| t22 | | capture only, as everywhere | |
+
+- **t04 and t08:** each differing pixel was the Voodoo's left or upper neighbour, so the edges sat right and down
+  where a sample lies on an edge.
+  - The vertices now move a 64th of a pixel up and left by default (`pm2_bias=X,Y` in 64ths; ViRGE's is a 64th
+    left).
+  - The texture is taken back along its gradients by as much: the SiS 6326's way.
+- **t14 and t13's alpha cells:** the chip's alpha is flat across a triangle. Where the blend or the alpha test reads
+  the vertices' alpha and it varies by more than 8 levels, the triangle is now cut into slices at most 8 levels apart
+  along it, each drawn with its middle's: DOS-GL's way. Every value of a GrVertex is linear on the screen, so the cuts
+  interpolate exactly.
+
+**Replays.** GTA and Screamer Rally ran to their ends (150 and 140 frames, no sync timeouts or recoveries).
+- GTA against the emulated Voodoo's frames (RetroGPU's regress-gta, the same trace; `tools/imgcmp.py`: tolerance 40,
+  5%, edges masked):
+  - frame 60: no pixel beyond 40;
+  - frame 150: one pixel.
+- **Screamer Rally ran the 150-frame trace (sr-voodoo-150), which has no reference frames.** Comparing it needs the
+  389-frame trace (sr-389: references at 60, 150, 250 and 300), as the SiS 6326's lane used.

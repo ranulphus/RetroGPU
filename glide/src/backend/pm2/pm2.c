@@ -13,12 +13,14 @@
  *   chip shows the buffer at the blank and holds later drawing), swap interval 0 by the host's ScreenBase write
  *   after a sync (taken at the blank, no wait).
  * - Triangles clipped to Glide's clip window on the CPU where they reach past it (the chip walks scissored pixels at
- *   its fill rate: DOS-GL's guard band), the scissor the clip window as well. The Voodoo's level per triangle
+ *   its fill rate: DOS-GL's guard band), the scissor the clip window as well; the vertices a 64th of a pixel up and
+ *   left (pm2_bias=X,Y), the texture taken back by as much. The Voodoo's level per triangle
  *   (share.c: one level bound, pieces where the level or table fog changes: the chip has no mipmaps), one filter a
  *   piece, the chip's own clamp.
  * - The combines on the texture environment MODULATE (the texel's colour and alpha times the vertex's: DECAL's
  *   texel by a white vertex), the vertices carrying what the core's combine units work out there. The chip's alpha is
- *   flat across a triangle: where a blend or test reads the vertices' alpha, their average (said once).
+ *   flat across a triangle: where a blend or test reads the vertices' alpha and it varies, the triangle is cut into
+ *   slices 8 levels apart along it (DOS-GL's way), each drawn with its middle's.
  * - Blending: the chip's 84 (SRC_ALPHA, ONE_MINUS_SRC_ALPHA), 81 (ONE, ONE_MINUS_SRC_ALPHA) and 16 (ZERO, ONE), and
  *   DOS-GL's recipes on them: ONE, ONE through 81 with the source's alpha 0; SRC_ALPHA, ONE likewise, the vertices'
  *   colours premultiplied by their alpha; ZERO, ONE_MINUS_SRC_ALPHA through 84 with a black source; ZERO, SRC_ALPHA
@@ -67,6 +69,11 @@ static int dead_said;
 static int clip_empty;                  /* Glide's clip window holds no pixel: nothing drawn */
 static int have_state;                  /* the state below sent since the window opened (or the engine came back) */
 static int ramp_loaded;                 /* a ramp other than the identity in the RAMDAC's palette */
+/* The vertices' shift (pm2_bias=X,Y in 64ths of a pixel): t31's t04 and t08 had their edges a pixel right and down
+ * where a sample lies on an edge (each differing pixel the Voodoo's left or upper neighbour's), so a 64th up and left
+ * by default, as the ViRGE's 64th left */
+#define PM2_BIAS_DEFAULT (-1)
+static float bias_x, bias_y;
 
 static void state_again(void);
 
@@ -133,6 +140,11 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     memset(&o, 0, sizeof o);
     o.width = w, o.height = h, o.color_bits = 16, o.depth_bits = nAuxBuffers > 0 ? 16 : 0, o.double_buffer = 1;
     o.pitch_px = mg_config.pm2_pitch == 1024 && w <= 1024 ? 1024 : 0;
+    bias_x = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[0] : PM2_BIAS_DEFAULT) / 64.0f;
+    bias_y = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[1] : PM2_BIAS_DEFAULT) / 64.0f;
+    if (mg_config.pm2_bias_set)
+        mg_line("MGL-PM2 vertices moved %d,%d 64ths of a pixel (pm2_bias)", mg_config.pm2_bias[0],
+                mg_config.pm2_bias[1]);
     rg_pm2_mclk_mhz = mg_config.pm2_mclk;
     if (rg_pm2_device.open(&o, &op) != 0) {
         mg_log(MG_LOG_ERROR, "pm2: %dx%d: %s", w, h, rg_error());
@@ -505,7 +517,70 @@ void pm2_be_tri(const GrVertex *a, const GrVertex *b, const GrVertex *c)
         mg_split(&poly[0], &poly[i - 1], &poly[i], fogged, mip, tri_one);
 }
 
+static void tri_draw(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrLOD_t lod, float flat);
 static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrLOD_t lod)
+{
+    tri_draw(a, b, c, lod, -1.0f);
+}
+
+/* ---- The chip's alpha is flat across a triangle (the Delta takes one vertex's). Where the blend or the alpha test
+ * reads the vertices' alpha and it varies, the triangle is cut along it into slices at most 8 levels (1/32) apart,
+ * each drawn with its middle's: DOS-GL's way (t14's ramp, t13's alpha cells). Every value of a GrVertex is linear in
+ * screen space (the colours, s/w, t/w, 1/w, z), so a cut's vertices are interpolated exactly. ---- */
+typedef struct { GrVertex v; float a; } avert;
+
+static void lerpv(GrVertex *o, const GrVertex *a, const GrVertex *b, float k)
+{
+    const float *fa = (const float *)a, *fb = (const float *)b;
+    float *fo = (float *)o;
+    unsigned i;
+    for (i = 0; i < sizeof(GrVertex) / sizeof(float); i++)
+        fo[i] = fa[i] + (fb[i] - fa[i]) * k;
+}
+
+/* The part of a polygon where alpha is at least (keep_ge) or at most bound */
+static int cut_alpha(avert *out, const avert *in, int n, float bound, int keep_ge)
+{
+    int i, m = 0;
+    for (i = 0; i < n && m < 15; i++) {
+        const avert *p = &in[i], *q = &in[(i + 1) % n];
+        const int pin = keep_ge ? p->a >= bound : p->a <= bound, qin = keep_ge ? q->a >= bound : q->a <= bound;
+        if (pin)
+            out[m++] = *p;
+        if (pin != qin && m < 15) {
+            const float k = (bound - p->a) / (q->a - p->a);
+            lerpv(&out[m].v, &p->v, &q->v, k);
+            out[m].a = bound;
+            m++;
+        }
+    }
+    return m;
+}
+
+static void slices(const GrVertex *const g[3], const float al[3], GrLOD_t lod)
+{
+    avert tri[3], mid[16], piece[16];
+    float lo = al[0], hi = al[0], b0, b1;
+    int n, i, k, m, j;
+    for (i = 0; i < 3; i++) {
+        tri[i].v = *g[i], tri[i].a = al[i];
+        if (al[i] < lo) lo = al[i];
+        if (al[i] > hi) hi = al[i];
+    }
+    n = (int)((hi - lo) / 8.0f) + 1;
+    if (n > 32)
+        n = 32;
+    for (k = 0; k < n; k++) {
+        b0 = lo + (hi - lo) * (float)k / (float)n;
+        b1 = k + 1 == n ? hi : lo + (hi - lo) * (float)(k + 1) / (float)n;
+        m = k ? cut_alpha(mid, tri, 3, b0, 1) : (memcpy(mid, tri, sizeof tri), 3);
+        m = k + 1 < n ? cut_alpha(piece, mid, m, b1, 0) : (memcpy(piece, mid, sizeof mid[0] * (size_t)m), m);
+        for (j = 2; j < m; j++)
+            tri_draw(&piece[0].v, &piece[j - 1].v, &piece[j].v, lod, (b0 + b1) * 0.5f);
+    }
+}
+
+static void tri_draw(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrLOD_t lod, float flat)
 {
     const mg_state *s = &mg.st;
     const GrVertex *g[3];
@@ -518,8 +593,8 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
     int depth = s->depth_mode != GR_DEPTHBUFFER_DISABLE && mg.has_aux;
     int textured, fog, mult2, keyed, atest, recipe, n, mode, lo, hi;
     uint32_t rgb8[3], al8[3];
-    float al[3], af = 255.0f, alpha_avg;
-    double ks = 0, kt = 0;
+    float al[3], af = 255.0f, alpha_avg, q[3];
+    double ks = 0, kt = 0, st[3][2];
     g[0] = a, g[1] = b, g[2] = c;
     textured = mg_uses_texture() && tmu0.has_source;
     fog = mg_fog_source() != GR_FOG_DISABLE;
@@ -578,20 +653,24 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
         rgb8[n] = byte_of(rgb[0]) << 16 | byte_of(rgb[1]) << 8 | byte_of(rgb[2]);
         al[n] = p.af == '1' ? 255.0f : clamp255(mg_ac_vertex(g[n], p.af == 'f'));
     }
-    /* (the chip's alpha is flat across a triangle: the vertices' average where they differ) */
-    alpha_avg = (al[0] + al[1] + al[2]) / 3.0f;
-    if (al[0] != al[1] || al[0] != al[2]) {
-        int reads = s->alpha_test_func != GR_CMP_ALWAYS ||
-                    (s->color_mask_rgb && !(s->blend_src == GR_BLEND_ONE && s->blend_dst == GR_BLEND_ZERO));
-        if (reads)
-            warn_once(11, "the vertices' alpha differs across a triangle the blend or the alpha test reads: their "
-                          "average (the chip's alpha is flat)");
+    /* (the chip's alpha is flat across a triangle: sliced where the blend or the test reads the vertices' and it
+       varies by more than 8 levels; a slice's own given as flat; else their average) */
+    alpha_avg = flat >= 0 ? flat : (al[0] + al[1] + al[2]) / 3.0f;
+    recipe = s->color_mask_rgb ? pm2g_recipe(s->blend_src, s->blend_dst) : PM2G_R_OFF;
+    if (flat < 0 && p.af != '1') {
+        const float lo = al[0] < al[1] ? (al[0] < al[2] ? al[0] : al[2]) : (al[1] < al[2] ? al[1] : al[2]);
+        const float hi = al[0] > al[1] ? (al[0] > al[2] ? al[0] : al[2]) : (al[1] > al[2] ? al[1] : al[2]);
+        const int reads = s->alpha_test_func != GR_CMP_ALWAYS || recipe == PM2G_R_84 || recipe == PM2G_R_81 ||
+                          recipe == PM2G_R_DARKEN || recipe == PM2G_R_DARKEN_INV || recipe == PM2G_R_84_INV;
+        if (reads && hi - lo > 8.0f) {
+            slices(g, al, lod);
+            return;
+        }
     }
     if (textured)
         af = alpha_avg;
 
     /* Blending, by recipe */
-    recipe = s->color_mask_rgb ? pm2g_recipe(s->blend_src, s->blend_dst) : PM2G_R_OFF;
     ns.wmask = s->color_mask_rgb ? 0xFFFFFFFFu : 0;
     for (n = 0; n < 3; n++)
         al8[n] = byte_of(alpha_avg);
@@ -677,16 +756,16 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
     ns.dither = s->dither != GR_DITHER_DISABLE;
     apply(&ns);
 
-    /* The vertices */
+    /* The vertices: moved by the bias (pm2_bias: the chip's samples on an edge fall the Voodoo's way), the texture
+       taken back along its gradients by as much (s/w, t/w and 1/w, as the SiS 6326 back end does) */
     for (n = 0; n < 3; n++) {
         const GrVertex *gv = g[n];
         int32_t sx = mg_snap16(gv->x), sy = mg_snap16(gv->y);
-        double z, st0, st1;
-        float q;
+        double z;
         if (s->origin == GR_ORIGIN_LOWER_LEFT)
             sy = mg.height * 16 - sy;
-        v[n].x = (float)sx * (1.0f / 16.0f);
-        v[n].y = (float)sy * (1.0f / 16.0f);
+        v[n].x = (float)sx * (1.0f / 16.0f) + bias_x;
+        v[n].y = (float)sy * (1.0f / 16.0f) + bias_y;
         if (wmode)
             z = mg_wdepth_from_oow(gv->oow, 16);
         else {
@@ -698,14 +777,43 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
         v[n].z = (float)(z * (1.0 / 65536.0));
         v[n].argb = al8[n] << 24 | rgb8[n];
         v[n].f = fog ? (float)(1.0 - mg_fog_vertex(gv) / 255.0) : 1.0f;
-        q = (s->stw_hint & GR_STWHINT_W_DIFF_TMU0) ? gv->tmuvtx[0].oow : gv->oow;
-        v[n].q = textured ? (q > 0 ? q : 1e-6f) : 1.0f;
-        v[n].u = v[n].v = 0;
-        if (textured) {
-            mg_st_of(gv, &st0, &st1);
-            v[n].u = (float)(st0 * ks);
-            v[n].v = (float)(st1 * kt);
+        q[n] = (s->stw_hint & GR_STWHINT_W_DIFF_TMU0) ? gv->tmuvtx[0].oow : gv->oow;
+        if (!(q[n] > 0))
+            q[n] = 1e-6f;
+        st[n][0] = st[n][1] = 0;
+        if (textured)
+            mg_st_of(gv, &st[n][0], &st[n][1]);
+    }
+    if (textured && (bias_x != 0 || bias_y != 0)) {
+        double X[3], Y[3], S[3], T[3], Q[3], area, dx = -bias_x, dy = -bias_y;
+        for (n = 0; n < 3; n++) {
+            X[n] = g[n]->x, Y[n] = g[n]->y;
+            Q[n] = q[n];
+            S[n] = st[n][0] * Q[n], T[n] = st[n][1] * Q[n];
         }
+        if (s->origin == GR_ORIGIN_LOWER_LEFT)
+            dy = -dy;
+        area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
+        if (area != 0) {
+#define GX(A) (((A[1] - A[0]) * (Y[2] - Y[0]) - (A[2] - A[0]) * (Y[1] - Y[0])) / area)
+#define GY(A) (((X[1] - X[0]) * (A[2] - A[0]) - (X[2] - X[0]) * (A[1] - A[0])) / area)
+            const double sgx = GX(S), sgy = GY(S), tgx = GX(T), tgy = GY(T), qgx = GX(Q), qgy = GY(Q);
+#undef GX
+#undef GY
+            for (n = 0; n < 3; n++) {
+                const double q2 = Q[n] + qgx * dx + qgy * dy;
+                if (q2 > 0) {
+                    st[n][0] = (S[n] + sgx * dx + sgy * dy) / q2;
+                    st[n][1] = (T[n] + tgx * dx + tgy * dy) / q2;
+                    q[n] = (float)q2;
+                }
+            }
+        }
+    }
+    for (n = 0; n < 3; n++) {
+        v[n].q = textured ? q[n] : 1.0f;
+        v[n].u = textured ? (float)(st[n][0] * ks) : 0.0f;
+        v[n].v = textured ? (float)(st[n][1] * kt) : 0.0f;
     }
     if (pm2_tri(&v[0], &v[1], &v[2]) < 0) {
         engine_check("draw");

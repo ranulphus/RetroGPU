@@ -626,6 +626,46 @@ static void heap_frame(int n, int lightmaps)
 /* Texture memory short with blocks retired (an async swap's frames not yet finished): the oldest such frame waited
    for (dgl_reap_wait: here the card "finishes" it at once) before any Sync; nothing to wait for, or DGL_PM2_DRAWN=0
    (reap_wait 0): the Sync, counted in DGL-TEX's syncs and DGL-PM2TEX's */
+static int syncs_asked;
+int dgl_sync(void) { syncs_asked++; return 0; }
+void dgl_yield_maybe(int engine) { (void)engine; }
+
+/* Depths read back (conform t80): the localbuffer's rows top down, GL's rows up; Z16 over 65535, Z15 (the stencil in
+   bit 15) over 32767; outside the window 0; a sync first */
+static void depth_cases(void)
+{
+    static float out[3 * 2];
+    volatile uint8_t *was = pm2.fb;
+    const rg_pm2_ctx keep = rg_pm2;
+    uint16_t *z;
+    int x, y;
+    pm2.fb = vram;
+    rg_pm2.width = 8, rg_pm2.height = 4, rg_pm2.pitch_px = 32, rg_pm2.depth_bits = 16, rg_pm2.stencil_bits = 0;
+    rg_pm2.z_off = 4096;
+    z = (uint16_t *)(vram + 4096);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 8; x++)
+            z[y * 32 + x] = (uint16_t)(y * 1000 + x * 10);
+    z[3 * 32 + 1] = 0xFFFF;
+    syncs_asked = 0;
+    read_depth(1, 0, 3, 2, out);                /* (GL's row 0 is the buffer's bottom row, 3) */
+    CHECK(syncs_asked == 1);
+    CHECK(out[0] == 1.0f);
+    CHECK(fabsf(out[1] - 3020.0f / 65535.0f) < 1e-7f);
+    CHECK(fabsf(out[3] - 2010.0f / 65535.0f) < 1e-7f);  /* (GL's row 1: the buffer's row 2) */
+    read_depth(7, 3, 3, 2, out);                /* (x 8, 9 and GL's row 4 outside: 0) */
+    CHECK(fabsf(out[0] - 70.0f / 65535.0f) < 1e-7f && out[1] == 0 && out[2] == 0 && out[3] == 0);
+    rg_pm2.stencil_bits = 1, rg_pm2.depth_bits = 15;
+    z[3 * 32 + 1] = 0xFFFF;                     /* (stencil set, Z15 all ones) */
+    read_depth(1, 0, 1, 1, out);
+    CHECK(out[0] == 1.0f);
+    z[3 * 32 + 1] = 0x8000u | 16383u;
+    read_depth(1, 0, 1, 1, out);
+    CHECK(fabsf(out[0] - 16383.0f / 32767.0f) < 1e-7f);
+    rg_pm2 = keep;
+    pm2.fb = was;
+}
+
 static int reap_calls, reap_answer;
 int dgl_reap_wait(void)
 {
@@ -937,4 +977,5 @@ void unit_run(void)
     fog_floor_case();
     heap_cases();
     reap_cases();
+    depth_cases();
 }

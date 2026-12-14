@@ -30,7 +30,13 @@ static double mclk_mhz(void)
     return 14.31818 * dac[PM2_DAC_MEMCLK_M] / dac[PM2_DAC_MEMCLK_N] / (double)(1u << (dac[PM2_DAC_MEMCLK_P] & 3u));
 }
 
-uint32_t sys_time_us(void) { now_us += 7; count += 7 * mclk_mhz(); return (uint32_t)now_us; }
+static int coarse;                              /* (the clock in the BIOS's 54.9 ms ticks: the Open Watcom port's) */
+uint32_t sys_time_us(void)
+{
+    now_us += 7;
+    count += 7 * mclk_mhz();
+    return (uint32_t)(coarse ? now_us - now_us % 54925u : now_us);
+}
 void sys_delay_us(uint32_t us) { now_us += us; count += us * mclk_mhz(); }
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p) { return (uint32_t)(14318180ull * m / n) >> (p & 3u); }
 int pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls)
@@ -103,7 +109,7 @@ int unit_main(void)
 {
     struct pm2_pll pll;
     uint32_t cfg;
-    int cas3;
+    int cas3, i;
     /* the timings for NEC's uPD481850 at 83 MHz from the BIOS's a6002021h (TI's 50 MHz table): the -A12 grade's,
        so either grade is within its sheet */
     cfg = pm2_mclk_mem_config(0xa6002021u, 83000u, &cas3);
@@ -126,9 +132,16 @@ int unit_main(void)
     cfg = pm2_mclk_mem_config(0xa6002021u, 50114u, &cas3);
     CHECK_EQ((cfg >> 22) & 127u, 24u);          /* (the BIOS's refresh at its clock) */
     CHECK((cfg >> 13 & 7u) >= 1u);
-    /* the power-on clock measured */
+    /* the power-on clock measured; by a clock in 54.9 ms ticks too (read at its edges: Glide's runtime, t31) */
     card();
     CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+    coarse = 1;
+    for (i = 0; i < 5; i++) {
+        now_us += (uint64_t)(i * 17321u);       /* (from anywhere in a tick) */
+        CHECK_NEAR(pm2_mclk_measure_khz(50000u), 50114, 60);
+        CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+    }
+    coarse = 0;
     /* refused above 83 MHz */
     CHECK_EQ(pm2_mclk_set(90000u, &pll), -1);
     CHECK_EQ(norder, 0);
