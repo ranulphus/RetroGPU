@@ -423,6 +423,7 @@ static void validate(int draw)
     st.fog = dgl_gl.fog;
     st.fog_mode = dgl_gl.fog_mode == GL_LINEAR ? SOFT_FOG_LINEAR : dgl_gl.fog_mode == GL_EXP ? SOFT_FOG_EXP : SOFT_FOG_EXP2;
     st.fog_per_vertex = 0;                      /* (per pixel: OSMesa's gallium drivers fog each fragment; t10) */
+    st.fog_signed = dgl_gl.fogc_live;           /* (GL_EXT_fog_coord's coordinate as given: Mesa's too) */
     st.fog_start = dgl_gl.fog_start, st.fog_end = dgl_gl.fog_end, st.fog_density = dgl_gl.fog_density;
     st.fog_color[0] = dgl_gl.fog_color[0], st.fog_color[1] = dgl_gl.fog_color[1], st.fog_color[2] = dgl_gl.fog_color[2];
     {
@@ -966,6 +967,7 @@ static void caps(dgl_caps *c)
     c->stencil_sides = 2;
     c->stencil_wrap = 1;
     c->occlusion_query = 32;
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: eye_d per pixel) */
 }
 
 static void synced(void) { }

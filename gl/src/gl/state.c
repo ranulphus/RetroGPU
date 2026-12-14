@@ -67,6 +67,8 @@ void dgl_gl_reset(void)
     dgl_gl.va.size = 4; dgl_gl.va.type = GL_FLOAT;
     dgl_gl.ca.size = 4; dgl_gl.ca.type = GL_FLOAT;
     dgl_gl.ta.size = 4; dgl_gl.ta.type = GL_FLOAT;
+    dgl_gl.fog_src = GL_FRAGMENT_DEPTH_EXT;     /* (GL_EXT_fog_coord's defaults: the coordinate 0, its array of floats) */
+    dgl_gl.fca.size = 1; dgl_gl.fca.type = GL_FLOAT;
     dgl_gl.dirty = ~0u;
 }
 

@@ -34,6 +34,9 @@ static void raw_coords(int u, float d[4])
 
 static void keep_imm(int index)
 {
+    dgl_fogc_keep(index);                       /* (GL_EXT_fog_coord: its coordinate, fogcoord.c's) */
+    if (!dgl_progs_on && !dgl_list_compiling)
+        return;                                 /* (kept for the fog's source alone: the coordinate only) */
     if (index == 0)
         imm_n = 0;
     if (index >= imm_cap) {
@@ -142,6 +145,7 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
             memcpy(d, dgl_gl.cur_tcx[g - 2], sizeof in[0]);
     }
     in[PIR_VI_WEIGHT][3] = in[PIR_VI_FOG][3] = 1.0f;
+    in[PIR_VI_FOG][0] = dgl_fogc_vertex(i, imm);   /* (GL_EXT_fog_coord's: vertex.fogcoord, (f, 0, 0, 1)) */
     for (g = 1; g < 16; g++) {
         float *d = in[PIR_VI_GENERIC0 + g];
         if (!imm && dgl_gl.vattr_arr[g].enabled)

@@ -101,7 +101,10 @@ build/build_id: FORCE
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
-build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o: DJ_CFLAGS += -ffunction-sections
+build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o \
+build/djgpp/src/gl/fogcoord.o: DJ_CFLAGS += -ffunction-sections
+# (GL_EXT_fog_coord's, wholly so: no switch's table left in its .text either)
+build/djgpp/src/gl/fogcoord.o: DJ_CFLAGS += -fno-jump-tables
 # (the windowed-GL plan's present path, all cold: its few statics in sections of their own, which the linker puts after
 # every object's data, so the drawing paths' data keep their places too)
 build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o: DJ_CFLAGS += -fdata-sections
@@ -224,12 +227,12 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache
+              cpurate alpha0 kcache fogcoord
 UNIT_cpurate := src/dgl/cpurate.c
 UNIT_kcache := src/backend/mga/kcache.c src/backend/mga/vram.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
-UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_progff := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_nv40vp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/tnt2/nv40vp.c
 UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
@@ -238,17 +241,18 @@ UNIT_r300fp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r300fp
 UNIT_r500vs := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_progparse := $(UNIT_progff) src/gl/progparse.c
 UNIT_texstore := src/gl/texstore.c src/gl/texconv.c src/backend/mga/texconv.c
-UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
               src/gl/clip.c
-UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
+UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/fogcoord.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c
 UNIT_texconv := src/gl/texconv.c src/backend/mga/texconv.c
 UNIT_vram := src/backend/mga/vram.c
 UNIT_matrix := src/gl/matrix.c src/gl/state.c src/gl/light.c src/gl/texgen.c src/gl/clip.c
 UNIT_clip := src/gl/clip.c
-UNIT_assembly := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                  src/gl/clip.c
 UNIT_alpha0 := $(UNIT_assembly)
+UNIT_fogcoord := $(UNIT_progff) src/gl/lists.c
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -o $@ $< tests/unit/unit.c $(UNIT_$*) -lm

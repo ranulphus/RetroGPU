@@ -15,6 +15,7 @@ static void caps(dgl_caps *c)
     c->renderer = mga.name ? mga.name : "Matrox";
     c->texture_units = mga.has_dual_tex ? 2 : 1;
     c->max_texture_size = mga.max_tex_size ? mga.max_tex_size : 1024;
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: a factor a vertex from eye_d) */
 }
 
 static void stats(dgl_be_stats *s)

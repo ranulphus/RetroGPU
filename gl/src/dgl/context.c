@@ -455,6 +455,7 @@ static void after_init(const DGLConfig *cp)
                          (cc.point_sprite ? DGL_X_SPRITE : 0) | (cc.stencil_sides >= 2 ? DGL_X_TWOSIDE : 0) |
                          (cc.stencil_sides >= 1 ? DGL_X_SEPSTENCIL : 0) | (cc.stencil_wrap ? DGL_X_WRAP : 0) |
                          (cc.occlusion_query ? DGL_X_QUERY : 0);
+        dgl_gl.ext_fogc = cc.fog_coord != 0;    /* (GL_EXT_fog_coord: its names GL_INVALID_ENUM without) */
     }
     dgl_prog_reset();                   /* (D7/D8: the default programs bound, the environment cleared) */
     dgl_fbo_reset();                    /* (D10: the window bound, no objects) */

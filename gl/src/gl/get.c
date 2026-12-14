@@ -229,7 +229,10 @@ static int query(GLenum p, double *v)
         return 4;
     case GL_TEXTURE_COMPRESSION_HINT_ARB: v[0] = GL_DONT_CARE; return 1;
     case GL_MAX_TEXTURE_LOD_BIAS_EXT: { dgl_caps c; dgl_get_caps(&c); v[0] = c.max_lod_bias; return 1; }
-    default: return dgl_buffer_query(p, v);     /* buffer bindings, element limits (buffer.c) */
+    default:
+        if ((i = dgl_fogc_query(p, v)) != 0)    /* (GL_EXT_fog_coord's, glPushAttrib's depth: fogcoord.c) */
+            return i;
+        return dgl_buffer_query(p, v);          /* buffer bindings, element limits (buffer.c) */
     }
     for (i = 0; i < 16; i++)
         v[i] = m->m[i];
@@ -272,6 +275,12 @@ void APIENTRY glGetPointerv(GLenum p, GLvoid **out)
     case GL_COLOR_ARRAY_POINTER: *out = (GLvoid *)dgl_gl.ca.ptr; break;
     case GL_NORMAL_ARRAY_POINTER: *out = (GLvoid *)dgl_gl.na.ptr; break;
     case GL_TEXTURE_COORD_ARRAY_POINTER: *out = (GLvoid *)dgl_tc_array(dgl_gl.client_unit)->ptr; break;
+    case GL_FOG_COORDINATE_ARRAY_POINTER_EXT:
+        if (dgl_gl.ext_fogc) {
+            *out = (GLvoid *)dgl_gl.fca.ptr;
+            break;
+        }
+        /* fall through */
     default: *out = NULL; dgl_gl_error(GL_INVALID_ENUM);
     }
 }
@@ -347,6 +356,8 @@ static const char *extensions(void)
             strcat(buf, "GL_EXT_stencil_wrap ");
         if (c.occlusion_query)
             strcat(buf, "GL_ARB_occlusion_query ");
+        if (c.fog_coord)                        /* (where the back end fogs from dgl_cvtx.eye_d: fogcoord.c) */
+            strcat(buf, "GL_EXT_fog_coord ");
         be = dgl_be, dev = dgl_dev;
     }
     return buf;

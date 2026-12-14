@@ -1151,6 +1151,7 @@ static void caps(dgl_caps *c)
     c->sub_narrow = 0;
     c->max_texture_size = 2048;
     c->max_lod_bias = 4.0f;                     /* (dBias: 8 levels either way, less the offset) */
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: a factor a vertex from eye_d) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }

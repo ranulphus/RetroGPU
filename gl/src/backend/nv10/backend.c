@@ -2026,6 +2026,7 @@ static void caps(dgl_caps *c)
         tnl_on = !(e && *e == '0');
     }
     c->hw_tnl = tnl_on;                         /* (GL_DGL_hw_tnl: games' presets read it) */
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: eye_d per pixel) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }

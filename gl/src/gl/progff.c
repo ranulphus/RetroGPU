@@ -328,7 +328,7 @@ void dgl_ffv_key_make(dgl_ffv_key *k)
     }
     k->texr_used = (uint8_t)(dgl_gl.texr_used != 0);
     k->texq = (uint8_t)(dgl_gl.fp_enabled && dgl_gl.tq_used);
-    k->fog = (uint8_t)(dgl_gl.fog != 0);
+    k->fog = (uint8_t)(!dgl_gl.fog ? 0 : dgl_gl.fog_src == GL_FOG_COORDINATE_EXT ? 2 : 1);
     k->clip = (uint8_t)dgl_gl.clip_enabled;
 }
 
@@ -372,6 +372,12 @@ static void ES(ffb *b, int op, pir_dst d, pir_src a, pir_src s1, pir_src s2)
 {
     if (pir_emit_sat(b->p, op, d, a, s1, s2) < 0)
         b->bad = 1;
+}
+
+/* (GL_EXT_fog_coord, out of line and after all other code) result.fogcoord.x = vertex.fogcoord.x */
+static DGL_COLD void fog_coord_out(ffb *b)
+{
+    E(b, PIR_MOV, DO(PIR_VO_FOGC, 1), X(pir_s(PIR_INPUT, PIR_VI_FOG)), NONE(), NONE());
 }
 
 /* Does colour material put the vertex's colour in place of attribute c (0 ambient, 1 diffuse, 2 specular,
@@ -585,7 +591,9 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
         else
             E(&b, PIR_MOV, DO(PIR_VO_TEX0 + u, 15), tc, NONE(), NONE());
     }
-    if (k->fog)                         /* vertex.c's eye distance: -z_eye */
+    if (k->fog == 2)                    /* (GL_EXT_fog_coord) the vertex's own coordinate, as vertex.c's */
+        fog_coord_out(&b);
+    else if (k->fog)                    /* vertex.c's eye distance: -z_eye */
         E(&b, PIR_DP4, DO(PIR_VO_FOGC, 1), pos, pir_neg(K(&b, DGL_PK_MATRIX, DGL_PM_MV, 0, 2)), NONE());
     for (c = 0; c < 6; c++)             /* the planes' distances, in eye coordinates */
         if (k->clip >> c & 1u)
