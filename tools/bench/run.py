@@ -365,6 +365,8 @@ def main():
     ap.add_argument("--direct", action="store_true",
                     help="ssh: the job's session in GLOS's direct mode (glos run --direct: IOPL 3, the real interrupt "
                     "flag); the program's lines come from C:\\OUT's HX.LOG, DGL.LOG and other *.LOG files")
+    ap.add_argument("--sysvm", action="store_true",
+                    help="ssh: the job in GLOS's system VM (glos run: its queue is the system VM's, no machine, no VDS)")
     ap.add_argument("--timeout", type=float, default=900, help="seconds from pick-up to HX-EXIT")
     ap.add_argument("--pickup", type=float, default=300, help="seconds for the PC to pick the job up")
     ap.add_argument("--idle", type=float, help="silent seconds that count as a hang (default 180; games "
@@ -417,6 +419,8 @@ def main():
         if a.direct:
             # (glos run --direct posts the job and may return at once: the job's end from its HX lines alone)
             direct_job = glos.start("glos run --direct %s\\RUN.BAT" % dos_dir(pc, "TEST"))
+        elif a.sysvm:
+            direct_job = glos.start("glos run %s\\RUN.BAT" % dos_dir(pc, "TEST"))
         else:
             runner = glos.start("%s\\RUN.BAT" % dos_dir(pc, "TEST"))
         print("bench: started %s on %s (%s) over ssh (%s)" % (job, a.pc, pc["card"], pc["ssh"]), flush=True)

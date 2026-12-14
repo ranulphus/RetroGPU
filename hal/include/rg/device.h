@@ -7,7 +7,8 @@
  * backend), which knows its own device's private side.
  *
  * Devices: "mga" (the Matrox HAL behind the table: hal/src/rg/mga.c),
- * "virge" (the S3 ViRGE/DX: hal/src/rg/virge.c, docs/virge.md V3), "tnt2"
+ * "virge" (the S3 ViRGE/DX: hal/src/rg/virge.c, docs/virge.md V3), "pm2" (the 3Dlabs Permedia 2:
+ * hal/src/rg/pm2.c, docs/permedia2.md PM3), "tnt2"
  * (the Riva TNT2: hal/src/rg/tnt2.c, docs/tnt2.md T3), "r128" (the ATI
  * Rage 128: hal/src/rg/r128.c, docs/rage128.md R3), "vbe" (any VBE card's
  * linear window, drawn by the CPU: hal/src/rg/vbe_soft.c) and "mem" (buffers
@@ -169,6 +170,12 @@ int rg_present_trim(const rg_surface *src, const rg_screen *dst, int *x, int *y,
 /* What a swap disturbed, for its user to write again: the drawing target
  * (the engine's buffer and its access register), or the engine's drawing
  * state too (texture, blend and mask registers: a scaled present draws). */
+/* A probe's return that stops the search: the card is in a state where no other device's probe may run (the
+   Permedia 2 left with its VGA off: the VBE device's INT 10h would hang the PC). rg_choose then fails at once, by
+   name or not, with the probe's reason, for the rest of the run. */
+#define RG_PROBE_STOP 2
+void rg_choose_reset(void);             /* (the unit tests': the stop forgotten) */
+
 #define RG_SWAP_TARGET 1
 #define RG_SWAP_ENGINE 2
 
@@ -229,6 +236,9 @@ typedef struct rg_device {
      * what they drew may be reused from then on. */
     int      (*async_swap)(int vsync);
     uint32_t (*frames_done)(void);
+    /* (may be NULL) until frames_done() reaches n, at most timeout_us, at the card's pace (no Sync): texture memory
+       short, the oldest unfinished frame's retired blocks. frames_done() then. */
+    uint32_t (*frames_wait)(uint32_t n, uint32_t timeout_us);
     void (*draw_buffer)(int front);                 /* where drawing goes: the shown buffer (1) or the hidden */
 
     /* 2D, on any surface of the device's memory (pixel values in the
@@ -288,6 +298,9 @@ void rg_set_log(void (*fn)(const char *line));
  * work (SDL's audio thread, which feeds GLOS's stream) goes on through a start-up's BIOS calls. */
 void rg_set_wait_hook(void (*fn)(void));
 void rg_logf(const char *fmt, ...) RG_PRINTF(1, 2);
+/* A line formatted as rg_logf's are (the program's formatter: Glide's own in its Open Watcom runtime, which has no
+   C library's printf) into buf, without logging it */
+void rg_snprintf(char *buf, size_t size, const char *fmt, ...) RG_PRINTF(3, 4);
 void rg_log_line(const char *line);                 /* one line, as it is */
 /* The formatter the log and the errors use (log.c): the C library's vsnprintf, but in Glide's Open Watcom runtime
  * (no C library: glide/tools/abi/check_clib.py) none until the runtime gives its own (mg_vsnprintf); without one,
@@ -326,6 +339,7 @@ void rg_set_format(int (*fn)(char *buf, size_t size, const char *fmt, va_list ap
 #define RG_DBG(...)  do { if (RG_LOG_LEVEL >= 3) rg_logf(__VA_ARGS__); } while (0)
 #endif
 extern const rg_device rg_savage_device;    /* (the S3 Savage4: hal/src/rg/savage.c, docs/savage.md) */
+extern const rg_device rg_pm2_device;       /* (the 3Dlabs Permedia 2: hal/src/rg/pm2.c, docs/permedia2.md PM3) */
 extern const rg_device rg_mga_device, rg_virge_device, rg_tnt2_device, rg_r128_device, rg_radeon_device, rg_vbe_device,
                        rg_mem_device;
 /* The devices' window hooks (hal/src/rg/win_*.c, each a file of its own: added to a device's own file they changed the

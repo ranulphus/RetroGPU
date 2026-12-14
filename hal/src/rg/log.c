@@ -49,6 +49,16 @@ void rg_log_line(const char *line)
         log_fn(line);
 }
 
+void rg_snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    if (!buf || !size)
+        return;
+    va_start(ap, fmt);
+    format(buf, size, fmt, ap);
+    va_end(ap);
+}
+
 void rg_logf(const char *fmt, ...)
 {
     char line[256];

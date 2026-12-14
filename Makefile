@@ -19,8 +19,8 @@ export WATCOM DJGPP_PREFIX NASM_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGP
 # ---- HAL -----------------------------------------------------------------
 HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/src/chip.c hal/src/clocks.c hal/src/vbe.c hal/src/fifo.c hal/src/engine.c hal/src/dac.c hal/src/texhw.c hal/src/present.c hal/src/setup/trap.c hal/src/vram.c hal/src/blit.c hal/src/cursor.c hal/src/warp.c hal/src/vds.c
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
-# layers: Glide's back ends in glide/src/backend/tnt2 and virge); rg/device.c's list and the Matrox and memory devices
-# stay DJGPP's.
+# layers: Glide's back ends in glide/src/backend/tnt2 and virge; the Permedia 2's and its mode timings: backend/pm2);
+# rg/device.c's list and the Matrox and memory devices stay DJGPP's.
 HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c hal/src/tnt2/ctxnv40.c \
               hal/src/rg/virge.c hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c \
               hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
@@ -29,7 +29,10 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
               hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
-              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c
+              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
+              hal/src/rg/pm2.c hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c \
+              hal/src/pm2/mclk.c hal/src/pm2/dma.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c hal/src/pm2/tri.c \
+              hal/src/pm2/tex.c hal/src/mode/timing.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -169,13 +172,13 @@ RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
             hal/src/rg/savage.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c \
             hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c \
-            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c
+            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c hal/src/rg/pm2.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a
 DJ_SRC_VPROBE := tests/virge/vprobe.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
 DJ_SRC_SPROBE := tests/savage/sprobe.c
@@ -197,6 +200,39 @@ DJ_SRC_SCOMB := tests/savage/scomb.c build/djgpp/libsavage.a
 DJ_SRC_SBLEND := tests/savage/sblend.c build/djgpp/libsavage.a
 DJ_SRC_SPERF := tests/savage/sperf.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
+# The 3Dlabs Permedia 2 (docs/permedia2.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
+# control, memory and video registers, the RAMDAC, SR05/GR09, the VBE modes and the video BIOS (reads only).
+DJ_SRC_PM2PROBE := tests/pm2/pm2probe.c
+# PM1: its register layer as a library of its own (the Savage4's shape): the FIFO and the Sync, the modes it sets
+# itself (the timing generator, the pixel PLL, the RAMDAC; DMT's timings from hal/src/mode/timing.c), the display
+# start, 2D through the rectangle primitive, the RAMDAC's cursor. PM2MODE (one mode, colour bars, the PLL and
+# timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
+# (watched).
+PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/mclk.c hal/src/pm2/dma.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
+            hal/src/pm2/tri.c hal/src/pm2/tex.c hal/src/mode/timing.c
+build/djgpp/libpm2.a: $(PM2_SRCS:%.c=build/djgpp/%.o)
+	@rm -f $@
+	$(DJAR) rcs $@ $^
+DJ_SRC_PM2MODE := tests/pm2/pm2mode.c build/djgpp/libpm2.a
+DJ_SRC_PM2TWOD := tests/pm2/pm2twod.c tests/hal/sw2d.c build/djgpp/libpm2.a
+DJ_SRC_PM2FLIP := tests/pm2/pm2flip.c build/djgpp/libpm2.a
+DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
+# PM2: 3D by register writes through the Delta unit (pm2/tri.h). PM2TRI0 (one Gouraud triangle, Z, one textured; the
+# raster rule, the Delta's loads, Z's scale, Z15 + S1, culling, what s and t are in) and PM2TRI (VTRI's scenes, every
+# blend code, the LUT's formats, the chroma test), both against tests/pm2/pm2ref.c.
+DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
+DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
+DJ_SRC_PM2FILL := tests/pm2/pm2fill.c build/djgpp/libpm2.a
+# GLOS's window mark (GLOS-GLW in .data): GLOS (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA
+# ports are virtual until it goes full screen; the probes that drive a card's registers carry the mark and run in
+# GLOS's system VM with the card's own ports. `make glw-check` builds them and checks each carries it (the string,
+# its NUL and version 1: the mark itself, not a message naming it).
+GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
+            PM2TRI.EXE PM2FILL.EXE RGDEV.EXE)
+.PHONY: glw-check
+glw-check: $(GLW_EXES)
+	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
+	  [ $$n -gt 0 ] || exit 1; done
 # The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/tnt2/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -314,6 +350,17 @@ build/djgpp/SPERF.EXE: tests/savage/sperf.c build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
+build/djgpp/PM2PROBE.EXE: tests/pm2/pm2probe.c
+build/djgpp/PM2MODE.EXE: tests/pm2/pm2mode.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/pm2/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libpm2.a
+build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
+                         build/djgpp/libpm2.a
+build/djgpp/PM2FILL.EXE: tests/pm2/pm2fill.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
+                        build/djgpp/libpm2.a
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
@@ -368,7 +415,7 @@ build/djgpp/VTRI.EXE: tests/virge/vtri.c build/djgpp/libvirge.a
 build/djgpp/VFLIP.EXE: tests/virge/vflip.c build/djgpp/libvirge.a
 build/djgpp/VWC.EXE: tests/virge/vwc.c build/djgpp/libvirge.a
 build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a
+                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c

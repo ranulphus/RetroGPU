@@ -46,6 +46,7 @@ def tests_available():
 
 
 PRE = []                                            # --pre: RUN.BAT lines for every test
+SYSVM = False                                       # --sysvm: bench jobs in GLOS's system VM (glos run)
 MGA = MGAHAL
 
 
@@ -91,7 +92,7 @@ def run_bench(test, pc, out):
     """The test as one job on bench PC `pc`; its directory's frames and logs copied to `out`."""
     exe = os.path.join(ROOT, "build", "exe", "conform", test.upper() + ".EXE")
     cmd = [sys.executable, os.path.join(MGA, "tools", "bench", "run.py"), "--pc", pc, "--name", "conform-" + test,
-           "--file", exe, "--timeout", "240", "--idle", "90"]
+           "--file", exe, "--timeout", "240", "--idle", "90"] + (["--sysvm"] if SYSVM else [])
     for line in PRE + MANIFEST.get(test, {}).get("pre", []) + [os.path.basename(exe)]:
         cmd += ["--cmd", line]
     log = subprocess.run(cmd, cwd=MGA, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
@@ -199,6 +200,7 @@ def main():
     ap.add_argument("--card", default=os.environ.get("CARD"))
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("LOOPA_JOBS", "4")))
     ap.add_argument("--pre", action="append", default=[], help="RUN.BAT line before every test (SET DGL_...)")
+    ap.add_argument("--sysvm", action="store_true", help="with --bench: each job in GLOS's system VM (run.py --sysvm)")
     ap.add_argument("--bench", metavar="PC", help="run on this bench PC (on the host; references from --refs)")
     ap.add_argument("--refs", action="store_true", help="only make the Mesa references (in the dev container)")
     ap.add_argument("--soft", action="store_true", help="the software renderer natively (the Linux builds, in memory)")
@@ -225,6 +227,8 @@ def main():
         SOFT_BPP = a.bpp
         a.card = "soft" if a.bpp == 16 else "soft%d" % a.bpp
     PRE.extend(a.pre)
+    global SYSVM
+    SYSVM = a.sysvm
     tests = a.tests or tests_available()
     if a.refs:
         for t in tests:

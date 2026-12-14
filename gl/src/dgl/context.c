@@ -175,6 +175,8 @@ static const dgl_backend *backend_for(const rg_device *d)
         return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
     if (d == dgl_savage_backend.dev)            /* (the S3 Savage4's: RetroGPU's docs/savage.md, S4-5) */
         return &dgl_savage_backend;
+    if (d == dgl_pm2_backend.dev)               /* (the 3Dlabs Permedia 2's: RetroGPU's docs/permedia2.md, PM4) */
+        return &dgl_pm2_backend;
     return NULL;
 }
 
@@ -685,6 +687,16 @@ static void async_reap(void)
     while (async_done != done && async_done != async_n)
         async_done++;
     dgl_vram_reap(async_seg[async_done & 3]);
+}
+
+int dgl_reap_wait(void)
+{
+    const uint32_t before = async_done;
+    if (!dgl_dev || !dgl_dev->frames_wait || async_done == async_n)
+        return 0;
+    (void)dgl_dev->frames_wait(async_done + 1u, 250000u);
+    async_reap();
+    return async_done != before;
 }
 
 static void swap_buffers(void)

@@ -10,18 +10,39 @@
 #include <string.h>
 
 
-static const rg_device *const devices[] = { &rg_mga_device, &rg_virge_device, &rg_savage_device, &rg_tnt2_device, &rg_r128_device,
-                                            &rg_radeon_device, &rg_vbe_device, &rg_mem_device };   /* (DGL_DEVICE unset: in this order) */
+/* (the Permedia 2's after the Savage4's; the SiS 6326's, on its own branch, goes between them at the merge) */
+static const rg_device *const devices[] = { &rg_mga_device, &rg_virge_device, &rg_savage_device, &rg_pm2_device,
+                                            &rg_tnt2_device, &rg_r128_device, &rg_radeon_device, &rg_vbe_device,
+                                            &rg_mem_device };   /* (DGL_DEVICE unset: in this order) */
 #define NDEV ((int)(sizeof devices / sizeof devices[0]))
 
 
+static int stopped;                     /* a probe returned RG_PROBE_STOP: its reason */
+static char stop_why[240];
+
+void rg_choose_reset(void) { stopped = 0, stop_why[0] = 0; }
+
+static void stop_here(void)
+{
+    stopped = 1;
+    snprintf(stop_why, sizeof stop_why, "%s", rg_error());
+}
+
 const rg_device *rg_choose_from(const rg_device *const *list, int n, const char *want)
 {
-    int i;
+    int i, r;
+    if (stopped) {
+        rg_set_error("%s", stop_why);
+        return NULL;
+    }
     if (want && *want) {
         for (i = 0; i < n; i++)
-            if (!strcmp(list[i]->name, want))
-                return list[i]->probe() == 0 ? list[i] : NULL;   /* (probe set the reason) */
+            if (!strcmp(list[i]->name, want)) {
+                r = list[i]->probe();
+                if (r == RG_PROBE_STOP)
+                    stop_here();
+                return r == 0 ? list[i] : NULL;   /* (probe set the reason) */
+            }
         rg_set_error("DGL-DEVICE %s: not built", want);
         return NULL;
     }
@@ -32,8 +53,12 @@ const rg_device *rg_choose_from(const rg_device *const *list, int n, const char 
                 continue;
             const char *e;
             rg_set_error("%s", "");
-            if (list[i]->probe() == 0)
+            if ((r = list[i]->probe()) == 0)
                 return list[i];
+            if (r == RG_PROBE_STOP) {           /* (no later probe: the reason alone) */
+                stop_here();
+                return NULL;
+            }
             e = rg_error();
             if (e[0] && strlen(why) + strlen(e) + 3 < sizeof why) {
                 if (why[0])

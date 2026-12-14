@@ -206,6 +206,11 @@ texture blocks could go back to the heap: no card ever finished one frame while 
   A); the owner chose against it there. The Savage4 instead shows its new screen at once without waiting for the copy
   (`docs/savage.md`).
 - `DGL_SWAP_DRAIN=1` drains before every swap, as before (A/B, and the way back).
+- **The Permedia 2 offers it with its input DMA (2026-12-14):** the flip is queued in the stream, and fences written
+  into video memory give `frames_done` (`docs/permedia2.md`).
+  - A back end short of texture memory can call `dgl_reap_wait` before it syncs. That waits for the oldest
+    unfinished frame through the device's optional `frames_wait`, at the card's pace, and reaps that frame's
+    segment. It returns 0 (sync instead) when no such frame is outstanding or the device has no `frames_wait`.
 
 **Lightmaps.** After any texel write F1 wrote the whole register block again (about 40 writes): GLQuake `-mtex`
 writes a lightmap between surfaces, so most of its validations paid for all of it. The G400's texel cache only

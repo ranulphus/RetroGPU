@@ -224,6 +224,77 @@ static uint32_t rdaux(uint32_t x, uint32_t y)
                           : ((const uint16_t *)(mg_vram + mg.aux_off))[Y * pitch + X];
 }
 
+/* A read lock's rows out of video memory. Each read crosses the bus on its own (the frame buffer is uncached), so
+ * its cost is the bus's round trip, not the bytes: Screamer Rally's read lock of the back buffer each frame, 307,200
+ * pixels read one at a time, took ~300 ms a frame on the Permedia 2 (2.8 fps; 28 fps without it). Whole rows, a
+ * dword or a quadword at a time: the x87's FILD/FISTP move eight bytes exactly whatever they hold (an integer load,
+ * the stack left as it was), one bus read where the address is 8-byte aligned. */
+#if defined(__WATCOMC__) && defined(__386__)
+void lfb_q8(void *d, const volatile void *s);
+#pragma aux lfb_q8 = \
+    "fild qword ptr [esi]" \
+    "fistp qword ptr [edi]" \
+    __parm [__edi] [__esi] __modify exact [];
+#define LFB_HAVE_Q8 1
+#endif
+
+static void vram_row_copy(uint16_t *d, const volatile uint8_t *s, uint32_t bytes, int bits)
+{
+    uint32_t i = 0;
+#ifdef LFB_HAVE_Q8
+    if (bits == 64 && !((uint32_t)(uintptr_t)s & 7u) && !((uint32_t)(uintptr_t)d & 7u)) {
+        for (; i + 8u <= bytes; i += 8u)
+            lfb_q8((uint8_t *)d + i, s + i);
+    }
+#else
+    MGA_UNUSED(bits);
+#endif
+    for (; i + 4u <= bytes; i += 4u)
+        *(uint32_t *)((uint8_t *)d + i) = *(const volatile uint32_t *)(s + i);
+    if (i + 2u <= bytes)
+        *(uint16_t *)((uint8_t *)d + i) = *(const volatile uint16_t *)(s + i);
+}
+
+static int lfb_read_bits(void)
+{
+    if (mg_config.lfb_read == 16 || mg_config.lfb_read == 32)
+        return mg_config.lfb_read;
+#ifdef LFB_HAVE_Q8
+    return 64;
+#else
+    return 32;
+#endif
+}
+
+#ifdef MGA_PROF
+/* (profiling builds, once at the first read lock) a read of video memory 16, 32 and 64 bits wide, in cycles each:
+ * 4,096 of each from the start of the back buffer's rows */
+static void lfb_read_measure(void)
+{
+    static int done;
+    static uint8_t buf[72];
+    uint8_t *q = buf + ((8u - ((uint32_t)(uintptr_t)buf & 7u)) & 7u);     /* (8-byte aligned: one read each) */
+    const volatile uint8_t *v = (const volatile uint8_t *)mg_vram + mg_buffer_offset(GR_BUFFER_BACKBUFFER);
+    uint32_t i, n = 4096, sum = 0;
+    uint64_t t0, t1, t2, t3;
+    if (done)
+        return;
+    done = 1;
+    t0 = prof_rdtsc();
+    for (i = 0; i < n; i++)
+        sum += *(const volatile uint16_t *)(v + (i & 1023u) * 2u);
+    t1 = prof_rdtsc();
+    for (i = 0; i < n; i++)
+        sum += *(const volatile uint32_t *)(v + (i & 1023u) * 4u);
+    t2 = prof_rdtsc();
+    for (i = 0; i < n; i++)
+        vram_row_copy((uint16_t *)(void *)q, v + (i & 511u) * 8u, 8u, 64);
+    t3 = prof_rdtsc();
+    mg_line("MGL-LFBREAD vram_load16=%lu load32=%lu load64=%lu (cycles each; %lu)", (unsigned long)((t1 - t0) / n),
+            (unsigned long)((t2 - t1) / n), (unsigned long)((t3 - t2) / n), (unsigned long)(sum + q[0]));
+}
+#endif
+
 static int need_shadow(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t mode, GrOriginLocation_t origin, FxBool pipe)
 {
     if (mg.screen555 || mg.lfb_shadow)
@@ -244,8 +315,9 @@ static int need_shadow(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t mode, 
 }
 
 /* Counts for MGL-LFB (with MGL-STAT): locks, written pixels through the pipeline, those that read the
- * destination (blending) or the depth buffer, rows with writes, and the blend and chroma state last seen. */
-static struct { uint32_t locks, px, dst_reads, z_reads, rows, blend, chroma; } lfb_n;
+ * destination (blending) or the depth buffer, rows with writes, the blend and chroma state last seen, and the read
+ * locks that copied a buffer out of video memory into the shadow. */
+static struct { uint32_t locks, px, dst_reads, z_reads, rows, blend, chroma, reads; } lfb_n;
 
 #ifdef MGA_PROF
 /* (profiling builds, once at the first pipeline lock) what the write-back's parts cost on this PC, in cycles:
@@ -331,8 +403,26 @@ static FxBool lock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
             }
         }
         if ((type & 1) == GR_LFB_READ_ONLY) {
-            /* Read locks through a shadow: convert the buffer out. */
+            /* Read locks through a shadow: convert the buffer out (16-bit rows as they are: whole rows, above) */
+            const int bits = lfb_read_bits();
             fill.valid = 0;
+            lfb_n.reads++;
+#ifdef MGA_PROF
+            lfb_read_measure();
+#endif
+            if (bits != 16 && !mg.scaled && mg.bpp == 16 && !mg.screen555 &&
+                (buffer != GR_BUFFER_AUXBUFFER || mg.zbits == 16)) {
+                const uint32_t pitch = (uint32_t)mg.pitch_px * 2u;
+                const uint32_t base = buffer == GR_BUFFER_AUXBUFFER ? mg.aux_off : off;
+                for (y = 0; y < (uint32_t)mg.height; y++) {
+                    const uint32_t sy = origin == GR_ORIGIN_LOWER_LEFT ? (uint32_t)mg.height - 1 - y : y;
+                    vram_row_copy((uint16_t *)(shadow + y * SHADOW_STRIDE16), mg_vram + base + sy * pitch,
+                                  (uint32_t)mg.width * 2u, bits);
+                }
+                info->lfbPtr = shadow;
+                info->strideInBytes = SHADOW_STRIDE16;
+                return FXTRUE;
+            }
             for (y = 0; y < (uint32_t)mg.height; y++) {
                 uint32_t sy = origin == GR_ORIGIN_LOWER_LEFT ? (uint32_t)mg.height - 1 - y : y;
                 uint16_t *d = (uint16_t *)(shadow + y * SHADOW_STRIDE16);
@@ -431,10 +521,10 @@ static int blend_factor(GrAlphaBlendFnc_t f, int is_src, int own, int other, int
 
 void mg_lfb_stat_line(void)
 {
-    mg_line("MGL-LFB locks=%lu px=%lu dst_reads=%lu z_reads=%lu rows=%lu blend=%lx chroma=%lu",
+    mg_line("MGL-LFB locks=%lu px=%lu dst_reads=%lu z_reads=%lu rows=%lu blend=%lx chroma=%lu reads=%lu",
             (unsigned long)lfb_n.locks, (unsigned long)lfb_n.px, (unsigned long)lfb_n.dst_reads,
             (unsigned long)lfb_n.z_reads, (unsigned long)lfb_n.rows, (unsigned long)lfb_n.blend,
-            (unsigned long)lfb_n.chroma);
+            (unsigned long)lfb_n.chroma, (unsigned long)lfb_n.reads);
     memset(&lfb_n, 0, sizeof lfb_n);
 }
 

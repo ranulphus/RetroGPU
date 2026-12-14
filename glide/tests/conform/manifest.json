@@ -71,6 +71,10 @@
    "savage": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): the chip's float Z encodes the value stored with a mantissa linear in it, where the Voodoo's W code's is linear in 1/w within each octave, so no scale makes them agree (docs/savage.md)"
+   },
+   "pm2": {
+    "gate": false,
+    "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): Glide's aux buffer is 16-bit (bench E, t31: 10.5% of t07 off)"
    }
   }
  },
@@ -203,6 +207,15 @@
       ],
       "savage": [
        4
+      ],
+      "pm2": [
+       8,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15
       ]
      },
      "names": [
@@ -268,7 +281,8 @@
    }
   },
   "why": "cells in 'approx' need an add, a subtract or a texture-alpha factor: the G100 has none of them, the G200 adds via specular but cannot subtract or blend by texel alpha; docs/combine-coverage.md",
-  "why_virge": "the ViRGE/DX's texture environments are DECAL, MODULATE and the sum, blending by the texel's or the vertex's alpha, not their product: adds with alpha, subtraction, texel-alpha lerps, the specular forms and alpha products are approximated"
+  "why_virge": "the ViRGE/DX's texture environments are DECAL, MODULATE and the sum, blending by the texel's or the vertex's alpha, not their product: adds with alpha, subtraction, texel-alpha lerps, the specular forms and alpha products are approximated",
+  "why_pm2": "the Permedia 2's texture environment is MODULATE (DECAL's texel by a white vertex): adds (with alpha or the specular forms), the subtraction and texel-alpha lerps are approximated (bench E, t31: cells 8 and 10-15)"
  },
  "t23": {
   "nocompare": true,
