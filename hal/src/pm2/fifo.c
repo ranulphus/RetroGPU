@@ -177,6 +177,21 @@ int pm2_soft_reset(void)
     return 0;
 }
 
+int pm2_fence_pace_look(pm2_fence_pace *p, int shown, int in_blank, int tight)
+{
+    int look;
+    p->n++;
+    if (tight)
+        return 1;
+    if (!shown)
+        return (p->n & 127u) == 0;
+    if (in_blank && !p->was_blank)
+        p->due = p->n + 64u;                    /* (into the blank: the flip taken, the fill a few us later) */
+    look = p->n == p->due || (p->was_blank && !in_blank);
+    p->was_blank = in_blank;
+    return look;
+}
+
 uint32_t pm2_fence_issue(pm2_fences *f, uint32_t now_us)
 {
     const uint32_t s = ++f->issued;

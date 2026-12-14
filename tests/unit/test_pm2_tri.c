@@ -901,8 +901,40 @@ static void test_fence_counts(void)
     CHECK_EQ(pm2_fence_extend(&f, 0x0002u, 16), 0x20002u);
 }
 
+/* The pace a waited-for fence is read at: the shown slot twice a frame (64 polls into each blank, and as it ends),
+   never in between; the drawn slot every 128 polls; tight every poll */
+static void test_fence_pace(void)
+{
+    pm2_fence_pace p;
+    uint32_t i, reads = 0, in_blank_reads = 0, frames = 0, late = 0, since = 0;
+    memset(&p, 0, sizeof p);
+    /* (a frame of 2,000 polls, the blank its first 120: as LineCount reads 0 to VbEnd) */
+    for (i = 0; i < 20000u; i++) {
+        const int blank = i % 2000u < 120u, look = pm2_fence_pace_look(&p, 1, blank, 0);
+        frames += i % 2000u == 0;
+        if (look) {
+            reads++, since = 0;
+            in_blank_reads += blank;
+        } else if (++since > 2000u)
+            late++;
+    }
+    CHECK_EQ(reads, 20u);                       /* (two a frame) */
+    CHECK_EQ(in_blank_reads, 10u);              /* (one in each blank, 64 polls in) */
+    CHECK_EQ(late, 0u);                         /* (never a frame without a read) */
+    memset(&p, 0, sizeof p);
+    for (i = 0, reads = 0; i < 1280u; i++)
+        reads += (uint32_t)pm2_fence_pace_look(&p, 0, 0, 0);
+    CHECK_EQ(reads, 10u);
+    memset(&p, 0, sizeof p);
+    for (i = 0, reads = 0; i < 100u; i++)
+        reads += (uint32_t)pm2_fence_pace_look(&p, 1, i & 1, 1);
+    CHECK_EQ(reads, 100u);
+    (void)frames;
+}
+
 int unit_main(void)
 {
+    test_fence_pace();
     test_fence_counts();
     test_stream();
     test_fence();

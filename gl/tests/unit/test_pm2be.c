@@ -623,6 +623,42 @@ static void heap_frame(int n, int lightmaps)
     }
 }
 
+/* Texture memory short with blocks retired (an async swap's frames not yet finished): the oldest such frame waited
+   for (dgl_reap_wait: here the card "finishes" it at once) before any Sync; nothing to wait for, or DGL_PM2_DRAWN=0
+   (reap_wait 0): the Sync, counted in DGL-TEX's syncs and DGL-PM2TEX's */
+static int reap_calls, reap_answer;
+int dgl_reap_wait(void)
+{
+    reap_calls++;
+    if (reap_answer)
+        dgl_vram_sync_done();
+    return reap_answer;
+}
+
+static void reap_cases(void)
+{
+    uint32_t a, b, c;
+    const uint32_t s0 = tex_syncs, w0 = reap_waits, d0 = dgl_texc.syncs;
+    tex_reset(4096, 4096 + 64u * 1024u);
+    CHECK(dgl_vram_alloc(32u * 1024u, &a) == 0);
+    CHECK(dgl_vram_alloc(32u * 1024u, &b) == 0);
+    CHECK(dgl_vram_retire(a) == 0);
+    reap_answer = 1, reap_calls = 0;
+    CHECK(room(32u * 1024u, &c, NULL, 0) == 0);             /* (the frame waited for: its block back, no Sync) */
+    CHECK(reap_calls == 1 && reap_waits - w0 == 1 && tex_syncs == s0 && dgl_texc.syncs == d0);
+    CHECK(dgl_vram_retire(b) == 0);
+    reap_answer = 0, reap_calls = 0;
+    CHECK(room(32u * 1024u, &a, NULL, 0) == 0);             /* (nothing to wait for: the Sync) */
+    CHECK(reap_calls == 1 && tex_syncs == s0 + 1u && dgl_texc.syncs == d0 + 1u);
+    CHECK(dgl_vram_retire(c) == 0);
+    reap_wait = 0, reap_answer = 1, reap_calls = 0;
+    CHECK(room(32u * 1024u, &b, NULL, 0) == 0);             /* (DGL_PM2_DRAWN=0: the Sync, as before) */
+    CHECK(reap_calls == 0 && tex_syncs == s0 + 2u);
+    reap_wait = 1;
+    dgl_vram_free(a), dgl_vram_free(b);
+    tex_reset(4096, (uint32_t)sizeof vram);
+}
+
 static void heap_cases(void)
 {
     uint32_t u0;
@@ -900,4 +936,5 @@ void unit_run(void)
     lod_case();
     fog_floor_case();
     heap_cases();
+    reap_cases();
 }

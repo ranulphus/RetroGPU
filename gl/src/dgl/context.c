@@ -685,6 +685,16 @@ static void async_reap(void)
     dgl_vram_reap(async_seg[async_done & 3]);
 }
 
+int dgl_reap_wait(void)
+{
+    const uint32_t before = async_done;
+    if (!dgl_dev || !dgl_dev->frames_wait || async_done == async_n)
+        return 0;
+    (void)dgl_dev->frames_wait(async_done + 1u, 250000u);
+    async_reap();
+    return async_done != before;
+}
+
 static void swap_buffers(void)
 {
     int async;

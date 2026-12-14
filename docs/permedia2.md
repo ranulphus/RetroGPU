@@ -1976,3 +1976,81 @@ about 28 ms of the frame scales with the clock.
   - blending, about 9 ms (the lightmap pass: noblend 24.1);
   - the walk outside the screen, 5 ms (clip 28.3: exact host clipping is a trade once the host has time to spare);
   - the 60 Hz rounding.
+
+## t28 and t29 (4f1f034 on the card): a frame of three periods; the fence read at the card's pace, a drawn fence, vsync off
+
+### What the runs showed
+
+All at 75 MHz, the system VM:
+
+| Run | GLQuake demo1 fps (75 / 83 MHz) |
+|---|---|
+| everything on | 17.46 / 18.90 |
+| `DGL_PM2_ASYNC=0` | 17.00 / 18.44 |
+| `DGL_PM2_PACK=0` | 17.44 |
+| `DGL_PM2_REUSE=0` | 17.29 / 18.79 |
+| `DGL_PM2_DMA_KB=128` | 17.28 |
+| t27's path | 16.44 / 17.81 |
+| FIFO (`REUSE=0`) | 15.48 (15.52) |
+
+- The 75 MHz default, the async swap's check, the fence (1C2000h) and the put-backs all worked.
+- `fence_timeouts` was 0 throughout.
+
+**Frame times (t29, `DGL_FRAMES`).** Of 968 frames, counted in 60 Hz periods:
+
+| Periods | 1 | 2 | 3 | 4 | 5 | 6 | 7+ |
+|---|---|---|---|---|---|---|---|
+| Frames | 42 | 157 | 418 | 212 | 67 | 23 | 46 |
+
+- The mean is 56.8 ms.
+- There were no texture syncs, and uploads averaged 0.13 ms a frame.
+
+**The profile (t29).** The host waited for the DMA's room 39.3% of the time and in the swap 32.8%. `splane=0`, so
+nothing synced mid-frame. **The chip is the limit.**
+
+**Frame 300.**
+- In the live run it took 49.7 ms, three periods.
+- The same stream replays in under two: the old capture's noflip is 30.6 ms at 75, and the new capture's modes are
+  locked to the blank.
+- So a frame the chip draws in ~31 ms missed the second blank, and the 60 Hz rounding turned a few milliseconds
+  into 16.7.
+
+**The suspect.** 4f1f034's swap waited for the frame before by reading the fence page in a tight loop. That is
+hundreds of thousands of SGRAM reads a second through the bypass, while the chip draws.
+
+### The changes
+
+- **The fence read at the card's pace** (`DGL_PM2_FENCE_POLL=tight`: 4f1f034's loop). A waited-for fence is now
+  read only when it can have changed:
+  - **The shown slot** changes only at a blank. It is read once 64 polls after LineCount (a register) finds the
+    blank begun, and once as the blank ends: two reads a frame.
+  - **The drawn slot** is read every 128 polls of a register.
+  - `frames_done` looks at each slot once a swap.
+  - The DGL-PM2 line counts `fence_reads`.
+  - `pm2_fence_pace_look` in fifo.c is host-tested (two reads a frame, one in each blank, never a frame without one;
+    the drawn slot every 128 polls; tight every poll).
+- **A drawn fence** (`DGL_PM2_DRAWN=0`: no drawn fence with vsync on, and texture memory's Syncs as before):
+  - It is a second one-pixel fill, after the frame's last write and before its flip, at the page's +8.
+  - `frames_done` counts frames drawn, so retired texture blocks come back before the blank.
+  - Texture memory short with blocks retired: the back end's `room()` first calls the front end's `dgl_reap_wait`.
+    That waits for the oldest unfinished frame through the device's new optional `frames_wait` (rg/device.h), at the
+    card's pace, then reaps it. A full Sync remains the fallback when no such frame is left.
+  - The back end's Syncs are counted in `dgl_texc.syncs` (DGL-TEX, DGL_FRAMES) and in DGL-PM2TEX's `syncs=`, with
+    `reap_waits=`. test_pm2be checks the wait, the fallback and the switch.
+- **Vsync off** (`DGL_VSYNC=0`, or the program's `dglSetVSync(0)`), with the DMA only:
+  - There is no flip in the stream, so the chip never waits for a blank. The drawn fence is written each frame.
+  - The next swap waits for that fence (one frame of lag), then the host writes ScreenBase, which the chip takes at
+    the blank.
+  - With the front end draining (`DGL_PM2_ASYNC=0`), the frame is done at its swap and is flipped there.
+  - With two buffers, the next frame's first writes can show in the old one until the blank: vsync off's artefact.
+  - The first frame flips in the stream. Without the DMA, vsync is ignored as before.
+  - The DGL-PM2 line counts `host_flips`.
+- DGL-STAT's `lag_us` is the shown fences', or with vsync off the drawn ones'.
+
+### Switches added
+
+| Variable | Default | Other |
+|---|---|---|
+| `DGL_PM2_FENCE_POLL` | the card's pace (LineCount) | `=tight` (4f1f034) |
+| `DGL_PM2_DRAWN` | the drawn fence, texture reuse by frames drawn, a frame's wait before a Sync | `=0` as 4f1f034 |
+| `DGL_VSYNC` (DOS-GL's) | 1 | `=0`: no flip in the stream, the host's ScreenBase write at the drawn fence |

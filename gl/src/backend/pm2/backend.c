@@ -96,6 +96,18 @@ enum { UP_PLAIN, UP_R, UP_G, UP_B, UP_LUM, UP_PM, UP_PAL };
 
 static unsigned stamp, frame;           /* (frame: a count of the device's swaps, or of depth clears single-buffered) */
 static uint32_t uploads_, upload_kb, evicts_, chan_draws, lum_falls, pal_copies;
+/* (texture memory's Syncs, and the waits for a finished frame's retired blocks that took their place: DGL-PM2TEX;
+   reap_wait 0: DGL_PM2_DRAWN=0, a Sync as before 2026-12-14) */
+static uint32_t tex_syncs, reap_waits;
+static int reap_wait = 1;
+
+/* A Sync for texture memory: the retired blocks all back */
+static void tex_sync(void)
+{
+    (void)pm2_3d_sync();
+    dgl_vram_sync_done();
+    dgl_texc.syncs++, tex_syncs++;
+}
 static int pal_force = 1;               /* every colour blend's colour texture paletted (the default since GTOWN's
                                            frames came out identical with it, its uploads 75 against 201: tualatin
                                            2026-12-13); DGL_PM2_PAL=0: three channel copies where they fit */
@@ -249,8 +261,7 @@ static void tex_drop(dgl_texture *t)
         b[0] = x->block, b[1] = x->chan_block, b[2] = x->pm_block;
         for (i = 0; i < 3; i++)
             if (b[i] && dgl_vram_retire(b[i]) != 0) {  /* (drawing queued may still read it: free after a sync) */
-                (void)pm2_3d_sync();
-                dgl_vram_sync_done();
+                tex_sync();
                 dgl_vram_free(b[i]);
             }
         free(x->pal);
@@ -263,8 +274,7 @@ static void tex_drop(dgl_texture *t)
 static void block_drop(uint32_t b)
 {
     if (b && dgl_vram_retire(b) != 0) {
-        (void)pm2_3d_sync();
-        dgl_vram_sync_done();
+        tex_sync();
         dgl_vram_free(b);
     }
 }
@@ -279,8 +289,13 @@ static int room(uint32_t size, uint32_t *block, const dgl_texture *keep, int sof
         dgl_texture *cold = NULL, *hot = NULL, *u;
         int i, n = dgl_texture_count();
         if (dgl_vram_retired()) {
-            (void)pm2_3d_sync();
-            dgl_vram_sync_done();
+            /* (the oldest unfinished frame's retired blocks back once the card has drawn it: its fence, not a Sync
+               of everything queued, the flip's blank too; a Sync when only this frame's are left) */
+            if (reap_wait && dgl_reap_wait()) {
+                reap_waits++;
+                continue;
+            }
+            tex_sync();
             continue;
         }
         for (i = 0; i < n; i++) {
@@ -2121,6 +2136,9 @@ static void install(void)
         split_depth = *e - '0';
     lum_only = m && !strcmp(m, "lum");
     pal_force = !(getenv("DGL_PM2_PAL") && *getenv("DGL_PM2_PAL") == '0');
+    /* DGL_PM2_DRAWN=0: texture memory short, a Sync (as before 2026-12-14) rather than a wait for the oldest frame's
+       drawn fence (the device's frames_done counts frames shown then, too) */
+    reap_wait = !(getenv("DGL_PM2_DRAWN") && *getenv("DGL_PM2_DRAWN") == '0');
     guard_ndc = getenv("DGL_PM2_GUARD") && atof(getenv("DGL_PM2_GUARD")) >= 1.0 ? (float)atof(getenv("DGL_PM2_GUARD"))
                                                                           : 1.01f;
     grey_ci8 = !(getenv("DGL_PM2_GREYCI8") && *getenv("DGL_PM2_GREYCI8") == '0');
@@ -2243,15 +2261,18 @@ static void stats(dgl_be_stats *s)
         const uint32_t now = sys_time_us();
         if (now - t_last >= 900000u) {
             static uint32_t pc0;
-            DGL_ERR("DGL-PM2TEX frames=%lu uploads=%lu upload_kb=%lu evictions=%lu colour_passes=%lu lum_falls=%lu "
-                    "pal_copies=%lu pieces=%lu shared=%u/256 shared_levels=%lu (not %lu) (since the last)",
+            static uint32_t sy0, rw0;
+            DGL_ERR("DGL-PM2TEX frames=%lu uploads=%lu upload_kb=%lu evictions=%lu syncs=%lu reap_waits=%lu "
+                    "colour_passes=%lu lum_falls=%lu pal_copies=%lu pieces=%lu shared=%u/256 shared_levels=%lu "
+                    "(not %lu) (since the last)",
                     (unsigned long)(frame - f0),
                     (unsigned long)(uploads_ - u0), (unsigned long)(upload_kb - k0), (unsigned long)(evicts_ - e0),
+                    (unsigned long)(tex_syncs - sy0), (unsigned long)(reap_waits - rw0),
                     (unsigned long)(chan_draws - c0), (unsigned long)(lum_falls - l0),
                     (unsigned long)(pal_copies - pc0), (unsigned long)(pieces - p0), gtab_n,
                     (unsigned long)gtab_levels, (unsigned long)gtab_misses);
             t_last = now, f0 = frame, u0 = uploads_, k0 = upload_kb, e0 = evicts_, c0 = chan_draws, l0 = lum_falls;
-            pc0 = pal_copies;
+            pc0 = pal_copies, sy0 = tex_syncs, rw0 = reap_waits;
             {
                 /* (the pixels and the fill-bound time a frame, against the time a frame took) */
                 static double was[3][2][2], walk_was;

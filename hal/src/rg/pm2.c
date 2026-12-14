@@ -14,10 +14,14 @@
  * A swap queues the flip in the command stream (SuspendUntilFrameBlank with ScreenBase's value: the chip finishes the
  * frame, waits for the blank, shows the buffer, and holds later frame-buffer writes until then), so the host never
  * waits for the blank and two buffers are enough: nothing is drawn into the one on screen. Whether or not vsync was
- * asked (no third buffer). With the input DMA on, the swap is async (async_swap; DGL_PM2_ASYNC=0 off): a one-pixel
- * fill after the flip writes the swap's serial into the fence page (pm2_3d_fence), the host reads it there (never
- * the output FIFO) for frames_done, and a swap waits only until the frame before it is shown (one frame of lag), so
- * the front end doesn't drain the card each frame. DGL_PM2_SWAP=host: the host's flip after a Sync (no async).
+ * asked (no third buffer). With the input DMA on, the swap is async (async_swap; DGL_PM2_ASYNC=0 off): one-pixel
+ * fills write the swap's serials into the fence page (pm2_3d_fence) - "drawn" after the frame's last write, "shown"
+ * after its flip - and the host reads them there (never the output FIFO, and at the card's pace: the shown slot
+ * only around each blank, by LineCount) for frames_done (frames drawn: texture reuse; frames_wait when texture memory
+ * is short) and for one frame of lag (a swap waits until the frame before it is shown), so the front end doesn't
+ * drain the card each frame. Vsync off (as GL asks; with the DMA): no flip in the stream, the host writes ScreenBase
+ * once the frame is drawn, and the chip never waits for a blank (the next frame may show half drawn until the blank,
+ * as vsync off does). DGL_PM2_SWAP=host: the host's flip after a Sync (no async).
  *
  * The memory clock: 75 MHz by default on the CT6610 it's proven on, 83 when asked (DGL_PM2_MCLK; 0 or 50 keeps the
  * power-on 50.11 MHz), put back at every close; a clock found raised by a program that never put it back is put back
@@ -48,12 +52,22 @@ static rg_info info;
 static rg_mode modes[MAX_MODES];
 static int nmodes;
 static uint32_t retrace_us;
-/* The async swap's fence (swap, async_swap, frames_done): the page in video memory (0 none), the serials, whether the
-   first frame's check read the fence back (fence_ok), and the async swaps' serials by their count (the front end
-   counts async swaps only: frames_done says how many of those are shown) */
-static pm2_fences fences;
-static uint32_t fence_off, async_n, async_ser[4], fence_timeouts, lag_waits;
-static int fence_on, fence_ok, async_armed;
+/* The async swap's fences (swap, async_swap, frames_done, frames_wait): a page in video memory (0 none) with two
+   slots, each its own serials - shown (+0: after a frame's flip, held by the chip until the blank) and drawn (+8: after
+   the frame's last write, before its flip); whether the first frame's check read them back (fence_ok); the async
+   swaps' fences by their count (the front end counts async swaps only); the frame before's, for the lag, and with
+   vsync off its flip still to make (the host's ScreenBase write once it is drawn). drawn_on: DGL_PM2_DRAWN (1: the
+   drawn fence every frame, texture reuse by frames drawn); poll_tight: DGL_PM2_FENCE_POLL=tight (4f1f034's loop). */
+#define SLOT_SHOWN 0
+#define SLOT_DRAWN 1
+static pm2_fences fences[2];
+static uint32_t fence_off, async_n, async_ser[4], fence_timeouts, lag_waits, fence_reads, frame_waits, host_flips;
+static uint8_t async_slot[4];
+static int fence_on, fence_ok, async_armed, drawn_on, poll_tight;
+static struct {
+    uint32_t shown, drawn, show_off;
+    int flip_due;
+} prev;
 
 static int bytes_of(int bpp) { return bpp / 8; }
 
@@ -192,35 +206,78 @@ static void draw_buffer(int front) { st.draw_front = front; }
 /* (stopped: nothing will finish, so nothing to wait for; the drawing back end brings it back or ends the program) */
 static int idle(void) { return !mapped || pm2_dead || pm2_idle(); }
 
-/* (the fence page's word: the serial the chip wrote last, 16 or 32 bits as the mode) */
-static uint32_t fence_read(void)
+/* (a slot of the fence page: the serial the chip wrote last, 16 or 32 bits as the mode) */
+static uint32_t fence_read(int slot)
 {
-    const volatile uint8_t *p = pm2.fb + fence_off;
+    const volatile uint8_t *p = pm2.fb + fence_off + 8u * (uint32_t)slot;
+    fence_reads++;
     return st.bpp == 16 ? *(const volatile uint16_t *)p : *(const volatile uint32_t *)p;
 }
 
-static void fence_write(uint32_t v)        /* (by the CPU: the engine idle) */
+static void fence_write(int slot, uint32_t v)  /* (by the CPU: the engine idle) */
 {
-    volatile uint8_t *p = (volatile uint8_t *)pm2.fb + fence_off;
+    volatile uint8_t *p = (volatile uint8_t *)pm2.fb + fence_off + 8u * (uint32_t)slot;
     if (st.bpp == 16)
         *(volatile uint16_t *)p = (uint16_t)v;
     else
         *(volatile uint32_t *)p = v;
 }
 
-/* The serial the chip has shown, from the fence page (idle_too: an engine found idle has done all: the last fence's
-   write may wait in the chip for want of anything after it) */
-static uint32_t fence_poll(int idle_too)
+/* One look at a slot (read only while one of its fences is outstanding): its serial done */
+static uint32_t fence_look(int slot)
 {
+    pm2_fences *f = &fences[slot];
     uint32_t d;
-    if (!fence_on || fences.done == fences.issued)
-        return fences.issued;
-    d = pm2_fence_extend(&fences, fence_read(), st.bpp == 16 ? 16 : 32);
-    if (d != fences.done)
-        pm2_fence_advance(&fences, d, sys_time_us());
-    if (fences.done != fences.issued && idle_too && pm2_idle())
-        pm2_fence_advance(&fences, fences.issued, sys_time_us());
-    return fences.done;
+    if (!fence_on || f->done == f->issued)
+        return f->done;
+    d = pm2_fence_extend(f, fence_read(slot), st.bpp == 16 ? 16 : 32);
+    if (d != f->done)
+        pm2_fence_advance(f, d, sys_time_us());
+    return f->done;
+}
+
+static int passed(int slot, uint32_t serial) { return (int32_t)(fences[slot].done - serial) >= 0; }
+
+static void fences_all_done(void)
+{
+    const uint32_t now = sys_time_us();
+    pm2_fence_advance(&fences[SLOT_SHOWN], fences[SLOT_SHOWN].issued, now);
+    pm2_fence_advance(&fences[SLOT_DRAWN], fences[SLOT_DRAWN].issued, now);
+}
+
+/* Until a slot's serial has passed, at the card's pace: the shown slot read once 64 polls after each blank starts and
+   again as the blank ends (it changes only there: LineCount, a register, polled meanwhile), the drawn slot every 128
+   polls of a register - the chip's memory not read in a tight loop while it draws (t28/t29: frames of three periods
+   for a chip's 31 ms). The DMA's waiting words sent meanwhile, an idle engine taken as all done, the wait hook about
+   once a millisecond; timeout_us without it, a Sync settles it. 1 waited, 0 passed already. DGL_PM2_FENCE_POLL=tight:
+   the slot read every poll (4f1f034). */
+static int fence_wait(int slot, uint32_t serial, uint32_t timeout_us)
+{
+    pm2_wait w = { 0, 0, 0 };
+    pm2_fence_pace pace = { 0, 0, 0 };
+    const uint32_t vb = cur.vb_end, idle_every = poll_tight ? 63u : 4095u;
+    const int shown = slot == SLOT_SHOWN && vb;
+    if (!fence_on || passed(slot, serial) || (int32_t)(fence_look(slot) - serial) >= 0)
+        return 0;
+    pace.was_blank = shown && (pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu) < vb;
+    for (;;) {
+        const int blank = shown && !poll_tight && (pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu) < vb;
+        pm2_dma_poke();
+        if (pm2_fence_pace_look(&pace, shown, blank, poll_tight) && (int32_t)(fence_look(slot) - serial) >= 0)
+            return 1;
+        if ((pace.n & idle_every) == 0 && pm2_idle()) {
+            fences_all_done();
+            return 1;
+        }
+        if (hooks.wait && (pace.n & 511u) == 0)
+            hooks.wait();
+        if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * (timeout_us / 5u))) {
+            fence_timeouts++;
+            if (pm2_sync(500000u) == 0)
+                fences_all_done();
+            return 1;
+        }
+    }
 }
 
 static int sync(void)
@@ -229,8 +286,7 @@ static int sync(void)
         return 0;
     if (pm2_sync(500000u) != 0)
         return -1;
-    if (fences.done != fences.issued)
-        pm2_fence_advance(&fences, fences.issued, sys_time_us());
+    fences_all_done();
     if (hooks.on_sync)
         hooks.on_sync();
     return 0;
@@ -245,37 +301,27 @@ static int async_swap(int vsync)
                          && pm2_3d_is_on();
 }
 
-/* How many async swaps the chip has shown (their fences passed): the front end's texture blocks retired in those
-   frames go back to the heap */
+/* How many async swaps the chip has finished: drawn (their drawn fence; DGL_PM2_DRAWN=0: shown) - the front end's
+   texture blocks retired in those frames go back to the heap. Once a swap: a look at each slot outstanding. */
 static uint32_t frames_done(void)
 {
-    const uint32_t d = fence_poll(1);
     uint32_t k = async_n, i;
-    for (i = 0; i < 3u && k && (int32_t)(async_ser[k & 3u] - d) > 0; i++)
+    pm2_dma_poke();
+    (void)fence_look(SLOT_DRAWN);
+    (void)fence_look(SLOT_SHOWN);
+    for (i = 0; i < 3u && k && !passed(async_slot[k & 3u], async_ser[k & 3u]); i++)
         k--;
     return k;
 }
 
-/* The swap's wait for the frame before (one frame of lag): the fence polled, the DMA's waiting words sent meanwhile,
-   the program's wait hook about once a millisecond; half a second without it, a Sync settles it */
-static void lag_wait(uint32_t serial)
+/* Texture memory short (the front end's dgl_reap_wait): until async swap n is finished, at the card's pace */
+static uint32_t frames_wait(uint32_t n, uint32_t timeout_us)
 {
-    pm2_wait w = { 0, 0, 0 };
-    uint32_t n = 0;
-    if ((int32_t)(fence_poll(0) - serial) >= 0)
-        return;
-    lag_waits++;
-    while ((int32_t)(fence_poll((++n & 63u) == 0) - serial) < 0) {
-        pm2_dma_poke();
-        if (hooks.wait && (n & 511u) == 0)
-            hooks.wait();
-        if (pm2_wait_over(&w, 500000u, PM2_POLLS_PER_US * 100000u)) {
-            fence_timeouts++;
-            if (pm2_sync(500000u) == 0)
-                pm2_fence_advance(&fences, fences.issued, sys_time_us());
-            break;
-        }
+    if ((int32_t)(n - async_n) <= 0 && async_n - n < 4u && !passed(async_slot[n & 3u], async_ser[n & 3u])) {
+        frame_waits++;
+        (void)fence_wait(async_slot[n & 3u], async_ser[n & 3u], timeout_us);
     }
+    return frames_done();
 }
 
 /* The swap: SuspendUntilFrameBlank through the FIFO (PM2FLIP's red phase on the card: 240 frames, its data in
@@ -301,9 +347,11 @@ int rg_pm2_recover(void)
     first_frame = 1;
     st.front_is_a = 1;                      /* (the mode set shows buffer A again) */
     if (fence_on) {                         /* (what was queued is gone: every fence done, the page as the last) */
-        fence_write(fences.issued);
-        pm2_fence_advance(&fences, fences.issued, sys_time_us());
+        fence_write(SLOT_SHOWN, fences[SLOT_SHOWN].issued);
+        fence_write(SLOT_DRAWN, fences[SLOT_DRAWN].issued);
+        fences_all_done();
     }
+    memset(&prev, 0, sizeof prev);
     recoveries++;
     RG_ERR("DGL-PM2 the engine stopped and was reset (recovery %u): going on at the power-on clock, MemConfig %08lx",
            recoveries, (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
@@ -350,10 +398,10 @@ static void capture_step(void)
 
 static int swap(int vsync)
 {
-    uint32_t show, t0, serial = 0;
+    uint32_t show, t0, drawn = 0, shown = 0;
     const int armed = async_armed;
+    int stream;
     pm2_wait w = { 0, 0, 0 };
-    (void)vsync;                            /* (the blank waited for either way: the file's head) */
     async_armed = 0;
     if (!st.active || !st.double_buffer)
         return 0;
@@ -361,11 +409,21 @@ static int swap(int vsync)
     t0 = sys_time_us();
     pm2_3d_forget();                        /* (each frame's first triangle sends its stores whole: a frame's stream
                                                stands alone, for a capture and its replay) */
-    if (!host_flip && pm2_queue_start(show) == 0) {
-        if (fence_on && pm2_3d_fence(fence_off, fences.issued + 1u) == 0) {
-            serial = pm2_fence_issue(&fences, t0);
-            if (armed)
-                async_ser[++async_n & 3u] = serial;
+    /* The frame drawn: its fence after its last write (texture reuse; with vsync off, the host's flip) */
+    if (fence_on && !host_flip && (drawn_on || !vsync)
+        && pm2_3d_fence(fence_off + 8u, fences[SLOT_DRAWN].issued + 1u) == 0)
+        drawn = pm2_fence_issue(&fences[SLOT_DRAWN], t0);
+    /* vsync off (DGL_VSYNC=0, dglSetVSync(0)): no flip in the stream - the chip never waits for a blank - but the
+       host's ScreenBase write (taken at the next blank) once the frame is drawn: at the next swap, or now when the
+       front end drained the card. The first frame, and a frame without its drawn fence, flip in the stream. */
+    stream = vsync || first_frame || !drawn;
+    if (!host_flip && (!stream || pm2_queue_start(show) == 0)) {
+        if (stream && fence_on && pm2_3d_fence(fence_off, fences[SLOT_SHOWN].issued + 1u) == 0)
+            shown = pm2_fence_issue(&fences[SLOT_SHOWN], t0);
+        if (armed) {
+            async_n++;
+            async_ser[async_n & 3u] = drawn ? drawn : shown;
+            async_slot[async_n & 3u] = drawn ? SLOT_DRAWN : SLOT_SHOWN;
         }
         pm2_dma_poke();                     /* (DMA: the frame's tail on its way while the next is written) */
         if (first_frame) {
@@ -374,24 +432,43 @@ static int swap(int vsync)
             (void)pm2_sync(500000u);        /* (the suspension reached: then its flip waited out) */
             while (pm2_queued_pending() && !pm2_wait_over(&w, 60000u, PM2_POLLS_PER_US * 60000u))
                 ;
-            if (fence_on && !fence_ok) {    /* (the fence read back after the Sync: the async swap from now on) */
-                const uint32_t raw = fence_read();
-                fence_ok = serial && pm2_fence_extend(&fences, raw, st.bpp == 16 ? 16 : 32) == serial;
+            if (fence_on && !fence_ok) {    /* (the fences read back after the Sync: the async swap from now on) */
+                const int bits = st.bpp == 16 ? 16 : 32;
+                const uint32_t raw = fence_read(SLOT_SHOWN), rawd = fence_read(SLOT_DRAWN);
+                fence_ok = shown && pm2_fence_extend(&fences[SLOT_SHOWN], raw, bits) == shown
+                           && (!drawn || pm2_fence_extend(&fences[SLOT_DRAWN], rawd, bits) == drawn);
                 if (fence_ok)
-                    RG_ERR("DGL-PM2 async swap on: the fence at %06lx read back (serial %lu), one frame of lag",
-                           (unsigned long)fence_off, (unsigned long)serial);
+                    RG_ERR("DGL-PM2 async swap on: the fences at %06lx read back (shown %lu, drawn %lu), one frame of "
+                           "lag, the fence polled %s, texture reuse by frames %s", (unsigned long)fence_off,
+                           (unsigned long)shown, (unsigned long)drawn, poll_tight ? "tight" : "at the card's pace",
+                           drawn_on ? "drawn" : "shown");
                 else {
                     fence_on = 0;
-                    if (serial)
-                        RG_ERR("DGL-PM2 async swap off: the fence at %06lx read %08lx after a Sync, not serial %lu",
-                               (unsigned long)fence_off, (unsigned long)raw, (unsigned long)serial);
+                    if (shown)
+                        RG_ERR("DGL-PM2 async swap off: the fences at %06lx read %08lx %08lx after a Sync, not %lu %lu",
+                               (unsigned long)fence_off, (unsigned long)raw, (unsigned long)rawd,
+                               (unsigned long)shown, (unsigned long)drawn);
                     else
                         RG_ERR("DGL-PM2 async swap off: no fence at the first swap (3D off, or the engine stopped)");
                 }
             }
-            pm2_fence_advance(&fences, fences.issued, sys_time_us());
-        } else if (armed && serial > 1u)
-            lag_wait(serial - 1u);
+            fences_all_done();
+        } else {
+            /* The frame before: its flip made (vsync off: once it is drawn), or waited for (one frame of lag) */
+            if (prev.flip_due) {
+                if (armed && fence_wait(SLOT_DRAWN, prev.drawn, 500000u))
+                    lag_waits++;
+                (void)pm2_set_start(prev.show_off);
+                host_flips++;
+            } else if (armed && prev.shown && fence_wait(SLOT_SHOWN, prev.shown, 500000u))
+                lag_waits++;
+        }
+        prev.shown = shown, prev.drawn = drawn, prev.show_off = show, prev.flip_due = !stream;
+        if (prev.flip_due && !armed) {      /* (the front end drained: the frame is done, shown at the next blank) */
+            (void)pm2_set_start(show);
+            host_flips++;
+            prev.flip_due = 0;
+        }
     } else {
         if (hooks.wait)
             hooks.wait();
@@ -400,6 +477,8 @@ static int swap(int vsync)
         (void)pm2_set_start(show);
         while (pm2_start_pending() && !pm2_wait_over(&w, 50000u, PM2_POLLS_PER_US * 50000u))
             ;
+        fences_all_done();
+        memset(&prev, 0, sizeof prev);
     }
     retrace_us += sys_time_us() - t0;
     st.front_is_a = !st.front_is_a;
@@ -474,8 +553,10 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     memset(&st, 0, sizeof st);
-    memset(&fences, 0, sizeof fences);
+    memset(fences, 0, sizeof fences);
+    memset(&prev, 0, sizeof prev);
     fence_on = fence_ok = async_armed = 0, fence_off = 0, async_n = 0, fence_timeouts = lag_waits = 0;
+    fence_reads = frame_waits = host_flips = 0;
     hooks = *o;
     if (o->pitch_px > 0 && o->pitch_px != (int)cur.pitch_px) {
         /* (a pitch asked for, Glide's 1024 pixels: one of TI's widths, at least the width) */
@@ -547,9 +628,14 @@ static int open_screen(const rg_open *o, rg_opened *out)
             else
                 RG_ERR("DGL-PM2 dma refused: %s", why);
         }
-        /* DGL_PM2_ASYNC=0: the front end drains the card at every swap, as before (the async swap needs the DMA) */
+        /* DGL_PM2_ASYNC=0: the front end drains the card at every swap, as before (the async swap needs the DMA).
+           DGL_PM2_FENCE_POLL=tight: a fence waited for read in a tight loop (4f1f034). DGL_PM2_DRAWN=0: no drawn fence
+           with vsync on, texture reuse by frames shown, texture memory's Syncs as before (the back end's switch too) */
+        const char *fp = getenv("DGL_PM2_FENCE_POLL"), *dr = getenv("DGL_PM2_DRAWN");
         fence_on = pm2_dma_on && st.double_buffer && (st.bpp == 16 || st.bpp == 32) && !host_flip
                    && !(as && *as == '0');
+        poll_tight = fp && !strcmp(fp, "tight");
+        drawn_on = !(dr && *dr == '0');
         cap_at = cap && atoi(cap) > 0 ? (unsigned)atoi(cap) : 0u, cap_swaps = 0;
         {
             /* The memory clock (pm2.h): 75 MHz unless DGL_PM2_MCLK says otherwise, on the proven CT6610 only; a clock
@@ -620,8 +706,10 @@ static int open_screen(const rg_open *o, rg_opened *out)
         dead_error();
         return -1;
     }
-    if (fence_on)
-        fence_write(0);                     /* (the engine idle: serial 0, none yet) */
+    if (fence_on) {                         /* (the engine idle: serial 0, none yet) */
+        fence_write(SLOT_SHOWN, 0);
+        fence_write(SLOT_DRAWN, 0);
+    }
     (void)pm2_set_start(st.front_off);
     first_frame = 1;
     if (!st.double_buffer) {                /* (no swap to wait for: the cleared screen shown now) */
@@ -766,26 +854,35 @@ static void get_info(rg_info *i)
 /* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-PM2 line) */
 static void get_stats(rg_stats *s)
 {
-    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0, reads0, kicks0, dwaits0, reused0, lagw0;
+    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0, reads0, kicks0, dwaits0, reused0, lagw0, fw0,
+                    fr0, hf0;
     const uint32_t now = sys_time_us();
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
     s->timeouts = pm2_dead ? 1u : 0u;
-    s->lag_us = fences.lag_us, s->lag_max_us = fences.lag_max_us, s->lag_n = fences.lag_n;
+    {                                       /* (present_lag: the shown fences', or with vsync off the drawn ones') */
+        const pm2_fences *f = fences[SLOT_SHOWN].lag_n ? &fences[SLOT_SHOWN] : &fences[SLOT_DRAWN];
+        s->lag_us = f->lag_us, s->lag_max_us = f->lag_max_us, s->lag_n = f->lag_n;
+    }
     if (st.active && now - t_last >= 900000u) {
         /* (words: the layer's register writes; reused: vertex slots the stores already held, not sent; async: the
-           swaps' fence on, lag_waits the swaps that waited for the frame before, fence_timeouts those a Sync ended) */
+           swaps' fences on, lag_waits the swaps that waited for the frame before, frame_waits texture memory's waits
+           for a frame, fence_reads the slots' reads, host_flips vsync off's ScreenBase writes, fence_timeouts the
+           waits a Sync ended) */
         RG_ERR("DGL-PM2 tris=%lu words=%lu reused=%lu polls=%lu fifo_reads=%lu clock_reads=%lu retrace_ms=%lu dma=%d "
-               "pack=%d dma_kicks=%lu dma_waits=%lu async=%d lag_waits=%lu fence_timeouts=%lu (since the last)",
+               "pack=%d dma_kicks=%lu dma_waits=%lu async=%d lag_waits=%lu frame_waits=%lu fence_reads=%lu "
+               "host_flips=%lu fence_timeouts=%lu (since the last)",
                (unsigned long)(pm2_3d_triangles - tris0), (unsigned long)(pm2_3d_words - words0),
                (unsigned long)(pm2_3d_reused - reused0), (unsigned long)(pm2_wait_polls - polls0),
                (unsigned long)(pm2_fifo_reads - reads0), (unsigned long)(pm2_wait_clocks - clocks0),
                (unsigned long)((retrace_us - retrace0) / 1000), pm2_dma_on, pm2_dma_on && pm2_dma_pack,
                (unsigned long)(pm2_dma_kicks - kicks0), (unsigned long)(pm2_dma_waits - dwaits0), fence_on && fence_ok,
-               (unsigned long)(lag_waits - lagw0), (unsigned long)fence_timeouts);
+               (unsigned long)(lag_waits - lagw0), (unsigned long)(frame_waits - fw0),
+               (unsigned long)(fence_reads - fr0), (unsigned long)(host_flips - hf0), (unsigned long)fence_timeouts);
         t_last = now, tris0 = pm2_3d_triangles, words0 = pm2_3d_words, polls0 = pm2_wait_polls;
         clocks0 = pm2_wait_clocks, retrace0 = retrace_us, reads0 = pm2_fifo_reads;
         kicks0 = pm2_dma_kicks, dwaits0 = pm2_dma_waits, reused0 = pm2_3d_reused, lagw0 = lag_waits;
+        fw0 = frame_waits, fr0 = fence_reads, hf0 = host_flips;
     }
 }
 
@@ -811,6 +908,7 @@ const rg_device rg_pm2_device = {
     .present_front = present_front,
     .async_swap = async_swap,
     .frames_done = frames_done,
+    .frames_wait = frames_wait,
     .draw_buffer = draw_buffer,
     .surface = surface,
     .target = target,

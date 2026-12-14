@@ -160,6 +160,15 @@ typedef struct {
     uint32_t t_us[4];
     uint32_t lag_us, lag_max_us, lag_n;
 } pm2_fences;
+/* The pace a fence is read at while waited for: pace_look says, at each poll, whether to read the slot now. shown
+   (the slot after a flip, which changes only at a blank): 64 polls after the poll that finds the vertical blank begun
+   (in_blank: LineCount below VbEnd), and at the poll that finds it ended; else every 128 polls; tight: every poll.
+   Zero the struct before a wait. */
+typedef struct {
+    uint32_t n, due;
+    int was_blank;
+} pm2_fence_pace;
+int pm2_fence_pace_look(pm2_fence_pace *p, int shown, int in_blank, int tight);
 uint32_t pm2_fence_issue(pm2_fences *f, uint32_t now_us);
 uint32_t pm2_fence_extend(const pm2_fences *f, uint32_t raw, int bits);
 void     pm2_fence_advance(pm2_fences *f, uint32_t d, uint32_t now_us);

@@ -169,6 +169,9 @@ typedef struct rg_device {
      * what they drew may be reused from then on. */
     int      (*async_swap)(int vsync);
     uint32_t (*frames_done)(void);
+    /* (may be NULL) until frames_done() reaches n, at most timeout_us, at the card's pace (no Sync): texture memory
+       short, the oldest unfinished frame's retired blocks. frames_done() then. */
+    uint32_t (*frames_wait)(uint32_t n, uint32_t timeout_us);
     void (*draw_buffer)(int front);                 /* where drawing goes: the shown buffer (1) or the hidden */
 
     /* 2D, on any surface of the device's memory (pixel values in the
