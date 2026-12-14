@@ -7,7 +7,8 @@
  * the SiS 6326 (sis6326/recover.c: no engine reset exists in its data sheet or in X.Org's driver; its steps, safest
  * first: a longer wait, 8284 written back, a staging-area fill, an enhanced colour expansion, the 3D engine off and
  * on (SR39 D2), the engine's registers off and on (SR27 D6), the Turbo Queue off and on (SR27 D7), the sequencer's
- * synchronous reset (SR00 D1)); the Permedia 2 (pm2's bounded FIFO waits and its Sync; pm2_dead on a time-out). */
+ * synchronous reset (SR00 D1)). The Permedia 2 is here (below) though its layer is on branch pm2: its region 0's
+ * offsets are TI's (TVP4020 HRM 3.2), given here, not from its layer's header. */
 #include "rg/settle.h"
 #include "mga/hal.h"
 #include "mga/mmio.h"
@@ -344,6 +345,65 @@ static int savage_settle(volatile uint32_t *r, void (*bus_master)(int on))
     return ok ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
 }
 
+/* ---- The Permedia 2 (TI TVP4020 104C:3D07, 3Dlabs' 3D3D:0007; the Permedia 2v 3D3D:0009) -------------------------
+   Region 0 (TI TVP4020 HRM 3.2): ResetStatus 0x0000 (written: the graphics processor's soft reset, "the same as a
+   hardware reset" but for the PCI interface; bit 31 while it runs), InFIFOSpace 0x0018 (the input FIFO's free words:
+   258 idle on the CT6610), DMAAddress 0x0028, DMACount 0x0030 (bits 0-15: the input DMA's words left; "undefined
+   action if written when not zero": never written here), FIFODiscon 0x0068 (bit 31: the graphics processor active).
+
+   A program killed with DOS-GL's input DMA on (pm2's dma.c, DGL_PM2_DMA=1) may leave a transfer reading its DOS memory.
+   Idle: no words left to fetch, the FIFO empty, the processor not active. Drained: so within the wait (the transfer
+   finishes into the FIFO, the processor works through it). Else stuck (the processor stopped: at a raised clock, heat):
+   the soft reset with bus mastering left on, so a transfer held by the full FIFO finishes into the processor afresh
+   (its words run once more: what they draw, GLOS draws over); idle after it: RESET. Still not: bus mastering off (no
+   more reads of the PC's memory), the soft reset again; idle: bus mastering back as found, RESET; else DEAD, bus
+   mastering left off - a transfer still counted, fetched from nowhere - and the next program mustn't turn bus
+   mastering on while DMACount isn't 0 (pm2's dma.c refuses then).
+   The soft reset leaves the chip's own reset values in MemConfig (259fffff on the CT6610: its slowest timings, CAS 3,
+   refresh every ~700 clocks - safe at any clock up to the chip's 83 MHz) and BootAddress (31h): the settle can't know
+   the BIOS's, so the caller writes them back right after (GLOS's pm2_settle: its guard's snapshot from the session's
+   start), with the memory clock and the display. Nothing here touches the clock, the RAMDAC or the video. Only the
+   mapping passed in is used. */
+#define PM2_RESET_STATUS  0x0000u
+#define PM2_IN_FIFO_SPACE 0x0018u
+#define PM2_DMA_COUNT     0x0030u
+#define PM2_FIFO_DISCON   0x0068u
+
+static int pm2_idle_regs(const volatile uint32_t *r, int arg)
+{
+    (void)arg;
+    return !(R(PM2_DMA_COUNT) & 0xFFFFu) && R(PM2_IN_FIFO_SPACE) >= 256u && !(R(PM2_FIFO_DISCON) & 0x80000000u);
+}
+
+static int pm2_reset_done(const volatile uint32_t *r, int arg) { (void)arg; return !(R(PM2_RESET_STATUS) & 0x80000000u); }
+
+static void pm2_soft_reset(volatile uint32_t *r)
+{
+    R(PM2_RESET_STATUS) = 0;
+    sys_delay_us(100u);
+    (void)wait_idle(r, 0, pm2_reset_done, DRAIN_US);
+}
+
+static int pm2_settle(volatile uint32_t *r, void (*bus_master)(int on))
+{
+    if (pm2_idle_regs(r, 0))
+        return RG_SETTLE_IDLE;
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
+        return RG_SETTLE_DRAINED;
+    pm2_soft_reset(r);
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
+        return RG_SETTLE_RESET;
+    if (bus_master)
+        bus_master(0);
+    pm2_soft_reset(r);
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US)) {
+        if (bus_master)
+            bus_master(1);
+        return RG_SETTLE_RESET;
+    }
+    return RG_SETTLE_DEAD;                  /* (bus mastering left off) */
+}
+
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on))
@@ -377,6 +437,10 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
         return RG_SETTLE_UNKNOWN;
     case 0x5333u:
         return device == SAVAGE_PCI_SAVAGE4 ? savage_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
+    case 0x104Cu:
+        return device == 0x3D07u ? pm2_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
+    case 0x3D3Du:
+        return device == 0x0007u || device == 0x0009u ? pm2_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
     default:
         return RG_SETTLE_UNKNOWN;
     }

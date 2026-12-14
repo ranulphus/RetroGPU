@@ -378,6 +378,75 @@ static void test_settle_savage(void)
     CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
 }
 
+/* The Permedia 2: region 0 as TI's HRM gives it (settle.c's offsets, written out here). The model's soft reset: a
+   written ResetStatus (a marker 1 kept there, so the write of 0 shows), then what the scenario says it does. */
+#define P2_RESET  0x0000u
+#define P2_SPACE  0x0018u
+#define P2_DMA    0x0030u
+#define P2_DISCON 0x0068u
+static int p2_resets, p2_reset_helps;   /* resets seen; from which one (1, 2) the engine comes back, 0 never */
+static uint32_t p2_dma_after;           /* DMACount after a reset that helps */
+
+static void p2_idle(void) { REG(P2_DMA) = 0, REG(P2_SPACE) = 258, REG(P2_DISCON) = 0; }
+static void p2_busy(uint32_t dma) { REG(P2_DMA) = dma, REG(P2_SPACE) = 0, REG(P2_DISCON) = 0x80000000u; }
+static void p2_watch(void)
+{
+    if (REG(P2_RESET) == 1u)
+        return;
+    REG(P2_RESET) = 1u;
+    p2_resets++;
+    if (p2_reset_helps && p2_resets >= p2_reset_helps) {
+        p2_idle();
+        REG(P2_DMA) = p2_dma_after;
+        if (p2_dma_after)                       /* (the held transfer finishes into the processor afresh) */
+            idle_at = clock_us + 1000, become_idle = p2_idle;
+    }
+}
+
+static void p2_fresh(int helps, uint32_t dma_after)
+{
+    fresh();
+    REG(P2_RESET) = 1u;
+    p2_resets = 0, p2_reset_helps = helps, p2_dma_after = dma_after;
+    on_tick = p2_watch;
+}
+
+static void test_settle_pm2(void)
+{
+    /* idle: no words left, the FIFO empty (258), the processor not active */
+    p2_fresh(0, 0);
+    p2_idle();
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_IDLE);
+    CHECK(p2_resets == 0 && bm_n == 0);
+    /* drained: a killed program's transfer finishes within the wait */
+    p2_fresh(0, 0);
+    p2_busy(4000);
+    idle_at = clock_us + 2000, become_idle = p2_idle;
+    CHECK_EQ(rg_engine_settle(0x3D3D, 0x0007, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK(p2_resets == 0 && bm_n == 0);
+    /* stuck: the soft reset with bus mastering on, the held transfer finishing into the reset processor */
+    p2_fresh(1, 500);
+    p2_busy(500);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(p2_resets == 1 && bm_n == 0);
+    CHECK(REG(P2_DMA) == 0);
+    /* stuck after the first reset: bus mastering off, the second reset, then back on as found */
+    p2_fresh(2, 0);
+    p2_busy(800);
+    CHECK_EQ(rg_engine_settle(0x3D3D, 0x0009, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(p2_resets == 2 && bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    /* dead: no reset helps, a transfer still counted: bus mastering left off */
+    p2_fresh(0, 0);
+    p2_busy(800);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK(p2_resets == 2 && bm_n == 1 && bm_log[0] == 0);
+    CHECK(REG(P2_DMA) == 800);              /* (never written while not zero: TI's "undefined action") */
+    /* not these */
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D04, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_settle(0x3D3D, 0x0008, regs, NULL), RG_SETTLE_UNKNOWN);
+    on_tick = NULL;
+}
+
 /* The fake Matrox: STATUS's endprdmasts (bit 17) set while no DMA runs, as on the chip; the reset stops the DMA and the
    engine (or not: reset_status), and is seen with the WARPs' state as it found them. */
 #define ENDPRDMA (1u << 17)
@@ -481,6 +550,7 @@ int unit_main(void)
     test_settle_radeon();
     test_settle_r128();
     test_settle_savage();
+    test_settle_pm2();
     test_settle_mga();
     free((void *)regs);
     return 0;
