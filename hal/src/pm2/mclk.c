@@ -90,11 +90,56 @@ static uint32_t found_mem_config, found_boot;
    clock read and a Count read would otherwise skew it; and each just after the clock moved on: a clock in coarse steps
    - the Open Watcom port's, the BIOS's 54.9 ms tick: Glide's runtime read 49.887 MHz, t31 - is then read at its
    edges, its steps whole in the time measured. A clock in microseconds moves at once.) */
+/* MClk against the chip's own video timing (a layer's mode set, the timing generator running): Count over whole
+   frames, each htotal x vtotal pixels of the pixel PLL this layer set (from 14.31818 MHz exactly). Nothing of the
+   host's: in a GLOS machine Glide's runtime's clock, the BIOS's tick, read 8% fast (54.3 MHz for 50.1, the live
+   Screamer Rally, 2026-12-14), and DJGPP's uclock can leap there. A frame starts where LineCount drops by more than
+   half the frame (0 at the blank). 0: not measurable so (no mode, the display off, LineCount not moving) */
+static uint32_t by_frames(uint32_t us)
+{
+    const struct pm2_mode *m = pm2_in_mode() ? pm2_current() : NULL;
+    uint32_t ht, vt, frame_us, frames, c0, c1, n, k;
+    unsigned prev, v;
+    if (!m || !m->pll.hz || !(pm2_rd(PM2_R0_VIDEO_CONTROL) & 1u))
+        return 0;
+    ht = hal_timing_htotal(&m->t), vt = hal_timing_vtotal(&m->t);
+    if (!ht || !vt || ht * vt > 4000000u)
+        return 0;
+    frame_us = (uint32_t)hal_div64((uint64_t)ht * vt * 1000000u, m->pll.hz);
+    frames = frame_us ? (us + frame_us - 1u) / frame_us : 0;
+    if (!frames)
+        frames = 1;
+    if ((uint64_t)ht * vt * frames * 1000u > 0xFFFFFFFFu)
+        frames = (uint32_t)(0xFFFFFFFFu / ((uint64_t)ht * vt * 1000u));
+    if (!frames)
+        return 0;
+    prev = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu;
+    for (n = 0;; prev = v) {                    /* (to a frame's start) */
+        v = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu;
+        if (v < prev && prev - v > vt / 2u)
+            break;
+        if (++n > 400000u)
+            return 0;                           /* (LineCount not running) */
+    }
+    c0 = pm2_rd(PM2_R0_COUNT);
+    for (k = 0, n = 0, prev = v; k < frames; prev = v) {
+        v = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu;
+        if (v < prev && prev - v > vt / 2u)
+            k++;
+        if (++n > 400000u * frames)
+            return 0;
+    }
+    c1 = pm2_rd(PM2_R0_COUNT);
+    return (uint32_t)hal_div64((uint64_t)(c1 - c0) * m->pll.hz, ht * vt * frames * 1000u);
+}
+
 uint32_t pm2_mclk_measure_khz(uint32_t us)
 {
     uint32_t c0, c1, t0a, t0b, t1a, t1b, dt, e, n = 0;
     if (!pm2.r0)
         return 0;
+    if ((dt = by_frames(us)) != 0)
+        return dt;
     e = sys_time_us();
     while ((t0a = sys_time_us()) == e && ++n < 100000000u)    /* (bounded: a clock that never moves) */
         ;
@@ -257,12 +302,12 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
         return -1;
     }
     sys_delay_us(1000u);
+    video_on(vc);                               /* (the display on again before the read-back: the clock is measured
+                                                   against its timing) */
     if (verify(cfg, boot, pll.khz) < 0) {      /* (the memory controller not answering as written: back at once) */
-        video_on(vc);
         (void)pm2_mclk_restore();
         return -3;
     }
-    video_on(vc);
     if (got)
         *got = pll;
     if (pm2_trace)
@@ -300,19 +345,21 @@ int pm2_mclk_restore(void)
     pm2_mclk_trouble = NULL;
     vc = video_off();
     ok = put_back();
+    video_on(vc);                               /* (every way out with the display on: VideoControl as found) */
     if (verify(found_mem_config, found_boot, 50114u) < 0) {
         const char *first = pm2_mclk_trouble;
         again = 1;
         if (pm2_trace)
             pm2_trace("mclk-put-back-failed: soft reset", 0, 0);
-        (void)pm2_soft_reset();
+        vc = video_off();
+        (void)pm2_soft_reset();                 /* (it keeps VClkCtl, ChipConfig and the timing generator) */
         ok = put_back();
+        video_on(vc);
         if (verify(found_mem_config, found_boot, 50114u) == 0)
             pm2_mclk_trouble = first;           /* (said, and recovered: the caller's line) */
         else
             ok = -1;
     }
-    video_on(vc);
     raised = 0;
     pm2_mclk_restored_khz = pm2_mclk_measure_khz(20000u);
     if (pm2_trace)
@@ -382,9 +429,9 @@ int pm2_mclk_power_on(void)
     }
     vc = video_off();
     ok = put_back();
+    video_on(vc);
     if (verify(found_mem_config, found_boot, 50114u) < 0)
         ok = -1;
-    video_on(vc);
     if (pm2_trace)
         pm2_trace("mclk-power-on", ok == 0, pm2_rd(PM2_R0_MEM_CONFIG));
     return ok == 0 ? 0 : -1;

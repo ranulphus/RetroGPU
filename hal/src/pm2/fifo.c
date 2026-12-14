@@ -161,11 +161,23 @@ uint32_t pm2_gp_read(uint32_t reg)
     return pm2.r0[reg >> 2];
 }
 
+uint32_t pm2_soft_resets;
+
 int pm2_soft_reset(void)
 {
     pm2_wait w = { 0, 0, 0 };
+    /* (the display's registers the reset puts to its own values, kept: VClkCtl 0 stops the pixel clock and the
+       ChipConfig the reset gives turns the SVGA on - no picture until a mode set, Glide's live Screamer Rally after a
+       failed put-back, 2026-12-14; the timing generator likewise, VideoControl last) */
+    uint32_t vclk, cc, discon, ap1, ap2, vtg[12];
+    unsigned i;
     if (!pm2.r0)
         return -1;
+    vclk = pm2_rd(PM2_R0_VCLK_CTL), cc = pm2_rd(PM2_R0_CHIP_CONFIG), discon = pm2_rd(PM2_R0_FIFO_DISCON);
+    ap1 = pm2_rd(PM2_R0_APERTURE_ONE), ap2 = pm2_rd(PM2_R0_APERTURE_TWO);
+    for (i = 0; i < 12u; i++)
+        vtg[i] = pm2_rd(PM2_R0_SCREEN_BASE + 8u * i);
+    pm2_soft_resets++;
     pm2_wr(PM2_R0_RESET_STATUS, 0);
     sys_delay_us(100u);
     while (pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u)
@@ -179,6 +191,14 @@ int pm2_soft_reset(void)
         pm2_wr(PM2_R0_MEM_CONFIG, pm2_bios_mem_config);
         sys_delay_us(1000u);
     }
+    pm2_wr(PM2_R0_CHIP_CONFIG, cc);
+    pm2_wr(PM2_R0_FIFO_DISCON, discon);
+    pm2_wr(PM2_R0_APERTURE_ONE, ap1);
+    pm2_wr(PM2_R0_APERTURE_TWO, ap2);
+    pm2_wr(PM2_R0_BYPASS_MASK, 0xFFFFFFFFu);    /* (all ones, as the mode set writes it: it reads the memory's data) */
+    pm2_wr(PM2_R0_VCLK_CTL, vclk);
+    for (i = 0; i < 12u; i++)
+        pm2_wr(PM2_R0_SCREEN_BASE + 8u * i, vtg[i]);
     return 0;
 }
 

@@ -2267,3 +2267,31 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
 - **Replays** with 2e4c721, which reads the texel's alpha as 1 where the alpha combine doesn't take it: the same as
   t32. GTA has no pixel beyond 40 at 60, 150, 240 or 295. Screamer Rally has 0, 128, 556 and 310 at 60, 150, 250
   and 300.
+
+### The live Screamer Rally's blank screen (62490b7, a GLOS machine, the owner watching)
+
+**What happened:**
+- Glide's runtime measured the power-on 50.1 MHz as 54.3. Its clock is the BIOS's tick, which GLOS's machine keeps,
+  and it ran 8% fast there.
+- So the warm-boot check took the clock for a raised one, and its put-back's read-back failed on the same clock.
+- The 75 MHz raise's read-back failed too ("Count's rate wrong"). The put-back after it failed its read-back, so it
+  took the soft reset.
+- **The soft reset puts the display's registers to the chip's own values:** GLOS's guard found VClkCtl 0 (the pixel
+  clock off; healthy is 40h) and ChipConfig 26h (the SVGA on). The game ran with no picture.
+- The replays and the conformance read the frame buffer back, so they never showed it.
+
+**The fixes:**
+- **The clock is measured against the chip's own video timing.** Wherever a mode of the layer's is set and the
+  display is on, Count is counted over whole frames: htotal x vtotal pixels of the pixel PLL the layer set, from
+  14.31818 MHz exactly, a frame starting where LineCount drops by more than half a frame. The host's clock is out of
+  it, in a GLOS machine and under DJGPP alike.
+  - Without a mode (the probes in text mode), the host's clock as before, read at its edges.
+  - test_pm2_mclk: 50.114 MHz to 60 kHz with the host's clock 8% fast; the display off falls back to the host's
+    clock.
+- **The display is on again before every read-back** (the set, the put-back, the power-on), so a read-back failing
+  never leaves it off.
+- **`pm2_soft_reset` keeps the display's registers:** VClkCtl, ChipConfig, FIFODiscon, the apertures, and the timing
+  generator (VideoControl last). It writes BypassWriteMask all ones, as the mode set does. It counts its resets
+  (`pm2_soft_resets`).
+- **A clock change at the open that took a soft reset sets the mode again,** as the recovery does, and says so
+  (`DGL-PM2 a clock put-back reset the engine: the mode set again`).

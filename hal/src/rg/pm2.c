@@ -667,7 +667,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         {
             /* The memory clock (pm2.h): 75 MHz unless DGL_PM2_MCLK says otherwise, on the proven CT6610 only; a clock
                found raised there by a program that never put it back put back first (DGL_PM2_MCLK_FIX=0: not) */
-            const uint32_t subsys = pm2_pci_read(0x2C);
+            const uint32_t subsys = pm2_pci_read(0x2C), resets0 = pm2_soft_resets;
             const int proven = pm2_mclk_proven(subsys);
             int dflt, refused;
             const unsigned mhz = pm2_mclk_choose(e, proven, &dflt, &refused);
@@ -705,6 +705,16 @@ static int open_screen(const rg_open *o, rg_opened *out)
                 RG_INFO("DGL-PM2 mclk: the power-on clock kept (75 MHz is the default only on the CT6610 it's proven "
                         "on: subsystem %08lx, the BIOS's MemConfig %08lx BootAddress %08lx)", (unsigned long)subsys,
                         (unsigned long)pm2_bios_mem_config, (unsigned long)pm2_bios_boot);
+            if (pm2_soft_resets != resets0) {
+                /* (a put-back that took a soft reset: the mode set again, as the recovery does - the reset keeps the
+                   display's registers, but not the rest of the chip's) */
+                RG_ERR("DGL-PM2 a clock put-back reset the engine: the mode set again");
+                if (pm2_set_mode_ex(&cur, NULL) != 0) {
+                    rg_set_error("the %dx%dx%d mode set again after the engine's reset failed", st.width, st.height,
+                                 bpp);
+                    return -1;
+                }
+            }
         }
     }
     if (fence_on) {                         /* (the fence's page, before the heap) */

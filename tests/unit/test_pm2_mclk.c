@@ -31,11 +31,14 @@ static double mclk_mhz(void)
 }
 
 static int coarse;                              /* (the clock in the BIOS's 54.9 ms ticks: the Open Watcom port's) */
+static double host_skew = 1.0;                  /* (the host's clock fast by this) */
 uint32_t sys_time_us(void)
 {
+    uint64_t t;
     now_us += 7;
     count += 7 * mclk_mhz();
-    return (uint32_t)(coarse ? now_us - now_us % 54925u : now_us);
+    t = (uint64_t)((double)now_us * host_skew);
+    return (uint32_t)(coarse ? t - t % 54925u : t);
 }
 void sys_delay_us(uint32_t us) { now_us += us; count += us * mclk_mhz(); }
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p) { return (uint32_t)(14318180ull * m / n) >> (p & 3u); }
@@ -61,10 +64,22 @@ void pm2_dac_write(uint8_t index, uint8_t value)
     if (index >= PM2_DAC_MEMCLK_M && index <= PM2_DAC_MEMCLK_P && mclk_mhz() > most_mhz)
         most_mhz = mclk_mhz();
 }
+/* (a mode set, its timing generator running: LineCount from the time, each read a microsecond; the host's clock
+   wrong by host_skew, as GLOS's machine gave Glide's runtime) */
+static int video_model;
+static struct pm2_mode vmode;
+int pm2_in_mode(void) { return video_model; }
+const struct pm2_mode *pm2_current(void) { return video_model ? &vmode : NULL; }
 static uint32_t pm2_rd(uint32_t off)
 {
     if (wedged && off >= 0x1000u && off < 0x1200u)
         return 0x0720u + (off & 0x3Fu);
+    if (off == PM2_R0_LINE_COUNT && video_model) {
+        const double lines = (double)now_us * 1e-6 * (double)vmode.pll.hz / 800.0;
+        now_us += 1;
+        count += mclk_mhz();
+        return (uint32_t)((uint64_t)lines % 525u);
+    }
     return off == PM2_R0_COUNT ? (uint32_t)(uint64_t)count : r0[off >> 2];
 }
 static void pm2_wr(uint32_t off, uint32_t v)
@@ -142,6 +157,19 @@ int unit_main(void)
         CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
     }
     coarse = 0;
+    /* in a mode, by the chip's own frames (htotal x vtotal at the pixel PLL): right whatever the host's clock says
+       (the live Screamer Rally's machine, 8% fast) */
+    memset(&vmode, 0, sizeof vmode);
+    vmode.t.h_active = 640, vmode.t.h_front = 16, vmode.t.h_sync = 96, vmode.t.h_back = 48;
+    vmode.t.v_active = 480, vmode.t.v_front = 10, vmode.t.v_sync = 2, vmode.t.v_back = 33;
+    vmode.pll.hz = 25184700u;
+    r0[PM2_R0_VIDEO_CONTROL >> 2] = 1;
+    video_model = 1, host_skew = 1.08;
+    CHECK_NEAR(pm2_mclk_measure_khz(50000u), 50114, 60);
+    CHECK_NEAR(pm2_mclk_measure_khz(10000u), 50114, 150);
+    r0[PM2_R0_VIDEO_CONTROL >> 2] = 0;          /* (the display off: the host's clock, as wrong as it is) */
+    CHECK(pm2_mclk_measure_khz(50000u) < 47000u);
+    video_model = 0, host_skew = 1.0;
     /* refused above 83 MHz */
     CHECK_EQ(pm2_mclk_set(90000u, &pll), -1);
     CHECK_EQ(norder, 0);

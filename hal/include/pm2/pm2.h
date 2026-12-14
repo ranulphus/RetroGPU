@@ -234,6 +234,9 @@ void pm2_stop_why(char *buf, unsigned len);
    mode and 3D state again (pm2_set_mode, pm2_3d_begin) and writes its textures again. 0, or -1 (still resetting).
    (fifo.c) */
 int  pm2_soft_reset(void);
+/* (soft resets so far; the reset keeps the display's registers - VClkCtl, ChipConfig, FIFODiscon, the apertures and
+   the timing generator, VideoControl last - and writes BypassWriteMask all ones, as the mode set) */
+extern uint32_t pm2_soft_resets;
 /* The input DMA (dma.c; docs/permedia2.md "DMA"): start - a buffer of kb KB (16-256, halved until DOS memory has it)
    locked, bus mastering on; the size in KB, or -1 and *why (VDS present unless force: a GLOS machine's frames can be
    taken back). From then on the graphics registers' writes go through it. stop - what waits sent and done, the
