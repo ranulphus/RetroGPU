@@ -2214,3 +2214,33 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
   - frame 150: one pixel.
 - **Screamer Rally ran the 150-frame trace (sr-voodoo-150), which has no reference frames.** Comparing it needs the
   389-frame trace (sr-389: references at 60, 150, 250 and 300), as the SiS 6326's lane used.
+
+### t32 (1276233 on the card)
+
+- **DOS-GL:** t80 passes, in a machine and in the system VM with DMA. Conformance at 16 bits is 84/84 both ways.
+- **Glide's clock:** 74,453 kHz by default (it read 49,860 before).
+- **Glide conformance: 24 of 27.** t07, t08 and t14 are fixed. t04, t13 and the capture-only t22 still fail.
+- **t13:** the `pm2` class applies; frame 0 passes with its cells approximate. The runner's summary prints the worst
+  gated frame's share even when that frame passed (frame 0's 22.9%).
+  - The failing frame is frame 1: cells 0, 1, 6 and 7 at 25–54%. Each takes its alpha from the constant or the
+    iterated alpha, but MODULATE multiplied in the 4444 texture's own alpha.
+  - **Fixed (to check):** where the alpha combine doesn't take the texel, the texel's alpha now reads as 1
+    (TextureDataFormat's NoAlphaBuffer), so the fragment's alpha is the vertices' alone. This doesn't apply with the
+    chroma key, whose texels need their alpha 0 for the chroma test.
+- **t04:** 208 pixels (0.068%) at a 64th up and left. Most lie on the quad's shared diagonal and the fan's edges,
+  each the Voodoo's left neighbour's. A bias sweep (`pm2_bias`) decides.
+  - If no shift passes, the class marks t04's edges as the ViRGE's, the Radeons' and Rankine's are (0.06–0.08%: the
+    Voodoo evaluates edges in sixteenths of a pixel).
+- **Replays** against RetroGPU's regress references (tolerance 40, 5%, edges masked):
+
+  | Replay | Frame | Pixels beyond 40 | Share |
+  |---|---|---|---|
+  | GTA (gta-voodoo-300) | 60, 150, 240, 295 | 0 each | 0.00% |
+  | Screamer Rally (sr-389) | 60 | 0 | 0.00% |
+  | | 150 | 128 | 0.07% |
+  | | 250 | 556 | 0.24% |
+  | | 300 | 310 | 0.14% |
+
+  - Both pass, as the SiS 6326's did (0.11–0.27%).
+  - Screamer Rally's frame 150 is indistinguishable from the Voodoo's, so the white wash seen in sr-voodoo-150's
+    frame 140 (t31) looks like the game's own fade. That trace has no reference to prove it.

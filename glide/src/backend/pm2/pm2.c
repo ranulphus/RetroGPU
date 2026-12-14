@@ -625,7 +625,10 @@ static void tri_draw(const GrVertex *a, const GrVertex *b, const GrVertex *c, Gr
         }
         ns.tex.base = hw.org;
         ns.tex.fmt = hw.hwfmt == HW_TW15 ? PM2_TF_5551 : hw.hwfmt == HW_TW12 ? PM2_TF_4444 : PM2_TF_565;
-        ns.tex.no_alpha = hw.hwfmt == HW_TW16;
+        /* (the texel's alpha read as 1 - TextureDataFormat's NoAlphaBuffer - where the alpha combine doesn't take it:
+           MODULATE's alpha is then the vertices' alone, as the Voodoo's alpha source; t13 frame 1's cells 0, 1, 6 and
+           7, t32. Not with the key: its texels' alpha 0 is what the chroma test drops) */
+        ns.tex.no_alpha = hw.hwfmt == HW_TW16 || (p.af == 'a' && !keyed);
         ns.tex.lw = hw.w_log2, ns.tex.lh = hw.h_log2;
         ns.tex.linear = (minified ? tmu0.minf : tmu0.magf) == GR_TEXTUREFILTER_BILINEAR;
         ns.tex.wrap_s = tmu0.clamp_s == GR_TEXTURECLAMP_CLAMP ? PM2_WRAP_CLAMP : PM2_WRAP_REPEAT;
