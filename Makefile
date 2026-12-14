@@ -403,7 +403,7 @@ help:
 gl-%:
 	$(MAKE) -C gl $*
 
--include $(shell find build -name '*.d' 2>/dev/null)
+-include $(shell find build -name '*.d' -type f 2>/dev/null)
 
 # ---- Loop A (86Box) ------------------------------------------------------
 .PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext bench-check
