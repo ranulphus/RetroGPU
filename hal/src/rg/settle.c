@@ -44,23 +44,54 @@ static int wait_idle(const volatile uint32_t *r, int arg, idle_fn idle, uint32_t
 
 /* ---- The Matrox cards: the HAL's own (GLOS's desktop maps it) -------------------------------------------------- */
 
-static int mga_idle(const volatile uint32_t *r, int arg)
+#define MGA_ST_ENDPRDMA (1u << 17)          /* STATUS's endprdmasts: the primary and secondary DMA channels both done */
+#define MGA_DMA_NONE  0                     /* mga_idle's arg: no DMA test (the G100) */
+#define MGA_DMA_RING  1                     /* ... the primary ring at the end the program last handed over */
+#define MGA_DMA_ENDED 2                     /* ... the channels stopped (after a reset, whose stop leaves the ring's
+                                               ends where they were) */
+
+/* engine_sync's test (the bus FIFO empty, the drawing engine not busy); on the WARP families (the G200 and the G400
+   family) after their DMA's: endprdmasts with PRIMADDRESS at PRIMEND (warp.c's dma_wait: endprdmasts alone can still
+   read set just after a kick that moved PRIMEND on), so the WARPs have had every vertex and the engine has drawn what
+   they set up: the WARP path's own sync, dma_wait then engine_sync's test. */
+static int mga_idle(const volatile uint32_t *r, int dma)
 {
-    (void)arg;
+    if (dma != MGA_DMA_NONE &&
+        (!(R(MGAREG_STATUS) & MGA_ST_ENDPRDMA) ||
+         (dma == MGA_DMA_RING && ((R(MGAREG_PRIMADDRESS) ^ R(MGAREG_PRIMEND)) & ~3u))))
+        return 0;
     return (R(MGAREG_FIFOSTATUS) & (1u << 9)) && !(R(MGAREG_STATUS) & STATUS_DWGENGSTS);    /* (engine_sync's) */
 }
 
-/* engine_sync's test (the bus FIFO empty, the drawing engine not busy); then the HAL's engine_reset (MGAREG_RST
-   pulsed, a G450's memory set up again by mga_memory_reinit, the HAL's FIFO count and target written again), which
-   GLOS's watchdog uses too (kernel/gfx/mga.c). */
-static int mga_settle(volatile uint32_t *r)
+/* The WARPs suspended, bypassing the FIFO (warp.c's fail and warp_abort): once their work is done, or before a reset
+   (a reset with the WARPs still fetching code hung bench-g400's PC; suspended first, it never did). */
+static void mga_warps_off(volatile uint32_t *r, int fam)
 {
-    if (mga_idle(r, 0))
-        return RG_SETTLE_IDLE;
-    if (wait_idle(r, 0, mga_idle, DRAIN_US))
-        return RG_SETTLE_DRAINED;
+    R(fam == MGA_FAMILY_G400 ? MGAREG_WIADDRNB2 : MGAREG_WIADDRNB) = WMODE_SUSPEND;
+}
+
+/* Nothing more is fed: the program is stopped (at a safe point, or killed) before GLOS settles, and nothing here moves
+   PRIMEND. A bounded wait for its ring to end and the engine to finish what it was given (mga_idle), then the WARPs
+   suspended. Else the reset: the WARPs suspended first; the HAL's engine_reset (MGAREG_RST pulsed, which stops the DMA
+   and the WARPs; a G450's memory set up again by mga_memory_reinit; the HAL's FIFO count and target written again;
+   GLOS's watchdog uses it too, kernel/gfx/mga.c); and the WARPs' code fetch from memory off (WMISC 0), so the
+   program's next start loads its code: never a start from memory straight after a reset (a G400 takes no vertices
+   then, and hung the PC once; warp.c's own reset hook forgets its pipes so). */
+static int mga_settle(volatile uint32_t *r, int fam)
+{
+    const int warp = fam == MGA_FAMILY_G200 || fam == MGA_FAMILY_G400;
+    const int dma = warp ? MGA_DMA_RING : MGA_DMA_NONE, idle = mga_idle(r, dma);
+    if (idle || wait_idle(r, dma, mga_idle, DRAIN_US)) {
+        if (warp)
+            mga_warps_off(r, fam);
+        return idle ? RG_SETTLE_IDLE : RG_SETTLE_DRAINED;
+    }
+    if (warp)
+        mga_warps_off(r, fam);
     engine_reset();
-    return wait_idle(r, 0, mga_idle, DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
+    if (warp)
+        R(MGAREG_WMISC) = 0;
+    return wait_idle(r, warp ? MGA_DMA_ENDED : MGA_DMA_NONE, mga_idle, DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
 }
 
 /* ---- NV (the TNT2 layer's chips, NV4 to NV4x) ------------------------------------------------------------------- */
@@ -328,7 +359,7 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
 #undef CHIP_FAMILY
         if (fam == MGA_FAMILY_NONE || fam == MGA_FAMILY_G200E || mmio != (volatile void *)mga_mmio)
             return RG_SETTLE_UNKNOWN;       /* (the HAL's own registers only: engine_reset writes through them) */
-        return mga_settle(r);
+        return mga_settle(r, fam);
     }
     case 0x10DEu: {
         int arch = 0;

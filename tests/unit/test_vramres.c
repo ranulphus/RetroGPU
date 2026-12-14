@@ -378,22 +378,92 @@ static void test_settle_savage(void)
     CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
 }
 
-void engine_reset(void) { resets++; REG(MGAREG_STATUS) = 0; }
+/* The fake Matrox: STATUS's endprdmasts (bit 17) set while no DMA runs, as on the chip; the reset stops the DMA and the
+   engine (or not: reset_status), and is seen with the WARPs' state as it found them. */
+#define ENDPRDMA (1u << 17)
+static uint32_t reset_status = ENDPRDMA, reset_saw_wiaddr2, reset_saw_wiaddr;
+void engine_reset(void)
+{
+    resets++;
+    reset_saw_wiaddr2 = REG(MGAREG_WIADDRNB2), reset_saw_wiaddr = REG(MGAREG_WIADDRNB);
+    REG(MGAREG_STATUS) = reset_status;
+}
 
-static void mga_go_idle(void) { REG(MGAREG_STATUS) = 0; }
+static void mga_go_idle(void) { REG(MGAREG_STATUS) = ENDPRDMA; }
+static void mga_ring_ends(void) { REG(MGAREG_STATUS) = ENDPRDMA, REG(MGAREG_PRIMADDRESS) = REG(MGAREG_PRIMEND); }
+static void mga_ring_meets(void) { REG(MGAREG_PRIMADDRESS) = REG(MGAREG_PRIMEND); }
+
+/* (the WARPs running, their code fetched from memory: what a program on the WARP path leaves) */
+static void mga_warps_running(void)
+{
+    REG(MGAREG_WIADDRNB2) = 0x00004003u, REG(MGAREG_WIADDRNB) = 0x00004003u, REG(MGAREG_WMISC) = 0x0Bu;
+}
 
 static void test_settle_mga(void)
 {
     fresh();
     mga_mmio = (volatile uint8_t *)regs;
     REG(MGAREG_FIFOSTATUS) = 1u << 9;
+    REG(MGAREG_STATUS) = ENDPRDMA;
+    /* idle: the WARPs suspended (bypassing the FIFO), nothing reset */
+    mga_warps_running();
     CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_IDLE);
-    REG(MGAREG_STATUS) = STATUS_DWGENGSTS;
+    CHECK_EQ(REG(MGAREG_WIADDRNB2), WMODE_SUSPEND);
+    CHECK_EQ(REG(MGAREG_WMISC), 0x0Bu);         /* (no reset: their set-up kept) */
+    CHECK_EQ(resets, 0);
+    /* the drawing engine busy, then done */
+    REG(MGAREG_STATUS) = ENDPRDMA | STATUS_DWGENGSTS;
     idle_at = clock_us + 1000, become_idle = mga_go_idle;
     CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DRAINED);
-    REG(MGAREG_STATUS) = STATUS_DWGENGSTS;
-    CHECK_EQ(rg_engine_settle(0x102B, 0x0521, regs, NULL), RG_SETTLE_RESET);
+    /* the ring still running (endprdmasts clear, PRIMADDRESS short of PRIMEND) with the engine idle: waited for */
+    mga_warps_running();
+    REG(MGAREG_STATUS) = 0, REG(MGAREG_PRIMADDRESS) = 0x00101000u, REG(MGAREG_PRIMEND) = 0x00102000u;
+    idle_at = clock_us + 5000, become_idle = mga_ring_ends;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK(idle_at == ~0ull);                    /* (it waited until the ring ended) */
+    CHECK_EQ(REG(MGAREG_WIADDRNB2), WMODE_SUSPEND);
+    CHECK_EQ(resets, 0);
+    /* endprdmasts set just after a kick moved PRIMEND on: not ended until PRIMADDRESS gets there (warp.c's dma_wait) */
+    REG(MGAREG_STATUS) = ENDPRDMA, REG(MGAREG_PRIMADDRESS) = 0x00102000u, REG(MGAREG_PRIMEND) = 0x00102040u | 1u;
+    idle_at = clock_us + 3000, become_idle = mga_ring_meets;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK_EQ(resets, 0);
+    /* PRIMEND's flag bits aside, the ends meeting is idle */
+    REG(MGAREG_PRIMADDRESS) = 0x00102040u, REG(MGAREG_PRIMEND) = 0x00102040u | 2u;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_IDLE);
+    /* a ring that never ends: the WARPs suspended BEFORE the reset, the code fetch from memory off after it */
+    mga_warps_running();
+    REG(MGAREG_STATUS) = 0, REG(MGAREG_PRIMADDRESS) = 0x00101000u, REG(MGAREG_PRIMEND) = 0x00102000u;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_RESET);
     CHECK_EQ(resets, 1);
+    CHECK_EQ(reset_saw_wiaddr2, WMODE_SUSPEND);
+    CHECK_EQ(REG(MGAREG_WMISC), 0);
+    /* (the reset stops the DMA without the ring's ends meeting: endprdmasts and the engine's test after it) */
+    /* the G200: its WARP's own register */
+    mga_warps_running();
+    REG(MGAREG_STATUS) = ENDPRDMA | STATUS_DWGENGSTS;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0521, regs, NULL), RG_SETTLE_RESET);
+    CHECK_EQ(resets, 2);
+    CHECK_EQ(reset_saw_wiaddr, WMODE_SUSPEND);
+    CHECK_EQ(reset_saw_wiaddr2, 0x00004003u);   /* (the G400's register left alone) */
+    /* still busy after the reset: dead */
+    reset_status = ENDPRDMA | STATUS_DWGENGSTS;
+    REG(MGAREG_STATUS) = ENDPRDMA | STATUS_DWGENGSTS;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DEAD);
+    CHECK_EQ(resets, 3);
+    reset_status = ENDPRDMA;
+    /* the G100: no DMA or WARP looked at (endprdmasts clear, the ring's ends apart: idle by engine_sync's test) */
+    mga_warps_running();
+    REG(MGAREG_STATUS) = 0, REG(MGAREG_PRIMADDRESS) = 0x1000u, REG(MGAREG_PRIMEND) = 0x2000u;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x1001, regs, NULL), RG_SETTLE_IDLE);
+    CHECK_EQ(REG(MGAREG_WIADDRNB), 0x00004003u);
+    CHECK_EQ(REG(MGAREG_WIADDRNB2), 0x00004003u);
+    REG(MGAREG_STATUS) = STATUS_DWGENGSTS;
+    reset_status = 0;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x1001, regs, NULL), RG_SETTLE_RESET);
+    CHECK_EQ(REG(MGAREG_WMISC), 0x0Bu);         /* (no WARP: WMISC left alone) */
+    CHECK_EQ(resets, 4);
+    reset_status = ENDPRDMA;
     CHECK_EQ(rg_engine_settle(0x102B, 0x0534, regs, NULL), RG_SETTLE_UNKNOWN);   /* (the G200e: not settled here) */
     CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs + 1, NULL), RG_SETTLE_UNKNOWN);   /* (not the HAL's registers) */
     mga_mmio = NULL;

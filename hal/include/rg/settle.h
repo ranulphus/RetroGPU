@@ -18,8 +18,9 @@
 #define RG_SETTLE_UNKNOWN  (-2)     /* not a card this HAL settles: GLOS's own way, if any */
 
 /* The card (its PCI vendor and device) through its registers, mmio as GLOS mapped them (the Matrox: the HAL's own,
- * mga_mmio, which GLOS's desktop uses; else UNKNOWN). bus_master(on): the card's PCI command register's bus-master bit
- * off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is. */
+ * mga_mmio, which GLOS's desktop uses; else UNKNOWN; on the G200 and the G400 family the program's DMA ring waited to
+ * its end and its WARPs suspended, before or instead of the reset). bus_master(on): the card's PCI command register's
+ * bus-master bit off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is. */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
 #endif
