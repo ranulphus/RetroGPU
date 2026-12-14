@@ -660,6 +660,28 @@ static float fog_factor(float d)
 
 typedef struct { double x, y; mga_svtx v; } proj;
 
+/* (texq.c) The texture coordinates of a vertex whose units carry q (dgl_gl.tex_proj: the vertices' own, glTexCoord4's)
+ * made again: each unit's divided by its q, all multiplied by the 1/w they're interpolated by (the setup's q, the
+ * WARP's rhw), which takes map 0's unit's |q| (the maps share it: dgl_texq_fold). Nothing else reads that 1/w: the
+ * chip iterates colours, fog and depth linearly on the screen, from the vertex's own values. */
+static DGL_COLD void project_q(const dgl_cvtx *c, proj *p, double iw)
+{
+    dgl_cvtx d = *c;
+    const double tw = iw * dgl_texq_fold(&d);
+    p->v.q = (float)tw;
+    if (map0_unit) {
+        p->v.s = (float)(d.s1 * tex_scale_s * tw);
+        p->v.t = (float)(d.t1 * tex_scale_t * tw);
+    } else {
+        p->v.s = (float)(d.s * tex_scale_s * tw);
+        p->v.t = (float)(d.t * tex_scale_t * tw);
+    }
+    if (dual) {
+        p->v.s1 = (float)((map1_copy ? p->v.s / tex_scale_s * tex_scale_s1 : d.s1 * tex_scale_s1 * tw));
+        p->v.t1 = (float)((map1_copy ? p->v.t / tex_scale_t * tex_scale_t1 : d.t1 * tex_scale_t1 * tw));
+    }
+}
+
 /* Out of line, as it has always been compiled: its float temporaries stay
  * where they are. */
 static __attribute__((noinline)) void project(const dgl_cvtx *c, proj *p)
@@ -689,6 +711,8 @@ static __attribute__((noinline)) void project(const dgl_cvtx *c, proj *p)
         p->v.s1 = (float)((map1_copy ? p->v.s / tex_scale_s * tex_scale_s1 : c->s1 * tex_scale_s1 * iw));
         p->v.t1 = (float)((map1_copy ? p->v.t / tex_scale_t * tex_scale_t1 : c->t1 * tex_scale_t1 * iw));
     }
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        project_q(c, p, iw);                    /* (texq.c: the vertices' own q) */
 }
 
 static void clamp_colour(mga_svtx *v)
@@ -836,12 +860,19 @@ static void draw_projected(const proj *p0, const proj *p1, const proj *p2, const
 #define FOG_SPLIT 12.0f
 #define FOG_SPLIT_DEPTH 4
 
+#define M(f) o->f = 0.5f * (a->f + b->f)
+static DGL_COLD void mid_q(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
+{
+    M(tr); M(tr1); M(q); M(q1);                 /* (texq.c: units with q, project_q's) */
+}
+
 static void mid(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
 {
-#define M(f) o->f = 0.5f * (a->f + b->f)
     M(x); M(y); M(z); M(w); M(r); M(g); M(b); M(a); M(s); M(t); M(s1); M(t1); M(eye_d);
-#undef M
+    if (dgl_gl.tex_proj)
+        mid_q(o, a, b);
 }
+#undef M
 
 static void fog_split(const dgl_cvtx *c0, const dgl_cvtx *c1, const dgl_cvtx *c2,
                       const proj *p0, const proj *p1, const proj *p2, int depth, const dgl_cvtx *flat)
@@ -1150,9 +1181,10 @@ static void emit_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *
         }
     }
     PROF_SWITCH(PROF_D_SETUP);
-    if (warp_now && !dgl_gl.fog) {
+    if (warp_now && !(dgl_gl.fog | (int)dgl_gl.tex_proj)) {
         /* The WARP from the vertices' WARP forms (made once each); fog's
-         * subdivision goes the setup vertices' way below. */
+         * subdivision goes the setup vertices' way below, and so do units with
+         * q (texq.c: to_wvtx divides project_q's coordinates by its 1/w). */
         const mga_wvtx *W[9];
         mga_wvtx wl[9];
         for (i = 0; i < n; i++) {
@@ -1223,7 +1255,7 @@ static void emit_polygon(const dgl_cvtx *v, int nv, const dgl_cvtx *prov)
         }
     }
     PROF_SWITCH(PROF_D_SETUP);
-    if (warp_now && !dgl_gl.fog) {
+    if (warp_now && !(dgl_gl.fog | (int)dgl_gl.tex_proj)) {      /* (texq.c's q: as emit_triangle) */
         mga_wvtx wl[16];
         for (i = 0; i < n; i++)
             warp_form(C[i], P[i], &wl[i]);

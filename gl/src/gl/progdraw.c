@@ -139,6 +139,12 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
                 memcpy(d, ex->tq[g], sizeof in[0]);
             else if (!imm)
                 raw_coords(g, d);
+            else if (dgl_gl.proj_ok & 2) {      /* (texq.c's q of an immediate or a list's vertex: undivided) */
+                const float q = dgl_texq_vertex(i, imm, g);
+                if (q != 0.0f)
+                    d[0] *= q, d[1] *= q, d[2] *= q;
+                d[3] = q;
+            }
         } else if (ex)
             memcpy(d, ex->tc[g - 2], sizeof in[0]);
         else

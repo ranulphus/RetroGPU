@@ -451,7 +451,8 @@ static void after_init(const DGLConfig *cp)
     {
         dgl_caps cc;                    /* (D10: projective coordinates to a back end that divides per pixel) */
         dgl_get_caps(&cc);
-        dgl_gl.proj_ok = cc.proj_tex;
+        dgl_gl.proj_ok = cc.proj_tex != 0;
+        dgl_gl.texq_ok = cc.proj_tex || cc.q_rhw;   /* (texq.c: the vertices' own q, per pixel or in the 1/w) */
         /* (D7-D9: what this context offers; their enables and calls answer GL_INVALID_ENUM without) */
         dgl_gl.ext_d79 = (cc.arb_vp ? DGL_X_VP : 0) | (cc.arb_fp ? DGL_X_FP : 0) |
                          (cc.point_sprite ? DGL_X_SPRITE : 0) | (cc.stencil_sides >= 2 ? DGL_X_TWOSIDE : 0) |

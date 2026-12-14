@@ -159,6 +159,10 @@ void pm2_3d_stencil(int test, int func, int ref, int sfail, int dpfail, int dppa
 }
 void pm2_3d_stencil_masks(int compare, int write) { (void)compare, (void)write; }
 int pm2_3d_sync(void) { return 0; }
+int dgl_sync(void) { return 0; }
+void dgl_yield_maybe(int engine) { (void)engine; }
+int dgl_reap_wait(void) { return 0; }                           /* (no async swaps here: a Sync, counted) */
+float dgl_texq_fold(dgl_cvtx *c) { (void)c; return 1.0f; }
 int pm2_3d_target(uint32_t off, int pitch_px, int bpp, int w, int h)
 {
     (void)off, (void)pitch_px, (void)bpp, (void)w, (void)h;

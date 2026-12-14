@@ -1355,6 +1355,17 @@ static float fog_factor(float d)
 
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
+/* (texq.c, main's ab51a70) A vertex whose unit carries q (dgl_gl.tex_proj: glTexCoord4's own): its coordinates
+ * divided by it and the 1/w the Delta interpolates the texture by multiplied by it (dgl_texq_fold), as the Savage4's
+ * and the TNT2's do. The Delta takes the colour and the fog linear on the screen (gl/docs/backend-interface.md:
+ * nothing else moves). By review, as the others; t85 on the card. */
+static DGL_COLD void project_q(const dgl_cvtx *c, wv *v, float iw)
+{
+    dgl_cvtx d = *c;
+    v->q = iw * dgl_texq_fold(&d);
+    v->u = d.s, v->v = d.t;
+}
+
 static void project(const dgl_cvtx *c, wv *v, const dgl_cvtx *colour)
 {
     float iw = 1.0f / c->w;
@@ -1365,6 +1376,8 @@ static void project(const dgl_cvtx *c, wv *v, const dgl_cvtx *colour)
     v->u = c->s, v->v = c->t;
     v->f = fogging ? fog_factor(c->eye_d) : 1.0f;
     v->r = clamp01(colour->r), v->g = clamp01(colour->g), v->b = clamp01(colour->b), v->a = clamp01(colour->a);
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        project_q(c, v, iw);
 }
 
 /* GL's level and filter for a point of a piece: lambda from the texture coordinates' gradients (GL's rho: the
@@ -1972,6 +1985,9 @@ static void cmid(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
 {
 #define M(f) o->f = (a->f + b->f) * 0.5f
     M(x); M(y); M(z); M(w); M(r); M(g); M(b); M(a); M(s); M(t); M(s1); M(t1); M(eye_d);
+    if (dgl_gl.tex_proj) {                      /* (texq.c: units with q, project_q's) */
+        M(tr); M(tr1); M(q); M(q1);
+    }
 #undef M
 }
 
@@ -2208,6 +2224,7 @@ static void caps(dgl_caps *c)
     c->texture_units = 1;
     c->sub_narrow = 0;
     c->max_texture_size = 1 << MAX_LOG2;
+    c->q_rhw = 1;                               /* (texq.c: q in the Delta's 1/w, project_q) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }

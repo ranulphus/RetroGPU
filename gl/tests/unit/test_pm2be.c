@@ -626,6 +626,7 @@ static void heap_frame(int n, int lightmaps)
 /* Texture memory short with blocks retired (an async swap's frames not yet finished): the oldest such frame waited
    for (dgl_reap_wait: here the card "finishes" it at once) before any Sync; nothing to wait for, or DGL_PM2_DRAWN=0
    (reap_wait 0): the Sync, counted in DGL-TEX's syncs and DGL-PM2TEX's */
+float dgl_texq_fold(dgl_cvtx *c) { (void)c; return 1.0f; }  /* (texq.c's: no unit with q here) */
 static int syncs_asked;
 int dgl_sync(void) { syncs_asked++; return 0; }
 void dgl_yield_maybe(int engine) { (void)engine; }
