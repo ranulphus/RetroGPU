@@ -38,7 +38,7 @@ float sis_3d_tex_dx, sis_3d_tex_dy;
 int sis_3d_span_fix = 1;
 int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
-uint32_t sis_3d_queue_limit = 0u, sis_3d_queue_low = 0xFFFFu, sis_3d_queue_idle, sis_3d_poll_gap;
+uint32_t sis_3d_queue_limit = 0u, sis_3d_queue_low = 0xFFFFu, sis_3d_queue_idle;
 int sis_3d_queue_mode = SIS_QM_POLL, sis_3d_idle_before_state, sis_3d_tex_cache = 2, sis_3d_tq, sis_3d_tq_split = 3;
 static int tq_before_3d;                    /* (the Turbo Queue as sis_3d_begin found it, for sis_3d_end) */
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
@@ -60,18 +60,6 @@ static int stop(const char *why)
     sis_dead_tstatus = sis_rd32(SIS_3D_STATUS);
     sis_dead_status = (uint16_t)(sis_dead_tstatus >> 16);
     return -1;
-}
-
-/* sis_3d_poll_gap's pause: CPU cycles by the time stamp counter, no bus access (DJGPP; nothing elsewhere) */
-static void poll_gap(void)
-{
-#if defined(__DJGPP__)
-    uint32_t t0, t;
-    __asm__ __volatile__("rdtsc" : "=a"(t0) : : "edx");
-    do
-        __asm__ __volatile__("rdtsc" : "=a"(t) : : "edx");
-    while (t - t0 < sis_3d_poll_gap);
-#endif
 }
 
 /* Room for n writes in the 3D queue (bounded: queue.c's sis_wait_over, the clock read seldom; one register a
@@ -120,8 +108,6 @@ static int room(uint32_t n)
             sis_3d_queue_waits++;
             WAIT_BEGIN(prof_o, prof_t0);
         }
-        if (sis_3d_poll_gap)
-            poll_gap();
         if (sis_wait_over(&w, SIS_WAIT_US, 4u * SIS_WAIT_US)) {
             WAIT_END(prof_o, prof_t0);
             sis_dead_polls = w.polls, sis_dead_us = w.elapsed;

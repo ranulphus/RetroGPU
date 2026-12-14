@@ -865,8 +865,8 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 }
 
 /* SI6's experiments, by the environment, said when set: DGL_SIS6326_QM=poll|drain|sync (the 3D queue's discipline:
- * sis6326.h), DGL_SIS6326_QLIMIT=N (units in flight), DGL_SIS6326_TQ=1 (the Turbo Queue on for 3D: it lost triangles
- * on the P3), DGL_SIS6326_POLLGAP=N (CPU cycles between polls that find no room) */
+ * sis6326.h; sync times the chip's own share of a frame), DGL_SIS6326_QLIMIT=N (units in flight), DGL_SIS6326_TQ=1
+ * (the Turbo Queue on for 3D: it loses triangles on the P3, docs/sis6326.md SI6) with DGL_SIS6326_TQCFG */
 static void experiments(void)
 {
     static int done;
@@ -880,8 +880,6 @@ static void experiments(void)
         sis_3d_queue_limit = (uint32_t)strtoul(e, NULL, 10);
     if ((e = getenv("DGL_SIS6326_TQ")) != NULL && *e)
         sis_3d_tq = *e != '0';
-    if ((e = getenv("DGL_SIS6326_POLLGAP")) != NULL && *e)
-        sis_3d_poll_gap = (uint32_t)strtoul(e, NULL, 10);
     if ((e = getenv("DGL_SIS6326_TQCFG")) != NULL && *e) {     /* split,base KB,SR3D D7,SR34 D0 (-1: as found) */
         int split = 3, size = -1, thr = -1;
         unsigned long base_kb = SIS_TQ_OFF >> 10;
@@ -892,10 +890,10 @@ static void experiments(void)
                      split & 3, (unsigned long)sis_tq_base, size, thr);
         }
     }
-    if (sis_3d_queue_mode != SIS_QM_POLL || sis_3d_queue_limit || sis_3d_tq || sis_3d_poll_gap)
-        DGL_WARN("DGL-WARN sis6326: queue %s, limit %lu, Turbo Queue %s, poll gap %lu cycles (DGL_SIS6326_*)",
+    if (sis_3d_queue_mode != SIS_QM_POLL || sis_3d_queue_limit || sis_3d_tq)
+        DGL_WARN("DGL-WARN sis6326: queue %s, limit %lu, Turbo Queue %s (DGL_SIS6326_*)",
                  sis_3d_queue_mode == SIS_QM_SYNC ? "sync" : sis_3d_queue_mode == SIS_QM_DRAIN ? "drain" : "poll",
-                 (unsigned long)sis_3d_queue_limit, sis_3d_tq ? "on" : "off", (unsigned long)sis_3d_poll_gap);
+                 (unsigned long)sis_3d_queue_limit, sis_3d_tq ? "on" : "off");
 }
 
 static void install(void)
