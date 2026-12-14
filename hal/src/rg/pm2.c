@@ -33,8 +33,10 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#if !defined(__WATCOMC__)
 #include <stdio.h>
 #include <stdlib.h>
+#endif
 #include <string.h>
 
 #define ALIGN4K(x) (((x) + 4095u) & ~4095u)
@@ -42,6 +44,7 @@
 #define TEXTURE_RESERVE (256u * 1024u)      /* kept for textures when judging fit */
 
 rg_pm2_ctx rg_pm2;
+int rg_pm2_mclk_mhz = -1;
 #define st rg_pm2
 static struct pm2_mode cur;
 static rg_open hooks;
@@ -367,6 +370,9 @@ static uint32_t cap_t0;
 
 static void capture_step(void)
 {
+#if defined(__WATCOMC__)
+    (void)cap_t0, (void)cap_swaps;      /* (Glide's runtime: no capture, no C library's files or memory) */
+#else
     if (!cap_at)
         return;
     cap_swaps++;
@@ -394,6 +400,7 @@ static void capture_step(void)
         free(buf);
         cap_at = 0;
     }
+#endif
 }
 
 static int swap(int vsync)
@@ -605,11 +612,31 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;                          /* (the caller closes: the screen goes back) */
     }
     {
-        const char *e = getenv("DGL_PM2_MCLK"), *cap = getenv("DGL_PM2_CAPTURE"), *dma = getenv("DGL_PM2_DMA");
-        const char *sw = getenv("DGL_PM2_SWAP"), *as = getenv("DGL_PM2_ASYNC"), *ru = getenv("DGL_PM2_REUSE");
+        /* (the switches from the environment; Glide's runtime has none of the C library's getenv: its back end sets
+           rg_pm2_mclk_mhz from MGAGLIDE.CFG, the rest are the defaults) */
+        const char *e = NULL, *sw = NULL, *as = NULL, *ru = NULL, *fp = NULL, *dr = NULL, *fix = NULL;
+        char mhz_word[8];
+#if !defined(__WATCOMC__)
+        const char *cap = getenv("DGL_PM2_CAPTURE"), *dma = getenv("DGL_PM2_DMA");
+        e = getenv("DGL_PM2_MCLK"), sw = getenv("DGL_PM2_SWAP"), as = getenv("DGL_PM2_ASYNC");
+        ru = getenv("DGL_PM2_REUSE"), fp = getenv("DGL_PM2_FENCE_POLL"), dr = getenv("DGL_PM2_DRAWN");
+        fix = getenv("DGL_PM2_MCLK_FIX");
+#endif
+        if (rg_pm2_mclk_mhz >= 0) {         /* (a caller's word for the clock: as DGL_PM2_MCLK's) */
+            unsigned v = (unsigned)rg_pm2_mclk_mhz, n = 0, k;
+            char t[8];
+            do
+                t[n++] = (char)('0' + v % 10u), v /= 10u;
+            while (v && n < 6u);
+            for (k = 0; k < n; k++)
+                mhz_word[k] = t[n - 1u - k];
+            mhz_word[n] = 0;
+            e = mhz_word;
+        }
         host_flip = sw && !strcmp(sw, "host");
         /* DGL_PM2_REUSE=0: every slot of every vertex sent each triangle, as before (pm2/tri.h: the stores reused) */
         pm2_3d_reuse = !(ru && *ru == '0');
+#if !defined(__WATCOMC__)
         if (dma && (*dma == '1' || !strcmp(dma, "force"))) {
             /* DGL_PM2_DMA=1: the graphics registers' writes through a buffer the chip fetches (docs/permedia2.md "DMA";
                refused where VDS is present: =force overrides); DGL_PM2_DMA_KB its size (16-256, 256: halved until DOS
@@ -628,21 +655,20 @@ static int open_screen(const rg_open *o, rg_opened *out)
             else
                 RG_ERR("DGL-PM2 dma refused: %s", why);
         }
+        cap_at = cap && atoi(cap) > 0 ? (unsigned)atoi(cap) : 0u, cap_swaps = 0;
+#endif
         /* DGL_PM2_ASYNC=0: the front end drains the card at every swap, as before (the async swap needs the DMA).
            DGL_PM2_FENCE_POLL=tight: a fence waited for read in a tight loop (4f1f034). DGL_PM2_DRAWN=0: no drawn fence
            with vsync on, texture reuse by frames shown, texture memory's Syncs as before (the back end's switch too) */
-        const char *fp = getenv("DGL_PM2_FENCE_POLL"), *dr = getenv("DGL_PM2_DRAWN");
         fence_on = pm2_dma_on && st.double_buffer && (st.bpp == 16 || st.bpp == 32) && !host_flip
                    && !(as && *as == '0');
         poll_tight = fp && !strcmp(fp, "tight");
         drawn_on = !(dr && *dr == '0');
-        cap_at = cap && atoi(cap) > 0 ? (unsigned)atoi(cap) : 0u, cap_swaps = 0;
         {
             /* The memory clock (pm2.h): 75 MHz unless DGL_PM2_MCLK says otherwise, on the proven CT6610 only; a clock
                found raised there by a program that never put it back put back first (DGL_PM2_MCLK_FIX=0: not) */
             const uint32_t subsys = pm2_pci_read(0x2C);
             const int proven = pm2_mclk_proven(subsys);
-            const char *fix = getenv("DGL_PM2_MCLK_FIX");
             int dflt, refused;
             const unsigned mhz = pm2_mclk_choose(e, proven, &dflt, &refused);
             uint32_t was = pm2_mclk_measure_khz(50000u);
@@ -753,10 +779,12 @@ static void close_dev(void)
         RG_ERR("DGL-PM2 dma off: PCI command read %04x, written %04x%s", pm2_dma_pci_read_at_stop,
                pm2_dma_pci_written_at_stop, pm2_dma_pci_written_at_stop ? "" : " (none: bus mastering left as it was)");
     }
+#if !defined(__WATCOMC__)
     if (pm2_cap) {                          /* (a capture cut short by the close) */
         free(pm2_cap);
         pm2_cap = NULL;
     }
+#endif
     cap_at = 0;
     if (!mapped)
         return;

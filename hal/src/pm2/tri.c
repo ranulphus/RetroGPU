@@ -517,7 +517,7 @@ static int tri_reuse(const pm2_vertex *const v[3], float su, float sv, int persp
 
 int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
 {
-    const pm2_vertex *v[3] = { a, b, c };
+    const pm2_vertex *v[3];
     const float area = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
     const int tex = st.tex, fog = st.fog, flat = !st.smooth;
     float su = 0, sv = 0;
@@ -527,6 +527,7 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
         return -1;
     if (area == 0.0f)
         return 1;
+    v[0] = a, v[1] = b, v[2] = c;
     if (tex) {
         su = repeat_shift(a->u, b->u, c->u, st.t.wrap_s);
         sv = repeat_shift(a->v, b->v, c->v, st.t.wrap_t);

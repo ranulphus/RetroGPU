@@ -298,6 +298,9 @@ void rg_set_log(void (*fn)(const char *line));
  * work (SDL's audio thread, which feeds GLOS's stream) goes on through a start-up's BIOS calls. */
 void rg_set_wait_hook(void (*fn)(void));
 void rg_logf(const char *fmt, ...) RG_PRINTF(1, 2);
+/* A line formatted as rg_logf's are (the program's formatter: Glide's own in its Open Watcom runtime, which has no
+   C library's printf) into buf, without logging it */
+void rg_snprintf(char *buf, size_t size, const char *fmt, ...) RG_PRINTF(3, 4);
 void rg_log_line(const char *line);                 /* one line, as it is */
 /* The formatter the log and the errors use (log.c): the C library's vsnprintf, but in Glide's Open Watcom runtime
  * (no C library: glide/tools/abi/check_clib.py) none until the runtime gives its own (mg_vsnprintf); without one,

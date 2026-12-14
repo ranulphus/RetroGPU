@@ -16,6 +16,10 @@ typedef struct {
 } rg_pm2_ctx;
 
 extern rg_pm2_ctx rg_pm2;
+/* The memory clock a caller asks for before the open, in MHz as DGL_PM2_MCLK's word (0 or 50 the power-on clock, 83
+   at most): -1 (the default) the environment's or, without one, 75 on the proven CT6610. Glide's back end sets it
+   from MGAGLIDE.CFG's pm2_mclk (its runtime has no environment of the C library's). */
+extern int rg_pm2_mclk_mhz;
 uint32_t rg_pm2_color_off(int front);   /* the colour buffer shown (1) or hidden (0) now */
 /* After the engine stopped (pm2_dead): the clock put back if it was raised, the graphics processor's soft reset (the
    BIOS's memory timings again), the mode set again (blank until the next frame's flip). 0: on - the caller sends its

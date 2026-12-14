@@ -2054,3 +2054,116 @@ hundreds of thousands of SGRAM reads a second through the bypass, while the chip
 | `DGL_PM2_FENCE_POLL` | the card's pace (LineCount) | `=tight` (4f1f034) |
 | `DGL_PM2_DRAWN` | the drawn fence, texture reuse by frames drawn, a frame's wait before a Sync | `=0` as 4f1f034 |
 | `DGL_VSYNC` (DOS-GL's) | 1 | `=0`: no flip in the stream, the host's ScreenBase write at the drawn fence |
+
+### t30 (aac8cd6 on the card)
+
+The suspect is out: reading the fence in a tight loop costs about 1% (17.28 against 17.47).
+
+| GLQuake demo1 fps | 75 MHz | 83 MHz |
+|---|---|---|
+| vsync on (everything default) | 17.47 | 18.75 |
+| `DGL_PM2_FENCE_POLL=tight` | 17.28 | |
+| `DGL_PM2_DRAWN=0` | 17.72 | |
+| vsync off (`DGL_VSYNC=0`) | 19.69 | 21.62 |
+
+- Even with vsync off a frame averages 46–51 ms, so on average the chip's fill is the limit; frame 300 was a light
+  frame.
+- There were no texture syncs and no fence timeouts.
+- The owner chose to merge now: the third buffer and one-pass lightmaps go to a later branch.
+
+## PM5: Glide's back end (2026-12-14, not yet run on the card)
+
+`glide/src/backend/pm2/pm2.c` (`mg_pm2_backend`) is probed after the Savage4's in `sst.c`. It follows the ViRGE's and
+SiS 6326's pattern, with DOS-GL's findings on this chip.
+
+- **The window:**
+  - The device's 640x480 (or 800x600) at 16 bits (565), double buffered.
+  - Z16 holds the Voodoo's 16-bit depth as it is, so LFB depth needs no conversion.
+  - **Pitch:** the mode's own pitch by default, with every LFB lock through the core's converting shadow. At 640x480
+    the three buffers take 1.8 MB, leaving 2.2 MB of textures, as the Voodoo's 2 MB.
+  - TI's width table allows 1024 (so do 640 and 800), so `pm2_pitch=1024` opens at the Voodoo's stride. LFB locks
+    then go straight into video memory, but at 640x480 the textures get 1.1 MB.
+- **The clock:** DOS-GL's default and rules. `pm2_mclk=MHz` (`glide/docs/config.md`) sets the device's
+  `rg_pm2_mclk_mhz`, since the overlay has no C library's `getenv`.
+- **Clears:** the layer's block fills under the 3D state (`pm2_3d_clear_rect`).
+- **Flips:** queued in the stream (`pm2_queue_start`), one per interval. Swap interval 0 waits for the frame, then the
+  host writes ScreenBase, which the chip takes at the blank.
+- **Gamma:** the RAMDAC's palette, which the 16-bit mode reads one component at a time.
+- **Triangles:**
+  - They are clipped to Glide's clip window on the CPU where they reach past it, because the chip walks scissored
+    pixels at its fill rate. The scissor is the clip window as well.
+  - The Voodoo's level per piece (share.c's `mg_split`; the chip has no mipmaps), one filter per piece.
+  - The chip's own clamp. The texture manager's padding to 32-texel rows repeats or replicates the edge as the clamp
+    asks.
+- **Combines:**
+  - MODULATE throughout: the texel by a white vertex for DECAL, by the combine's factor otherwise.
+  - The core's combine units work out the vertices' colour where no texel is involved.
+  - The local's term is dropped where the texel is added to or subtracted from it. Each approximation is said once.
+- **Alpha:** flat across a triangle on this chip, so the vertices' average is used where a blend or test reads it
+  (said once).
+- **Blends** (`rules.c`, DOS-GL's recipes):
+  - the chip's own: 84 (SRC_ALPHA, ONE_MINUS_SRC_ALPHA), 81 (ONE, ONE_MINUS_SRC_ALPHA) and 16 (ZERO, ONE);
+  - ONE, ONE through 81 with the source alpha 0;
+  - SRC_ALPHA, ONE through 81 with the colour premultiplied at each vertex (by the texel's alpha: as ONE, ONE);
+  - ZERO, ONE_MINUS_SRC_ALPHA through 84 with a black source;
+  - ZERO, SRC_ALPHA and ONE_MINUS_SRC_ALPHA, SRC_ALPHA through 84 with the vertex alpha inverted (by the texel's
+    alpha: 50%);
+  - ZERO, ZERO as black.
+  - **Every other pair is drawn as a 50% blend**, said once; `g100_additive=1` skips them instead. This includes the
+    colour modulates (DST_COLOR, ZERO; ZERO, SRC_COLOR), ONE_MINUS_DST_COLOR, PREFOG_COLOR and the saturate.
+- **The alpha test and the chroma key** (`pm2g_bounds`):
+  - On textured triangles the alpha test is the chroma test's bounds on the texel's alpha, the reference divided by
+    the vertices' alpha.
+  - The chroma key is keyed texture variants (the key's texels get alpha 0) plus bounds from alpha 1 up.
+  - A NOTEQUAL test together with the key keeps the key alone (said).
+  - Untextured triangles are kept or dropped whole by their alpha, and by their colour for the key.
+- **Fog:** per vertex, the Delta's F.
+- **A stopped engine:** the device's recovery, three times, then nothing more is drawn (said).
+- **The overlay** (Open Watcom, no C startup): the layer and the device are in `HAL_OW_RG`, with `mode/timing.c`.
+  - Under `__WATCOMC__` the device reads no environment and has no capture or DMA.
+  - The layer's `pm2_stop_why` formats through `rg_snprintf` (rg/log.c, the runtime's formatter).
+  - `pm2_mclk_choose` parses without `atoi`.
+  - Two auto arrays initialised from variables became assignments.
+  - check-clib, check-exports and check-header pass.
+- **Host checks:** `test_pm2glide` checks the blend recipes, and the bounds against the alpha test itself for every
+  function, reference, vertex alpha and texel (exact at a vertex alpha of 255, within a level otherwise), key or not.
+  The host replay (`hreplay`) builds with the back end.
+- **Not yet:** a `pm2` class in `glide/tests/conform/manifest.json`. One goes in only where Glide's conformance on
+  the card measures a difference.
+
+## The state at the merge (2026-12-14)
+
+**Defaults:**
+- The memory clock is **75 MHz** on the proven CT6610 (PCI subsystem 1102:100F, the BIOS's a6002021h/20h), 83 when
+  asked, and put back at every close. A clock left raised is put back first.
+- **The input DMA is opt-in** (`DGL_PM2_DMA=1`) and runs **in GLOS's system VM only**: it is refused where VDS is
+  present, until GLOS's guard calls `rg_engine_settle` for the Permedia 2 (branch `pm2-settle`, to rebase when the
+  coordinator says).
+- With DMA: 256 KB, packed, the async swap with its fences, one frame of lag.
+- The Delta's stores are reused on both paths.
+- **Vsync off is available** (`DGL_VSYNC=0`, with DMA).
+- Glide's back end uses the same clock rules (`pm2_mclk`) and the FIFO.
+
+**The numbers (GLQuake demo1, the tualatin):**
+
+| Configuration | fps |
+|---|---|
+| 50 MHz, FIFO (t21) | 13.11 |
+| 75 MHz, FIFO (t28) | 15.48 |
+| 75 MHz, DMA as t27 (t28) | 16.44 |
+| 75 MHz, DMA with every default (t30) | 17.47 |
+| 75 MHz, vsync off | 19.69 |
+| 83 MHz, DMA with every default | 18.75 |
+| 83 MHz, vsync off | 21.62 |
+
+- The chip alone draws frame 300 in about 31 ms at 75 MHz (the replay's noflip).
+- Most frames take three 60 Hz periods, because the chip's fill is the limit (t29).
+
+**What's left:**
+- A third buffer with the host's flip at the drawn fence, where the heap has room: it hides the rounding to 60 Hz
+  periods.
+- One-pass lightmaps.
+- The pm2-settle rebase, so DMA can run in a GLOS machine.
+- Whether a warm boot keeps the TVP4020's PLL (the put-back is there either way).
+- Glide on the card: its conformance, the GTA and Screamer Rally replays, and a conformance class where measured.
+- 1024x768 (the layer can set it; no run has shown it).

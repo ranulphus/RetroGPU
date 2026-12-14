@@ -10,7 +10,12 @@
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
+#if defined(MGA_OW)
+#include "rg/device.h"                          /* (Glide's runtime has no C library's printf: rg/log.c's formatter) */
+#define snprintf rg_snprintf
+#else
 #include <stdio.h>
+#endif
 
 int pm2_dead;
 unsigned pm2_sync_extra;

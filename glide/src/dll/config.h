@@ -43,6 +43,10 @@ typedef struct {
     int  radeon_bias_set;
     int  savage_dma;           /* the Savage4: 0 (default) commands through the BCI window, 1 by DMA from DOS memory */
     int  savage_kick;          /* the Savage4 with DMA: entries collected before a kick (0: the layer's) */
+    int  pm2_mclk;             /* the Permedia 2: its memory clock in MHz (-1, the default: 75 on the proven CT6610,
+                                  DOS-GL's; 83 at most; 0 or 50 the power-on 50.11 MHz) */
+    int  pm2_pitch;            /* the Permedia 2: 1024 opens at the Voodoo's stride, LFB locks straight into video
+                                  memory and 1.1 MB of textures at 640x480; 0 (default) the mode's own, the shadow */
     int  wc;                   /* the frame buffer write-combining by an MTRR where the game is at ring 0 (DOS/4GW
                                   without a memory manager): 0 never, 1 cards checked with it (default), 2 any */
 } mg_config_t;

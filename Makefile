@@ -19,8 +19,8 @@ export WATCOM DJGPP_PREFIX NASM_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGP
 # ---- HAL -----------------------------------------------------------------
 HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/src/chip.c hal/src/clocks.c hal/src/vbe.c hal/src/fifo.c hal/src/engine.c hal/src/dac.c hal/src/texhw.c hal/src/present.c hal/src/setup/trap.c hal/src/vram.c hal/src/blit.c hal/src/cursor.c hal/src/warp.c hal/src/vds.c
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
-# layers: Glide's back ends in glide/src/backend/tnt2 and virge); rg/device.c's list and the Matrox and memory devices
-# stay DJGPP's.
+# layers: Glide's back ends in glide/src/backend/tnt2 and virge; the Permedia 2's and its mode timings: backend/pm2);
+# rg/device.c's list and the Matrox and memory devices stay DJGPP's.
 HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c hal/src/tnt2/ctxnv40.c \
               hal/src/rg/virge.c hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c \
               hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
@@ -29,7 +29,10 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
               hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
-              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c
+              hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
+              hal/src/rg/pm2.c hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c \
+              hal/src/pm2/mclk.c hal/src/pm2/dma.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c hal/src/pm2/tri.c \
+              hal/src/pm2/tex.c hal/src/mode/timing.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c

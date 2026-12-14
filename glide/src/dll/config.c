@@ -54,6 +54,8 @@ static void set_opt(const char *key, const char *val)
     else if (!strcmp(key, "savage_dma")) mg_config.savage_dma = to_int(val);
     else if (!strcmp(key, "savage_kick")) mg_config.savage_kick = to_int(val);
     else if (!strcmp(key, "wc")) mg_config.wc = to_int(val);
+    else if (!strcmp(key, "pm2_mclk")) mg_config.pm2_mclk = to_int(val);
+    else if (!strcmp(key, "pm2_pitch")) mg_config.pm2_pitch = to_int(val);
     else if (!strcmp(key, "radeon_bias")) {
         const char *xp = val;
         mg_config.radeon_bias[0] = to_int(val);
@@ -129,6 +131,7 @@ void mg_config_load(void)
     mg_config.agp = 1;
     mg_config.dma_ring_kb = 128;        /* (Glide writes many registers a triangle: half of it list) */
     mg_config.dma_list_div = 2;
+    mg_config.pm2_mclk = -1;            /* (the Permedia 2's: DOS-GL's default, 75 MHz on the proven CT6610) */
     strcpy(mg_config.trace_path, "MGTRACE.BIN");
     strcpy(mg_config.retail_path, "GLIDE2X.3DF");
     mg_config.trace_to = 0x7FFFFFFF;

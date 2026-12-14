@@ -6,6 +6,8 @@ UNIT_test_fmt := glide/src/rt/fmt.c
 UNIT_test_leload := tests/shim/leload.c build/gen/glapi_names.c
 UNIT_test_trap := hal/src/setup/trap.c tests/unit/refrast.c
 UNIT_test_texfmt := glide/src/tex/texfmt.c
+# (test_pm2glide: the Permedia 2 Glide back end's blend recipes and its alpha test through the chroma test's bounds)
+UNIT_test_pm2glide := glide/src/backend/pm2/rules.c
 UNIT_test_regtrace := hal/src/debug/regtrace.c
 UNIT_test_plan := hal/src/vbe.c tests/unit/refrast.c
 UNIT_test_present := hal/src/present.c hal/src/engine.c hal/src/texhw.c hal/src/setup/trap.c tests/unit/refrast.c

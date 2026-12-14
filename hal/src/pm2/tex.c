@@ -40,13 +40,13 @@ int pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync)
     const uint32_t stride = (uint32_t)pm2_tex_stride(t) * (uint32_t)bits / 8u;
     const uint32_t row = ((uint32_t)w * (uint32_t)bits + 7u) / 8u;
     const uint8_t *src = (const uint8_t *)texels;
-    int y;
+    int y, po;
     if (!pm2.fb || !bits || t->lw > 11 || t->lh > 11 || !stride || (t->base * 8u) % (uint32_t)bits
         || t->base + pm2_tex_bytes(t) > pm2.vram_bytes)
         return -1;
     if (sync && !pm2_dead && !pm2_quiet)        /* (nothing queued since the last Sync: the engine is idle) */
         (void)pm2_sync(1000000u);
-    PROF_SCOPE(PROF_STRAP);                     /* (PROF=1: the CPU's writes through the aperture, "upload") */
+    po = PROF_SWITCH(PROF_STRAP);               /* (PROF=1: the CPU's writes through the aperture, "upload") */
     for (y = 0; y < h; y++, src += row) {
         volatile uint8_t *d = pm2.fb + t->base + (uint32_t)y * stride;
         if (bits == 4 && pm2_tex_ci4_high) {    /* (the even texel in the high nibble) */
@@ -56,5 +56,6 @@ int pm2_tex_load_ex(const pm2_texture *t, const void *texels, int sync)
         } else
             memcpy((void *)d, src, row);
     }
+    PROF_BACK(po);
     return 0;
 }

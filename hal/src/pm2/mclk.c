@@ -17,7 +17,6 @@
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
-#include <stdlib.h>
 #include <string.h>
 
 #define MCLK_MAX_KHZ     83000u
@@ -132,9 +131,10 @@ static void write_pll(uint8_t m, uint8_t n, uint8_t p)
 {
     static const uint8_t orders[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
     static const uint8_t index[3] = { PM2_DAC_MEMCLK_M, PM2_DAC_MEMCLK_N, PM2_DAC_MEMCLK_P };
-    const uint8_t to[3] = { m, n, (uint8_t)(p & 3u) };
+    uint8_t to[3];
     uint32_t best = 0xFFFFFFFFu;
     unsigned o, k, pick = 1;                    /* (unknown: GLOS's guard's order, M, P, N, proven on the card) */
+    to[0] = m, to[1] = n, to[2] = (uint8_t)(p & 3u);
     for (o = 0; o < 6 && !pll_unknown; o++) {
         uint8_t v[3];
         uint32_t most = 0;
@@ -337,7 +337,8 @@ unsigned pm2_mclk_choose(const char *env, int proven, int *dflt, int *refused)
         *dflt = proven;
         return proven ? PM2_MCLK_DEFAULT_MHZ : 0u;
     }
-    mhz = (unsigned)atoi(env);
+    for (mhz = 0; *env >= '0' && *env <= '9' && mhz < 10000u; env++)    /* (no atoi: Glide's runtime) */
+        mhz = mhz * 10u + (unsigned)(*env - '0');
     if (mhz == 0 || mhz == 50)
         return 0;
     if (mhz < 40 || mhz * 1000u > MCLK_MAX_KHZ) {
