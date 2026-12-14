@@ -16,3 +16,5 @@ __attribute__((weak)) int dgl_coord_sets(void) { return 2; }
 __attribute__((weak)) int dgl_active_units(void) { return 2; }
 /* dgl/log.c's DGL-STUB note (fogcoord.c's glPushAttrib) for the tests that link the front end without it */
 __attribute__((weak)) void dgl_stub_hit(const char *name, int *seen) { (void)name, (void)seen; }
+/* dgl/log.c's lines (texq.c's DGL-WARN) for the same tests */
+__attribute__((weak)) void dgl_logf(const char *fmt, ...) { (void)fmt; }

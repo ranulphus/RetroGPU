@@ -697,6 +697,17 @@ static float fog_factor(float d)
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
+/* (texq.c) A vertex whose units carry q (dgl_gl.tex_proj: glTexCoord4's own): the coordinates divided by it and the
+ * 1/w the chip interpolates them by multiplied by it (dgl_texq_fold). By review: the TNT2 may interpolate the colour
+ * and the specular's fog factor by that 1/w too (then weighted by q; w is 1 in NFSIISE's draws). */
+static DGL_COLD void project_q(const dgl_cvtx *c, tnt2_vertex *v, float iw)
+{
+    dgl_cvtx d = *c;
+    v->rhw = iw * dgl_texq_fold(&d);
+    v->tu = d.s, v->tv = d.t;
+    v->tu1 = d.s1, v->tv1 = d.t1;
+}
+
 static void project(const dgl_cvtx *c, tnt2_vertex *v, const dgl_cvtx *colour)
 {
     float iw = 1.0f / c->w;             /* (single precision: the chip takes x and y in 1/16 pixel) */
@@ -708,6 +719,8 @@ static void project(const dgl_cvtx *c, tnt2_vertex *v, const dgl_cvtx *colour)
     v->specular = (fogging ? ub(fog_factor(c->eye_d)) : 255u) << 24;
     v->tu = c->s, v->tv = c->t;
     v->tu1 = c->s1, v->tv1 = c->t1;
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        project_q(c, v, iw);
 }
 
 static double offset_for(const tnt2_vertex *p0, const tnt2_vertex *p1, const tnt2_vertex *p2)
@@ -827,6 +840,9 @@ static void mid(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
 {
 #define M(f) o->f = (a->f + b->f) * 0.5f
     M(x); M(y); M(z); M(w); M(r); M(g); M(b); M(a); M(s); M(t); M(s1); M(t1); M(eye_d);
+    if (dgl_gl.tex_proj) {                      /* (texq.c: units with q, project_q's) */
+        M(tr); M(tr1); M(q); M(q1);
+    }
 #undef M
 }
 
@@ -1055,6 +1071,7 @@ static void caps(dgl_caps *c)
     c->sub_narrow = 1;                          /* (tex_sub writes texels into place by the CPU) */
     c->max_texture_size = 2048;
     c->fog_coord = 1;                           /* (GL_EXT_fog_coord: a factor a vertex from eye_d) */
+    c->q_rhw = 1;                               /* (texq.c: q in the 1/w the textures are interpolated by, project_q) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */

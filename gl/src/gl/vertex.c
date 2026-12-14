@@ -57,8 +57,11 @@ dgl_array *dgl_tc_array(int set)
 void APIENTRY glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p)
 {
     if (set_array(dgl_tc_array(dgl_gl.client_unit), size, type, stride, p, 1, pos_types) && size >= 3 &&
-        dgl_gl.client_unit < 2)
+        dgl_gl.client_unit < 2) {
         dgl_gl.texr_used = 1;
+        if (size == 4 && !(dgl_gl.proj_ok & 2))
+            dgl_texq_given();                   /* (texq.c: its q divided at each pixel) */
+    }
 }
 void APIENTRY glNormalPointer(GLenum type, GLsizei stride, const GLvoid *p)
 {
@@ -437,6 +440,46 @@ static vcache vc;
 dgl_cvtx dgl_vslot[DGL_VSLOTS];
 unsigned char dgl_vslot_sink[DGL_VSLOTS];
 
+/* The general path's vertex o (the draw's idx) after its transform, out of line: GL_EXT_fog_coord's fog by the vertex's
+ * own coordinate (in eye_d); (texq.c) the units in dgl_gl.tex_vq, whose vertices carry a q of their own: their
+ * coordinates (s, t, r, q) as given, through the texture matrix, undivided: the back end divides them (their bits in
+ * dgl_gl.tex_proj). Immediate mode's and a list's were divided by q as given (glTexCoord4, a list's arrays):
+ * multiplied back here. */
+static DGL_COLD void vtx_post(dgl_cvtx *o, GLint idx, const dgl_vin *imm)
+{
+    dgl_vin in;
+    int u, k;
+    if (dgl_gl.fogc_live)
+        o->eye_d = dgl_fogc_eye(idx);
+    if (!dgl_gl.tex_vq)
+        return;
+    if (imm)
+        in = imm[idx];
+    else
+        dgl_fetch_vertex(idx, &in);     /* (not fetch(): its callers, and so get()'s code, as they were) */
+    for (u = 0; u < 2; u++) {
+        float c[4], r[4];
+        if (!(dgl_gl.tex_vq >> u & 1u))
+            continue;
+        c[0] = u ? in.tex1[0] : in.tex[0];
+        c[1] = u ? in.tex1[1] : in.tex[1];
+        c[2] = in.texr[u];
+        c[3] = dgl_texq_vertex(idx, imm, u);
+        if (imm && c[3] != 0.0f)
+            c[0] *= c[3], c[1] *= c[3], c[2] *= c[3];
+        if (!(u ? dgl_gl.tex1_identity : dgl_gl.tex_identity)) {
+            const float *t = u ? dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m : dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
+            for (k = 0; k < 4; k++)
+                r[k] = t[k] * c[0] + t[4 + k] * c[1] + t[8 + k] * c[2] + t[12 + k] * c[3];
+            memcpy(c, r, sizeof c);
+        }
+        if (u)
+            o->s1 = c[0], o->t1 = c[1], o->tr1 = c[2], o->q1 = c[3];
+        else
+            o->s = c[0], o->t = c[1], o->tr = c[2], o->q = c[3];
+    }
+}
+
 MGA_HOT static const dgl_cvtx *get(GLint idx, const dgl_vin *imm)
 {
     unsigned slot = (unsigned)idx & (VCACHE - 1);
@@ -450,8 +493,9 @@ MGA_HOT static const dgl_cvtx *get(GLint idx, const dgl_vin *imm)
         fetch(idx, &in);
         dgl_transform(&in, &dgl_vslot[slot]);
     }
-    if (__builtin_expect(dgl_gl.fogc_live, 0))         /* (GL_EXT_fog_coord: fog by the vertex's own coordinate) */
-        dgl_vslot[slot].eye_d = dgl_fogc_eye(idx);
+    if (__builtin_expect(dgl_gl.fogc_live | (int)dgl_gl.tex_vq, 0))   /* (GL_EXT_fog_coord: fog by the vertex's own
+                                                                        * coordinate; texq.c: q of its own) */
+        vtx_post(&dgl_vslot[slot], idx, imm);
     vc.key[slot] = idx;
     vc.gen[slot] = vc.cur;
     dgl_vslot_sink[slot] = 0;
@@ -718,8 +762,11 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
     }
     vc.cur++;
     dgl_prims.begins++;
-    if (__builtin_expect(dgl_gl.proj_ok, 0)) { /* (D10: which units' q the back end divides per pixel) */
-        if (dgl_progs_on || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
+    if (__builtin_expect(dgl_gl.proj_ok, 0)) { /* (D10: which units' q the back end divides per pixel; texq.c:
+                                                * and whose vertices carry a q of their own) */
+        if (!(dgl_gl.proj_ok & 1))
+            dgl_gl.tex_proj = 0;                /* (texq.c: a back end folding q into its 1/w: the vertices' alone) */
+        else if (dgl_progs_on || (mode == GL_POINTS && (dgl_gl.ext_d79 & DGL_X_SPRITE) &&
                                                         point_wide()))
             dgl_gl.tex_proj = 0xFFu;            /* (D7-D9: progdraw.c's coordinates are a program's, q undivided) */
         else if (__builtin_expect(dgl_prog_route, 0) && mode >= GL_TRIANGLES)
@@ -727,6 +774,8 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
         else
             dgl_gl.tex_proj = (((dgl_gl.texgen_on[0] >> 3) | (unsigned)dgl_gl.tex_pm[0]) & 1u) |
                               (((dgl_gl.texgen_on[1] >> 3) | (unsigned)dgl_gl.tex_pm[1]) & 1u) << 1;
+        if (dgl_gl.proj_ok & 2)
+            dgl_texq_draw(count, idx, first, imm);     /* (texq.c: tex_vq, and its units in tex_proj) */
     }
     if (dgl_sink.begin) {
         int ok, o = PROF_SWITCH(PROF_D_VALID);
@@ -754,8 +803,9 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
             dgl_sink.end();
         return;
     }
-    if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && !dgl_gl.fogc_live &&
-        dgl_sink.tnl(mode, count, idx, first)) {   /* (GL_EXT_fog_coord's fog: the engines' is by eye z) */
+    if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && !(dgl_gl.fogc_live | (int)dgl_gl.tex_vq) &&
+        dgl_sink.tnl(mode, count, idx, first)) {   /* (GL_EXT_fog_coord's fog: the engines' is by eye z; texq.c's q:
+                                                    * the engines take the divided coordinates) */
         cur_imm = NULL;
         if (dgl_sink.end)
             dgl_sink.end();
@@ -910,6 +960,8 @@ static __attribute__((noinline)) void imm_extra(dgl_vin *v)
         memcpy(v->nrm, dgl_gl.cur_normal, sizeof v->nrm);
     if (dgl_gl.texr_used)
         memcpy(v->texr, dgl_gl.cur_texr, sizeof v->texr);
+    if (dgl_gl.proj_ok & 2)             /* (texq.c: sets 0 and 1's q, once one other than 1 was given) */
+        dgl_texq_keep((int)(v - imm.v));
 }
 
 MGA_HOT static void imm_vertex(float x, float y, float z, float w)
@@ -961,6 +1013,8 @@ static void array_coords(const dgl_array *a, GLint i, int u)
         dgl_gl.tq_used |= c[3] != 1.0f;
         dgl_prog_attr_used |= c[3] != 1.0f;
         dgl_gl.texr_used = 1;
+        if (c[3] != 1.0f && !(dgl_gl.proj_ok & 2))
+            dgl_texq_given();                   /* (texq.c) */
     }
     if (c[3] != 1.0f && c[3] != 0.0f)
         c[0] /= c[3], c[1] /= c[3], c[2] /= c[3];

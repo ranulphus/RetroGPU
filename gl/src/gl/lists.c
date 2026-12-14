@@ -21,6 +21,7 @@ typedef struct {
     GLint *idx;             /* rebased indices, or NULL for sequential */
     void *extra;            /* (D10b) a program's attributes of each of v (progdraw.c's snapshot), or NULL */
     float *fogc;            /* (GL_EXT_fog_coord) the fog coordinate of each of v (fogcoord.c's), or NULL: 0 */
+    void *texq;             /* (texq.c) sets 0 and 1's q of each of v, or NULL: 1 (v's coordinates divided by it) */
     GLsizei nv;             /* the vertices in v (and in extra and fogc) */
 } list_prim;
 
@@ -44,6 +45,7 @@ static void clear_list(list_t *l)
         free(l->prim[i].idx);
         free(l->prim[i].extra);
         free(l->prim[i].fogc);
+        free(l->prim[i].texq);
     }
     free(l->prim);
     l->prim = NULL;
@@ -90,6 +92,7 @@ static int record(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         dgl_fetch_vertex(k, &p->v[k - lo]);
     p->extra = dgl_prog_snapshot_arrays(lo, hi);
     p->fogc = dgl_fogc_snapshot_arrays(lo, hi);
+    p->texq = dgl_texq_snapshot_arrays(lo, hi, p->v);  /* (an array of four's q: divides p->v's coordinates) */
     p->nv = hi - lo + 1;
     if (idx)
         for (k = 0; k < count; k++)
@@ -112,6 +115,7 @@ static int record_imm(GLenum mode, GLsizei count, const dgl_vin *v)
     memcpy(p->v, v, (size_t)count * sizeof *v);
     p->extra = dgl_prog_snapshot_imm(count);
     p->fogc = dgl_fogc_snapshot_imm(count);
+    p->texq = dgl_texq_snapshot_imm(count);
     p->nv = count;
     if (!dgl_gl.nrm_used || !dgl_gl.texr_used) {         /* (immediate mode leaves them unwritten till used) */
         GLsizei i;
@@ -210,11 +214,13 @@ void APIENTRY glCallList(GLuint list)
         /* (D10b; by the vertices recorded: an indexed draw's may be more than its indices) */
         dgl_prog_imm_use(l->prim[i].extra, l->prim[i].extra ? (int)l->prim[i].nv : 0);
         dgl_fogc_list_use(l->prim[i].fogc, (int)l->prim[i].nv);    /* (GL_EXT_fog_coord) */
+        dgl_texq_list_use(l->prim[i].texq);
         dgl_nf_draw.mode = l->prim[i].mode, dgl_nf_draw.count = l->prim[i].count, dgl_nf_draw.kind = 2;
         dgl_assemble(l->prim[i].mode, l->prim[i].count, l->prim[i].idx, 0, l->prim[i].v);
     }
     dgl_prog_imm_done();
     dgl_fogc_list_done();
+    dgl_texq_list_done();
 }
 
 GLboolean APIENTRY glIsList(GLuint list)

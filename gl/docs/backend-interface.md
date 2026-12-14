@@ -345,6 +345,45 @@ state isn't pushed); the attribute stack's other groups (a push naming them says
 
 Tested by t83 and the unit test `test_fogcoord`.
 
+### glTexCoord4's q divided at each pixel (texq, 2026-12-14)
+
+NFSIISE draws pre-transformed vertices under a `glOrtho` (w 1) with `glTexCoord4f(s/w, t/w, 0, 1/w)`: q carries the
+perspective. GL interpolates s, t, r and q and takes s/q, t/q, r/q at each pixel. DOS-GL divided q out at
+`glTexCoord4` (every renderer, the soft one too), so the texture was affine there and warped along the triangles'
+edges; and the fixed function ignored a size-4 coordinate array's q altogether.
+
+- **The front end** (`gl/src/gl/texq.c`, cold: after all other code): from the first q other than 1 a context is
+  given to set 0 or 1 (or a size-4 array for one), where the back end takes q (`dgl_gl.texq_ok`), each vertex's q is
+  kept: immediate mode's (`dgl_texq_keep`, from `imm_extra`), display lists' (a snapshot a primitive; a list
+  recorded from arrays has its vertices divided by their q, as `glArrayElement`'s are) and the arrays' own (read at
+  each draw). `dgl_gl.proj_ok` gains bit 1 for it, so nothing runs per draw before that.
+- **A draw** whose q varies on a unit that draws a texture (immediate mode, lists), or whose size-4 array has a q
+  other than 1, has that unit in `dgl_gl.tex_vq` and in `tex_proj` (D10's projective units): `vertex.c`'s general
+  path gives its coordinates (s, t, r, q) as given, through the texture matrix, undivided, q in `dgl_cvtx.q` / `q1`
+  (`vtx_post`, beside the fog coordinate's), and the draw goes to neither the `tnl` hook nor the `fast` hook (they
+  take the divided coordinates: `DGL_VTX_EXTRA()`). A q the same at every vertex of a primitive changes nothing (the
+  divided coordinates are exact then), so such draws keep their old paths; so do units with texture generation.
+- **Back ends with `proj_tex`** (soft, NV30/NV40, the X700 and X1650 Pro) divide at each pixel, as for D10's units.
+- **Back ends with `q_rhw`** (the Matrox, TNT2, NV1x, Rage 128, Radeon R100/R200, Savage4): their units share the
+  vertex's 1/w, which the chip interpolates the textures by (Direct3D's RHW, the Matrox setup's q and the WARP's rhw,
+  the NV1x's clip w). `dgl_texq_fold` divides each unit's coordinates by its own q at the vertex and gives the weight
+  the back end multiplies that 1/w by: |q| of the unit drawn, unit 0's when both are. Per pixel that is
+  (sum s/w) / (sum q/w), GL's. Exact for one unit, and for two given the same q; with two whose q differ, unit 1's
+  coordinates are divided at the vertices and interpolated by unit 0's weights (said once, DGL-WARN; t85_1's panels 2
+  and 3, left out on those cards). A q of 0 or not finite divides nothing and weighs 1.
+  - The Matrox (tested in Loop A): `project_q` makes the setup's s, t, q (and map 1's) again; such triangles reach the
+    WARP through `draw_projected`'s `to_wvtx` (which divides by that q), not the per-vertex WARP forms. The chip
+    iterates colour, fog and depth linearly on the screen from the vertex's own values: nothing else moves.
+  - TNT2, Rage 128, Radeon, Savage4 (`project_q`) and NV1x (`vert_q`: the clip position over the weight, the same
+    point with its 1/w times q): by review. These chips may interpolate the colour and the fog factor by the same
+    1/w; then those are weighted by q too (in NFSIISE's draws w is 1, so GL's are linear on the screen).
+- **Without either** (the X550 and the FX 5200 with `DGL_NV30_D10B=0`, whose `proj_tex` waits for silicon): q is
+  divided at the vertices, as before.
+- Programs read the q given as before (D10b's `cur_tq` and snapshots); `progdraw.c`'s fixed-function draws (the R300
+  family's route for cube maps and rectangles) take immediate mode's kept q.
+
+Tested by t85 (frames t85_0, one unit by every path; t85_1, two units) and the unit test `test_texq`.
+
 ### Packed pixel types (GL 1.2, GL_EXT_packed_pixels, 2026-12-14)
 
 NFSIISE (NFS II SE's Glide on OpenGL) uploads its textures as GL_RGB 5_6_5, GL_BGRA 1_5_5_5_REV and GL_BGRA
