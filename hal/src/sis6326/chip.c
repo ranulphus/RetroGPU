@@ -15,6 +15,7 @@ sis_engine_state sis_stuck_state;
 int sis_found_3d_on;
 uint8_t sis_mode_sr21;
 uint8_t sis_found_sr[64];
+int sis_restore_by_glos;
 int sis_restore_ok;
 char sis_restore_why[160];
 
@@ -411,8 +412,21 @@ void sis_unmap(void)
         return;
     }
     /* Every register the layer may have changed, as found, read back while still open; then the lock as found
-       (X.Org's sisRestoreExtRegisterLock: 86h if it read A1h, else 00h) */
+       (X.Org's sisRestoreExtRegisterLock: 86h if it read A1h, else 00h). In a GLOS machine the VGA ports stop being
+       the card's once the program's text mode is set (GLOS, 2026-12-14: a windowed text machine again, its 3C4h/3C5h
+       reading 0, writes going nowhere): SR05 then reads 00 however it is unlocked, and GLOS's guard puts the card's
+       registers back at the session's end (sis_restore_by_glos) */
     unlock();
+    sis_restore_by_glos = sis_sr_read(SIS_SR_LOCK) == 0x00;
+    if (sis_restore_by_glos) {
+        sis_restore_ok = 1;
+        say(w, (int)sizeof sis_restore_why, "the VGA ports were the GLOS machine's after the text mode: GLOS puts the "
+            "card's registers back");
+        kept = 0;
+        sr07_before_text = -1;
+        sis_release();
+        return;
+    }
     for (i = 0; i < sizeof restore_list; i++)
         sis_sr_write(restore_list[i], sis_found_sr[restore_list[i]]);
     sis_restore_ok = 1;

@@ -88,6 +88,8 @@ int  sis_map(void);
  * changed as found and the lock as found; sis_restore_ok says whether they read back so (sis_restore_why if not) */
 void sis_unmap(void);
 extern int sis_restore_ok;
+extern int sis_restore_by_glos;         /* the last unmap found the VGA ports a GLOS machine's (its text mode): GLOS's
+                                           guard puts the registers back, sis_restore_why says so */
 extern char sis_restore_why[160];
 uint8_t sis_sr_read(uint8_t index);
 void    sis_sr_write(uint8_t index, uint8_t value);

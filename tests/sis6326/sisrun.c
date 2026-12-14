@@ -182,6 +182,7 @@ void sisrun_close(void)
     else
         hx_test("engine", 1, "never stuck; %lu commands", (unsigned long)sis_2d_commands);
     sis_unmap();
-    hx_test("restore", sis_restore_ok, "%s", sis_restore_ok ? "every register as found, SR05 as found" : sis_restore_why);
+    hx_test("restore", sis_restore_ok, "%s", sis_restore_by_glos || !sis_restore_ok ? sis_restore_why
+                                                                         : "every register as found, SR05 as found");
     hx_done(hx_failures() ? 1 : 0);
 }
