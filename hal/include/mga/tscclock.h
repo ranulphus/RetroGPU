@@ -6,7 +6,8 @@
  * Wheel's FW1, 2026-12-13: 263k uclock() calls in 600 frames, 934k #GPs against 134k in the system VM). RDTSC is
  * read at any privilege without a trap (unless CR4.TSD is set: the port tries one first).
  *
- * Its rate is measured once, at the first reading, against the PIT through uclock(): three samples each taken just
+ * Its rate is measured once, when the program asks (sys_clock_start: DOS-GL's dglEnumModes and dglInit; never at a
+ * reading, which may be inside GLOS's GPU lock), against the PIT through uclock(): three samples each taken just
  * after the BIOS tick (0x46C) has changed, so that uclock() can't be reading a tick behind (the PIT wrapped, IRQ 0 not
  * yet counted), two windows of a tick each (about 110 ms) whose rates must agree. Where that never holds together,
  * by the BIOS tick alone (no PIT): in a GLOS machine the virtual PIT's count is a GLOS tick's base plus the counter
