@@ -86,6 +86,10 @@ static RG_COLD int chip(const rg_glwin_gpu *g, int bpp)
     mga.option = g->option;
     mga.subsys = g->subsys;
     mga.vram_bytes = g->vram;
+    /* (No PCI location: GLOS's DRAW_GPU gives none, and the bus is GLOS's. One where no device answers, so the WARP
+       path's config cycles (warp.c: the bus-master bit, AGP's) read all ones and write nothing, never 0:0.0's, the
+       host bridge's, a memset chip's address: AGP stays off and the bus-master bit is GLOS's to set.) */
+    mga.bus = 0xFF, mga.dev = 31, mga.fn = 7;
     mga_chip_caps(&mga);
     mga_mmio = g->regs;
     mga_fb = g->base;
