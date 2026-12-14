@@ -12,7 +12,8 @@
  * - open is glwin.c's: the blocks at the desktop's depth, then mga_glos.c's open's steps (here: the chip from
  *   DRAW_GPU's answer, the device's state, engine_init, the clear). No WARP and no DMA ring, as in the compositor's
  *   window (the back end sets triangles up with the CPU: rg_mga_cpu_setup), unless GLOS leaves the engine the
- *   program's (DRAW_GPU's engine OWNED, W1b): then the WARP and its DMA ring as full screen, drained before each
+ *   program's (DRAW_GPU's engine OWNED, W1b) on a G200 or a G400 (not a G450 or G550, whose memory a WARP load's
+ *   soft reset loses: reset_loses_memory): then the WARP and its DMA ring as full screen, drained before each
  *   present (glwin.c's drain is mga.c's sync: the fence after the rings), and the lock's resync forgetting the WARPs'
  *   pipes and rings as a reset does (GLOS's settle may have reset the engine: rg/settle.h);
  * - the swap's show is glwin.c's present of the finished buffer (BEGIN, win_mga.c's engine copies into the screen,
@@ -111,6 +112,17 @@ static RG_COLD int layout(const rg_open *o, int bpp, rg_glwin_layout *l)
     return 0;
 }
 
+/* The G450 and G550: the WARP path soft-resets the engine before it loads its pipes (the G400 family's reload fault),
+   and their DDR then needs its set-up again (pci.c's mga_memory_reinit: OPTION and OPTION3 config cycles, the BIOS's
+   PInS values), which a window's program can't make: the PCI bus is GLOS's. Unset up, their memory decays within
+   seconds (bench F; 86Box patch 0129 models it): textures turned to noise in PrBoom's owned window (GLOS's joint W1b
+   run, 2026-12-14). So no WARP in their windows: the CPU's set-up, as W1, until GLOS resets the engine for the
+   program with the set-up. The G400's SGRAM and the G200's keep their contents through a reset. */
+static RG_COLD int reset_loses_memory(void)
+{
+    return mga.family == MGA_FAMILY_G400 && (mga.revision >= 0x80 || mga.device_id == 0x2527);
+}
+
 /* The device in the blocks (mga_glos.c's open from its blocks on, at the screen's depth). */
 static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened *out)
 {
@@ -134,7 +146,8 @@ static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened 
     rg_mga.plan.disp.height = (uint16_t)b->height;
     rg_mga.plan.dw = b->width;
     rg_mga.plan.dh = b->height;
-    rg_mga_cpu_setup = !b->owned;               /* (the WARP and its ring only with the engine the program's) */
+    rg_mga_cpu_setup = !b->owned || reset_loses_memory();   /* (the WARP and its ring only with the engine the
+                                                               program's, and a reset its memory survives) */
     rg_mga_graphics();
     RG_GPU_ENTER();
     engine_init(rg_mga.pitch_px, rg_mga.bpp);

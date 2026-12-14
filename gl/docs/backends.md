@@ -133,7 +133,9 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
       suspends its WARPs), the Matrox window sets triangles up with the WARP and its DMA ring as full screen
       (`rg_mga_cpu_setup` 0), drained before each `DRAW_PRESENT_BEGIN`, its pipes forgotten when `lost` moves. An
       older GLOS answers 0: W1's window, set up by the CPU, as the compositor's always is. `DGL_WARP=0` gives the CPU's
-      set-up in either.
+      set-up in either. Not on a G450 or G550: the WARP's loads soft-reset the engine, and their memory then needs a
+      set-up by PCI config cycles (GLOS's bus in a window), so their windows keep the CPU's set-up until GLOS resets
+      the engine for the program.
     - Tested on the host against a fake GLOS (`tests/unit/test_glwin.c`); Loop A waits for GLOS's side of the calls.
   - **Then full screen, the VBE device (2026-11-18, `hal/src/rg/vbe_soft.c`):** the software renderer on any card
     with a VBE 1.2 or later BIOS. Its buffers are system memory (`rg_sb_open`, shared with the memory device).
