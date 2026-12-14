@@ -18,7 +18,8 @@ include config.mk
 .SECONDEXPANSION:
 
 MGAHAL   := $(abspath $(CURDIR)/..)
-# GLOS's API header (src/dgl/glos.c) comes from its checkout beside RetroGPU (GLOS, default ~/GLOS), on main.
+# GLOS's API header (src/dgl/glos.c) comes from its checkout beside RetroGPU (GLOS, default ~/GLOS), on main; another
+# tree (GLOS=...) is mounted in the dev container (MGA_EXTRA_DIR) and passed to the makes there.
 BUILD_ID := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
 Q ?= @
 
@@ -208,10 +209,10 @@ conform-host: $(foreach t,$(CONFORM),build/host/conform/$(t))
 # drawing in memory, compared with OSMesa natively, in the dev container; at
 # BPP bits a pixel (16 by default; 8 dithered, 32).
 soft-tilecheck:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s rig-build
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s GLOS=$(GLOS) rig-build
 	sh tools/conform/tilecheck.sh
 soft-conform:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s rig-build conform-host && \
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s GLOS=$(GLOS) rig-build conform-host && \
 	  python3 tools/conform/run.py --soft --bpp $(or $(BPP),16) $(TESTS)'
 conform: conform-dos dostools
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --card $(CARD) \
@@ -294,14 +295,14 @@ build/rig/glqlike: build/rig/libGL.a tests/rig/glqlike.c tests/conform/ct_rig.c 
 	  tests/conform/ct_rig.c build/rig/libGL.a -lm
 # The software renderer's per-triangle cost (docs/b2.md B2.9): FRAMES=, PROF=1 (then tools/soft/attr.py).
 soft-meshbench:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s rig-build build/rig/softmesh && \
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s GLOS=$(GLOS) rig-build build/rig/softmesh && \
 	  cd build/rig && CT_OUT=/tmp DGL_DEVICE=mem FRAMES=$(or $(FRAMES),40) $(if $(PROF),PROF=1) ./softmesh | grep softmesh: && \
 	  $(if $(PROF),python3 ../../tools/soft/attr.py ./softmesh samples.txt | head -24,true)'
 build/rig/rigbench: build/rig/libGL.a tests/rig/rigbench.c
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -static -o $@ tests/rig/rigbench.c build/rig/libGL.a -lm
 rig-build: $(foreach t,$(CONFORM),build/rig/conform/$(t)) build/rig/rigbench
 rig:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s rig-build
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s GLOS=$(GLOS) rig-build
 .PHONY: rig rig-build
 
 # Loop A: the shared harness (86Box with the local patches), run in the

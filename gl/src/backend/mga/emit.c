@@ -1890,9 +1890,9 @@ void dgl_emit_install(void)
     zmax = rg_mga.zbits == 32 ? 4294967295.0 : rg_mga.zbits == 24 ? 4294967040.0 : 65535.0;
     zinv = 1.0 / zmax;
     zstep = rg_mga.zbits >= 24 ? 256.0 : 1.0;
-    if (rg_lock.on)
-        dgl_emit_no_warp();                     /* (a GLOS window: the CPU's setup; hal/src/rg/mga_glos.c) */
-    warp_on = !(e && *e == '0') && warp_available() && !rg_lock.on;  /* (not in a GLOS window) */
+    if (rg_mga_cpu_setup)
+        dgl_emit_no_warp();                     /* (a GLOS window: the CPU's setup; hal/src/rg/mga_glwin.c) */
+    warp_on = !(e && *e == '0') && warp_available() && !rg_mga_cpu_setup;  /* (not in such a window) */
     e = getenv("DGL_WARPDMA");
     warp_use_dma = !(e && *e == '0');          /* DGL_WARPDMA=0: vertices by the CPU, no DMA stream */
     e = getenv("DGL_TRILOG");

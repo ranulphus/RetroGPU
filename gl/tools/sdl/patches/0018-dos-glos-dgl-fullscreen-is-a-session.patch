@@ -1,0 +1,33 @@
+diff --git a/src/core/dos/SDL_glos.c b/src/core/dos/SDL_glos.c
+--- a/src/core/dos/SDL_glos.c
++++ b/src/core/dos/SDL_glos.c
+@@ -82,9 +82,16 @@
+ bool GLOS_WindowsFromGlos(void)
+ {
+     const char *want = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
++    const char *full = SDL_getenv("DGL_FULLSCREEN");
+     if (want && SDL_strcasecmp(want, "glos") != 0) {
+         return false; // (asked for another by name)
+     }
++    if (full && *full && *full != '0') {
++        // DOS-GL's DGL_FULLSCREEN=1: the screen, as a session under GLOS (DOS-GL's own test, dgl_glos_want; GLOS's
++        // docs/v1/fullscreen-apps.md F2), so vesa's driver. Made an app here first, the program then had DOS-GL
++        // refuse the screen GLOS's desktop keeps for its apps ("the linear framebuffer ... could not be mapped").
++        return false;
++    }
+     return (GLOS_Caps() & (GLOS_MACHINE_GLWIN | GLOS_MACHINE_GPUWIN)) != 0;
+ }
+ 
+diff --git a/src/core/dos/SDL_glos.h b/src/core/dos/SDL_glos.h
+--- a/src/core/dos/SDL_glos.h
++++ b/src/core/dos/SDL_glos.h
+@@ -229,7 +229,8 @@
+ // The minor version of the API 2 that GLOS speaks (0 without GLOS).
+ extern unsigned GLOS_Minor(void);
+ // Whether the program's windows come from GLOS (the glos video driver's condition: a desktop that can show it,
+-// GLOS_MACHINE_GLWIN or GPUWIN, and no other video driver asked for by name).
++// GLOS_MACHINE_GLWIN or GPUWIN, no other video driver asked for by name, and no DGL_FULLSCREEN asking DOS-GL for
++// the screen).
+ extern bool GLOS_WindowsFromGlos(void);
+ // Function fn with its structure (NULL for a call that has none): 0, or
+ // GLOS's error code.
