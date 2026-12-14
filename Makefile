@@ -488,9 +488,10 @@ loopa-selftest: dostests runtime build/djgpp/STACKPG.EXE build/djgpp/MOUSETST.EX
 	$(DEV) $(PYTHON) tools/loopa/run.py --name selftest-wav --exe build/djgpp/SBBEEP.EXE --sound sb16 --wav \
 	  --pre "SET BLASTER=A220 I5 D1 H5 T6" --idle 40 --timeout 120 >/dev/null || true; \
 	got=$$(cat out/selftest-wav/status); \
-	if [ "$$got" = PASS ] && $(PYTHON) tools/loopa/wavcheck.py out/selftest-wav/audio.wav --tone 440 >/dev/null; \
-	then echo "  selftest wav: PASS, 440 Hz recorded (ok)"; \
-	else echo "  selftest wav: got $$got; see tools/loopa/wavcheck.py out/selftest-wav/audio.wav --tone 440"; exit 1; fi; \
+	wav=$$(sed -n 's/.*"wav": "\([a-z]*\)".*/\1/p' out/selftest-wav/result.json); \
+	if [ "$$got" = PASS ] && [ "$$wav" = emulated ] && $(PYTHON) tools/loopa/wavcheck.py out/selftest-wav/audio.wav --tone 440 >/dev/null; \
+	then echo "  selftest wav: PASS, 440 Hz recorded in emulated time (ok)"; \
+	else echo "  selftest wav: got $$got, recording $${wav:-none} (want emulated: an 86Box without local patch 0143?); see tools/loopa/wavcheck.py out/selftest-wav/audio.wav --tone 440"; exit 1; fi; \
 	$(DEV) $(PYTHON) tools/loopa/run.py --name selftest-keywait --cmd "SERSAY HX-START keywait" \
 	  --cmd "VECCHK save" --cmd "VECCHK check" --cmd "KEYWAIT 20" --cmd "SERSAY HX-DONE 0" \
 	  --keys '@HX-KEYWAIT ready,1:0x1c' --idle 40 --timeout 120 >/dev/null || true; \

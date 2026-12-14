@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Check a Loop A --wav recording (OUT/audio.wav) for tones.
 
-86Box does not run in step with the wall clock and OpenAL Soft's wave backend
-does, so a recording has the guest's sounds with stretches of silence between
-them. The checks allow for that: a tone counts if some window of it stands out
-at its frequency, and --max-gap is measured only between the first and last
-loud windows.
+The recording is in the machine's own time (86Box local patch 0143). A
+wall-clock one (OpenAL Soft's wave backend: an emulator without 0143) has the
+guest's sounds with stretches of silence between them; the checks allow for
+that: a tone counts if some window of it stands out at its frequency, and
+--max-gap is measured only between the first and last loud windows.
 
   wavcheck.py FILE --tone 440 [--tone 1000 ...] [--min-ratio 8] [--max-gap MS]
 

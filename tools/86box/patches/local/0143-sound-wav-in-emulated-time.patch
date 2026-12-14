@@ -1,0 +1,284 @@
+--- a/src/include/86box/sound.h
++++ b/src/include/86box/sound.h
+@@ -208,6 +208,10 @@ extern unsigned long long src_freqs[I_MAX];
+ 
+ extern void        givealbuffer_common(const void *buf, const uint8_t src, const int size);
+ 
++/* (local patch 0143) BOX86_WAV=FILE: every block given the output device also mixed into FILE in emulated time. */
++extern void        wavrec_put(const void *buf, uint8_t src, int size);
++extern void        wavrec_close(void);
++
+ #define givealbuffer(b)         givealbuffer_common(b, I_NORMAL, (sound_sample_rate / 50) << 1)
+ #define givealbuffer_music(b)   givealbuffer_common(b, I_MUSIC, MUSICBUFLEN << 1)
+ #define givealbuffer_ym2151(b)  givealbuffer_common(b, I_YM2151, YM2151BUFLEN << 1)
+--- a/src/sound/CMakeLists.txt
++++ b/src/sound/CMakeLists.txt
+@@ -17,6 +17,7 @@
+ 
+ add_library(snd OBJECT
+     sound.c
++    snd_wavrec.c
+     snd_opl.c
+     snd_opl2_nuked.c
+     snd_opl3_nuked.c
+--- a/src/sound/openal.c
++++ b/src/sound/openal.c
+@@ -460,6 +460,8 @@ givealbuffer_common(const void *buf, const uint8_t src, const int size)
+     int    state;
+     ALuint buffer;
+ 
++    wavrec_put(buf, src, size); /* (local patch 0143: BOX86_WAV, the output in emulated time) */
++
+     if (!initialized || fast_forward)
+         return;
+ 
+--- /dev/null
++++ b/src/sound/snd_wavrec.c
+@@ -0,0 +1,247 @@
++/*
++ * 86Box    A hypervisor and IBM PC system emulator that specializes in
++ *          running old operating systems and software designed for IBM
++ *          PC systems and compatibles from 1981 through fairly recent
++ *          system designs based on the PCI bus.
++ *
++ *          This file is part of the 86Box distribution.
++ *
++ *          The sound output written to a WAV file in the emulated machine's
++ *          own time (local patch 0143).
++ *
++ *          With BOX86_WAV=FILE in the environment, every block a source hands
++ *          the output device (givealbuffer_common: the sound cards, the FM
++ *          chips' music, CD audio, the drives' noises, MIDI) is also mixed
++ *          into FILE, 16-bit stereo at the main source's rate. Each source is
++ *          placed by its own sample count, which its poll timer advances in
++ *          emulated time: the file is the machine's sound as the machine made
++ *          it, however fast or slow the host ran the emulation. (A recording
++ *          of the output device, e.g. OpenAL Soft's wave backend, follows the
++ *          host's clock instead: when the emulation falls behind it, the
++ *          sound is stretched or cut against the guest's own timing.) The
++ *          other sources are resampled to the main one's rate (linearly) and
++ *          mixed up to half a second behind it. The header's lengths are kept
++ *          current as the file grows, so a file cut off by a killed emulator
++ *          is still whole.
++ *
++ * Authors: RetroGPU's Loop A harness (local patch, never upstreamed).
++ */
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <86box/86box.h>
++#include <86box/sound.h>
++#include <86box/thread.h>
++
++#define WAVREC_RING   (1 << 18) /* mixing frames held: 5.4 s at 48 kHz (a power of two) */
++#define WAVREC_LAG_MS 500       /* the other sources may come this far behind the main one */
++
++typedef struct wavrec_src_t {
++    int      started;
++    int64_t  first;  /* the output frame of the source's first frame */
++    uint64_t frames; /* frames received */
++    int64_t  next;   /* the next output frame made from it */
++    float    last_l; /* its last frame (the next block's interpolation starts from it) */
++    float    last_r;
++} wavrec_src_t;
++
++static int          wavrec_state = -1; /* -1 not looked at yet, 0 off, 1 recording */
++static FILE        *wavrec_f;
++static mutex_t     *wavrec_mutex;
++static int          wavrec_rate;
++static float       *wavrec_mix;     /* WAVREC_RING stereo frames */
++static int64_t      wavrec_written; /* output frames in the file */
++static int64_t      wavrec_upto;    /* the furthest output frame any source reached */
++static wavrec_src_t wavrec_srcs[I_MAX];
++
++static void
++wavrec_put32(uint8_t *p, uint32_t v)
++{
++    p[0] = v & 0xff;
++    p[1] = (v >> 8) & 0xff;
++    p[2] = (v >> 16) & 0xff;
++    p[3] = v >> 24;
++}
++
++/* The 44-byte header for `frames` frames, at the start of the file (the write position kept). */
++static void
++wavrec_header(void)
++{
++    uint8_t  h[44];
++    uint32_t data = (uint32_t) wavrec_written * 4;
++    long     at   = ftell(wavrec_f);
++
++    memcpy(h, "RIFF", 4);
++    wavrec_put32(h + 4, 36 + data);
++    memcpy(h + 8, "WAVEfmt ", 8);
++    wavrec_put32(h + 16, 16);
++    h[20] = 1; /* PCM */
++    h[21] = 0;
++    h[22] = 2; /* stereo */
++    h[23] = 0;
++    wavrec_put32(h + 24, (uint32_t) wavrec_rate);
++    wavrec_put32(h + 28, (uint32_t) wavrec_rate * 4);
++    h[32] = 4;
++    h[33] = 0;
++    h[34] = 16;
++    h[35] = 0;
++    memcpy(h + 36, "data", 4);
++    wavrec_put32(h + 40, data);
++    fseek(wavrec_f, 0, SEEK_SET);
++    fwrite(h, 1, sizeof(h), wavrec_f);
++    if (at > (long) sizeof(h))
++        fseek(wavrec_f, at, SEEK_SET);
++}
++
++/* The mixed frames before `upto` written out (and their ring slots cleared). */
++static void
++wavrec_flush(int64_t upto)
++{
++    int16_t out[512 * 2];
++    int     n = 0;
++
++    if (upto <= wavrec_written)
++        return;
++    while (wavrec_written < upto) {
++        float *m = wavrec_mix + (wavrec_written & (WAVREC_RING - 1)) * 2;
++        for (int c = 0; c < 2; c++) {
++            float v = m[c];
++            out[n * 2 + c] = (int16_t) (v > 32767.0f ? 32767 : (v < -32768.0f ? -32768 : (int) v));
++            m[c] = 0.0f;
++        }
++        wavrec_written++;
++        if (++n == 512) {
++            fwrite(out, 4, n, wavrec_f);
++            n = 0;
++        }
++    }
++    if (n)
++        fwrite(out, 4, n, wavrec_f);
++    wavrec_header();
++    fflush(wavrec_f);
++}
++
++void
++wavrec_close(void)
++{
++    if (wavrec_state != 1)
++        return;
++    thread_wait_mutex(wavrec_mutex);
++    wavrec_flush(wavrec_upto);
++    fclose(wavrec_f);
++    wavrec_f     = NULL;
++    wavrec_state = 0;
++    thread_release_mutex(wavrec_mutex);
++}
++
++static void
++wavrec_open(void)
++{
++    const char *path = getenv("BOX86_WAV");
++
++    wavrec_state = 0;
++    if (!path || !*path)
++        return;
++    wavrec_rate = sound_sample_rate > 0 ? sound_sample_rate : SOUND_FREQ;
++    wavrec_mix  = (float *) calloc(WAVREC_RING * 2, sizeof(float));
++    wavrec_f    = fopen(path, "wb");
++    if (!wavrec_mix || !wavrec_f) {
++        if (wavrec_f)
++            fclose(wavrec_f);
++        free(wavrec_mix);
++        return;
++    }
++    wavrec_mutex = thread_create_mutex();
++    wavrec_header();
++    atexit(wavrec_close);
++    wavrec_state = 1;
++}
++
++static int
++wavrec_src_rate(uint8_t src)
++{
++    if ((src == I_NORMAL) || (src == I_FDD) || (src == I_HDD))
++        return sound_sample_rate;
++    return (int) src_freqs[src];
++}
++
++/* A block of `size` samples (stereo pairs, int16 or float as sound_is_float) from source `src`. */
++void
++wavrec_put(const void *buf, uint8_t src, int size)
++{
++    wavrec_src_t *s;
++    const int     frames = size / 2;
++    int           rate;
++    double        step;
++
++    if (wavrec_state < 0)
++        wavrec_open();
++    if ((wavrec_state != 1) || (src >= I_MAX) || (frames < 1) || ((rate = wavrec_src_rate(src)) <= 0))
++        return;
++    thread_wait_mutex(wavrec_mutex);
++    s = &wavrec_srcs[src];
++    if (!s->started) {
++        s->started = 1;
++        s->first   = (src == I_NORMAL) ? wavrec_written : wavrec_srcs[I_NORMAL].next; /* (from now) */
++        s->frames  = 0;
++        s->next    = s->first;
++        s->last_l = s->last_r = 0.0f;
++    }
++    step = (double) rate / (double) wavrec_rate;
++    for (;;) {
++        /* The output frame's place in this block: an input frame and the fraction to the next. */
++        const double x  = (double) (s->next - s->first) * step - (double) s->frames;
++        float        al, ar, bl, br, f, l, r;
++        int          i;
++
++        if (x >= (double) (frames - 1))
++            break;
++        if (x < 0.0) {
++            i  = -1;
++            f  = (float) (x + 1.0);
++            al = s->last_l;
++            ar = s->last_r;
++        } else {
++            i = (int) x;
++            f = (float) (x - i);
++            if (sound_is_float) {
++                al = ((const float *) buf)[i * 2] * 32768.0f;
++                ar = ((const float *) buf)[i * 2 + 1] * 32768.0f;
++            } else {
++                al = ((const int16_t *) buf)[i * 2];
++                ar = ((const int16_t *) buf)[i * 2 + 1];
++            }
++        }
++        if (sound_is_float) {
++            bl = ((const float *) buf)[(i + 1) * 2] * 32768.0f;
++            br = ((const float *) buf)[(i + 1) * 2 + 1] * 32768.0f;
++        } else {
++            bl = ((const int16_t *) buf)[(i + 1) * 2];
++            br = ((const int16_t *) buf)[(i + 1) * 2 + 1];
++        }
++        l = al + (bl - al) * f;
++        r = ar + (br - ar) * f;
++        if (s->next >= wavrec_written + WAVREC_RING)
++            wavrec_flush(s->next - WAVREC_RING + 1); /* (a source far ahead of the main one) */
++        if (s->next >= wavrec_written) {
++            float *m = wavrec_mix + (s->next & (WAVREC_RING - 1)) * 2;
++            m[0] += l;
++            m[1] += r;
++        }
++        s->next++;
++    }
++    if (sound_is_float) {
++        s->last_l = ((const float *) buf)[(frames - 1) * 2] * 32768.0f;
++        s->last_r = ((const float *) buf)[(frames - 1) * 2 + 1] * 32768.0f;
++    } else {
++        s->last_l = ((const int16_t *) buf)[(frames - 1) * 2];
++        s->last_r = ((const int16_t *) buf)[(frames - 1) * 2 + 1];
++    }
++    s->frames += (uint64_t) frames;
++    if (s->next > wavrec_upto)
++        wavrec_upto = s->next;
++    if (src == I_NORMAL)
++        wavrec_flush(s->next - (int64_t) wavrec_rate * WAVREC_LAG_MS / 1000);
++    thread_release_mutex(wavrec_mutex);
++}
