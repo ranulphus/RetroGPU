@@ -1729,3 +1729,27 @@ test_pm2_mclk models t15's state (the block's reads 07xxh, its writes lost):
 6. Still wrong: a power cycle.
 
 Whether the soft reset clears this wedge isn't known yet. The next such event's lines will say.
+
+## The two write masks (2026-12-14)
+
+**BypassWriteMask (region 0 0x1100).** TI HRM 3.3.5: read/write, reset value undefined; a 1 bit means that bit of
+memory is writable by bypass (CPU) writes. All ones protects nothing.
+
+**FBWriteMask (region 0 0x1140).** TI HRM 3.3.6: read only in region 0 ("can be read from the bypass, but can only be
+modified through the framebuffer write unit"). It's set through the GP's FBHardwareWriteMask (tag 0x158, region 0
+0x8AC0) by way of the FIFO. All ones protects nothing.
+
+**On the CT6610 both read the memory's data path, not the masks.** We've seen:
+- text cells: 0762h, 0768h, 007e074fh, 0743h;
+- 0, and once 69adf30eh;
+- with the card healthy as well as broken.
+
+TI's "read from the bypass" fits: they come back through the memory's read path.
+
+**The restore no longer puts back what it read.** It writes all ones to both: BypassWriteMask directly, and
+FBWriteMask through FBHardwareWriteMask. The read-back check leaves them out. Before this, a junk value read at the
+start could have gone back and masked the next program's writes (a VBE program's linear frame buffer, or another
+GP).
+
+**GLOS's guard should write all ones too:** 0x1100 = FFFFFFFFh, and FBHardwareWriteMask FFFFFFFFh if its engine is
+alive. It should never write its start snapshot of either.

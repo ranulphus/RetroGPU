@@ -6,7 +6,8 @@
  * Reads, in this order (the research notes' S0 list, ~/bench-archive/ct6610-src/notes/ct6610.md section 8):
  *   1. PCI configuration space 00h-F8h, with no BAR sizing. FCh is NOT read: it is the indirect data port, and a read
  *      fetches whatever region and offset F8h names, which could be the output FIFO.
- *   PM2PROBE [nobios] [fbread]   (nobios: no INT 10h at all; fbread: one read each of the frame buffer - by hand)
+ *   PM2PROBE [nobios=1] [fbread=1]   (nobios: no INT 10h at all; fbread: one read each of the frame buffer - by
+ *   hand; "nobios" and "fbread" alone too)
  *   2. Region 0 through BAR0 (sys_map_phys; only when the BIOS left memory decoding on): the control registers, the
  *      memory control registers (MemConfig's banks, SGRAM, timings; the free-running Count over 20 ms as a clock
  *      estimate), the video timing registers 0x3000-0x3080, and LineCount sampled for 60 ms beside port 3DAh's
@@ -817,12 +818,22 @@ int main(int argc, char **argv)
     uint8_t sr05;
     const char *name = NULL;
 
-    hx_init(argc, argv, "pm2probe");
-    for (i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "nobios"))
-            no_bios = 1;
-        else if (!strcmp(argv[i], "fbread"))
-            fb_read = 1;
+    {
+        /* (its own words taken out before hx sees them: hx_init refuses any it doesn't know, bench E 2026-12-14's
+           "HX-ARGS unknown argument nobios") */
+        char *hxv[32];
+        int hxc = 0;
+        hxv[hxc++] = argv[0];
+        for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "nobios") || !strcmp(argv[i], "nobios=1"))
+                no_bios = 1;
+            else if (!strcmp(argv[i], "fbread") || !strcmp(argv[i], "fbread=1"))
+                fb_read = 1;
+            else if (strcmp(argv[i], "nobios=0") && strcmp(argv[i], "fbread=0") && hxc < 31)
+                hxv[hxc++] = argv[i];
+        }
+        hxv[hxc] = NULL;
+        hx_init(hxc, hxv, "pm2probe");
     }
     open_txt();
     for (bus = 0; bus < 16 && !found; bus++)    /* (bench E's card is at 02:04.0, behind a bridge) */

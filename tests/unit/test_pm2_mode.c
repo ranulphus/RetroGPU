@@ -499,9 +499,12 @@ static void test_set_restore(void)
     CHECK_EQ(pm2_close.idle, 1);
     CHECK(step_pos("engine-idle") >= 0);
     for (i = 0; i < (int)(sizeof before / 4); i++)
-        if (i != (PM2_R0_DAC_READ_ADDR >> 2))       /* (moved by the palette's reads) */
+        if (i != (PM2_R0_DAC_READ_ADDR >> 2)        /* (moved by the palette's reads) */
+            && i != (PM2_R0_BYPASS_MASK >> 2) && i != (PM2_R0_FB_WRITE_MASK >> 2))   /* (the masks: all ones) */
             CHECK_EQ(r0[i], before[i]);
-    CHECK_EQ(r0[PM2_R0_FB_WRITE_MASK >> 2], 0x7fff33fdu);  /* (through the GP's FBHardwareWriteMask) */
+    /* the masks every bit written, not put back as read (the CT6610 reads them through the memory's data path) */
+    CHECK_EQ(r0[PM2_R0_FB_WRITE_MASK >> 2], 0xFFFFFFFFu);  /* (through the GP's FBHardwareWriteMask) */
+    CHECK_EQ(r0[PM2_R0_BYPASS_MASK >> 2], 0xFFFFFFFFu);
     CHECK_EQ(memcmp(pal, pal_before, sizeof pal), 0);
     CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_M], 0x1C);    /* (TI's power-on clock: the clocks read 0, write-only) */
@@ -576,15 +579,14 @@ static void test_set_restore(void)
     CHECK_EQ(pm2_close.idle, 0);
     CHECK(step_pos("engine-not-idle") >= 0);
 
-    /* the engine dead: FBWriteMask can't be put back, and says so */
+    /* the engine dead: said; FBWriteMask not compared (the CT6610 reads it as text cells even when healthy) */
     card();
     CHECK_EQ(pm2_set_mode(640, 480, 16), 0);
     r0[PM2_R0_FB_WRITE_MASK >> 2] = 0xFFFFFFFFu;
     pm2_dead = 1;
     pm2_text_mode();
     CHECK_EQ(pm2_close.dead, 1);
-    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 1);
-    CHECK(strstr(why, "FBWriteMask(the engine dead") != NULL);
+    CHECK_EQ(pm2_restore_mismatches(why, sizeof why), 0);
     pm2_dead = 0;
 
     /* a PLL that locks only with the RAMDAC's output on: the mode set goes on, and says so */
@@ -663,7 +665,7 @@ static void test_set_restore(void)
     CHECK_EQ(engine_inits, 0);
     CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x26);
     CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
-    CHECK_EQ(r0[PM2_R0_BYPASS_MASK >> 2], 0x69adf30e);
+    CHECK_EQ(r0[PM2_R0_BYPASS_MASK >> 2], 0xFFFFFFFFu);    /* (every bit writable, not the junk read at start) */
     CHECK_EQ(dac[PM2_DAC_PIXCLK_A_M], 0x1C);
     CHECK_EQ(dac[PM2_DAC_MISC_CONTROL], 0x00);  /* (on again after the BIOS's call) */
     CHECK_EQ(bios_ax, 0x0083);

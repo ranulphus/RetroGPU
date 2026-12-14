@@ -295,8 +295,9 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     (void)pm2_restore_clock(s, clk);
     ADD(PM2_W_STEP, 0, 0, "sync");
     ADD(PM2_W_SYNC, 0, 100000u, "Sync (skipped if the engine is dead)");
-    ADD(PM2_W_GP, PM2_FB_HARD_WRITE_MASK, s->fb_write_mask,
-        "FBHardwareWriteMask through the FIFO: FBWriteMask (1140h) as found");
+    ADD(PM2_W_GP, PM2_FB_HARD_WRITE_MASK, 0xFFFFFFFFu,
+        "FBHardwareWriteMask through the FIFO: every bit written (FBWriteMask, 1140h, reads the memory's data path "
+        "on the CT6610, not the mask: not put back as read)");
     ADD(PM2_W_SYNC, 0, 100000u, "Sync: the mask taken");
     ADD(PM2_W_STEP, 0, 0, "blank");
     ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | PM2_MC_DAC_POWER_DOWN,
@@ -344,7 +345,9 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
     ADD(PM2_W_STEP, 0, 0, "memory");
     ADD(PM2_W_R0, PM2_R0_APERTURE_ONE, s->aperture_one, "ApertureOne");
     ADD(PM2_W_R0, PM2_R0_APERTURE_TWO, s->aperture_two, "ApertureTwo");
-    ADD(PM2_W_R0, PM2_R0_BYPASS_MASK, s->bypass_mask, "BypassWriteMask");
+    ADD(PM2_W_R0, PM2_R0_BYPASS_MASK, 0xFFFFFFFFu,
+        "BypassWriteMask: every bit writable by the CPU (TI's reset value is undefined; it reads the memory's data path "
+        "on the CT6610, 07xxh text cells, so not put back as read)");
     ADD(PM2_W_R0, PM2_R0_DAC_WRITE_ADDR, s->dac_write_addr, "RAMDAC write address (the VGA DAC's index)");
     if (bios) {
         ADD(PM2_W_STEP, 0, 0, "bios");
@@ -620,8 +623,8 @@ static void compare(void)
 #define SAME(f, nm) do { if (now.f != found.f) differ(nm, found.f, now.f); } while (0)
     SAME(aperture_one, "ApertureOne");
     SAME(aperture_two, "ApertureTwo");
-    SAME(bypass_mask, "BypassWriteMask");
-    SAME(fb_write_mask, pm2_dead ? "FBWriteMask(the engine dead: not put back)" : "FBWriteMask");
+    /* (BypassWriteMask and FBWriteMask not compared: on the CT6610 they read text cells, 07xxh, even when the card is
+       healthy - bench E 2026-12-14 - so a difference there says nothing) */
     SAME(chip_config, "ChipConfig");
     SAME(vclk_ctl, "VClkCtl");
     for (i = 0; i < 11; i++)
