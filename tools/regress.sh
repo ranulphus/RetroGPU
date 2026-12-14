@@ -29,7 +29,10 @@ tier=${1:-}
 case "$tier" in host|smoke|merge) ;; *) sed -n '2,22p' "$0" >&2; exit 2 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root" || exit 1
+box86_dir=${REGRESS_BOX86_DIR:-}
 unset BOX86_DIR MGAHAL_DIR MGA_GLIDE
+# (regress-remote.sh: the commit's series' emulator from a directory of its own there, never the shared link)
+if [ -n "$box86_dir" ]; then export BOX86_DIR=$box86_dir; fi
 cache=${MGA_CACHE:-$HOME/.cache/mga-glide}
 out=$root/out/regress/$tier-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$out"

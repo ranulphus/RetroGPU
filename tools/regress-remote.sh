@@ -14,6 +14,16 @@
 # mounted (nothing is built on that machine's own system), and brings the
 # logs back to out/regress-remote/. Exit status: the tier's.
 #
+# One tier at a time there: the machine has one checkout (rgpu-regress), so a
+# tier holds a lock on it (~/.cache/rgpu-regress.lock, flock) from the sync to
+# the logs, and one that finds it held waits, saying whose it is (2026-12-14:
+# a second tier checked its commit out under a running one). Its emulator is
+# the commit's series' own (86Box-<key>), from a directory of its own there
+# (~/.cache/mga-glide/86box-regress-<key>, REGRESS_BOX86_DIR for regress.sh):
+# the shared link (86box/bin/86Box), which other jobs there run (GLOS's gates
+# have their own, 86box-glosgate), is never changed; a key not built yet is
+# built in that directory and added to 86box/bin beside the others.
+#
 # Environment: REGRESS_HOST (retro@devserver), REGRESS_JOBS (lanes, 4),
 # LOOPA_MAX_VMS (emulators at once, 8), MGA_NICE (10), ONLY (as regress.sh), LOOPA_MIN_FREE_MB (8192: an
 # emulator starts only while the machine has that much memory available) and LOOPA_OOM_FIRST (1: the kernel's
@@ -46,6 +56,25 @@ key=$( { echo "$box86_commit"; show tools/86box/series;
          show tools/86box/series | grep -v '^#' | while read -r p; do [ -n "$p" ] && show "tools/86box/patches/$p"; done; } \
        | sha256sum | cut -c1-16)
 optdir() { show config.mk | sed -n "s|^$1 *?= *\$(HOME)/||p"; }
+
+# ---- one tier at a time there: the lock, held until this script ends ----------
+# (A connection that holds ~/.cache/rgpu-regress.lock open and locked until its input closes: at the end, or when
+# this script dies, which ends the connection. While another holds it: a line a minute naming the holder.)
+owner="$tier $(git log -1 --format=%h "$commit") from $(hostname -s):$root, since $(date '+%Y-%m-%d %H:%M:%S')"
+coproc LOCK { ssh -o BatchMode=yes "$host" "mkdir -p .cache
+    exec 9>>.cache/rgpu-regress.lock
+    until flock -n 9; do
+        echo \"regress-remote: $host busy with \$(cat .cache/rgpu-regress.owner 2>/dev/null || echo 'a tier'): waiting\" >&2
+        flock -w 60 9 && break
+    done
+    printf '%s\n' '$owner' > .cache/rgpu-regress.owner
+    echo locked
+    cat > /dev/null
+    rm -f .cache/rgpu-regress.owner"; }
+got=
+read -r got <&"${LOCK[0]}" || true
+[ "$got" = locked ] || { echo "regress-remote: no lock on $host" >&2; exit 1; }
+echo "regress-remote: $host locked for this tier"
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)"
        .cache/mga-glide/86box/roms .cache/mga-glide/fixtures .cache/mga-glide/traces .cache/mga-glide/loopa
        .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors
@@ -82,8 +111,19 @@ ssh -o BatchMode=yes "$host" "set -e
     git clean -fdq
     git submodule update -q --init --depth 1 || git submodule update -q --init   # (older git: no --filter)
     export MGA_EXTRA_DIR=\$HOME MGA_NICE=$niceness LOOPA_MAX_VMS=$vms LOOPA_MIN_FREE_MB=$minfree LOOPA_OOM_FIRST=$oomfirst
-    tools/dev tools/86box/build.sh > /dev/null
-    tools/dev env ${glos_env}REGRESS_JOBS=$jobs ONLY='${ONLY:-}' tools/regress.sh $tier" || rc=$?
+    box=\$HOME/.cache/mga-glide/86box-regress-$key shared=\$HOME/.cache/mga-glide/86box
+    mkdir -p \$box/bin
+    ln -sfn ../86box/roms \$box/roms
+    ln -sfn ../86box/src-$box86_commit \$box/src-$box86_commit
+    if [ -x \$shared/bin/86Box-$key ]; then
+        ln -sfn ../../86box/bin/86Box-$key \$box/bin/86Box
+    else
+        BOX86_DIR=\$box tools/dev tools/86box/build.sh > /dev/null
+        cp -p \$box/bin/86Box-$key \$shared/bin/.86Box-$key.tmp && mv \$shared/bin/.86Box-$key.tmp \$shared/bin/86Box-$key
+        ln -sfn ../../86box/bin/86Box-$key \$box/bin/86Box && rm -f \$box/bin/86Box-$key
+    fi
+    echo \"regress-remote: emulator \$(readlink -f \$box/bin/86Box), the shared link \$(readlink \$shared/bin/86Box)\"
+    tools/dev env ${glos_env}REGRESS_JOBS=$jobs ONLY='${ONLY:-}' REGRESS_BOX86_DIR=\$box tools/regress.sh $tier" || rc=$?
 
 # ---- the logs, back here ------------------------------------------------------
 latest=$(ssh -o BatchMode=yes "$host" "ls -td rgpu-regress/out/regress/$tier-* 2>/dev/null | head -1")
@@ -93,4 +133,6 @@ if [ -n "$latest" ]; then
     rsync -a "$host:$latest/" "$dest/"
     echo "regress-remote: logs in $dest"
 fi
+eval "exec ${LOCK[1]}>&-"                       # (the lock given back: its connection's input closed)
+wait "$LOCK_PID" 2>/dev/null || true
 exit $rc
