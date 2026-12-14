@@ -594,14 +594,15 @@ def run(a):
         if a.joystick != "none":
             env["BOX86_VJOY"] = "1"             # local patch 0105: the monitor's "joy" command
         if a.wav:
-            # 86Box plays through OpenAL Soft: its wave backend writes what the
-            # guest's sound card produced. 86Box does not run in step with the
-            # wall clock, so the file shows the right sounds with gaps, not
-            # exact timing.
+            # Local patch 0143: 86Box writes OUT/audio.wav itself (BOX86_WAV), every source's sound mixed in the
+            # machine's own time, so the file keeps the guest's timing however far the emulation falls behind the
+            # wall clock (a loaded host: FifthWheel's music and sb16 checks, 2026-12-14). OpenAL Soft's wave
+            # backend, which follows the wall clock, still writes OUT/audio-wallclock.wav: an emulator without
+            # 0143 leaves only that one, which becomes OUT/audio.wav after the run, as before.
             conf = os.path.join(vm, "alsoft.conf")
             open(conf, "w").write("[general]\ndrivers = wave\nsample-type = int16\n[wave]\nfile = %s\n"
-                                  % os.path.join(out, "audio.wav"))
-            env.update(ALSOFT_CONF=conf, ALSOFT_DRIVERS="wave")
+                                  % os.path.join(out, "audio-wallclock.wav"))
+            env.update(ALSOFT_CONF=conf, ALSOFT_DRIVERS="wave", BOX86_WAV=os.path.join(out, "audio.wav"))
         t0 = time.time()
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=errf, stderr=errf, env=env)
         last_size, last_change, status, done_at = 0, time.time(), None, None
@@ -761,6 +762,15 @@ def run(a):
             bridge.stop()
         result["elapsed_s"] = round(time.time() - t0, 1)
         result["box_exit"] = p.returncode
+        if a.wav:                               # (0143's file, else the wall clock's as before 0143)
+            wav, wall = os.path.join(out, "audio.wav"), os.path.join(out, "audio-wallclock.wav")
+            if os.path.exists(wav) and os.path.getsize(wav) > 44:
+                result["wav"] = "emulated"
+                if os.path.exists(wall) and not os.environ.get("LOOPA_WAV_WALLCLOCK"):
+                    os.remove(wall)
+            elif os.path.exists(wall):
+                os.replace(wall, wav)
+                result["wav"] = "wallclock"
         text = open(serial, "rb").read().decode("latin-1")
         info = parse_serial(text)
         result.update(info)
@@ -872,7 +882,8 @@ def main():
                     "default 4axis_4button when --keys has joy items), driven by the monitor's joy command "
                     "(local patch 0105) through SECONDS:joy:axis:N:VALUE (-32767..32767) and SECONDS:joy:button:N:0|1")
     ap.add_argument("--wav", action="store_true", help="record the sound card's output to OUT/audio.wav "
-                    "(OpenAL Soft's wave backend; use with --sound)")
+                    "in the machine's own time (local patch 0143; use with --sound; LOOPA_WAV_WALLCLOCK=1 also "
+                    "keeps OpenAL Soft's wall-clock recording, OUT/audio-wallclock.wav)")
     ap.add_argument("--mouse", default="none", help="86Box mouse (none, ps2, msserial); any but none also "
                     "loads CuteMouse (C:\\HX\\CTMOUSE.EXE) before the test")
     ap.add_argument("--shots", default="", help="comma list of SECONDS after HX-BOOT to screenshot")

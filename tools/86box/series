@@ -55,3 +55,5 @@ local/0139-mga-plnwt.patch
 local/0140-sdl-monitor-regs.patch
 local/0141-mga-g400-warp-map1-sizes.patch
 local/0142-es137x-dac-start-loads-count.patch
+# Loop A's --wav: the sound written in the machine's own time (BOX86_WAV), not the output device's wall clock
+local/0143-sound-wav-in-emulated-time.patch

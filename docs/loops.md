@@ -43,11 +43,17 @@ card brings one. `make loopa-selftest` checks it with `JOYTEST.EXE`
 (`tests/shim/joytest.c`).
 
 `--wav` records the sound card's output to `out/<name>/audio.wav`: 86Box
-plays through OpenAL Soft, whose wave backend (`ALSOFT_DRIVERS=wave`, 16-bit)
-writes the file. The wave backend keeps wall-clock time and 86Box does not,
-so a recording has the guest's sounds with silences between them;
-`tools/loopa/wavcheck.py FILE --tone HZ [--max-gap MS]` looks for tones in
-the loud stretches. `make loopa-selftest` plays a 440 Hz tone with
+writes it itself (local patch 0143, `BOX86_WAV`), every source it plays (the
+card's PCM, the FM chip's music, CD audio, MIDI) mixed at the main source's
+rate in the machine's own time, so the file keeps the guest's timing however
+far the emulation falls behind the wall clock on a loaded host. (Before 0143
+the file was OpenAL Soft's wave backend's, which keeps wall-clock time: a guest
+86Box couldn't run at full speed came out stretched against its own clock,
+2026-12-14. That recording still goes to `audio-wallclock.wav`, kept with
+`LOOPA_WAV_WALLCLOCK=1`; an emulator without 0143 leaves only it, and run.py
+names it `audio.wav` as before.) result.json's `wav` says which: `emulated`
+or `wallclock`. `tools/loopa/wavcheck.py FILE --tone HZ [--max-gap MS]` looks
+for tones in the loud stretches. `make loopa-selftest` plays a 440 Hz tone with
 `SBBEEP.EXE` (`tests/shim/sbbeep.c`, the SB DAC in direct mode) under
 `--sound sb16`.
 
