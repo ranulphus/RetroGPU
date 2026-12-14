@@ -155,6 +155,9 @@ int  pm2_pll_compute(uint32_t khz, struct pm2_pll *out);
    pm2_mclk_restored_khz then Count's rate (20 ms). mem_config: the MemConfig set would write. tras_ns, n: PM2FILL's
    A/B overrides (0: 84 ns; the smallest N). */
 extern unsigned pm2_mclk_tras_ns, pm2_mclk_n;
+/* The last change's failed read-back (MemConfig, BootAddress, Count's rate), or NULL. set returns -3 then (put back);
+   restore returns 2 (recovered by the soft reset) or -1 (not: a power cycle). */
+extern const char *pm2_mclk_trouble;
 extern uint32_t pm2_mclk_restored_khz;
 uint32_t pm2_mclk_measure_khz(uint32_t us);
 int  pm2_mclk_set(uint32_t khz, struct pm2_pll *got);

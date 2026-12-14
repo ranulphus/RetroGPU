@@ -81,6 +81,11 @@ int unit_main(void)
     pm2.r0 = regs;
     regs[PM2_R0_IN_FIFO_SPACE >> 2] = 256;
     regs[PM2_R0_OUT_FIFO_WORDS >> 2] = 1, regs[PM2_R0_OUT_FIFO >> 2] = PM2_SYNC_TAG;   /* (the Sync before DMA) */
+    /* refused while a transfer is still counted (another program's) */
+    regs[PM2_R0_DMA_COUNT >> 2] = 12;
+    CHECK(pm2_dma_start(16, 1, &why) < 0);
+    CHECK(!pm2_dma_on && strstr(why, "DMACount") != NULL);
+    regs[PM2_R0_DMA_COUNT >> 2] = 0;
     /* refused where VDS is present, unless forced */
     vds_on = 1;
     CHECK(pm2_dma_start(16, 0, &why) < 0);

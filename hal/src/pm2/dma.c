@@ -128,6 +128,9 @@ int pm2_dma_start(unsigned kb, int force, const char **why)
         return 0;
     if (!pm2.r0 || pm2_dead)
         return *why = "the chip not mapped or its engine stopped", -1;
+    if (!dma_idle())                            /* (a transfer still counted - a killed program's, its settle DEAD -
+                                                   would go on reading the PC's memory once bus mastering is on) */
+        return *why = "DMACount isn't 0: a transfer left by another program (bus mastering not turned on)", -1;
     if (!force && vds_present())
         return *why = "VDS is present (EMM386, or a GLOS machine): the buffer's frames may be taken back while the chip "
                       "reads them (DGL_PM2_DMA=force overrides)", -1;

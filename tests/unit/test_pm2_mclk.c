@@ -16,7 +16,8 @@ int pm2_dead;
 uint32_t pm2_bios_mem_config, pm2_bios_boot;
 int pm2_bios_mem_known;
 void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
-static uint32_t r0[0x2000 / 4];
+static uint32_t r0[0x4000 / 4];
+static int wedged, reset_cures, soft_resets, mem_writes_lost;   /* (t15's state: the memory controller's registers read 07xxh, writes lost) */
 static uint8_t dac[256];
 static uint64_t now_us;
 static double count;
@@ -54,12 +55,28 @@ void pm2_dac_write(uint8_t index, uint8_t value)
     if (index >= PM2_DAC_MEMCLK_M && index <= PM2_DAC_MEMCLK_P && mclk_mhz() > most_mhz)
         most_mhz = mclk_mhz();
 }
-static uint32_t pm2_rd(uint32_t off) { return off == PM2_R0_COUNT ? (uint32_t)(uint64_t)count : r0[off >> 2]; }
+static uint32_t pm2_rd(uint32_t off)
+{
+    if (wedged && off >= 0x1000u && off < 0x1200u)
+        return 0x0720u + (off & 0x3Fu);
+    return off == PM2_R0_COUNT ? (uint32_t)(uint64_t)count : r0[off >> 2];
+}
 static void pm2_wr(uint32_t off, uint32_t v)
 {
+    if ((wedged && off >= 0x1000u && off < 0x1200u) || (mem_writes_lost && off == PM2_R0_MEM_CONFIG))
+        return;
     r0[off >> 2] = v;
     if ((off == PM2_R0_MEM_CONFIG || off == PM2_R0_BOOT_ADDRESS) && norder < 64)
         order[norder++] = 1;
+}
+
+int pm2_soft_reset(void)
+{
+    soft_resets++;
+    if (reset_cures)
+        wedged = 0;
+    r0[PM2_R0_MEM_CONFIG >> 2] = pm2_bios_mem_config, r0[PM2_R0_BOOT_ADDRESS >> 2] = pm2_bios_boot;
+    return 0;
 }
 
 #include "../../hal/src/pm2/mclk.c"
@@ -169,6 +186,36 @@ int unit_main(void)
     CHECK_EQ(pm2_mclk_restore(), 1);
     CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
     CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
+    /* the display's fetches stopped around a change, and on again after */
+    card();
+    pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x20, pm2_bios_mem_known = 1;
+    r0[PM2_R0_VIDEO_CONTROL >> 2] = 0x29;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    CHECK_EQ(r0[PM2_R0_VIDEO_CONTROL >> 2], 0x29u);
+    /* a put-back whose writes don't take (t15): read back, the soft reset, written again: recovered (2) */
+    wedged = 1, reset_cures = 1, soft_resets = 0;
+    CHECK_EQ(pm2_mclk_restore(), 2);
+    CHECK_EQ(soft_resets, 1);
+    CHECK(pm2_mclk_trouble != NULL);
+    CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
+    /* the same where the reset doesn't cure it: -1 (a power cycle) */
+    wedged = 0;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    wedged = 1, reset_cures = 0, soft_resets = 0;
+    CHECK_EQ(pm2_mclk_restore(), -1);
+    CHECK_EQ(soft_resets, 1);
+    wedged = 0;
+    /* a wedged controller found at a raise (Count unreadable): refused */
+    card();
+    wedged = 1;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), -2);
+    wedged = 0;
+    /* a raise whose MemConfig write doesn't take: -3, put back */
+    card();
+    mem_writes_lost = 1;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), -3);
+    CHECK_EQ(pm2_mclk_raised(), 0);
+    mem_writes_lost = 0;
     pm2_bios_mem_known = 0;
     /* a clock found other than the power-on one: refused (it couldn't be put back) */
     card();

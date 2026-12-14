@@ -1663,3 +1663,69 @@ The owner says this board's Permedia 2 has no heatsink, so heat now leads for th
   - it's refused under VDS, and the stop is clean.
 - Next with the card: PM2FILL's replay through it against through the FIFO (times and pictures), then GLQuake with
   `DGL_PM2_DMA=1` at 50 and 75 MHz.
+
+## t15 (2026-12-14, heatsink fitted): 83 MHz clean for 120 s, then the memory controller's registers answered with text
+
+**The runs:**
+- **83 MHz from cold, with the heatsink:** clean for 120.2 s. Count read 82.3 MHz every second up to the end.
+- **The put-back:** `mclk-restored 1 a6002021`.
+- **The restore:** the engine was idle (the Sync came back), but the read-back failed: BypassWriteMask (found 0) read
+  007e074f, and FBWriteMask (found 0) read 00000743.
+- **GLOS's guard** then read MemConfig 00000768.
+- **The next program** found MemConfig 00420741 (2048 KB, "SDRAM"), and Count ran backwards (00000764, then
+  00000720).
+- **The VGA still displayed text**, and ChipConfig, the FIFO and DMA registers read sanely. It took a power cycle.
+
+**What the values are.** 0720h, 0741h, 0743h, 0748h, 074Fh, 0764h, 0768h are VGA text cells: attribute 07, then
+' ', 'A', 'C', 'H', 'O', 'd', 'h'.
+- The memory controller's register block (0x1000–0x11FF: MemControl, BootAddress, MemConfig, BypassWriteMask,
+  FBWriteMask, Count) answered reads with the last of the memory's data bus, which was the text the display was
+  fetching.
+- The control block (0x0000), the GP and the SGRAM itself kept working.
+
+**No step wrote a wrong value:**
+- **The put-back wrote:**
+  - the PLL at 1Ch, 02h, 0Ah, lowering P first (41 MHz, then 50.1), locked;
+  - then BootAddress 20h, then MemConfig a6002021h: TI's order, with the clock already at 50.
+- **Where those came from:** `pm2_bios_*`, read at the program's map, when the card read sanely (4096 KB).
+- **The restore** writes neither of them.
+- **The BIOS's mode 3** writes neither: t12's session end read back the 259fffff we'd left.
+- **The memory's reboot** (started by the MemConfig write) loads BootAddress into the SGRAM's mode register:
+  CAS 2 again.
+
+**The best explanation.** The memory controller's register path wedged during the clock's put-back. The PLL
+changed and the memory rebooted while the display's refresh was still reading the SGRAM (nothing stopped it), on a
+chip that had just run 120 s at 82 MHz. Earlier put-backs did the same and survived: t3, GLQuake at 75's close, and
+t12 (where a soft reset followed). The restore read nothing back between the put-back and the BIOS call, so the
+moment isn't pinned down.
+
+**The fix (on pm2):**
+1. **The display's fetches stop around every clock change and memory reboot:** VideoControl's enable is turned
+   off, with the GP synced. That costs a few milliseconds without a picture.
+2. **Every change is read back:**
+   - MemConfig and BootAddress as written;
+   - Count's rate within 3% (10 ms).
+   - A raise that doesn't read back is put back at once (`pm2_mclk_set` returns -3).
+3. **A put-back that doesn't read back** gets the graphics processor's soft reset ("the same as a hardware
+   reset" but for PCI, so the memory controller too). Then the BIOS's timings are written after it
+   (`pm2_soft_reset`), the PLL again, and a read-back again.
+   - `pm2_mclk_restore` returns 2 if that recovered it, or -1 (a power cycle).
+   - `pm2_mclk_trouble` says what failed; the trace says `mclk-put-back-failed: soft reset`.
+4. **The restore's read-back** now includes MemConfig and BootAddress against the BIOS's.
+
+test_pm2_mclk models t15's state (the block's reads 07xxh, its writes lost):
+- a put-back recovered by the reset returns 2;
+- one the reset doesn't cure returns -1;
+- a raise whose MemConfig write doesn't take returns -3;
+- a wedged controller found at a raise (Count unreadable) is refused.
+
+**For GLOS's guard, the same:**
+1. VideoControl's enable off.
+2. The PLL: 30h=1Ch, 32h=0Ah, 31h=02h; wait for 33h bit 4.
+3. BootAddress 20h, MemConfig a6002021h.
+4. 1 ms.
+5. Read MemConfig back. If it isn't a6002021h (07xxh shapes): the soft reset (write 0x0000, wait for bit 31
+   clear), the memory and the PLL again, then read back again. Check Count advancing ~100,000 in 2 ms.
+6. Still wrong: a power cycle.
+
+Whether the soft reset clears this wedge isn't known yet. The next such event's lines will say.

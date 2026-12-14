@@ -637,6 +637,14 @@ static void compare(void)
         differ("DAC1E", found.misc_control, now.misc_control);
     SAME(sr05, "SR05");
     SAME(gr09, "GR09");
+    if (pm2_bios_mem_known) {                   /* (the memory controller's registers answering, as the BIOS left them:
+                                                   t15 read text cells, 07xxh, from them after a clock's put-back) */
+        const uint32_t mc = pm2_rd(PM2_R0_MEM_CONFIG), ba = pm2_rd(PM2_R0_BOOT_ADDRESS);
+        if (mc != pm2_bios_mem_config)
+            differ("MemConfig", pm2_bios_mem_config, mc);
+        if (ba != pm2_bios_boot)
+            differ("BootAddress", pm2_bios_boot, ba);
+    }
     for (i = 0; i < 4; i++)
         if (now.cursor_pos[i] != found.cursor_pos[i])
             differ("CursorPos", found.cursor_pos[i], now.cursor_pos[i]);

@@ -6,6 +6,7 @@
  * Reads, in this order (the research notes' S0 list, ~/bench-archive/ct6610-src/notes/ct6610.md section 8):
  *   1. PCI configuration space 00h-F8h, with no BAR sizing. FCh is NOT read: it is the indirect data port, and a read
  *      fetches whatever region and offset F8h names, which could be the output FIFO.
+ *   PM2PROBE [nobios] [fbread]   (nobios: no INT 10h at all; fbread: one read each of the frame buffer - by hand)
  *   2. Region 0 through BAR0 (sys_map_phys; only when the BIOS left memory decoding on): the control registers, the
  *      memory control registers (MemConfig's banks, SGRAM, timings; the free-running Count over 20 ms as a clock
  *      estimate), the video timing registers 0x3000-0x3080, and LineCount sampled for 60 ms beside port 3DAh's
@@ -110,7 +111,10 @@
 
 /* ---- Output: every line through the shim (COM1, the screen, HX_LOGFILE) and into <out>\PM2PROBE.TXT ---- */
 static FILE *txt;
-static int no_bios;                     /* no INT 10h: the ports aren't the card's, or its VGA is off */
+static int no_bios;                     /* no INT 10h: the ports aren't the card's, or its VGA is off, or its memory
+                                           controller doesn't answer (or "nobios" asked) */
+static int fb_read;                     /* "fbread": one read each of the frame buffer through BAR2 and B800:0 (a
+                                           memory controller that doesn't answer may hold the bus: last, by hand) */
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...)
@@ -392,6 +396,29 @@ static int region0(uint32_t bar0, int *mem_kb, int *sgram)
         say("PM2PROBE-MCLK count %08lx then %08lx over %lu us: %lu.%03lu MHz%s", (unsigned long)c0, (unsigned long)c1,
             (unsigned long)dt, (unsigned long)(khz / 1000u), (unsigned long)(khz % 1000u),
             c0 == c1 ? " (not moving)" : "");
+        /* (the memory controller's block answering? 2026-12-14's t15/t16: its registers read text cells, 07xxh, and
+           Count didn't count. Eight Counts back to back must rise by a few each; MemConfig's shape) */
+        {
+            uint32_t k[8], rises = 0, cells = 0;
+            int j;
+            for (j = 0; j < 8; j++)
+                k[j] = rd0(R0_COUNT);
+            for (j = 1; j < 8; j++)
+                rises += k[j] > k[j - 1] && k[j] - k[j - 1] < 2000u;
+            cells += (mcf & 0xFF00u) == 0x0700u;
+            cells += (rd0(R0_BOOT_ADDRESS) & 0xFF00u) == 0x0700u;
+            say("PM2PROBE-MEMCTL counts %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx: %lu of 7 rises; MemConfig/"
+                "BootAddress text-cell shaped (07xxh): %lu; the memory controller %s", (unsigned long)k[0],
+                (unsigned long)k[1], (unsigned long)k[2], (unsigned long)k[3], (unsigned long)k[4], (unsigned long)k[5],
+                (unsigned long)k[6], (unsigned long)k[7], (unsigned long)rises, (unsigned long)cells,
+                rises >= 6 && khz > 40000u && khz < 90000u && !cells ? "answering" : "NOT ANSWERING");
+            check("memctl", rises >= 6 && khz > 40000u && khz < 90000u && !cells,
+                  "the memory controller's registers %s (Count %lu kHz, %lu of 7 rises)",
+                  rises >= 6 && khz > 40000u && khz < 90000u && !cells ? "answer" : "don't answer: no BIOS call",
+                  (unsigned long)khz, (unsigned long)rises);
+            if (!(rises >= 6 && khz > 40000u && khz < 90000u && !cells))
+                no_bios = 1;
+        }
     }
 
     for (i = 0; i < 17; i++)
@@ -791,6 +818,12 @@ int main(int argc, char **argv)
     const char *name = NULL;
 
     hx_init(argc, argv, "pm2probe");
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "nobios"))
+            no_bios = 1;
+        else if (!strcmp(argv[i], "fbread"))
+            fb_read = 1;
+    }
     open_txt();
     for (bus = 0; bus < 16 && !found; bus++)    /* (bench E's card is at 02:04.0, behind a bridge) */
         for (dev = 0; dev < 32 && !found; dev++) {
@@ -877,6 +910,20 @@ int main(int argc, char **argv)
         if (r0) {
             sys_unmap_phys(r0, R0_MAP_BYTES);
             r0 = NULL;
+        }
+    }
+
+    /* 3b. fbread: one read each of the frame buffer (BAR2 at 0, 1 MB, 3 MB) and of the VGA's text window (B800:0) -
+       whether the memory's data path answers at all. Asked only: with the memory controller not answering a read
+       may hold the bus (a power cycle) */
+    if (fb_read && (bar2 & ~0xFu)) {
+        volatile uint32_t *fb = (volatile uint32_t *)sys_map_phys(bar2 & ~0xFu, 0x400000u);
+        const volatile uint16_t *txt = (const volatile uint16_t *)sys_real_ptr(0xB800, 0);
+        if (fb) {
+            const uint32_t a = fb[0], b = fb[0x100000u / 4u], c = fb[0x300000u / 4u];
+            say("PM2PROBE-FBREAD bar2 %08lx: [0] %08lx [1 MB] %08lx [3 MB] %08lx; B800:0 %04x %04x", (unsigned long)(bar2 & ~0xFu),
+                (unsigned long)a, (unsigned long)b, (unsigned long)c, txt ? txt[0] : 0, txt ? txt[1] : 0);
+            sys_unmap_phys(fb, 0x400000u);
         }
     }
 

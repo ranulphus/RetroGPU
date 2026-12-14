@@ -27,6 +27,61 @@ unsigned pm2_mclk_tras_ns, pm2_mclk_n;
 uint32_t pm2_mclk_restored_khz;                 /* (the last restore: Count's rate after it, 0 none or not measured) */
 
 static int raised;                              /* the clock and timings changed: put back at the restore */
+const char *pm2_mclk_trouble;                   /* (the last change's read-back that failed, for a log line; NULL fine) */
+
+/* The display's fetches stopped around a change of the memory clock and the memory's reboot (VideoControl's enable
+   off; the GP synced before): t15 (bench E, 2026-12-14) put 83 MHz back to 50 after 120 s with the display reading
+   the memory meanwhile, and the memory controller's registers answered with text cells (07xxh) until a power cycle.
+   Nothing reads the SGRAM while its clock and its mode register change. A few milliseconds without the picture. */
+static uint32_t video_off(void)
+{
+    const uint32_t v = pm2_rd(PM2_R0_VIDEO_CONTROL);
+    if (v & 1u) {
+        pm2_wr(PM2_R0_VIDEO_CONTROL, v & ~1u);
+        sys_delay_us(100u);
+    }
+    return v;
+}
+
+static void video_on(uint32_t v)
+{
+    if (v & 1u)
+        pm2_wr(PM2_R0_VIDEO_CONTROL, v);
+}
+
+/* The change read back: MemConfig and BootAddress as written, Count's rate within 3% of khz (10 ms). 0, or -1 with
+   pm2_mclk_trouble saying which */
+static int verify(uint32_t cfg, uint32_t boot, uint32_t khz)
+{
+    static char why[96];
+    const uint32_t mc = pm2_rd(PM2_R0_MEM_CONFIG), ba = pm2_rd(PM2_R0_BOOT_ADDRESS), got = pm2_mclk_measure_khz(10000u);
+    if (pm2_trace)
+        pm2_trace("mclk-verify", mc, got);
+    if (mc == cfg && ba == boot && got + khz / 33u >= khz && got <= khz + khz / 33u)
+        return 0;
+    {
+        static const char hex[] = "0123456789abcdef";
+        char *o = why;
+        const char *t = "MemConfig ";
+        int k;
+        while (*t)
+            *o++ = *t++;
+        for (k = 28; k >= 0; k -= 4)
+            *o++ = hex[(mc >> k) & 15u];
+        t = mc == cfg ? " (as written)" : " (not as written)";
+        while (*t)
+            *o++ = *t++;
+        t = ba == boot ? ", BootAddress as written" : ", BootAddress not as written";
+        while (*t)
+            *o++ = *t++;
+        t = got + khz / 33u >= khz && got <= khz + khz / 33u ? ", Count's rate right" : ", Count's rate wrong";
+        while (*t)
+            *o++ = *t++;
+        *o = 0;
+    }
+    pm2_mclk_trouble = why;
+    return -1;
+}
 static uint32_t found_mem_config, found_boot;
 
 /* (each Count read between two reads of the host's clock, timed at their middle: a GLOS machine paused between a
@@ -132,7 +187,7 @@ uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3)
 int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
 {
     struct pm2_pll pll;
-    uint32_t found_khz, cfg, boot, best = 0xFFFFFFFFu;
+    uint32_t found_khz, cfg, boot, best = 0xFFFFFFFFu, vc;
     unsigned m, n, p;
     int cas3;
     if (!pm2.r0 || pm2_dead || khz > MCLK_MAX_KHZ || khz < 40000u)
@@ -165,6 +220,8 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
     pll.hz = pm2_pll_hz(pll.m, pll.n, pll.p);
     if (pm2_sync(500000u) < 0)
         return -1;
+    pm2_mclk_trouble = NULL;
+    vc = video_off();
     /* the timings for the new clock first (conservative at the old one), then the clock */
     cfg = pm2_mclk_mem_config(found_mem_config, pll.khz, &cas3);
     boot = (found_boot & ~0x70u) | (cas3 ? 0x30u : 0x20u);     /* (the mode register's CAS latency, bits 6-4) */
@@ -176,9 +233,17 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
     raised = 1;
     write_pll(pll.m, pll.n, pll.p);
     if (lock_wait(100000u) < 0) {
+        video_on(vc);
         (void)pm2_mclk_restore();
         return -1;
     }
+    sys_delay_us(1000u);
+    if (verify(cfg, boot, pll.khz) < 0) {      /* (the memory controller not answering as written: back at once) */
+        video_on(vc);
+        (void)pm2_mclk_restore();
+        return -3;
+    }
+    video_on(vc);
     if (got)
         *got = pll;
     if (pm2_trace)
@@ -190,22 +255,48 @@ int pm2_mclk_raised(void) { return raised; }
 
 void pm2_mclk_forget(void) { raised = 0; }
 
-int pm2_mclk_restore(void)
+/* (the power-on clock, then the BIOS's timings, the display's fetches stopped meanwhile; read back. Failing that: the
+   graphics processor's soft reset - "the same as a hardware reset" but for PCI: the memory controller too - the BIOS's
+   timings written after it (pm2_soft_reset), the clock written again, read back again. -1 both ways: a power cycle) */
+static int put_back(void)
 {
     int ok;
-    pm2_mclk_restored_khz = 0;
-    if (!raised || !pm2.r0)
-        return 0;
-    if (!pm2_dead)
-        (void)pm2_sync(500000u);
     write_pll(DEFAULT_M, DEFAULT_N, DEFAULT_P);                 /* (the clock first, then the timings) */
     ok = lock_wait(100000u);
     pm2_wr(PM2_R0_BOOT_ADDRESS, found_boot);
     pm2_wr(PM2_R0_MEM_CONFIG, found_mem_config);
     sys_delay_us(1000u);
+    return ok;
+}
+
+int pm2_mclk_restore(void)
+{
+    int ok, again = 0;
+    uint32_t vc;
+    pm2_mclk_restored_khz = 0;
+    if (!raised || !pm2.r0)
+        return 0;
+    if (!pm2_dead)
+        (void)pm2_sync(500000u);
+    pm2_mclk_trouble = NULL;
+    vc = video_off();
+    ok = put_back();
+    if (verify(found_mem_config, found_boot, 50114u) < 0) {
+        const char *first = pm2_mclk_trouble;
+        again = 1;
+        if (pm2_trace)
+            pm2_trace("mclk-put-back-failed: soft reset", 0, 0);
+        (void)pm2_soft_reset();
+        ok = put_back();
+        if (verify(found_mem_config, found_boot, 50114u) == 0)
+            pm2_mclk_trouble = first;           /* (said, and recovered: the caller's line) */
+        else
+            ok = -1;
+    }
+    video_on(vc);
     raised = 0;
     pm2_mclk_restored_khz = pm2_mclk_measure_khz(20000u);
     if (pm2_trace)
-        pm2_trace("mclk-restored", ok == 0, found_mem_config);
-    return ok == 0 ? 1 : -1;
+        pm2_trace(again ? "mclk-restored-after-reset" : "mclk-restored", ok == 0, pm2_rd(PM2_R0_MEM_CONFIG));
+    return ok == 0 ? (again ? 2 : 1) : -1;
 }
