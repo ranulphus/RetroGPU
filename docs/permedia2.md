@@ -2079,10 +2079,12 @@ SiS 6326's pattern, with DOS-GL's findings on this chip.
 - **The window:**
   - The device's 640x480 (or 800x600) at 16 bits (565), double buffered.
   - Z16 holds the Voodoo's 16-bit depth as it is, so LFB depth needs no conversion.
-  - **Pitch:** the mode's own pitch by default, with every LFB lock through the core's converting shadow. At 640x480
-    the three buffers take 1.8 MB, leaving 2.2 MB of textures, as the Voodoo's 2 MB.
-  - TI's width table allows 1024 (so do 640 and 800), so `pm2_pitch=1024` opens at the Voodoo's stride. LFB locks
-    then go straight into video memory, but at 640x480 the textures get 1.1 MB.
+  - **Pitch:** TI's width table allows 1024 (so do 640 and 800), the Voodoo's stride, where LFB locks go straight
+    into video memory. Without a depth buffer that is the default (since t35, below): at 640x480 the two buffers leave
+    2.2 MB of textures.
+  - With a depth buffer, the mode's own pitch, with every LFB lock through the core's converting shadow: the three
+    buffers take 1.8 MB at 640x480, leaving 2.2 MB of textures, as the Voodoo's 2 MB (at 1024, 1.1 MB).
+    `pm2_pitch=0` or `1024` chooses.
 - **The clock:** DOS-GL's default and rules. `pm2_mclk=MHz` (`glide/docs/config.md`) sets the device's
   `rg_pm2_mclk_mhz`, since the overlay has no C library's `getenv`.
 - **Clears:** the layer's block fills under the 3D state (`pm2_3d_clear_rect`).
@@ -2295,3 +2297,43 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
   (`pm2_soft_resets`).
 - **A clock change at the open that took a soft reset sets the mode again,** as the recovery does, and says so
   (`DGL-PM2 a clock put-back reset the engine: the mode set again`).
+
+## t35 (c09f697 on the card): Screamer Rally's read lock each frame
+
+The owner found the live Screamer Rally slow, and the replay agreed: sr-389 at 2.8 fps (t32 to t34), against GTA's
+28 fps on the same card and build and the SiS 6326's 10.3 in a P3-450.
+
+**The cause: a read lock of the back buffer each frame, through the shadow.**
+- Screamer Rally read-locks the back buffer just before every swap (389 read locks in 389 frames; GTA none).
+- At the mode's pitch (640) every lock goes through the core's shadow at the Voodoo's 2048-byte stride. A read lock
+  fills it from video memory: 307,200 pixels, 16 bits at a time.
+- **Each read crosses the bus alone** (the frame buffer is uncached), at ~1,000 cycles. Bench E, the profiling
+  overlay's `MGL-LFBREAD`: 965 cycles a 16-bit read, 977 a 32-bit one, 1,597 a 64-bit one.
+- The profile put ~320M cycles a frame in the LFB stage, ~80% of the frame. Drawing (FIFO waits) took ~25 ms a frame,
+  texture downloads 0.5 to 4 ms: the texture heap, the alpha slices and the syncs were not it.
+- The SiS 6326 opens at the Voodoo's pitch, its locks straight into video memory: it never paid this.
+
+**The fixes:**
+- **No depth buffer: the Voodoo's pitch by default** (`pm2_pitch=-1`). Locks then go straight into video memory, at
+  the cost of 2.2 MB of textures at 640x480 instead of 2.8. A window that can't open at 1024 opens at the mode's own.
+- **Read locks through the shadow read whole rows, 64 bits at a time** (the core's `lfb.c`, every back end with a
+  shadow: the ViRGE and the Savage4 too). The x87's FILD/FISTP move eight bytes exactly (an integer load), one bus
+  read each; 32 bits where the overlay can't. `lfb_read=16` keeps the old copy; `MGL-LFB` counts the read locks
+  (`reads=`).
+
+| Run (bench E, sr-389 or gta-voodoo-300) | Pitch | fps | Images |
+|---|---|---|---|
+| t34: SR, c09f697 | 640 | 2.8 | the reference |
+| t35: SR, profiling, `lfb_read=16` | 640 | 2.9 | as t34 |
+| t35: SR, 64-bit reads | 640 | 6.0 | as t34 |
+| t35: SR, `pm2_pitch=1024` | 1024 | 17.4 | as t34 |
+| t35: GTA, 64-bit reads | 640 | 28.0 | as t34 (28.0) |
+| t35: SR, the new default (no depth buffer: 1024) | 1024 | 17.4 | as t34 |
+| t35: GTA, the new default | 1024 | 27.9 | as t34 |
+
+- The images were the same at every frame captured (the four CRCs).
+- Glide's conformance with the new overlay (`check --bench tualatin`): 26/27 as t34, every test's worst fraction the
+  same (t22 capture-only).
+- `MGL-PROF`'s line is cut at ~250 characters, so the profile's later stages (`lfbsync`, `lfbwb`) were lost after
+  frame 50; frame 50's `lfb` alone settled it.
+

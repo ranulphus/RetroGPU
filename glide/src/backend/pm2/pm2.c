@@ -4,9 +4,11 @@
  * same chip (gl/src/backend/pm2) measured what this one relies on.
  *
  * - The window: the layer's own 16-bit (565) mode, double buffered, a Z16 aux buffer holding the Voodoo's 16-bit
- *   depth as it is. The mode's pitch by default (640 at 640x480: three buffers in 1.8 MB, 2.2 MB of textures as the
- *   Voodoo's 2 MB) with every LFB lock through the core's converting shadow; pm2_pitch=1024 opens at the Voodoo's
- *   stride (1024 is one of TI's widths, as are 640 and 800), the LFB straight into video memory, the heap 1.1 MB.
+ *   depth as it is. Without an aux buffer at the Voodoo's stride (1024 is one of TI's widths, as are 640 and 800):
+ *   LFB locks straight into video memory, 2.2 MB of textures at 640x480 (t35: a read lock through the shadow reads
+ *   the whole buffer out, ~1,000 cycles a read: Screamer Rally's each frame took it to 2.8 fps). With one, the mode's
+ *   pitch (640 at 640x480: three buffers in 1.8 MB, 2.2 MB of textures as the Voodoo's 2 MB; 1024 would leave 1.1 MB)
+ *   with every LFB lock through the core's converting shadow. pm2_pitch=0 (the mode's) or 1024 chooses.
  * - The memory clock: DOS-GL's default and rules (75 MHz on the proven CT6610, 83 when asked: pm2_mclk=MHz, 0 or 50
  *   the power-on clock), put back at the close.
  * - Clears by the layer's block fills under the 3D state; flips queued in the stream (SuspendUntilFrameBlank: the
@@ -139,20 +141,30 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
 {
     rg_open o;
     rg_opened op;
-    memset(&o, 0, sizeof o);
-    o.width = w, o.height = h, o.color_bits = 16, o.depth_bits = nAuxBuffers > 0 ? 16 : 0, o.double_buffer = 1;
-    o.pitch_px = mg_config.pm2_pitch == 1024 && w <= 1024 ? 1024 : 0;
+    int tries, voodoo_pitch;
+    /* The pitch: the Voodoo's 1024 where the window has no depth buffer (two buffers at 640x480 leave 2.2 MB of
+       textures), so LFB locks go straight into video memory: a read lock through the shadow reads the whole buffer
+       out (t35: Screamer Rally's each frame, 2.8 fps, 17.4 at 1024). With a depth buffer, the mode's own (1024 would
+       leave 1.1 MB of textures). pm2_pitch=0 or 1024 chooses. */
+    voodoo_pitch = w <= 1024 && (mg_config.pm2_pitch == 1024 || (mg_config.pm2_pitch < 0 && nAuxBuffers <= 0));
     bias_x = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[0] : PM2_BIAS_DEFAULT_X) / 64.0f;
     bias_y = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[1] : PM2_BIAS_DEFAULT_Y) / 64.0f;
     if (mg_config.pm2_bias_set)
         mg_line("MGL-PM2 vertices moved %d,%d 64ths of a pixel (pm2_bias)", mg_config.pm2_bias[0],
                 mg_config.pm2_bias[1]);
     rg_pm2_mclk_mhz = mg_config.pm2_mclk;
-    if (rg_pm2_device.open(&o, &op) != 0) {
-        mg_log(MG_LOG_ERROR, "pm2: %dx%d: %s", w, h, rg_error());
+    for (tries = voodoo_pitch ? 0 : 1; tries < 2; tries++) {
+        memset(&o, 0, sizeof o);
+        o.width = w, o.height = h, o.color_bits = 16, o.depth_bits = nAuxBuffers > 0 ? 16 : 0, o.double_buffer = 1;
+        o.pitch_px = tries == 0 ? 1024 : 0;
+        if (rg_pm2_device.open(&o, &op) == 0)
+            break;
+        mg_log(tries == 0 ? MG_LOG_WARN : MG_LOG_ERROR, "pm2: %dx%d%s: %s", w, h, tries == 0 ? " at the pitch 1024" : "",
+               rg_error());
         rg_pm2_device.close();
-        return FXFALSE;
     }
+    if (tries == 2)
+        return FXFALSE;
     mg_vram = pm2.fb;
     mg.bpp = 16;
     mg.screen555 = 0;
