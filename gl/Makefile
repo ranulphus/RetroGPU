@@ -102,9 +102,9 @@ build/build_id: FORCE
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
 build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o \
-build/djgpp/src/gl/fogcoord.o: DJ_CFLAGS += -ffunction-sections
-# (GL_EXT_fog_coord's, wholly so: no switch's table left in its .text either)
-build/djgpp/src/gl/fogcoord.o: DJ_CFLAGS += -fno-jump-tables
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -ffunction-sections
+# (GL_EXT_fog_coord's and the packed pixel types', wholly so: no switch's table left in their .text either)
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -fno-jump-tables
 # (the windowed-GL plan's present path, all cold: its few statics in sections of their own, which the linker puts after
 # every object's data, so the drawing paths' data keep their places too)
 build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o: DJ_CFLAGS += -fdata-sections
@@ -227,7 +227,7 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord
+              cpurate alpha0 kcache clockstart fogcoord pixpack
 UNIT_cpurate := src/dgl/cpurate.c
 # (clockstart: DOS-GL's clock measured at init, outside GLOS's GPU lock; clock.c reads GLOS's header for its checks)
 UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c
@@ -256,6 +256,7 @@ UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix
                  src/gl/clip.c
 UNIT_alpha0 := $(UNIT_assembly)
 UNIT_fogcoord := $(UNIT_progff) src/gl/lists.c
+UNIT_pixpack := src/gl/pixpack.c src/gl/texconv.c src/backend/mga/texconv.c $(UNIT_matrix)
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -o $@ $< tests/unit/unit.c $(UNIT_$*) -lm

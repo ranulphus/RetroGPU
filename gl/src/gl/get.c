@@ -308,7 +308,8 @@ static const char *extensions(void)
                     "GL_EXT_texture_edge_clamp GL_SGIS_texture_edge_clamp "
                     "GL_EXT_paletted_texture GL_EXT_shared_texture_palette "
                     "GL_ARB_vertex_buffer_object GL_EXT_draw_range_elements "
-                    "GL_ARB_texture_compression GL_EXT_texture_compression_s3tc GL_EXT_rescale_normal ");
+                    "GL_ARB_texture_compression GL_EXT_texture_compression_s3tc GL_EXT_rescale_normal "
+                    "GL_EXT_packed_pixels ");
         if (c.texture_units >= 2)
             strcat(buf, "GL_ARB_multitexture GL_SGIS_multitexture "
                         "GL_ARB_texture_env_combine GL_EXT_texture_env_combine ");
