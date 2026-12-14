@@ -255,5 +255,20 @@
    "frac": 0.01,
    "_why": "8 bits: the additive clouds' saturating rims, blended into a dithered 3-3-2 buffer, as t09_0 (0.57% of pixels, worst 37 levels, before and after the alpha-0 discard: its pixels under alpha-0 texels are the sky's exactly either way)."
   }
+ },
+ "t81": {
+  "_why": "GL_ARB_fragment_program_shadow: SHADOW2D lookups in fragment programs (the eight functions, the three depth modes, TXP, TXB, a lookup into its own coordinates' temp, r held to 0..1, Echoes of the Void's four-tap soft compare, a compared unit beside a colour unit), and the fixed function's compare under a vertex program. The R300 family compares in the program (r300fp.c). Skips itself without the extension."
+ },
+ "t78": {
+  "_why": "D7: Echoes of the Void's plants eight a draw (EV16's own vertex program: one-hot weights in coordinate sets 1 and 2, colour classes in set 3, 44 local parameters, 88 instructions): one species' mesh repeated eight times in a kept buffer, its leaves' and stems' indices in another, 20 plants in batches of 8, 8 and 4; four with set 3's array off (its current coordinates), four from client memory. The cards' program draws streaming sets 2-7 (DGL_TNL_SETS=0: dgl_prog_fetch's, as before). Skips itself without the extensions."
+ },
+ "t82": {
+  "_why": "The NV30 and R300 back ends' kept copies (gl/src/backend/mga/kcache.h) churned through their smallest block (the test sets DGL_TNL_VBO_MB=4: 4 MB, 256 slots): 32 GL_STATIC_DRAW buffers rebuilt by glBufferSubData while drawn, copies made again bigger, eight frames without glFinish (the CPU waits for the card); about 80 MB of copies. Other cards draw the same quads by the CPU's path."
+ },
+ "t83": {
+  "_why": "GL_EXT_fog_coord (gl/src/gl/fogcoord.c): fog from each vertex's own coordinate in place of its depth, as NFSIISE (NFS II SE's Glide on OpenGL) draws its fog table: linear from 0 to 1, a coordinate a vertex in immediate mode under a glOrtho; GL_EXP and GL_EXP2 on a floor whose coordinates run against its depth, from arrays (floats, doubles with a stride, a buffer object), elements and glArrayElement; display lists (immediate and indexed) keeping their coordinates; GL_FOG_BIT's push and pop; the depth again. The coordinate's sign kept (no fog for a negative one in GL_LINEAR from 0), as the extension and Mesa have it. Each back end fogs it on its CPU path (the card's transform engine and fast paths refuse such draws). Skips itself without the extension."
+ },
+ "t84": {
+  "_why": "GL 1.2's packed pixel types (GL_EXT_packed_pixels, gl/src/gl/pixpack.c), as NFSIISE (NFS II SE's Glide on OpenGL) uploads its textures: the twelve types in every format they go with (20 pairs), each a texture of random texels and a sub-image, drawn GL_NEAREST and blended by alpha. Its own checks: glGetTexImage gives the texels back as uploaded (10-bit components within 2), glReadPixels in each type equals its RGBA bytes packed, mismatched pairs GL_INVALID_OPERATION."
  }
 }

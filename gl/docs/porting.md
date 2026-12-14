@@ -11,10 +11,44 @@ subset in PRD §6 on Matrox G400, G450 and G200 cards.
 #include <GL/glext.h>    /* extension and GL 1.2 tokens            */
 #include <GL/dosgl.h>    /* dglInit, dglSwapBuffers, ...           */
 
-i586-pc-msdosdjgpp-gcc ... -I<dosgl>/include -L<dosgl>/build/lib -lGL -lm
+i586-pc-msdosdjgpp-gcc ... -I<dosgl>/include -L<dosgl>/build/lib -lGL -lc -lm
 ```
 
 Ship `CWSDPMI.EXE` next to the program (or on the `PATH`).
+
+**Link libc before libm (`-lc -lm`), and know where your maths come
+from** (2026-12-11). DJGPP's `libm.a` is fdlibm, all software: its `sqrt`
+is a bit loop of about 220 instructions with no `FSQRT`, and `sin`, `cos`,
+`exp`, `log`, `pow`, `fmod` and `atan2` are software too. `libc.a` has x87
+versions of the double functions (`sqrt` is `FSQRT`; `sin`, `cos`, `tan`,
+`atan`, `atan2`, `exp`, `log`, `log10`, `pow`, `fmod`, `ldexp`, `floor` and
+`ceil` likewise), but the linker takes each function from the first
+library that has it, and libc comes last of its own accord: `... -lm` alone
+gives you libm's for all of them. So:
+
+- name `-lc` before `-lm`: the double functions then come from libc's x87
+  code, and libm supplies only what libc lacks;
+- the float functions (`sqrtf`, `sinf`, `cosf`, `expf`, `logf`, `powf`,
+  `atan2f`, `fmodf`...) exist only in libm. GCC inlines `sqrtf` and `sqrt`
+  as `FSQRT` itself under `-std=gnu99` (its default excess precision,
+  "fast"), behind a test that calls libm's only for a negative argument;
+  with `-fexcess-precision=standard` (or `-std=c99`) every call goes to
+  libm. A program that leans on the float functions in its loops does
+  better with x87 versions of its own (Echoes' `dosmath.c`) or with libc's
+  doubles. GCC turns `(float)sqrt((double)x)` back into `sqrtf(x)`: a
+  wrapper written that way calls itself;
+- libc's x87 functions are accurate at DJGPP's default 64-bit precision; a
+  program that sets the FPU to 24 bits loses digits in `exp` and `pow`
+  (DOS-GL runs its drawing at 53 bits and puts the program's control word
+  back).
+
+libGL.a takes no maths from libm whatever your link order: its own are the
+x87's (`hal/include/mga/x87math.h`: `FSQRT`, `F2XM1`, `FYL2X`,
+`FSINCOS`...), under names of their own (`mga_expf` and the like), so a
+program defining `sqrtf` or `expf` for itself links as before. Its build
+refuses a library that would call libm (`tools/nolibm.sh`). `MATHBNCH.EXE`
+(RetroGPU's `tests/hal/mathbnch.c`) times the two kinds against each other
+on a PC.
 
 ## Context
 
@@ -107,11 +141,31 @@ dglShutdown();
   level loads: GLOS M8).
 - `dglGetProcAddress(name)` returns any GL 1.1 function and the extension
   functions DOS-GL implements (for programs that bind GL at run time).
+- **The clock** (v1.11: `dglTimeNS`, `dglClockSource`; SDL's timer reads it): DOS-GL's timing (its waits for the
+  engine and their time-outs, the swap, `DGL_STATS`, `DGL_FRAMES`) reads the CPU's time-stamp counter on a Pentium or
+  later, and DJGPP's uclock() on a 486. uclock() latches and reads the PIT, and under a virtual machine monitor each of
+  its three port accesses traps: in a GLOS machine they were most of what the machine added to a game (Fifth Wheel's
+  FW1, 2026-12-13). The counter's rate is measured once, when DOS-GL starts the clock at `dglEnumModes` and
+  `dglInit`, before any window or device takes GLOS's GPU lock; never at a reading (one inside that lock held the
+  engine past GLOS's 500 ms watchdog), never inside the lock, nor a second time if both ways fail. Readings before
+  (SDL's timer from `SDL_Init`) are uclock()'s, and the counter's clock goes on from them; a program of the HAL's alone,
+  which never starts it, keeps uclock() (RetroGPU's `hal/include/mga/tscclock.h`):
+  against the PIT (110 to 170 ms), or, where that never holds together (a GLOS machine's virtual PIT jitters by its
+  thread's lateness), by the BIOS tick alone (about 0.9 s: two windows of 8 ticks; `tsc (ticks)`). In a GLOS machine
+  (GLOS 2.22's SYS STAT names it, for any program) the tick route is taken at once: `tsc (ticks, machine 3)`. Every 2 s the
+  counter is compared with the BIOS tick: a drift of 3% in two windows running (a late tick shows in one window, the
+  other way in the next) has its rate measured again if the counter ran slow (an AMD K8's counter runs at its P-state's
+  clock), and one that measures as before (a K8's slowing in its halts) goes back to uclock(). A counter that ran fast
+  saw ticks lost and carries on (measured again at most three times a run, never by the tick route). `DGL_CLOCK=uclock`
+  keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch; `DGL_CLOCK=ticks` measures by the BIOS tick
+  alone. `dglClockSource` says which (`tsc`, `tsc (ticks)`, `tsc (ticks, machine N)`, or `uclock` and why).
 - Test hooks, over COM1:
   - `DGL_EXIT_AFTER=n` ends the program after n swaps (0: no limit). With
     it set, `dglInit` logs `DGL-START` and every way out logs
     `DGL-EXIT frames=n`, which is how Loop A knows a program has finished.
-  - `DGL_STATS=1` logs frame and triangle rates once a second (`DGL-STAT`),
+  - `DGL_STATS=1` logs the clock everything is timed by at the start
+    (`DGL-CLOCK tsc 400.913 MHz`: below), then frame and triangle rates once
+    a second (`DGL-STAT`),
     with the milliseconds the swaps spent waiting for the engine to finish
     the frame (`drain_ms`) and for the retrace (`retrace_ms`);
     `DGL_STATS=2` adds where primitives went (`DGL-PRIMS`: skipped, clipped
@@ -284,6 +338,7 @@ longer blocks the larger modes; `DGL_VRAM_KB` states the size for
 | Lighting, accumulation | Not implemented (normals accepted and ignored) |
 | Stencil | 8 bits at 32-bit colour on the G400 to G550 (Z24 with stencil, X5a.3), the Rage 128 and the Radeon, and the software renderer; elsewhere none (`GL_STENCIL_BITS` 0; the NV cards' back ends draw one at 32 bits, but their device doesn't report it yet): the stencil state is kept and the test always passes, as GL specifies for a zero-bit buffer |
 | Colour buffers | `glDrawBuffer` and `glReadBuffer` choose the front or back buffer; `GL_FRONT_AND_BACK` draws into the back buffer only |
+| Depth reads | `glReadPixels` of `GL_DEPTH_COMPONENT` (as `GL_FLOAT`, `GL_UNSIGNED_INT`, `GL_UNSIGNED_SHORT` or `GL_UNSIGNED_BYTE`) reads the window's depth buffer as it holds it, once the engine has drawn everything queued: Z16, Z24's top 24 bits (the G400 to G550 at 32 bits) or the G200's Z32 (conformance t80). The CPU reads each value from VRAM: a few pixels a frame (a light flare's test, as Return to Castle Wolfenstein's) cost little, a whole frame much. Also on the software renderer and the nv30 and r300 back ends (`gl/docs/dx9.md`); elsewhere `GL_INVALID_OPERATION` |
 | Polygon offset | `GL_POLYGON_OFFSET_FILL` only (point and line offset are accepted and ignored) |
 | Display lists | `GL_COMPILE` and `GL_COMPILE_AND_EXECUTE` capture draw calls and immediate-mode blocks only; other calls made while compiling take effect immediately; no nesting |
 | Polygon mode | Fill only |

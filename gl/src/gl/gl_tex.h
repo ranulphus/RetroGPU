@@ -20,6 +20,19 @@ int      dgl_ifmt_class(GLint internalformat);                 /* DGL_IF_*, -1 i
 void     dgl_apply_ifmt(int ifc, unsigned char *rgba, long n);  /* keep what the class keeps */
 int      dgl_format_bytes(GLenum format);
 
+/* pixpack.c: the packed pixel types (GL 1.2, GL_EXT_packed_pixels) with GL_RGB, or GL_RGBA and GL_BGRA. Out of line and,
+ * under DJGPP, after all other code. dgl_px_error: 0 a pair GL takes, GL_INVALID_ENUM not a packed type,
+ * GL_INVALID_OPERATION a format the type doesn't go with; dgl_px_bytes: a pixel's bytes (0: not a packed type). */
+int      dgl_px_error(GLenum format, GLenum type);
+int      dgl_px_bytes(GLenum type);
+int      dgl_px_unpack(GLenum format, GLenum type, const unsigned char *src, long n, unsigned char *rgba);   /* 0, -1 */
+int      dgl_px_pack(GLenum format, GLenum type, const unsigned char *rgba, long n, unsigned char *dst);     /* 0, -1 */
+int      dgl_px_upload_ok(GLenum format, GLenum type);              /* (texture.c) 1, or 0 with the error recorded */
+void     dgl_px_unpack_rows(GLenum format, GLenum type, const void *pixels, int w, int h, unsigned char *dst,
+                            int dst_stride, int ifc);                  /* (texture.c's unpack, for a packed type) */
+void     dgl_px_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid *pixels);
+void     dgl_px_get_tex_image(GLenum target, GLint level, GLenum format, GLenum type, GLvoid *pixels);
+
 /* texture.c */
 #define DGL_MAX_LEVELS 12
 

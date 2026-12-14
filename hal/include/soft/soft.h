@@ -144,6 +144,8 @@ typedef struct {
     int      stencil_two_side, bstencil_func, bstencil_fail, bstencil_zfail, bstencil_zpass;
     unsigned bstencil_ref, bstencil_mask, bstencil_writemask;
     int      blend, blend_src, blend_dst;
+    int      fog_signed;            /* the fog coordinate as given, its sign too (GL_EXT_fog_coord's); else its
+                                     * magnitude (an eye distance's, as Mesa's eye-plane fog) */
 } soft_state;
 
 /* D9: the primitives that follow face back (1) or front (0), for two-sided stencil */

@@ -33,10 +33,10 @@ CASES = {
     "486dx2": "--machine 486dx2 --exe build/ow/dos/HELLO.EXE",
     "486dx4": "--machine 486dx4 --voodoo 0 --exe build/ow/dos/HELLO.EXE",
     "bf6-vbe": "--card vbe --exe build/ow/dos/HELLO.EXE",
-    # Network, COM2, a wrapped program and the interpreter instead of the dynarec.
+    # Network, COM2 and the interpreter instead of the dynarec.
     "net-com2": "--net ne2k --net-fwd 22 --net-fwd 5555:23 --net-dos --com2 --exe build/ow/dos/HELLO.EXE",
     "rtl8139": "--machine 486dx2 --net rtl8139c+ --exe build/ow/dos/HELLO.EXE",
-    "wrap-dynarec": "--dynarec 0 --wrap 'C:\\GLOS\\GLOS.EXE /RUN' --exe build/ow/dos/HELLO.EXE",
+    "dynarec0": "--dynarec 0 --exe build/ow/dos/HELLO.EXE",
     "himemx": "--boot-cfg himemx --machine 486dx4 --exe build/ow/dos/HELLO.EXE",
 }
 

@@ -30,6 +30,24 @@
 #  define MGA_UNLIKELY(x) (x)
 #endif
 
+/* MGA_COLD: code no drawing path runs (a GLOS window's present and resync: rg/device.h's RG_COLD), out of line and,
+ * under DJGPP, after all other code (the linker script's *(.ro*) comes after every .text and .text.* section: DOS-GL's
+ * DGL_COLD, gl_state.h), so adding it moves no other function: GLQuake's speed moves 1-3% with code layout alone. */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#  define MGA_COLD __attribute__((noinline, section(".rodata.dgl_cold")))
+#elif defined(__GNUC__)
+#  define MGA_COLD __attribute__((noinline))
+#else
+#  define MGA_COLD
+#endif
+
+/* ... and read-only data that only such code reads (the device's window hooks: rg/device.h), there too */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#  define MGA_COLD_DATA __attribute__((section(".rodata.dgl_cold_data")))
+#else
+#  define MGA_COLD_DATA
+#endif
+
 #define MGA_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define MGA_UNUSED(x) ((void)(x))
 

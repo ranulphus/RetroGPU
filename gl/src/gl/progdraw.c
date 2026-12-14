@@ -7,6 +7,7 @@
 #include "gl_draw.h"
 #include "gl_prog.h"
 #include "progparse.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,9 @@ static void raw_coords(int u, float d[4])
 
 static void keep_imm(int index)
 {
+    dgl_fogc_keep(index);                       /* (GL_EXT_fog_coord: its coordinate, fogcoord.c's) */
+    if (!dgl_progs_on && !dgl_list_compiling)
+        return;                                 /* (kept for the fog's source alone: the coordinate only) */
     if (index == 0)
         imm_n = 0;
     if (index >= imm_cap) {
@@ -141,6 +145,7 @@ static void inputs(GLint i, const dgl_vin *imm, float in[PIR_VI_COUNT][4])
             memcpy(d, dgl_gl.cur_tcx[g - 2], sizeof in[0]);
     }
     in[PIR_VI_WEIGHT][3] = in[PIR_VI_FOG][3] = 1.0f;
+    in[PIR_VI_FOG][0] = dgl_fogc_vertex(i, imm);   /* (GL_EXT_fog_coord's: vertex.fogcoord, (f, 0, 0, 1)) */
     for (g = 1; g < 16; g++) {
         float *d = in[PIR_VI_GENERIC0 + g];
         if (!imm && dgl_gl.vattr_arr[g].enabled)
@@ -223,9 +228,9 @@ static float point_size_of(const float pos[4], float *fade)
     int k;
     for (k = 0; k < 3; k++)
         e[k] = mv[k] * pos[0] + mv[4 + k] * pos[1] + mv[8 + k] * pos[2] + mv[12 + k] * pos[3];
-    d = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    d = mga_sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
     s = dgl_gl.point_att[0] + dgl_gl.point_att[1] * d + dgl_gl.point_att[2] * d * d;
-    s = dgl_gl.point_size * (s > 0 ? sqrtf(1.0f / s) : 1.0f);
+    s = dgl_gl.point_size * (s > 0 ? mga_sqrtf(1.0f / s) : 1.0f);
     if (s < dgl_gl.point_min) s = dgl_gl.point_min;
     if (s > dgl_gl.point_max) s = dgl_gl.point_max;
     *fade = 1.0f;

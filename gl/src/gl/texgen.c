@@ -11,6 +11,7 @@
  * come later. */
 #include "gl_state.h"
 #include "gl_draw.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <string.h>
 
@@ -325,7 +326,7 @@ void dgl_texgen_vertex(int unit, const dgl_vin *in, const float pe[4], const flo
             break;
         default:                        /* GL_SPHERE_MAP, GL_REFLECTION_MAP_ARB: the eye vector reflected */
             if (!have_r) {
-                float u[3], len = sqrtf(pe[0] * pe[0] + pe[1] * pe[1] + pe[2] * pe[2]), d;
+                float u[3], len = mga_sqrtf(pe[0] * pe[0] + pe[1] * pe[1] + pe[2] * pe[2]), d;
                 for (k = 0; k < 3; k++)
                     u[k] = len > 0 ? pe[k] / len : 0;
                 d = ne[0] * u[0] + ne[1] * u[1] + ne[2] * u[2];
@@ -338,7 +339,7 @@ void dgl_texgen_vertex(int unit, const dgl_vin *in, const float pe[4], const flo
                 break;
             }
             if (!have_m) {
-                m = 2.0f * sqrtf(rr[0] * rr[0] + rr[1] * rr[1] + (rr[2] + 1) * (rr[2] + 1));
+                m = 2.0f * mga_sqrtf(rr[0] * rr[0] + rr[1] * rr[1] + (rr[2] + 1) * (rr[2] + 1));
                 if (m == 0)
                     m = 1e-30f;
                 have_m = 1;

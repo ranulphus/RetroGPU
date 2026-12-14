@@ -374,4 +374,5 @@ const rg_device rg_mem_device = {
     .info = info,
     .stats = stats,
     .crash = crash,
+    .win = &rg_mem_win,
 };

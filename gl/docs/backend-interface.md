@@ -310,6 +310,63 @@ Where it is:
 Tested by t76 (frame 0 against the sky read back first, bit for bit; frame 1 with depth writes on; the occlusion
 query's counts where offered) and the unit test `test_alpha0`.
 
+### Fog coordinates (GL_EXT_fog_coord, 2026-12-13)
+
+Fog from a coordinate each vertex carries, in place of its eye depth: NFSIISE (NFS II SE's Glide on OpenGL) draws
+Glide's fog table so, a `glFogCoordfEXT` a vertex in immediate mode, linear fog from 0 to 1. Offered where the back
+end says (`dgl_caps.fog_coord`): all nine today, since each fogs a vertex by `dgl_cvtx.eye_d` on its CPU path.
+
+- **The front end** (`gl/src/gl/fogcoord.c`): the entry points (`dglGetProcAddress` by their EXT names; glext.h has
+  GL 1.4's token names too, as NFSIISE uses them), the source in `glFog*` and `glGet*`, the current coordinate, its
+  array (floats or doubles, a buffer object's too), `glPushAttrib`'s `GL_FOG_BIT`. Its names are `GL_INVALID_ENUM`
+  where the context doesn't offer it. Its code is placed after all other code (`-ffunction-sections`,
+  `-fno-jump-tables`: nothing of it in its object's `.text`).
+- **`dgl_gl.fogc_live`:** the source the coordinate, fog on, no vertex program. Then `vertex.c`'s general path puts
+  each vertex's coordinate in `eye_d` (`get()`, after the transform), and the draw goes to neither the back end's
+  `tnl` hook (the engines fog by eye z) nor its `fast` hook (which transform for themselves): `DGL_VTX_EXTRA()`. The
+  back ends' fog is otherwise unchanged: the Matrox's factor a vertex and its slices along equal distances, the
+  other cards' factor a vertex and their splits, the soft renderer's distance per pixel.
+- **The coordinate as given, its sign too**, as the extension says and Mesa draws it: a negative one is no fog in
+  `GL_LINEAR` from 0. Depth fog takes the distance's magnitude in two places, which now keep the sign while
+  `fogc_live`: the soft rasteriser's `fog_factor` (`soft_state.fog_signed`) and the NV30 and R300 CPU paths' fog
+  coordinate.
+- **Where the coordinates come from:** the arrays (`dgl_fogc_vertex`), immediate mode's vertices (kept by
+  `dgl_fogc_keep`, from progdraw.c's `dgl_prog_imm` while `dgl_imm_keep`: the source the coordinate, a program on or
+  a list compiling) and display lists' primitives (a snapshot each, `lists.c`, made once a coordinate was given).
+  Lists keep the coordinates as compiled, as they keep colours: GL would take the current one where a list's
+  vertices gave none.
+- **Programs** read it as `vertex.fogcoord` (progdraw.c's inputs; the R300 and NV30 engines' program draws fetch
+  such an input through `dgl_prog_fetch`). The fixed function's vertex program moves it to `result.fogcoord`
+  (`progff.c`, key `fog` 2).
+
+Not done (v1): the engines' fixed-function draws with the coordinate (refused, the CPU's path draws them; the R300's
+and NV40's could pass the attribute through progff's program); `glPushClientAttrib` (a stub still, so the array's
+state isn't pushed); the attribute stack's other groups (a push naming them says so once, DGL-STUB).
+
+Tested by t83 and the unit test `test_fogcoord`.
+
+### Packed pixel types (GL 1.2, GL_EXT_packed_pixels, 2026-12-14)
+
+NFSIISE (NFS II SE's Glide on OpenGL) uploads its textures as GL_RGB 5_6_5, GL_BGRA 1_5_5_5_REV and GL_BGRA
+4_4_4_4_REV. All twelve types are taken (`gl/src/gl/pixpack.c`), the three-component ones with GL_RGB and the
+four-component ones with GL_RGBA and GL_BGRA; any other format with one is `GL_INVALID_OPERATION`. Every card offers
+GL_EXT_packed_pixels.
+
+- **Calls:** `glTexImage2D` and `glTexSubImage2D` (texture.c's `unpack` hands such rows to `dgl_px_unpack_rows`),
+  `glReadPixels` and `glGetTexImage` (read as GL_RGBA bytes by their own paths, then packed). Not `glDrawPixels`,
+  `glTexImage1D` or `glBitmap` (stubs in DOS-GL), nor `glColorTableEXT`'s tables.
+- **Exact:** a component c of n bits becomes round(255 c / (2^n - 1)) in GL's RGBA8 copy, which every back end's
+  quantisation gives back as c wherever it keeps n bits: the Matrox's rounding (`dgl_pack_row`'s TW16, TW15, TW12;
+  texstore.c's RGB565R), the NV layer's truncation. So a 565, 1555 or 4444 texture reaches a card that stores that
+  format as given, without a path of its own. (The Matrox picks its format by the texels' alpha, as for any
+  texture: a 4444 texture whose alpha is only 0 and 15 is stored as 1555, its colours to 5 bits.) Packing is
+  round(c8 (2^n - 1) / 255); the 10-bit types keep 8 bits a component, as an RGBA8 texture does.
+- **Cold:** its code and constant tables after all other code (`-ffunction-sections`, `-fno-jump-tables`, a
+  `.rodata` section of its own), its tables made at the first use (one pointer of state).
+
+Tested by t84 and the unit test `test_pixpack` (every value of the 8- and 16-bit types, the Matrox's 16-bit formats
+and truncation exhaustively).
+
 ### What stays the GL layer's
 
 - State and its dirty groups (`dgl_gl`), matrices, lighting, vertex arrays and buffers.

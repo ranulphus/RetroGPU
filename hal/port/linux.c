@@ -101,6 +101,20 @@ uint32_t sys_time_us(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
 }
+uint64_t sys_time_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+int (*sys_clock_busy)(void);             /* (nothing to measure here) */
+void sys_clock_start(void) {}
+const char *sys_clock_name(uint32_t *khz)
+{
+    if (khz)
+        *khz = 1000000u;
+    return "clock_gettime";
+}
 uint32_t sys_time_backs;                /* (never moves: CLOCK_MONOTONIC doesn't go back) */
 uint32_t sys_time_held;                 /* (never: as sys_time_backs) */
 

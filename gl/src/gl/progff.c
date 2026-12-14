@@ -6,6 +6,7 @@
  * Where the CPU divides (q of the texture coordinates, w of the eye position for lighting), the program keeps
  * the CPU's arithmetic; the texture coordinates leave with their q for the card to divide by (per pixel). */
 #include "gl_prog.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <string.h>
 
@@ -119,14 +120,14 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
         else if (k->b == 4)
             v[0] = l->att[0], v[1] = l->att[1], v[2] = l->att[2], v[3] = l->spot_exp;
         else if (k->b == 5) {
-            const float sd = sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
-                                   l->spot_dir[2] * l->spot_dir[2]);
+            const float sd = mga_sqrtf(l->spot_dir[0] * l->spot_dir[0] + l->spot_dir[1] * l->spot_dir[1] +
+                                       l->spot_dir[2] * l->spot_dir[2]);
             for (i = 0; i < 3; i++)                 /* (c 1: ARB's spot.direction, as GL keeps it) */
                 v[i] = k->c ? l->spot_dir[i] : sd > 0 ? l->spot_dir[i] / sd : 0.0f;
-            v[3] = cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
+            v[3] = mga_cosf(l->spot_cutoff * 3.14159265358979f / 180.0f);
         } else if (l->position[3] == 0) {   /* (light.c's: a direction, normalised) */
-            float d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
-                            l->position[2] * l->position[2]);
+            float d = mga_sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                                l->position[2] * l->position[2]);
             d = d > 0 ? 1.0f / d : 0.0f;
             for (i = 0; i < 3; i++)
                 v[i] = l->position[i] * d;
@@ -192,11 +193,11 @@ void dgl_pconst_eval(const dgl_pconst *k, float v[4])
         /* (ARB_vertex_program: the infinite viewer's half-angle vector, normalise(L + (0, 0, 1)), L the light's
          * direction normalised (a positional light's position taken as a direction, as the spec's table has it)) */
         const dgl_light *l = &dgl_gl.light[k->a & 7];
-        float h[3], d = sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
-                              l->position[2] * l->position[2]);
+        float h[3], d = mga_sqrtf(l->position[0] * l->position[0] + l->position[1] * l->position[1] +
+                                  l->position[2] * l->position[2]);
         d = d > 0 ? 1.0f / d : 0.0f;
         h[0] = l->position[0] * d, h[1] = l->position[1] * d, h[2] = l->position[2] * d + 1.0f;
-        d = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+        d = mga_sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
         d = d > 0 ? 1.0f / d : 0.0f;
         v[0] = h[0] * d, v[1] = h[1] * d, v[2] = h[2] * d, v[3] = 1.0f;
         break;
@@ -327,7 +328,7 @@ void dgl_ffv_key_make(dgl_ffv_key *k)
     }
     k->texr_used = (uint8_t)(dgl_gl.texr_used != 0);
     k->texq = (uint8_t)(dgl_gl.fp_enabled && dgl_gl.tq_used);
-    k->fog = (uint8_t)(dgl_gl.fog != 0);
+    k->fog = (uint8_t)(!dgl_gl.fog ? 0 : dgl_gl.fog_src == GL_FOG_COORDINATE_EXT ? 2 : 1);
     k->clip = (uint8_t)dgl_gl.clip_enabled;
 }
 
@@ -371,6 +372,12 @@ static void ES(ffb *b, int op, pir_dst d, pir_src a, pir_src s1, pir_src s2)
 {
     if (pir_emit_sat(b->p, op, d, a, s1, s2) < 0)
         b->bad = 1;
+}
+
+/* (GL_EXT_fog_coord, out of line and after all other code) result.fogcoord.x = vertex.fogcoord.x */
+static DGL_COLD void fog_coord_out(ffb *b)
+{
+    E(b, PIR_MOV, DO(PIR_VO_FOGC, 1), X(pir_s(PIR_INPUT, PIR_VI_FOG)), NONE(), NONE());
 }
 
 /* Does colour material put the vertex's colour in place of attribute c (0 ambient, 1 diffuse, 2 specular,
@@ -584,7 +591,9 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
         else
             E(&b, PIR_MOV, DO(PIR_VO_TEX0 + u, 15), tc, NONE(), NONE());
     }
-    if (k->fog)                         /* vertex.c's eye distance: -z_eye */
+    if (k->fog == 2)                    /* (GL_EXT_fog_coord) the vertex's own coordinate, as vertex.c's */
+        fog_coord_out(&b);
+    else if (k->fog)                    /* vertex.c's eye distance: -z_eye */
         E(&b, PIR_DP4, DO(PIR_VO_FOGC, 1), pos, pir_neg(K(&b, DGL_PK_MATRIX, DGL_PM_MV, 0, 2)), NONE());
     for (c = 0; c < 6; c++)             /* the planes' distances, in eye coordinates */
         if (k->clip >> c & 1u)
@@ -601,6 +610,7 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
 static dgl_ffv_entry ffv[FFV_ENTRIES];
 static unsigned ffv_used[FFV_ENTRIES], ffv_clock, ffv_serial;
 static int ffv_live[FFV_ENTRIES];
+unsigned long dgl_ffv_built;            /* (DGL-TNLSTAT: the programs made, each a new serial: a card's compile) */
 
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
 {
@@ -618,6 +628,7 @@ const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
         ffv[i].key = k;
         ffv_live[i] = dgl_ffv_build(&k, &ffv[i].prog, &ffv[i].table) == 0;
         ffv[i].serial = ++ffv_serial;
+        dgl_ffv_built++;
         if (!ffv_live[i])
             return NULL;
     }

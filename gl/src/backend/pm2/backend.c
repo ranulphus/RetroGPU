@@ -41,6 +41,7 @@
 #include "pm2/tri.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include "mga/sys.h"
 #include <math.h>
 #include <stdlib.h>
@@ -1346,9 +1347,9 @@ static float fog_factor(float d)
     if (dgl_gl.fog_mode == GL_LINEAR)
         f = dgl_gl.fog_end != dgl_gl.fog_start ? (dgl_gl.fog_end - d) / (dgl_gl.fog_end - dgl_gl.fog_start) : 1.0f;
     else if (dgl_gl.fog_mode == GL_EXP)
-        f = expf(-dgl_gl.fog_density * d);
+        f = mga_expf(-dgl_gl.fog_density * d);
     else
-        f = expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
+        f = mga_expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
@@ -1411,7 +1412,7 @@ static double rho2_at(const planes *P, double px, double py)
 static double lambda_at(const planes *P, double px, double py)
 {
     const double g = rho2_at(P, px, py);
-    return g > 0 ? 0.5 * log(g) / 0.69314718055994531 + lod_bias : -100;
+    return g > 0 ? 0.5 * mga_log(g) / 0.69314718055994531 + lod_bias : -100;
 }
 
 /* (GL's c: 0.5 between a LINEAR magnification and a NEAREST_MIPMAP minification, else 0) */
@@ -1995,7 +1996,7 @@ static void fog_split(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *c, c
         const float wa = fabsf(a->w), wb = fabsf(b->w), wc = fabsf(c->w);
         const float wl = wa < wb ? (wa < wc ? wa : wc) : (wb < wc ? wb : wc);
         const float wh = wa > wb ? (wa > wc ? wa : wc) : (wb > wc ? wb : wc);
-        const float sr = wl > 0 ? sqrtf(wh / wl) : 1e9f;
+        const float sr = wl > 0 ? mga_sqrtf(wh / wl) : 1e9f;
         /* (fog folded into a colour blend's alpha times the vertices' colour (fog_alpha, the colour not the same at
            every corner): a product of two planes the slices take as one, so the tenth's splits as before) */
         const int product = fog_alpha && (a->r != b->r || a->r != c->r || a->g != b->g || a->g != c->g

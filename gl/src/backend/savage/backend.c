@@ -27,6 +27,7 @@
 #include "savage/regs_savage.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -816,9 +817,9 @@ static float fog_factor(float d)
     if (dgl_gl.fog_mode == GL_LINEAR)
         f = dgl_gl.fog_end != dgl_gl.fog_start ? (dgl_gl.fog_end - d) / (dgl_gl.fog_end - dgl_gl.fog_start) : 1.0f;
     else if (dgl_gl.fog_mode == GL_EXP)
-        f = expf(-dgl_gl.fog_density * d);
+        f = mga_expf(-dgl_gl.fog_density * d);
     else
-        f = expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
+        f = mga_expf(-(dgl_gl.fog_density * d) * (dgl_gl.fog_density * d));
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
@@ -1157,6 +1158,7 @@ static void caps(dgl_caps *c)
     c->sub_narrow = 0;
     c->max_texture_size = 2048;
     c->max_lod_bias = 4.0f;                     /* (dBias: 8 levels either way, less the offset) */
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: a factor a vertex from eye_d) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }

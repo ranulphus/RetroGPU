@@ -38,7 +38,7 @@ static int pcie_gart;                   /* (the PCIe GART: an R300-family chip o
                                            RV350) takes the AIC's, as the R100s: Linux's r300_startup, D6) */
 static uint32_t saved_agp_loc_aic;      /* (MC_AGP_LOCATION as found, an AGP R300 on the AIC's GART) */
 static int aic_r300;
-#define R300_GART_TABLE_BYTES 4096u     /* (1024 entries: GART_BYTES of pages) */
+#define R300_GART_TABLE_BYTES RADEON_GART_TABLE_BYTES     /* (radeon.h) */
 
 static uint32_t pcie_rd(uint32_t i)
 {
@@ -238,7 +238,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         /* (the R500's through MC_IND, index 4: the legacy 0x148 reads 0 there; R5-2) */
         uint32_t fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
         gart = (((fbl & 0xFFFF0000u) + 0x10000u) + 0x3FFFFFu) & ~0x3FFFFFu;
-        tbl_off = (radeon.vram_bytes - 65536u) & ~4095u;    /* (the table near the aperture's top) */
+        tbl_off = RADEON_GART_TABLE_OFF(radeon.vram_bytes);     /* (the table near the aperture's top: radeon.h) */
         if (!gart || !radeon.fb || radeon.vram_bytes < (1u << 20))
             return -1;
     } else {
@@ -495,16 +495,23 @@ MGA_HOT void radeon_cp_flush(void)
  * (radeon_cp_stuck, radeon_stalled): nothing more is queued (writing over commands it hasn't fetched, as before,
  * left a program crawling half a second a packet: bench F's X550, 2026-11-30) and no wait again. */
 int radeon_cp_stuck;
+uint32_t radeon_cp_waits, radeon_cp_wait_us;
 
-static int room(int n)
+/* (the ring as last read full: its read index read again, waited for while the chip hasn't fetched enough; the time
+ * counted where it did wait, DGL_STATS's measure) */
+static MGA_NOINLINE int room_wait(int n)
 {
-    uint32_t t0 = 0, last = rptr_seen;
+    uint32_t t0 = 0, last = rptr_seen, w0 = 0;
     int spins = 0;
-    if (radeon_cp_stuck)
-        return -1;
     while ((int)((rptr_seen - wptr - 1u) & ring_mask) < n) {
         radeon_cp_flush();
         rptr_seen = radeon_rd(RADEON_CP_RB_RPTR) & ring_mask;
+        if ((int)((rptr_seen - wptr - 1u) & ring_mask) >= n)
+            break;
+        if (!w0) {
+            w0 = sys_time_us() | 1u;
+            radeon_cp_waits++;
+        }
         if (rptr_seen != last) {
             last = rptr_seen, t0 = 0, spins = 0;
             continue;
@@ -518,7 +525,18 @@ static int room(int n)
             }
         }
     }
+    if (w0)
+        radeon_cp_wait_us += sys_time_us() - w0;
     return 0;
+}
+
+static int room(int n)
+{
+    if (radeon_cp_stuck)
+        return -1;
+    if ((int)((rptr_seen - wptr - 1u) & ring_mask) >= n)
+        return 0;
+    return room_wait(n);
 }
 
 void radeon_cp_out(const uint32_t *d, int n)
@@ -723,11 +741,15 @@ int radeon_cp_fence_wait(uint32_t f, uint32_t timeout_us)
     if (radeon_dead)
         return -1;
     radeon_cp_flush();
+    if ((int32_t)(radeon_rd(RADEON_GUI_SCRATCH_REG1) - f) >= 0)
+        return 0;
+    radeon_cp_waits++;                          /* (DGL_STATS: the waits for the chip, room's and these) */
     while ((int32_t)(radeon_rd(RADEON_GUI_SCRATCH_REG1) - f) < 0)
         if (sys_time_us() - t0 > timeout_us) {
             if (timeout_us >= 500000u)
                 radeon_stalled = 1;
             return -1;
         }
+    radeon_cp_wait_us += sys_time_us() - t0;
     return 0;
 }

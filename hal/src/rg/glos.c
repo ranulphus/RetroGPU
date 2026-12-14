@@ -122,8 +122,15 @@ void *rg_glos_ptr(unsigned linear)      /* a linear address GLOS gave, as a near
     return (void *)(linear + __djgpp_conventional_base);
 }
 
+static RG_COLD void gpu_take(void) { rg_glos_call(GLOS_DRAW_GPU_LOCK, 0); }
+
+#elif defined(RG_GLOS_CALLS)    /* a host test's fake GLOS (rg/glos.h): GLOS's calls are the test's */
+
+static RG_COLD void gpu_take(void) { rg_glos_call(GLOS_DRAW_GPU_LOCK, 0); }
+
 #else   /* the rig and the host: no GLOS */
 
+static RG_COLD void gpu_take(void) { }  /* (the host's tests hold the page's `held` themselves) */
 int rg_glos_call(unsigned fn, void *s) { (void)fn; (void)s; return -1; }
 unsigned rg_glos_caps(void) { return 0; }
 int rg_glos_present(void) { return 0; }
@@ -133,3 +140,32 @@ int rg_glos_win_create(void *w, unsigned glos_flags, int *full) { (void)w; (void
 void *rg_glos_ptr(unsigned linear) { (void)linear; return NULL; }
 
 #endif
+
+/* The lock for any device (rg/device.h; the windowed-GL plan, W0): the steps of the Matrox window's slow path
+ * (mga_glos.c's rg_mga_glos_slow, which stays as it is), with the device's own resync in engine_resync's place. Cold:
+ * RG_GPU_ENTER inlines the fast test. */
+RG_COLD void rg_gpu_attach(volatile unsigned *held, volatile unsigned *lost, volatile unsigned *quiet,
+                           volatile void *share, void (*resync)(void))
+{
+    rg_lock.share = share;
+    rg_lock.held = held;
+    rg_lock.lost = lost;
+    rg_lock.quiet = quiet;
+    rg_lock.seen = *lost - 1u;                  /* (resynchronised before the first use) */
+    rg_lock.slow = rg_gpu_slow;
+    rg_lock.resync = resync;
+}
+
+RG_COLD void rg_gpu_slow(void)
+{
+    if (!*rg_lock.held)
+        gpu_take();
+    if (*rg_lock.lost != rg_lock.seen) {
+        rg_lock.seen = *rg_lock.lost;
+        rg_lock.resyncs++;
+        if (rg_lock.resync)
+            rg_lock.resync();                   /* nothing the device knew of the registers holds */
+        if (rg_lock.on_lost)
+            rg_lock.on_lost();
+    }
+}

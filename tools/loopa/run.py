@@ -297,8 +297,11 @@ def config_text(a, serial, cimg, bootimg, extra_hdd, tail=""):
         "@DYNAREC@": str(getattr(a, "dynarec", 1)),
         # COM2 (--com2) is 86Box's named-pipe device on the bridge's pty.
         "@COM2@": "1\nserial2_device = pipe" if getattr(a, "com2", False) else "0",
-        # LPT1 is there only for --net plip: 86Box's PLIP device, a network card on a parallel port.
-        "@LPT1@": "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
+        # LPT1: for --net plip (86Box's PLIP device, a network card on a parallel port), or --lpt1 DEVICE (GLOS's
+        # printing: text_prt, 86Box's Generic Text Printer, whose pages are kept in the run's printer/; none, the port
+        # with nothing on it); else no LPT1 at all.
+        "@LPT1@": ("1\nlpt1_device = %s" % a.lpt1 if a.lpt1 != "none" else "1") if getattr(a, "lpt1", None)
+                  else "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
         # Sections appended at the end: the network card (--net), COM2's pipe.
         "@TAIL@": tail,
         "@RENDERER@": "sdl_software",
@@ -351,17 +354,16 @@ def run_bat_lines(a, exe_name, game):
     else:
         run_lines = ["SET PATH=C:\\HX;A:\\FREEDOS\\BIN"]
     run_lines += ["C:", "CD \\TEST", "SERSAY HX-BOOT loop=A test=%s" % a.name]
-    wrap = (getattr(a, "wrap", "") + " ") if getattr(a, "wrap", "") else ""
     if a.mouse != "none":
         run_lines += ["CTMOUSE"]
     run_lines += a.pre
     if a.cmd:
         run_lines += a.cmd
     elif game:
-        run_lines += ["D:", "CD \\" + game["cwd"]] + [wrap + l + (" " + a.args if a.args else "") for l in game["run"]]
+        run_lines += ["D:", "CD \\" + game["cwd"]] + [l + (" " + a.args if a.args else "") for l in game["run"]]
         run_lines += ["C:", "SERSAY HX-GAME-EXIT"]
     else:
-        run_lines += ["%sC:\\TEST\\%s %s" % (wrap, exe_name, a.args or "")]
+        run_lines += ["C:\\TEST\\%s %s" % (exe_name, a.args or "")]
     run_lines += ["VMODE", "SERSAY HX-EXIT program returned without ending the run",
                   "UTEXIT 124"]
     return run_lines
@@ -438,18 +440,22 @@ def game_disk(a, vm, tmp):
         return None, None, ""
     game = json.load(open(a.games_file))[a.game]
     fix = os.environ.get("FIXTURES_DIR", os.path.join(CACHE, "fixtures"))
-    # The D: image's size comes from the game (63 x 16 x cylinders, at most 1023:
-    # the BIOS CHS limit, about 504 MB).
+    # The D: image's size comes from the game (63 x 16 x cylinders). Up to 1023 cylinders (the BIOS CHS limit, about
+    # 504 MB) mkimage.sh makes it; past that, mkimage-lba.sh: the same size in cylinders of 255 heads (at most 2 GB),
+    # a FAT16 LBA partition (0Eh) the BIOS's INT 13h extensions read.
     cyl = int(game.get("cylinders", 406))
-    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh"), a.game,
-                               os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
+    heads = 16
+    if cyl > 1023:
+        heads, cyl = 255, -(-cyl * 16 // 255)
+    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh" if heads == 16 else "tools/games/mkimage-lba.sh"),
+                               a.game, os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
                               check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
     gimg = os.path.join(vm, "game.img")
     sh(["cp", "--sparse=always", gimg_src, gimg])
     if a.sound is None:
         a.sound = game.get("sound", "")
-    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, 16, %d, 0, ide\nhdd_02_fn = %s\n"
-                                        "hdd_02_ide_channel = 0:1\n" % (cyl, gimg))
+    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, %d, %d, 0, ide\nhdd_02_fn = %s\n"
+                                        "hdd_02_ide_channel = 0:1\n" % (heads, cyl, gimg))
 
 
 def scratch_cyls(mb):
@@ -588,14 +594,15 @@ def run(a):
         if a.joystick != "none":
             env["BOX86_VJOY"] = "1"             # local patch 0105: the monitor's "joy" command
         if a.wav:
-            # 86Box plays through OpenAL Soft: its wave backend writes what the
-            # guest's sound card produced. 86Box does not run in step with the
-            # wall clock, so the file shows the right sounds with gaps, not
-            # exact timing.
+            # Local patch 0143: 86Box writes OUT/audio.wav itself (BOX86_WAV), every source's sound mixed in the
+            # machine's own time, so the file keeps the guest's timing however far the emulation falls behind the
+            # wall clock (a loaded host: FifthWheel's music and sb16 checks, 2026-12-14). OpenAL Soft's wave
+            # backend, which follows the wall clock, still writes OUT/audio-wallclock.wav: an emulator without
+            # 0143 leaves only that one, which becomes OUT/audio.wav after the run, as before.
             conf = os.path.join(vm, "alsoft.conf")
             open(conf, "w").write("[general]\ndrivers = wave\nsample-type = int16\n[wave]\nfile = %s\n"
-                                  % os.path.join(out, "audio.wav"))
-            env.update(ALSOFT_CONF=conf, ALSOFT_DRIVERS="wave")
+                                  % os.path.join(out, "audio-wallclock.wav"))
+            env.update(ALSOFT_CONF=conf, ALSOFT_DRIVERS="wave", BOX86_WAV=os.path.join(out, "audio.wav"))
         t0 = time.time()
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=errf, stderr=errf, env=env)
         last_size, last_change, status, done_at = 0, time.time(), None, None
@@ -755,6 +762,15 @@ def run(a):
             bridge.stop()
         result["elapsed_s"] = round(time.time() - t0, 1)
         result["box_exit"] = p.returncode
+        if a.wav:                               # (0143's file, else the wall clock's as before 0143)
+            wav, wall = os.path.join(out, "audio.wav"), os.path.join(out, "audio-wallclock.wav")
+            if os.path.exists(wav) and os.path.getsize(wav) > 44:
+                result["wav"] = "emulated"
+                if os.path.exists(wall) and not os.environ.get("LOOPA_WAV_WALLCLOCK"):
+                    os.remove(wall)
+            elif os.path.exists(wall):
+                os.replace(wall, wav)
+                result["wav"] = "wallclock"
         text = open(serial, "rb").read().decode("latin-1")
         info = parse_serial(text)
         result.update(info)
@@ -810,6 +826,9 @@ def run(a):
         if os.path.isdir(shots):
             for i, fn in enumerate(sorted(os.listdir(shots))):
                 shutil.copyfile(os.path.join(shots, fn), os.path.join(out, "screen-%d%s" % (i, os.path.splitext(fn)[1])))
+        pages = os.path.join(vm, "printer")     # (--lpt1 text_prt: the Generic Text Printer's pages, a file each)
+        if os.path.isdir(pages):
+            shutil.copytree(pages, os.path.join(out, "printer"), dirs_exist_ok=True)
         if not a.keep_vm:
             shutil.rmtree(vm, ignore_errors=True)
     finally:
@@ -863,7 +882,8 @@ def main():
                     "default 4axis_4button when --keys has joy items), driven by the monitor's joy command "
                     "(local patch 0105) through SECONDS:joy:axis:N:VALUE (-32767..32767) and SECONDS:joy:button:N:0|1")
     ap.add_argument("--wav", action="store_true", help="record the sound card's output to OUT/audio.wav "
-                    "(OpenAL Soft's wave backend; use with --sound)")
+                    "in the machine's own time (local patch 0143; use with --sound; LOOPA_WAV_WALLCLOCK=1 also "
+                    "keeps OpenAL Soft's wall-clock recording, OUT/audio-wallclock.wav)")
     ap.add_argument("--mouse", default="none", help="86Box mouse (none, ps2, msserial); any but none also "
                     "loads CuteMouse (C:\\HX\\CTMOUSE.EXE) before the test")
     ap.add_argument("--shots", default="", help="comma list of SECONDS after HX-BOOT to screenshot")
@@ -882,6 +902,8 @@ def main():
                     help="bf6 (Pentium II 350, the default), 486dx2 (i486DX2-66, no CR4) or 486dx4 "
                     "(iDX4-100, VME/PVI), both on a Shuttle HOT-433A")
     ap.add_argument("--sound", default=None)
+    ap.add_argument("--lpt1", metavar="DEVICE", help="LPT1 with 86Box's DEVICE on it: text_prt (the Generic Text "
+                    "Printer: its pages kept in the run's printer/), none (the port alone)")
     ap.add_argument("--net", choices=sorted(hostio.NICS), help="network card on SLiRP user networking "
                     "(ne2k is ISA at 300h, IRQ 10)")
     ap.add_argument("--net-switch", metavar="NAME", help="--net's card on 86Box's local network switch NAME "
@@ -904,13 +926,10 @@ def main():
                     "ssh_steps and OUT/ssh.log; a failed step fails the job")
     ap.add_argument("--ssh-key", metavar="FILE", help="the private key for --ssh-steps")
     ap.add_argument("--ssh-user", default="glos", help="the user for --ssh-steps")
-    ap.add_argument("--wrap", default="", help="prefix for the program's command line in RUN.BAT "
-                    "(e.g. C:\\GLOS\\GLOS.EXE /RUN), for --exe and --game jobs")
     ap.add_argument("--dynarec", type=int, choices=(0, 1), default=1, help="86Box's dynamic recompiler")
     ap.add_argument("--boot-cfg", choices=["default"] + sorted(d[4:] for d in os.listdir(HERE) if d.startswith("dos-")),
                     default="default", help="boot floppy variant: default (FreeDOS 1.4, no XMS driver), himemx "
-                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB), glosshell, "
-                    "glosshell-himemx and glosshell-umbpci (GLOS as the shell, from C:\\TEST\\GLOS.EXE); "
+                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB); "
                     "tools/loopa/mkgolden-variant.sh")
     ap.add_argument("--timeout", type=float, default=float(os.environ.get("LOOPA_TIMEOUT", 300)))
     ap.add_argument("--idle", type=float, default=float(os.environ.get("LOOPA_IDLE", 60)))

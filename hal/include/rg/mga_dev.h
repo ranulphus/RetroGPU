@@ -26,6 +26,11 @@ typedef struct {
     rg_open  hooks;                       /* the user's hooks, from open */
 } rg_mga_state;
 extern rg_mga_state rg_mga;
+/* 1: triangles set up by the CPU, no WARP and no DMA ring (the back end's install reads it): in every GLOS window but
+ * the present path's whose engine GLOS leaves the program's (glos_gpu's engine OWNED, the windowed-GL plan's W1b),
+ * where GLOS doesn't take the engine at the program's safe points and work queued in the rings stays the program's;
+ * 0 full screen. Set by the window's open (mga_glwin.c), 0 again at its close. */
+extern int rg_mga_cpu_setup;
 
 uint32_t rg_mga_color_off(int front);    /* VRAM offset of the shown (1) or hidden (0) colour buffer */
 int      rg_mga_pitch_for(int width);    /* pixels, the engine's rules: a multiple of 32, at most 4096; 0 too wide */

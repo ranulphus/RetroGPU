@@ -1007,10 +1007,11 @@ static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
             dgl_gl_error(GL_INVALID_ENUM);
             return 0;
         }
-    } else if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE || !dgl_format_bytes(format)) {
+    } else if (!dgl_tex_target_ok(target) || !dgl_format_bytes(format)) {
         dgl_gl_error(GL_INVALID_ENUM);
         return 0;
-    }
+    } else if (type != GL_UNSIGNED_BYTE && !dgl_px_upload_ok(format, type))
+        return 0;                               /* (GL 1.2's packed types with their formats: pixpack.c) */
     if (level < 0 || level >= DGL_MAX_LEVELS || (target == GL_TEXTURE_RECTANGLE_ARB && level != 0)) {
         dgl_gl_error(GL_INVALID_VALUE);
         return 0;
@@ -1018,11 +1019,16 @@ static int check_upload(GLenum target, GLint level, GLenum format, GLenum type)
     return 1;
 }
 
-/* Copy client rows (with GL_UNPACK_ALIGNMENT) into RGBA8. */
-static void unpack(GLenum format, const void *pixels, int w, int h, unsigned char *dst, int dst_stride, int ifc)
+/* Copy client rows (with GL_UNPACK_ALIGNMENT) into RGBA8 (a packed type's: pixpack.c). */
+static void unpack(GLenum format, GLenum type, const void *pixels, int w, int h, unsigned char *dst, int dst_stride,
+                   int ifc)
 {
     int bytes = dgl_format_bytes(format), y;
     int stride = (w * bytes + dgl_gl.unpack_align - 1) / dgl_gl.unpack_align * dgl_gl.unpack_align;
+    if (type != GL_UNSIGNED_BYTE) {
+        dgl_px_unpack_rows(format, type, pixels, w, h, dst, dst_stride, ifc);
+        return;
+    }
     for (y = 0; y < h; y++) {
         unsigned char *d = dst + (size_t)y * dst_stride;
         if ((y & 15) == 15)
@@ -1197,7 +1203,7 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
             unpack_depth(type, pixels, w, h, (uint32_t *)L->rgba, w, dgl_depth_bits(internalformat));
     } else {
         if (pixels)
-            unpack(format, pixels, w, h, L->rgba, w * 4, ifc);
+            unpack(format, type, pixels, w, h, L->rgba, w * 4, ifc);
         else
             dgl_apply_ifmt(ifc, L->rgba, (long)w * h);   /* undefined texels: at least the right class */
         dgl_level_compact(L);                       /* (held as the back end allows: texstore.c) */
@@ -1265,7 +1271,7 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
                 dgl_gl_error(GL_OUT_OF_MEMORY);
                 return;
             }
-            unpack(format, pixels, w, h, L->rgba + ((size_t)y * L->w + x) * 4, L->w * 4, L->ifc);
+            unpack(format, type, pixels, w, h, L->rgba + ((size_t)y * L->w + x) * 4, L->w * 4, L->ifc);
             dgl_level_compact(L);
             shadow_add(L);
             t->dirty = 1;
@@ -1310,7 +1316,7 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
                 dgl_gl_error(GL_OUT_OF_MEMORY);
                 return;
             }
-            unpack(format, pixels, w, h, buf, w * 4, L->ifc);
+            unpack(format, type, pixels, w, h, buf, w * 4, L->ifc);
             shadow_sub(L);
             dgl_level_store_rows(L, buf, x, y, w, h, caps.sub_narrow && !t->dirty, box);
             shadow_add(L);
@@ -1322,14 +1328,14 @@ void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsi
             }
             x = box[0], y = box[1], w = box[2] - box[0] + 1, h = box[3] - box[1] + 1;
         } else if (caps.sub_narrow && n && n <= tmp_n && !t->dirty) {
-            unpack(format, pixels, w, h, (unsigned char *)tmp, w * 4, L->ifc);
+            unpack(format, type, pixels, w, h, (unsigned char *)tmp, w * 4, L->ifc);
             narrow_rect(L, tmp, &x, &y, &w, &h);
             if (!w) {
                 FT_END();
                 return;                         /* (every texel as it was: nothing to tell the back end) */
             }
         } else {
-            unpack(format, pixels, w, h, L->rgba + ((size_t)y * L->w + x) * 4, L->w * 4, L->ifc);
+            unpack(format, type, pixels, w, h, L->rgba + ((size_t)y * L->w + x) * 4, L->w * 4, L->ifc);
         }
     }
     if (w && h && !dgl_be->tex_sub(t, level, x, y, w, h)) {

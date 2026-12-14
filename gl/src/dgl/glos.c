@@ -18,9 +18,15 @@
  * (dglInit asks dgl_glos_want). */
 __attribute__((used)) char __dgl_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
 
+/* (Its environment variable's name beside the clock's strings, after the code: DJGPP's strings are .text's, and
+   this file's .text keeps its size with the clock's call below, so the code after it keeps its addresses.) */
+static const char fullscreen_env[] __attribute__((section(".text.clockro"))) = "DGL_FULLSCREEN";
+
 int dgl_glos_want(void)
 {
-    const char *e = getenv("DGL_FULLSCREEN");
+    const char *e = getenv(fullscreen_env);
+    dgl_clock_start();                  /* (dglEnumModes' and dglInit's first step: the clock measured before any
+                                           window's GPU lock, clock.c) */
     if (e && *e && *e != '0')
         return 0;
     return rg_window_device() != NULL;

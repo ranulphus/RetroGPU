@@ -4,6 +4,23 @@
 #include "rg/device.h"
 #if defined(__DJGPP__) && !defined(DGL_RIG)
 #include <glos/api2.h>                  /* (GLOS's numbers and structures, from its checkout) */
+#elif defined(RG_GLOS_FAKE) && defined(__has_include)
+/* A host test's fake GLOS (tests/unit/test_glwin.c: GLOS's calls are the test's): GLOS's header when its checkout is
+   there (the dev container mounts it: tools/regress.sh's tests-host), the GLOS paths built against it. */
+#  if __has_include(<glos/api2.h>)
+#    include <glos/api2.h>
+#  endif
+#endif
+/* The paths that call GLOS: DJGPP's (not Loop C's rig), and a host test's fake GLOS. */
+#if (defined(__DJGPP__) && !defined(DGL_RIG)) || (defined(RG_GLOS_FAKE) && defined(GLOS_MAJOR))
+#  define RG_GLOS_CALLS 1
+#endif
+/* A pointer as GLOS takes one in a structure (an offset in DS, DJGPP's near pointer); the fake GLOS's own token. */
+#if defined(__DJGPP__) && !defined(DGL_RIG)
+#  define RG_GLOS_DS(p) ((unsigned)(uintptr_t)(p))
+#elif defined(RG_GLOS_CALLS)
+unsigned rg_glos_ds(const void *p);
+#  define RG_GLOS_DS(p) rg_glos_ds(p)
 #endif
 
 int      rg_glos_call(unsigned fn, void *s);    /* an API 2.0 call: 0, or GLOS's error */

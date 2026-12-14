@@ -68,7 +68,11 @@ void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum ty
             }
         return;
     }
-    if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (!dgl_tex_target_ok(target) || type != GL_UNSIGNED_BYTE) {
+        dgl_px_get_tex_image(target, level, format, type, pixels);     /* (GL 1.2's packed types: pixpack.c; and the
+                                                                         * error for a target or type not taken) */
+        return;
+    }
     if (level < 0 || level >= DGL_MAX_LEVELS) { dgl_gl_error(GL_INVALID_VALUE); return; }
     switch (format) {
     case GL_RGBA: case GL_BGRA_EXT: bpp = 4; break;

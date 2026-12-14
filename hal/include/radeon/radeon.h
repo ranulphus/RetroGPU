@@ -32,6 +32,8 @@ extern int radeon_dead;
  * its next clear) and clears it. A program that only waited, its frames crawling, left the card stuck once. */
 extern int radeon_stalled;
 extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a second: nothing more queued) */
+extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for the chip so far, for room in the ring
+                                                       * and for fences, and their time: DGL_STATS's measure) */
 
 /* The R100 family's chips differ in these (Mesa's radeon_screen.c, the DRM's radeon_cp.c, X.org's radeon_driver.c):
  *   - the first Radeon (R100, the 7200: 5144-5147) and the RV200 (the 7500: 5157, 5158) have a transform and
@@ -70,6 +72,89 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
 #define RADEON_RV530            4096u   /* (D10b) with RADEON_R500: the RV530s (the X1650 Pro), whose occlusion counts come
                                          * from their Z pipes by FG_ZBREG_DEST (Mesa's rv530_emit_query_end_*_z) */
 
+/* The chips the layer drives (vendor 1002): X(device ID, RADEON_* flags, name) each, for chip.c's table and for code
+ * without the layer (GLOS's kernel: rg/vramres.h). */
+#define RADEON_CHIP_LIST(X) \
+    X(0x5144, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)") \
+    X(0x5145, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)") \
+    X(0x5146, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)") \
+    X(0x5147, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)") \
+    X(0x5157, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)") \
+    X(0x5158, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)") \
+    /* (the M7: the RV200 as a laptop's, family RV200 with the mobility flag in xf86-video-ati's chipinfo; the T42's \
+       is a 4C57) */ \
+    X(0x4C57, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon Mobility 7500 (M7)") \
+    X(0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)") \
+    X(0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)") \
+    X(0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)") \
+    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h; the P3's is a 5961 (2026-12-04): tiled Z, no HiZ, no PLL \
+       errata (the R200 plan). Its transform engine is r200tcl.c's behind tcl.c (the R200 T&L plan: DOS-GL's \
+       conformance 50/50 through it at 16 and 32 bits, default and forced, the P3, 2026-12-06)) */ \
+    X(0x5960, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9250 (RV280)") \
+    X(0x5961, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)") \
+    X(0x5962, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)") \
+    X(0x5964, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 SE (RV280)") \
+    X(0x5965, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)") \
+    X(0x4C6E, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)") \
+    X(0x5C61, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)") \
+    X(0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)") \
+    /* (the R300 family's RV350, AGP, xf86-video-ati's radeon_chipinfo_gen.h: the 9600s, and the mobility parts (M10, \
+       M11) of which the nc6000's is a 4E50: its own PCI GART (AIC), not PCIe's, cp.c; D6) */ \
+    X(0x4150, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
+    X(0x4151, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
+    X(0x4152, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
+    X(0x4153, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9550 (RV350)") \
+    X(0x4154, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)") \
+    X(0x4155, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
+    X(0x4156, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)") \
+    X(0x4E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E51, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E52, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9500/9600 (M11, RV350)") \
+    X(0x4E53, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL Mobility T2 (M10, RV350)") \
+    X(0x4E56, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M11, RV350)") \
+    /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63; Linux's RV380 family, \
+       hence FORCE_VAP) */ \
+    X(0x5B60, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 (RV370)") \
+    X(0x5B62, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV370)") \
+    X(0x5B63, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 / X1050 (RV370)") \
+    X(0x5B64, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3100 (RV370)") \
+    X(0x5B65, RADEON_R300 | RADEON_FORCE_VAP, "FireMV 2200 (RV370)") \
+    X(0x3E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV380)") \
+    X(0x3E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3200 (RV380)") \
+    /* (the R400 family's PCIe RV410, xf86-video-ati's list: bench H's X700 Pro, its own ID confirmed by DPROBE) */ \
+    X(0x5E48, RADEON_R300 | RADEON_R420, "FireGL V5000 (RV410)") \
+    X(0x5E4A, RADEON_R300 | RADEON_R420, "Radeon X700 XT (RV410)") \
+    X(0x5E4B, RADEON_R300 | RADEON_R420, "Radeon X700 Pro (RV410)") \
+    X(0x5E4C, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)") \
+    X(0x5E4D, RADEON_R300 | RADEON_R420, "Radeon X700 (RV410)") \
+    X(0x5E4F, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)") \
+    /* (the RV530s: xf86-video-ati's ati_pciids_gen.h; athlon64's is a 71C6, docs/radeon.md's R500 part) */ \
+    X(0x71C0, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)") \
+    X(0x71C2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)") \
+    X(0x71C4, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V5200 (RV530)") \
+    X(0x71C5, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)") \
+    X(0x71C6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1650 Pro (RV530)") \
+    X(0x71CE, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 Pro / X1300 XT (RV530)") \
+    X(0x71D2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V3400 (RV530)") \
+    X(0x71D6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1700 (RV530)")
+
+/* The memory's size (radeon_map's): CONFIG_MEMSIZE when it is sane, else a guess, then at most the CPU's window onto
+ * it (CONFIG_APER_SIZE) */
+#define RADEON_VRAM_SANE(v)  ((v) >= (1u << 20) && (v) <= (512u << 20))
+#define RADEON_VRAM_GUESS    (32u << 20)
+/* What the layer puts at the top of that memory, kept off its heap and out of GLOS's lending (rg_vram_reserved): the
+ * R500's AVIVO cursor image, the window's last 16 KB on a 4 KB boundary (cursor.c: radeon.vram_bytes ends below it);
+ * the PCIe GART's table, one page 64 KB below the end of radeon.vram_bytes (cp.c, the R300 family on PCI Express:
+ * Linux 2.6.29 refuses PCIe with the table elsewhere); the card-dead marker, CONFIG_MEMSIZE's last 16 bytes when that
+ * is 1-256 MB (radeon_dead_marker_off: its page kept off the device's heap). */
+#define RADEON_R500_CURSOR_BYTES 16384u
+#define RADEON_R500_CURSOR_OFF(vram) (((vram) - RADEON_R500_CURSOR_BYTES) & ~4095u)
+#define RADEON_GART_TABLE_BYTES  4096u      /* (1024 entries: the GART's 4 MB of pages) */
+#define RADEON_GART_TABLE_OFF(vram_bytes) (((vram_bytes) - 65536u) & ~4095u)
+#define RADEON_DEAD_MARKER_BYTES 16u
+#define RADEON_DEAD_MARKER_MAX   (256u << 20)
+
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
 int  radeon_map(void);                  /* 0: registers and framebuffer mapped, the memory size read */
@@ -97,6 +182,10 @@ int  radeon_list_modes(radeon_mode *out, int max);
 int  radeon_find_mode(int w, int h, int bpp, radeon_mode *out);
 /* The mode set by the BIOS with its linear window, then the 2D engine reset and set up for it: 0, or -1. */
 int  radeon_set_mode(const radeon_mode *m);
+/* ... its second half alone (radeon_accel.c's RADEONEngineInit and -Restore: a soft reset, the default surface at
+ * pitch_bytes, the widest scissors, the master control's defaults, every plane written): an engine that was someone
+ * else's set up again without a mode set (the device's resync, GLOS's lock). Cold. */
+void radeon_engine_setup(int bpp, int pitch_bytes);
 void radeon_text_mode(void);             /* (none with the engine dead: radeon_dead set, the screen as it is) */
 uint32_t radeon_dead_marker_off(void);   /* (the card-dead marker's offset in the frame buffer for GLOS; 0 none) */
 void radeon_mark_dead(uint32_t reason);  /* (the marker written: DOS-GL gave up on the card and set no mode) */

@@ -104,11 +104,23 @@ typedef struct {
     volatile void *share;
     void (*slow)(void);                   /* the device's: take the lock, resync */
     void (*on_lost)(void);                /* the user's: its state written again */
+    void (*resync)(void);                 /* (2026-12-12) rg_gpu_slow's: the device's resync hook (rg_win_hooks) */
 } rg_gpu_lock;
 extern rg_gpu_lock rg_lock;
 #define RG_GPU_ENTER() do { if (rg_lock.on) { *rg_lock.quiet = 0; \
                                 if (!*rg_lock.held || *rg_lock.lost != rg_lock.seen) rg_lock.slow(); } } while (0)
 #define RG_GPU_QUIET() do { if (rg_lock.on) *rg_lock.quiet = 1; } while (0)
+/* The lock for any device (glos.c; the windowed-GL plan's W0): rg_gpu_attach points rg_lock at GLOS's shared page
+ * (struct glos_gpu_share's held, lost and quiet; share: the page itself), with rg_gpu_slow as the slow path and the
+ * device's resync hook, the first RG_GPU_ENTER resynchronising (seen one behind lost); the caller sets rg_lock.on once
+ * its window is open, as mga_glos.c does. rg_gpu_slow: GLOS_DRAW_GPU_LOCK when the page says the engine isn't the
+ * program's; then, if `lost` moved (someone else had the engine since), seen catches up, resyncs counts it, the
+ * device's resync runs (its ring, objects and 2D state set up again) and the user's on_lost (GL's state written
+ * again). The Matrox window keeps its own slow path (mga_glos.c: the same steps with engine_resync), byte for byte as
+ * before. */
+void rg_gpu_attach(volatile unsigned *held, volatile unsigned *lost, volatile unsigned *quiet, volatile void *share,
+                   void (*resync)(void));
+void rg_gpu_slow(void);
 
 typedef struct {
     uint32_t vram_bytes;            /* all of it */
@@ -127,6 +139,34 @@ typedef struct {
 enum { RG_SURF_FRONT, RG_SURF_BACK };   /* the open context's colour buffers: shown, hidden */
 #define RG_MONO_TRANSPARENT 1           /* mono: a clear bit leaves the pixel as it is */
 
+/* The desktop's screen as a GLOS window's present sees it (the windowed-GL plan: the program presents its own frames,
+ * GLOS's DRAW_PRESENT_BEGIN giving the screen and the window's visible rectangles): where its first pixel is in the
+ * card's memory, its pitch, its size, and its format as GLOS's struct glos_format gives it (bits a pixel, each
+ * colour's lowest bit and width). base: the screen's first pixel as the CPU sees it (the VRAM view GLOS maps), for
+ * the memory device's CPU copy; NULL where there is none. */
+typedef struct {
+    uint32_t off;
+    int pitch_bytes;
+    int width, height;
+    unsigned bpp;
+    uint8_t rpos, rsize, gpos, gsize, bpos, bsize;
+    volatile uint8_t *base;
+} rg_screen;
+/* present_copy's answers: 0, or one of these, after which the caller shows the window by the software path */
+#define RG_PRESENT_EFORMAT (-1)         /* the screen's format isn't the source's (565 at 16 bits, x888 at 32 only) */
+#define RG_PRESENT_EALIGN  (-2)         /* an offset or a pitch the family's 2D engine can't take (its rule) */
+#define RG_PRESENT_ERANGE  (-3)         /* a coordinate past the engine's reach */
+#define RG_PRESENT_ESTATE  (-4)         /* the device isn't open, or its engine is dead */
+#define RG_PRESENT_FENCE_US 50000u      /* present_fence's bound: well inside GLOS's limit on a present (~100 ms) */
+/* rgpresent.c, for every device's present_copy: 0 when src and dst have the same format, 565 at 16 bits or x888 at
+ * 32 (dst's channels as glos_format's: R 11/5 G 5/6 B 0/5; R 16/8 G 8/8 B 0/8), else RG_PRESENT_EFORMAT (a 555 or
+ * 8-bit desktop, a BGR one, a 24-bit one). rg_present_trim: the copy of src's (*x, *y, *w, *h) to dst's (*dx, *dy)
+ * trimmed to both, the source and the destination moving together; 0 when nothing is left. */
+int rg_present_format(const rg_surface *src, const rg_screen *dst);
+int rg_present_trim(const rg_surface *src, const rg_screen *dst, int *x, int *y, int *w, int *h, int *dx, int *dy);
+/* Code the hot paths don't run (each device's present and resync): mga/types.h's MGA_COLD, after all other code. */
+#define RG_COLD MGA_COLD
+
 /* What a swap disturbed, for its user to write again: the drawing target
  * (the engine's buffer and its access register), or the engine's drawing
  * state too (texture, blend and mask registers: a scaled present draws). */
@@ -140,6 +180,33 @@ void rg_choose_reset(void);             /* (the unit tests': the stop forgotten)
 #define RG_SWAP_ENGINE 2
 
 #define RG_DEV_BY_NAME 1u           /* chosen only when named (DGL_DEVICE): the memory device */
+
+/* A GLOS window the program presents itself (the windowed-GL plan, "the app presents its own frames", 2026-12-12; W0:
+ * the hooks, not yet called on a card): at each swap the program asks GLOS for the window's visible rectangles and the
+ * screen (DRAW_PRESENT_BEGIN), copies its back buffer into the screen with its card's 2D engine, waits for the copies,
+ * and lets GLOS go on (DRAW_PRESENT_END). A device's hooks for it, reached by rg_device.win (a table of their own: the
+ * device tables are read-only data, which DJGPP's COFF puts in .text, and three more pointers in each would have moved
+ * the code after them; this one is in the cold section, MGA_COLD_DATA). */
+typedef struct rg_win_hooks {
+    /* The engine was someone else's since the program last used it (GLOS's lock: rg_lock's `lost` moved; rg_gpu_slow
+     * calls it, before the user's on_lost): nothing the device believed of the registers holds, and a session may have
+     * reset the engine (GLOS's settle, rg/settle.h). Its command ring or queue, its objects and its 2D state are set up
+     * again as its open set them, without a mode set; the drawing back end's own state is the user's to write again
+     * (on_lost). NULL: nothing to set up. */
+    void (*resync)(void);
+    /* src's (x, y, w, h) copied to the screen dst at (dx, dy) by the device's 2D engine, queued, not waited for: one
+     * of the window's visible rectangles, nothing written outside it on the screen; trimmed to src and to the screen.
+     * Same format only (rg_present_format: 565 to 565, x888 to x888), and offsets and pitches the family's engine can
+     * address (its rule at its present_copy). 0, or an RG_PRESENT_E code, after which the caller shows the window the
+     * software way. It changes the 2D target and clip, as target() does, and what RG_SWAP_TARGET names on the devices
+     * whose 2D and 3D share one target: the caller's swap answers RG_SWAP_TARGET. src is one of the device's own
+     * surfaces (surface()); the memory device copies its shown buffer by the CPU into dst->base. */
+    int  (*present_copy)(const rg_surface *src, const rg_screen *dst, int x, int y, int w, int h, int dx, int dy);
+    /* Every copy present_copy queued done and in memory (the engine idle, its caches flushed), within
+     * RG_PRESENT_FENCE_US: 0, or -1. Exact and cheap after a finished frame: the caller waits for the frame's drawing
+     * before GLOS's DRAW_PRESENT_BEGIN, and queues only the copies inside it. */
+    int  (*present_fence)(void);
+} rg_win_hooks;
 
 typedef struct rg_device {
     const char *name;               /* DGL_DEVICE's: "mga", "virge", "mem" */
@@ -207,6 +274,10 @@ typedef struct rg_device {
     void (*info)(rg_info *i);
     void (*stats)(rg_stats *s);
     void (*crash)(void);                            /* the fault report's device lines (DGL_ERR's) */
+
+    /* A GLOS window the program presents itself (rg_win_hooks, above): NULL where the device has none (the ViRGE's,
+     * the VBE one's), whose windows stay software ones. */
+    const struct rg_win_hooks *win;
 } rg_device;
 
 /* device.c: the devices built in, and the choice. */
@@ -268,5 +339,8 @@ extern const rg_device rg_savage_device;    /* (the S3 Savage4: hal/src/rg/savag
 extern const rg_device rg_pm2_device;       /* (the 3Dlabs Permedia 2: hal/src/rg/pm2.c, docs/permedia2.md PM3) */
 extern const rg_device rg_mga_device, rg_virge_device, rg_tnt2_device, rg_r128_device, rg_radeon_device, rg_vbe_device,
                        rg_mem_device;
+/* The devices' window hooks (hal/src/rg/win_*.c, each a file of its own: added to a device's own file they changed the
+ * order GCC put its functions in) */
+extern const rg_win_hooks rg_mga_win, rg_tnt2_win, rg_r128_win, rg_radeon_win, rg_savage_win, rg_mem_win;
 
 #endif

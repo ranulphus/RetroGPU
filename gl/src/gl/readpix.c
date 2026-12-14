@@ -82,7 +82,10 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format
         free(d);
         return;
     }
-    if (type != GL_UNSIGNED_BYTE) { dgl_gl_error(GL_INVALID_ENUM); return; }
+    if (type != GL_UNSIGNED_BYTE) {         /* (GL 1.2's packed types: read as bytes, then packed: pixpack.c) */
+        dgl_px_read_pixels(x, y, w, h, format, type, pixels);
+        return;
+    }
     switch (format) {
     case GL_RGBA: case GL_BGRA_EXT: bpp = 4; break;
     case GL_RGB: case GL_BGR_EXT: bpp = 3; break;

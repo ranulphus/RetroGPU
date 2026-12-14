@@ -43,11 +43,17 @@ card brings one. `make loopa-selftest` checks it with `JOYTEST.EXE`
 (`tests/shim/joytest.c`).
 
 `--wav` records the sound card's output to `out/<name>/audio.wav`: 86Box
-plays through OpenAL Soft, whose wave backend (`ALSOFT_DRIVERS=wave`, 16-bit)
-writes the file. The wave backend keeps wall-clock time and 86Box does not,
-so a recording has the guest's sounds with silences between them;
-`tools/loopa/wavcheck.py FILE --tone HZ [--max-gap MS]` looks for tones in
-the loud stretches. `make loopa-selftest` plays a 440 Hz tone with
+writes it itself (local patch 0143, `BOX86_WAV`), every source it plays (the
+card's PCM, the FM chip's music, CD audio, MIDI) mixed at the main source's
+rate in the machine's own time, so the file keeps the guest's timing however
+far the emulation falls behind the wall clock on a loaded host. (Before 0143
+the file was OpenAL Soft's wave backend's, which keeps wall-clock time: a guest
+86Box couldn't run at full speed came out stretched against its own clock,
+2026-12-14. That recording still goes to `audio-wallclock.wav`, kept with
+`LOOPA_WAV_WALLCLOCK=1`; an emulator without 0143 leaves only it, and run.py
+names it `audio.wav` as before.) result.json's `wav` says which: `emulated`
+or `wallclock`. `tools/loopa/wavcheck.py FILE --tone HZ [--max-gap MS]` looks
+for tones in the loud stretches. `make loopa-selftest` plays a 440 Hz tone with
 `SBBEEP.EXE` (`tests/shim/sbbeep.c`, the SB DAC in direct mode) under
 `--sound sb16`.
 
@@ -96,13 +102,11 @@ with `tools/loopa/ref/`. It needs no emulator; after a deliberate change,
 | `--card g200pci\|g400pci\|g450pci` | PCI versions of the G200, G400 and G450 (local patch 0116), for any profile. The G200 has Matrox's PCI BIOS (899-33) and the PCI device ID 0520h; the G400 and G450 have the same BIOSes and IDs as the AGP ones. Each has the memory of its AGP twin (`--g100-mb`, at least 16 MB on the G400 and G450). |
 | `--boot-cfg himemx` | A boot floppy with `DEVICE=HIMEMX.EXE` and `DOS=HIGH` (`tools/loopa/mkgolden-variant.sh`; HIMEMX pinned from the FreeDOS 1.4 repository). The default floppy and its key are untouched. `XMSINFO` reports the XMS driver and whether DOS is in the HMA. |
 | `--boot-cfg umbpci` | UMBs from the chipset's shadow RAM: HIMEMX, then `DEVICE=UMBPCI.SYS` (Uwe Sieber's UMBPCI 3.90, pinned in versions.mk and fetched into the cache: a test baseline only, never committed or shipped; it hands DOS its blocks through the XMS driver loaded before it, and with none only turns the shadow RAM on), and `DOS=HIGH,UMB`. UMBPCI knows the bf6's 440BX. `UMBINFO` reports DOS's upper memory blocks (`HX-UMB link= blocks= free= largest= first=`). GLOS's docs/upper-memory.md B1. |
-| `--boot-cfg glosshell`, `glosshell-himemx`, `glosshell-umbpci` | GLOS as the DOS shell: `SHELL=C:\TEST\GLOS.EXE /SHELL /P=A:\AUTOEXEC.BAT /E:2048`, without and with HIMEMX (FreeDOS ignores a `SHELL=` line much longer than this; GLOS finds `A:\FREEDOS\BIN\COMMAND.COM` itself). The job supplies `GLOS.EXE` and `GLOSK.BIN` in `C:\TEST` (`--file`); GLOS runs AUTOEXEC.BAT and so RUN.BAT. Used by GLOS's own tests. |
 | `--net CARD` | A network card on SLiRP (`ne2k` ISA at 300h IRQ 10, `ne2kpci`, `rtl8139c+`, `i82557`, `i82558`) with host TCP ports forwarded into the guest: `--net-fwd [HOST:]GUEST`, default guest port 22 on a free host port, recorded in `result.json`. `--net-dos` puts the Crynwr NE2000 packet driver and mTCP's DHCP and NC on C:. |
 | `--net-switch NAME`, `--net2 CARD:NAME` | `--net`'s card (or a second card, beside the first on SLiRP) on 86Box's local network switch `NAME` instead of SLiRP: the 86Boxes of one run that name the same switch are one Ethernet, with no DHCP server and no forwarded ports. `plip` on a switch is a LapLink cable between two emulated PCs (local patch 0128; the device takes every frame, as a cable does). |
 | `--com2` | COM2 on a pty (86Box's named-pipe device opens it directly) that run.py relays to a TCP port on 127.0.0.1 (`result.json` `com2_port`; the guest's output also goes to `com2.log`): the route for a gdb stub in the guest. |
 | `--tcp-send ANCHOR\|TARGET\|TEXT` | Once ANCHOR is on the serial line, connects to TARGET (`com2` or `net:GUESTPORT`), sends TEXT and CR LF, and keeps the reply in `tcp-N.txt`. |
 | `--ssh-steps FILE --ssh-key KEY` | SSH steps against the guest's forwarded port 22 (GLOS's agent; needs `--net`), run in order once 86Box starts: `wait TEXT` (on the serial line), `exec COMMAND` (output in `ssh-N.out`/`.err`), `expect rc N`, `expect out TEXT`, `expect err TEXT`, `put LOCAL REMOTE` and `get REMOTE LOCAL` (scp; LOCAL relative to the steps file and the output directory), `shot NAME` (`glos shot` into `NAME.png`). The first failure ends the list and fails the job; every step is in `ssh.log` and `result.json` `ssh_steps`. `--ssh-user` defaults to `glos`. |
-| `--wrap PREFIX` | Puts PREFIX in front of the program's command line (`GLOS.EXE /RUN ...`). |
 | `--hdd IMG` | Boots a raw hard disk image as C: instead of the golden floppy and disk: a bench PC's own disk, for reproducing what it does (GLOS on bench-g400's MS-DOS 7.1, 2026-10-26). Used in place and written to; no floppy; nothing put on it, so `--exe`, `--cmd`, `--file`, `--pre`, `--ovl`, `--game` and `--net-dos` are refused. Its size must be whole cylinders of 63 sectors by 16 heads. No F1 taps, so the disk's own boot menu times out; `--shots` and `--keys` count from 86Box's start. Outside the repository and the cache, mount the image's folder into the dev container with `MGA_EXTRA_DIR=DIR`. |
 | `--floppy IMG` | With `--hdd`: this 1.44 MB floppy image in A: (a copy of it), which the BIOS boots before the disk: an installer's floppy and a disk for it to work on (GLOS's setup floppy with a blank disk, GLOS `make loopa-floppy`). |
 | `--scratch-hdd MB` | A blank disk of MB megabytes (1–504; whole cylinders of 63 × 16 sectors) on IDE 1:0, made sparse for each run and thrown away with it. It has no partition table, so DOS leaves it alone and a test can read and write its sectors through the BIOS: GLOS's disk-cache torture test (DSKTORT, 2026-10-29). Its BIOS number is the next after the others (81h, or 82h with `--game`). |
@@ -124,6 +128,7 @@ picks some) checks them:
 | `pci` | The HAL's PROBE on the 486dx2 with each PCI Matrox card |
 | `rtc` | RTCSET on the BF6 and the 486dx2: a change of century through INT 1Ah 05h leaves RTC registers A and B as they were and the year as set |
 | `hazards` | On the G400 (patches 0124, 0125): WARPTRI's own runs report no hazard; `WARPTRI hazards` reports `warp-inflight` twice and `warp-opmode`, `rfw` and `tlut` once, as many as it commits; WARPTRI by AGP from cached conventional memory reports `agp-cached`, with AGP at 2x; PROBE sees revision 05 |
+| `es1371` | ESDAC with `--sound es1371` (patch 0142): each DAC's first interrupt after its first start, and after a stop and a start half a period later, comes a whole period (200 ms) after the start, as the next one does. Without 0142 the first came 50 µs (a sample) after the start and the restart's 100 ms after it, where the count stood at the stop |
 | `clock` | CLOCKMON: a minute of DJGPP's `uclock()` alone, then a minute of the DJGPP port's `sys_time_us()` alone; `sys_time_us()` never reads below its last reading. `uclock()` steps back a tick (54.9 ms) 3 to 5 times a minute in 86Box, when the PIT has wrapped and IRQ 0 hasn't yet counted it at 0040:006C, and a HAL wait took the step for a 71-minute timeout (a DOS-GL WARP failure and an engine reset). With main's port the second minute had 3 steps back; the port now holds the clock over them and counts them (`sys_time_backs`, also on WARPTRI's `HX-STAT`) |
 
 **V86TEST** (`tests/cpu/`) is a CPU self-test for the paths a virtual-8086
@@ -246,6 +251,12 @@ It found six places where 86Box differed, and GLOS's tests found more. Local pat
   frames stopped reaching SLiRP, with the emulator still running. Found by GLOS's network test, whose app
   opens 16 connections at once (2026-11-12). 86Box's master has the same fix; the patch goes when the pin
   moves past it.
+- **0142:** the Ensoniq ES1370/ES1371 load a DAC's sample counter from its sample count register (24h DAC1, 28h
+  DAC2) when the DAC's enable bit goes from 0 to 1, so the first interrupt after a start comes a whole period
+  later; Linux's es1371 relies on it (it writes the first period's count, sets the enable bit, then writes the
+  count for the rest). 86Box loaded the counter only when it ran out: after a stop and a start the first
+  interrupt came wherever the count stood at the stop, and after power-on one sample after the start. The
+  CMI8738 model reloads at a start already. Found by GLOS. Selftest `es1371` covers both DACs.
 - **0003 dropped:** it indexed the 16-bit DAC palette by each component's top bits. A real G400 indexes it by the
   component's own value, the layout its BIOS loads, so the runtimes' ramps, written for 0003, put every frame on
   the card's monitor at an eighth of its brightness. `dac_set_ramp` now writes the BIOS's layout.

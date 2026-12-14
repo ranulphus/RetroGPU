@@ -8,6 +8,7 @@
 #include "soft/soft.h"
 #include "internal.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -254,12 +255,12 @@ static uint8_t stencil_op(int op, uint8_t sv)
 static double fog_factor(double d)
 {
     double f;
-    if (d < 0)
+    if (d < 0 && !S.fog_signed)
         d = -d;
     switch (S.fog_mode) {
     case SOFT_FOG_LINEAR: f = S.fog_end != S.fog_start ? (S.fog_end - d) / (S.fog_end - S.fog_start) : 1.0; break;
-    case SOFT_FOG_EXP: f = exp(-S.fog_density * d); break;
-    default: f = exp(-(S.fog_density * d) * (S.fog_density * d)); break;
+    case SOFT_FOG_EXP: f = mga_exp(-S.fog_density * d); break;
+    default: f = mga_exp(-(S.fog_density * d) * (S.fog_density * d)); break;
     }
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }

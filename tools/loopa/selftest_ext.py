@@ -28,11 +28,18 @@ Each check runs one short job through run.py and looks at its result:
   umbpci  --boot-cfg umbpci on the bf6 (a 440BX): UMBINFO finds free upper
           memory blocks (and none on the default boot), and HELLO runs
   clock   CLOCKMON: a minute of uclock() alone, then a minute of the DJGPP
-          port's sys_time_us() alone: sys_time_us() never goes back, though
-          uclock() steps back a tick (54.9 ms) 3 to 5 times a minute, when
-          the PIT has wrapped and IRQ 0 hasn't yet counted it (the HAL's
-          waits took that for a timeout)
+          port's sys_time_us() and sys_time_ns() alone: neither goes back,
+          though uclock() steps back a tick (54.9 ms) 3 to 5 times a minute,
+          when the PIT has wrapped and IRQ 0 hasn't yet counted it (the
+          HAL's waits took that for a timeout); the clock is the TSC (its
+          rate measured against the PIT: hal/include/mga/tscclock.h) and
+          keeps the BIOS tick's time to 0.2%
 
+  es1371  ESDAC with --sound es1371 (local patch 0142): each DAC's first
+          interrupt after a start, and after a stop and a start again, comes
+          a whole period (200 ms) after it, as the next one does; without
+          0142 the first came one sample after the start and the restart's
+          where the count stood at the stop
   wc      write-combining by the MTRRs (docs/write-combining.md) on the bf6's
           Pentium II with a G400: WCSET sets, finds and takes away its range;
           the HAL's mapping sets one under CWSDPR0 (PROBE) and gives it back
@@ -276,7 +283,7 @@ def check_clock():
     st, serial = job("selftest-clock", "--exe", "build/djgpp/CLOCKMON.EXE", "--args", "60")
     stat = next((l for l in serial.split("\n") if l.startswith("HX-STAT clock ")), "")
     f = dict(kv.split("=") for kv in stat.split()[2:])
-    good = st == "PASS" and f.get("backs") == "0"
+    good = st == "PASS" and f.get("backs") == "0" and f.get("ns_backs") == "0" and f.get("source") == "tsc"
     return report("clock", good, "CLOCKMON %s: %s" % (st, stat[len("HX-STAT clock "):] or "no clock line"))
 
 
@@ -342,9 +349,20 @@ def check_g100stall():
         (k, v[0]) + tuple(v[1]) + (v[2],)) for k, v in out.items()))
 
 
+def check_es1371():
+    st, serial = job("selftest-es1371", "--sound", "es1371", "--exe", "build/djgpp/ESDAC.EXE")
+    stats = [l[len("HX-STAT esdac "):] for l in serial.split("\n") if l.startswith("HX-STAT esdac ")]
+    failed = [l.split()[1] for l in serial.split("\n") if l.startswith("HX-TEST ") and " FAIL " in l]
+    good = st == "PASS" and len(stats) == 2
+    return report("es1371", good, "ESDAC %s%s; %s%s" % (
+        st, ", failed: " + " ".join(failed) if failed else "", "; ".join(stats) or "no esdac lines",
+        "" if good else " (an 86Box without local patch 0142?)"))
+
+
 CHECKS = {"486": check_486, "vbe": check_vbe, "net": check_net, "com2": check_com2, "himemx": check_himemx,
           "cpu": check_cpu, "pci": check_pci, "rtc": check_rtc, "hazards": check_hazards, "clock": check_clock, "wc": check_wc,
-          "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall}
+          "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall,
+          "es1371": check_es1371}
 
 
 def main():

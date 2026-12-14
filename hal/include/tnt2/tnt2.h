@@ -26,6 +26,75 @@ extern tnt2_chip tnt2;
 extern volatile uint32_t *tnt2_regs;    /* BAR0, once mapped */
 extern volatile uint8_t *tnt2_fb;       /* BAR1, once mapped */
 
+/* The chips the layer drives (vendor 10DE): X(device ID, name) each, for tnt2.c's chip_name and for code without the
+ * layer (GLOS's kernel: rg/vramres.h); TNT2_ARCH_OF a listed one's family (tnt2_chip's arch). */
+#define TNT2_CHIP_LIST(X) \
+    X(0x0020, "Riva TNT") \
+    X(0x0028, "Riva TNT2") \
+    X(0x0029, "Riva TNT2 Ultra") \
+    X(0x002C, "Vanta") \
+    X(0x002D, "Riva TNT2 M64") \
+    X(0x00A0, "Aladdin TNT2") \
+    X(0x0110, "GeForce2 MX")            /* (the NV11, docs/nv10.md: proven on bench E's Quadro2 MXR) */ \
+    X(0x0111, "GeForce2 MX 100/200") \
+    X(0x0112, "GeForce2 Go") \
+    X(0x0113, "Quadro2 MXR") \
+    X(0x0320, "GeForce FX 5200")        /* (the NV34, docs/nv30.md: bench G's is a 0322) */ \
+    X(0x0321, "GeForce FX 5200 Ultra") \
+    X(0x0322, "GeForce FX 5200") \
+    X(0x0323, "GeForce FX 5200 LE") \
+    X(0x0326, "GeForce FX 5500") \
+    X(0x0327, "GeForce FX 5100") \
+    X(0x032A, "Quadro NVS 280 PCI") \
+    X(0x032B, "Quadro FX 500/600") \
+    X(0x0140, "GeForce 6600 GT")        /* (the NV43, docs/nv40.md: p4cuda's is a 014F; envytools' pciid.rst) */ \
+    X(0x0141, "GeForce 6600") \
+    X(0x0142, "GeForce 6600 LE") \
+    X(0x0143, "GeForce 6600 VE") \
+    X(0x0145, "GeForce 6610 XL") \
+    X(0x0147, "GeForce 6700 XL") \
+    X(0x014A, "Quadro NVS 440") \
+    X(0x014D, "Quadro FX 550") \
+    X(0x014E, "Quadro FX 540") \
+    X(0x014F, "GeForce 6200") \
+    X(0x0390, "GeForce 7650 GS")        /* (the G73, chipset 0x4B: p4cuda's is a 0391; envytools' pciid.rst) */ \
+    X(0x0391, "GeForce 7600 GT") \
+    X(0x0392, "GeForce 7600 GS") \
+    X(0x0393, "GeForce 7300 GT") \
+    X(0x0394, "GeForce 7600 LE") \
+    X(0x0395, "GeForce 7300 GT")
+#define TNT2_ARCH_OF(id) (((id) & 0x0FF0) == 0x0110 ? 10 : ((id) & 0x0FF0) == 0x0320 ? 30 \
+                          : ((id) & 0x0FF0) == 0x0140 || ((id) & 0x0FF0) == 0x0390 ? 40 : 4)
+/* The memory's size (tnt2_map's): from the NV1x on, PFB 0x10020C in MB (nv_setup.c); the NV4's PFB_BOOT_0 as
+ * nv_setup.c reads it: bit 8 set, a strap in bits 12-15, else a table by bits 0-1 (confirmed on the P3's M64: 32 MB,
+ * docs/tnt2.md) */
+#define TNT2_NV10_VRAM(pfb_20c)  ((pfb_20c) & 0xFFF00000u)
+#define TNT2_NV4_VRAM_STRAP(boot) (((((boot) >> 12) & 0x0F) * 2 + 2) << 20)
+#define TNT2_NV4_VRAM_MB         { 32, 4, 8, 16 }
+/* The video memory the layer keeps at the top (fb_usable is fb_size less this): its own 128 KB (the command ring, the
+ * images' scratch, the dummy texel, the NV34's cursor: nv_driver.c's FbUsableSize before NV40) and, from the NV1x on,
+ * the instance memory reversed over the top 512 KB (NPRAMIN; the NV43's in 512 KB units, docs/nv40.md C1). GLOS
+ * keeps it out of what it lends (rg_vram_reserved, rg/vramres.h). */
+#define TNT2_LAYER_TOP_BYTES    (128u << 10)
+#define TNT2_PRAMIN_TOP_BYTES   (512u << 10)
+#define TNT2_TOP_RESERVED(arch) ((arch) >= 10 ? TNT2_LAYER_TOP_BYTES + TNT2_PRAMIN_TOP_BYTES : TNT2_LAYER_TOP_BYTES)
+/* Registers by their byte offsets in BAR0 (the layer's PMC/PFIFO/PFB/PGRAPH/FIFO indexes, named), for code that has
+ * the registers but not the layer's mapping: GLOS's kernel (rg_vram_measure, rg_engine_settle). */
+#define TNT2_PMC_ENABLE         0x000200u   /* the units on: TNT2_PMC_ENABLE_RESET then _ALL resets PFIFO and PGRAPH */
+#define TNT2_PMC_ENABLE_RESET   0xFFFF00FFu /* (bits 8-15 off, then on: tnt2_accel_init's first writes; the display's */
+#define TNT2_PMC_ENABLE_ALL     0xFFFFFFFFu /* units stay on) */
+#define TNT2_PFIFO_CACHES       0x002500u   /* 0: no channel's commands reach PGRAPH (tnt2_accel_init's PFIFO[0x140]) */
+#define TNT2_PFIFO_CACHE1_PUSH0 0x003200u   /* 0: the channel takes no more from its ring (PFIFO[0x480]) */
+#define TNT2_PFIFO_CACHE1_PULL0 0x003250u   /* 0: nothing more pulled into PGRAPH (PFIFO[0x494]) */
+#define TNT2_PFB_BOOT0          0x100000u
+#define TNT2_PFB_SIZE           0x10020Cu
+#define TNT2_PGRAPH_STATUS      0x400700u
+#define TNT2_FIFO_PUT           0x800040u   /* channel 0's user area: PUT and GET, byte offsets in its ring */
+#define TNT2_FIFO_GET           0x800044u
+/* PGRAPH_STATUS's busy bits: the NV40 keeps bit 14 (SYNC_STALL) set while idle (nouveau's nv04_gr_idle masks it on
+ * the NV40 family; docs/nv40.md) */
+#define TNT2_PGRAPH_BUSY(status, arch) ((arch) == 40 ? (status) & ~0x4000u : (status))
+
 int  tnt2_find(void);           /* 0: an NV4-family chip on PCI (buses 0-3); fills tnt2's PCI fields */
 int  tnt2_map(void);            /* 0: the registers and the frame buffer mapped, the memory size read */
 void tnt2_unmap(void);
@@ -169,6 +238,7 @@ extern uint32_t tnt2_ring_wait_us, tnt2_ring_waits, tnt2_ring_words;   /* (the r
 extern int tnt2_ring_measure;           /* (1: the waits timed, tnt2_ring_wait_us) */
 void tnt2_curie_vp_load(int slot, const uint32_t *w, int n);
 void tnt2_curie_vp_start(int slot, uint32_t attrib_en, uint32_t result_en, uint32_t engine);
+void tnt2_rankine_poly_offset(int on, float factor, float units);   /* (the engine's fill offset; 0: off) */
 void tnt2_curie_vp_const(int index, const float (*v)[4], int n);
 void tnt2_curie_viewport(const float translate[3], const float scale[3], int x, int y, int w, int h);
 void tnt2_curie_raster(int cull, uint32_t cull_face, uint32_t front_face, int flat, int two_side, uint32_t clip_en);

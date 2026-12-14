@@ -79,7 +79,7 @@ typedef struct {
     uint8_t texgen_mode[2][4];          /* 0 object, 1 eye, 2 sphere, 3 normal, 4 reflection */
     uint8_t tex_matrix[2];              /* the unit's texture matrix isn't the identity */
     uint8_t texr_used;                  /* r carried */
-    uint8_t fog;
+    uint8_t fog;                        /* 0 off, 1 the eye distance, 2 the vertex's fog coordinate (GL_EXT_fog_coord) */
     uint8_t clip;                       /* GL_CLIP_PLANEi: bit i */
     uint8_t texq;                       /* (D10b, gap 4) sets 0-1's q handed on as given (a fragment program on, and a
                                          * q other than 1 given): else 1, as the fixed function divided it out */
@@ -98,6 +98,7 @@ typedef struct {
     unsigned serial;
 } dgl_ffv_entry;
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi);
+extern unsigned long dgl_ffv_built;     /* (how many it has made: DGL-TNLSTAT's ffv_built) */
 
 /* ---- The fixed function's fragments as a program (progfff.c; D8) ------------------------------------------------ */
 
