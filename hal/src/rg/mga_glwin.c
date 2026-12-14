@@ -11,7 +11,11 @@
  *   window's device;
  * - open is glwin.c's: the blocks at the desktop's depth, then mga_glos.c's open's steps (here: the chip from
  *   DRAW_GPU's answer, the device's state, engine_init, the clear). No WARP and no DMA ring, as in the compositor's
- *   window (the back end sets triangles up with the CPU while rg_lock.on);
+ *   window (the back end sets triangles up with the CPU: rg_mga_cpu_setup), unless GLOS leaves the engine the
+ *   program's (DRAW_GPU's engine OWNED, W1b) on a G200 or a G400 (not a G450 or G550, whose memory a WARP load's
+ *   soft reset loses: reset_loses_memory): then the WARP and its DMA ring as full screen, drained before each
+ *   present (glwin.c's drain is mga.c's sync: the fence after the rings), and the lock's resync forgetting the WARPs'
+ *   pipes and rings as a reset does (GLOS's settle may have reset the engine: rg/settle.h);
  * - the swap's show is glwin.c's present of the finished buffer (BEGIN, win_mga.c's engine copies into the screen,
  *   its sync, END), after which mga.c's swap exchanges the buffers as in the compositor's window;
  * - the close gives glwin.c's blocks and window back before mga_glos.c's close gives the lock back.
@@ -40,6 +44,8 @@ int  rg_mga_window_modes(rg_mode *out, int max);
 int  rg_mga_glos_open(const rg_open *o, rg_opened *out);
 void rg_mga_glos_show(uint32_t off);
 void rg_mga_glos_close(void);
+
+int rg_mga_cpu_setup;                   /* (rg/mga_dev.h) */
 
 #if defined(__DJGPP__) && !defined(DGL_RIG) && defined(GLOS_DRAW_PRESENT_BEGIN)
 
@@ -81,6 +87,10 @@ static RG_COLD int chip(const rg_glwin_gpu *g, int bpp)
     mga.option = g->option;
     mga.subsys = g->subsys;
     mga.vram_bytes = g->vram;
+    /* (No PCI location: GLOS's DRAW_GPU gives none, and the bus is GLOS's. One where no device answers, so the WARP
+       path's config cycles (warp.c: the bus-master bit, AGP's) read all ones and write nothing, never 0:0.0's, the
+       host bridge's, a memset chip's address: AGP stays off and the bus-master bit is GLOS's to set.) */
+    mga.bus = 0xFF, mga.dev = 31, mga.fn = 7;
     mga_chip_caps(&mga);
     mga_mmio = g->regs;
     mga_fb = g->base;
@@ -100,6 +110,17 @@ static RG_COLD int layout(const rg_open *o, int bpp, rg_glwin_layout *l)
     l->heap_least = 256u * 1024u < kb * 1024u ? 256u * 1024u : kb * 1024u;
     l->heap_most = kb * 1024u;
     return 0;
+}
+
+/* The G450 and G550: the WARP path soft-resets the engine before it loads its pipes (the G400 family's reload fault),
+   and their DDR then needs its set-up again (pci.c's mga_memory_reinit: OPTION and OPTION3 config cycles, the BIOS's
+   PInS values), which a window's program can't make: the PCI bus is GLOS's. Unset up, their memory decays within
+   seconds (bench F; 86Box patch 0129 models it): textures turned to noise in PrBoom's owned window (GLOS's joint W1b
+   run, 2026-12-14). So no WARP in their windows: the CPU's set-up, as W1, until GLOS resets the engine for the
+   program with the set-up. The G400's SGRAM and the G200's keep their contents through a reset. */
+static RG_COLD int reset_loses_memory(void)
+{
+    return mga.family == MGA_FAMILY_G400 && (mga.revision >= 0x80 || mga.device_id == 0x2527);
 }
 
 /* The device in the blocks (mga_glos.c's open from its blocks on, at the screen's depth). */
@@ -125,6 +146,8 @@ static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened 
     rg_mga.plan.disp.height = (uint16_t)b->height;
     rg_mga.plan.dw = b->width;
     rg_mga.plan.dh = b->height;
+    rg_mga_cpu_setup = !b->owned || reset_loses_memory();   /* (the WARP and its ring only with the engine the
+                                                               program's, and a reset its memory survives) */
     rg_mga_graphics();
     RG_GPU_ENTER();
     engine_init(rg_mga.pitch_px, rg_mga.bpp);
@@ -145,11 +168,22 @@ static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened 
     return 0;
 }
 
+/* The lock's resync with the engine the program's (W1b): warp.c's reset hook first (its pipes, rings and stream
+   forgotten, the next start the loaded way: GLOS's settle may have reset the engine, and a start from memory straight
+   after a reset takes no vertices on a G400), then engine_resync (win_mga.c's resync). */
+static RG_COLD void resync_owned(void)
+{
+    if (mga_reset_hook)
+        mga_reset_hook();
+    engine_resync();
+}
+
 static const rg_glwin_dev mga_glwin MGA_COLD_DATA = {
     .dev = &rg_mga_device,
     .chip = chip,
     .layout = layout,
     .attach = attach,
+    .resync_owned = resync_owned,
 };
 
 RG_COLD int rg_mga_window_ok(void)
@@ -184,19 +218,29 @@ RG_COLD int rg_mga_window_modes(rg_mode *out, int max)
     return n;
 }
 
+/* The compositor's window (the default, and the fallback), set up by the CPU. */
+static RG_COLD int winvram_open(const rg_open *o, rg_opened *out)
+{
+    int r = rg_mga_winvram_open(o, out);
+    rg_mga_cpu_setup = r == 0;
+    return r;
+}
+
 RG_COLD int rg_mga_glos_open(const rg_open *o, rg_opened *out)
 {
     int r;
     if (!wanted())
-        return rg_mga_winvram_open(o, out);     /* (the compositor's window, as before) */
-    r = rg_glwin_open(&mga_glwin, o, out);
+        return winvram_open(o, out);            /* (the compositor's window, as before) */
+    r = rg_glwin_open(&mga_glwin, o, out);      /* (its attach sets rg_mga_cpu_setup) */
     if (r == 0)
         presenting = 1;
+    else
+        rg_mga_cpu_setup = 0;
     if (r != RG_GLWIN_SOFT)
         return r;
     if (rg_mga_winvram_ok()) {
         rg_glwin_refused(RG_COLD_STR("the compositor's window (DRAW_WINVRAM)"));
-        return rg_mga_winvram_open(o, out);
+        return winvram_open(o, out);
     }
     /* (a refusal only the open could find, the blocks' VRAM or the copy's alignment, on a desktop the compositor
        doesn't draw: DOS-GL picked this device's window before it; the next dglInit gets the software window) */
@@ -228,6 +272,7 @@ RG_COLD void rg_mga_glos_show(uint32_t off)
 RG_COLD void rg_mga_glos_close(void)
 {
     presenting = 0;
+    rg_mga_cpu_setup = 0;
     if (rg_glwin_on())
         rg_glwin_close(0);
     rg_mga_winvram_close();
@@ -237,8 +282,13 @@ RG_COLD void rg_mga_glos_close(void)
 
 RG_COLD int rg_mga_window_ok(void) { return rg_mga_winvram_ok(); }
 RG_COLD int rg_mga_window_modes(rg_mode *out, int max) { return rg_mga_winvram_modes(out, max); }
-RG_COLD int rg_mga_glos_open(const rg_open *o, rg_opened *out) { return rg_mga_winvram_open(o, out); }
+RG_COLD int rg_mga_glos_open(const rg_open *o, rg_opened *out)
+{
+    int r = rg_mga_winvram_open(o, out);
+    rg_mga_cpu_setup = r == 0;                  /* (the compositor's window: set up by the CPU) */
+    return r;
+}
 RG_COLD void rg_mga_glos_show(uint32_t off) { rg_mga_winvram_show(off); }
-RG_COLD void rg_mga_glos_close(void) { rg_mga_winvram_close(); }
+RG_COLD void rg_mga_glos_close(void) { rg_mga_cpu_setup = 0; rg_mga_winvram_close(); }
 
 #endif

@@ -49,6 +49,9 @@ static struct {
     int window_open, shows, locks, unlocks, winvrams, releases;
     int gpu_held;                       /* DRAW_GPU's hold: from its yes until GLOS_GPU_RELEASE */
     unsigned gpuwin_in;                 /* what the last DRAW_GPU asked: 1 the present path, 0 the engine alone */
+    unsigned size_in;                   /* ... at what size */
+    unsigned engine;                    /* (W1b) its answer's engine: 1 GLOS_GPU_ENGINE_OWNED */
+    int old_kernel;                     /* a GLOS before the engine field: its 2.28 size answered, no more */
     int claims;                         /* DRAW_GPUs granted the present path */
     /* BEGIN's answers */
     unsigned gen, flags;
@@ -112,8 +115,9 @@ int rg_glos_call(unsigned fn, void *s)
         struct glos_gpu *g = s;
         unsigned ask;
         note("GPU");
-        if (g->size != sizeof *g)
+        if (g->size < 100)
             return GLOS_E_ARGUMENT;
+        G.size_in = g->size;
         ask = g->gpuwin;
         G.gpuwin_in = ask;
         if (G.gpu_err)
@@ -126,6 +130,8 @@ int rg_glos_call(unsigned fn, void *s)
         g->gpuwin = ask == 1 && G.gpuwin;      /* (the claim is explicit: asked with gpuwin 1, else the engine alone) */
         G.claims += (int)g->gpuwin;
         G.gpu_held = 1;
+        if (g->size >= 104 && !G.old_kernel)
+            memcpy((unsigned char *)g + 100, &G.engine, 4);     /* (W1b's engine, at the 2.28 structure's end) */
         return 0;
     }
     if (fn == GLOS_WIN_CREATE) {
@@ -251,6 +257,7 @@ static struct {
 } D;
 
 static void d_resync(void) { D.resyncs++; note("RESYNC"); }
+static void d_resync_owned(void) { D.resyncs++; note("RESYNC-OWNED"); }
 static int d_present_copy(const rg_surface *src, const rg_screen *dst, int x, int y, int w, int h, int dx, int dy)
 {
     int r = rg_present_format(src, dst);
@@ -315,7 +322,7 @@ static int d_attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened *out)
     out->width = o->width, out->height = o->height, out->color_bits = b->bpp;
     return 0;
 }
-static const rg_glwin_dev dev = { &d_dev, d_chip, d_layout, d_attach };
+static const rg_glwin_dev dev = { &d_dev, d_chip, d_layout, d_attach, d_resync_owned };
 
 /* The device's swap: the finished frame presented, then front and back exchanged. */
 static void swap(void)
@@ -779,6 +786,44 @@ static void test_refusals(void)
 
 /* The claim is explicit (GLOS 252b6cad): glwin.c's DRAW_GPU asks with gpuwin 1; a compositor window's (mga_glos.c's:
    the structure cleared, 2.28's size) asks with 0, gets the engine alone and claims nothing, so glwin.c's still can. */
+/* (W1b) DRAW_GPU's engine: asked for at its size (104) whatever the header; OWNED gives the device the blocks marked
+   owned and the lock its owned resync; 0, or a GLOS before the field (answering 100 bytes), W1's window. */
+static void test_engine(void)
+{
+    reset(16);
+    G.engine = 1;
+    CHECK_EQ(open_ok(), 0);
+    CHECK_EQ(G.size_in, 104);
+    CHECK_EQ(G.gpuwin_in, 1);
+    CHECK_EQ(D.b.owned, 1);
+    CHECK(rg_lock.resync == d_resync_owned);
+    CHECK(strstr(ev, "LOCK RESYNC-OWNED") != NULL);   /* (the attach's first ENTER resynchronises: owned's way) */
+    /* a session: lost moved, the owned resync before the drain and BEGIN */
+    share.held = 0;
+    share.lost++;
+    ev[0] = 0;
+    swap();
+    CHECK(!strncmp(ev, "LOCK RESYNC-OWNED SYNC BEGIN COPY COPY FENCE END", 47));
+    /* the engine shared (0): W1 */
+    reset(16);
+    G.engine = 0;
+    CHECK_EQ(open_ok(), 0);
+    CHECK_EQ(D.b.owned, 0);
+    CHECK(rg_lock.resync == d_resync);
+    /* another value: not OWNED */
+    reset(16);
+    G.engine = 2;
+    CHECK_EQ(open_ok(), 0);
+    CHECK_EQ(D.b.owned, 0);
+    /* a GLOS before the field: it answers its 100 bytes, the engine stays as cleared */
+    reset(16);
+    G.engine = 1, G.old_kernel = 1;
+    CHECK_EQ(open_ok(), 0);
+    CHECK_EQ(G.size_in, 104);
+    CHECK_EQ(D.b.owned, 0);
+    CHECK(rg_lock.resync == d_resync);
+}
+
 static void test_claim(void)
 {
     struct glos_gpu g;
@@ -811,6 +856,7 @@ int unit_main(void)
     test_close();
     test_refusals();
     test_claim();
+    test_engine();
     reset(16);
     return 0;
 }

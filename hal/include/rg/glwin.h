@@ -8,7 +8,11 @@
  *
  * - Pre-flight (the device's window_ok, before a size is known): VERSION lists DRAW 12 and 13 and sets
  *   GLOS_MACHINE_GPUWIN (never the minor version: GLOS 2.28's definitions came before its calls); CORE_INIT;
- *   DRAW_GPU at 2.28's size, asking for the present path (gpuwin 1 in the request), answers gpuwin 1; the screen is 565 or x888; the device takes the chip DRAW_GPU describes.
+ *   DRAW_GPU asking for the present path (gpuwin 1 in the request) answers gpuwin 1; the screen is 565 or x888; the
+ *   device takes the chip DRAW_GPU describes. DRAW_GPU's `engine` (W1b, GLOS's next minor; asked at its size, an older
+ *   GLOS leaves it 0): GLOS_GPU_ENGINE_OWNED when GLOS leaves the engine the program's between its safe points (its
+ *   desktop drawn by the CPU meanwhile), so the device may run its rings and set-up engines in the window as full
+ *   screen, drained before each BEGIN (the Matrox: the WARP and its DMA ring); else the W1 window, set up by the CPU.
  *   The answer is kept for the open, so a "no" is known before DOS-GL picks the window's device (rg_window_device):
  *   the software window then (the memory device's), or the Matrox's compositor window. A "no" after DRAW_GPU said yes
  *   (or at the open) gives the card back (DRAW_GPU_UNLOCK with GLOS_GPU_RELEASE).
@@ -24,9 +28,9 @@
  *   frame, counted only), GLOS_E_ROOM (256 rectangles at most, the buffer's room from the start; grown once and BEGIN
  *   asked again, a safety net) or another refused BEGIN (GLOS_E_NO_GPU after a desktop depth change: rendering goes
  *   on) it is outside a present, naming the front block, and GLOS fills the window from it: every card's fallback.
- *   The device's swap ends with RG_GPU_QUIET (as mga.c's), so the engine may go to GLOS's desktop between frames. PRESENT_AGAIN needs nothing: every present
- *   copies the whole frame. (BEGIN and END never move the lock's `held` or `lost`, GLOS's rule; if they did, that
- *   frame's copies are skipped.)
+ *   The device's swap ends with RG_GPU_QUIET (as mga.c's), so the engine may go to GLOS's desktop between frames.
+ *   PRESENT_AGAIN needs nothing: every present copies the whole frame. (BEGIN and END never move the lock's `held` or
+ *   `lost`, GLOS's rule; if they did, that frame's copies are skipped.)
  * - Close: the engine idle, the blocks freed, the window closed, the lock given back.
  *
  * Cold (RG_COLD, its strings RG_COLD_STR, its state allocated or in sections of its own): adding it moved no code or
@@ -55,6 +59,8 @@ typedef struct {
     volatile uint8_t *regs2;            /* a second range (the family's other BAR), or NULL */
     uint32_t regs_bytes, regs2_bytes;
     volatile uint8_t *base;             /* the program's blocks, each at its offset in the card's memory from here */
+    int owned;                          /* (W1b) DRAW_GPU's engine OWNED: the engine the program's between its safe
+                                           points (its rings and set-up engines may run in the window) */
 } rg_glwin_gpu;
 
 /* The buffers a device wants at a size and depth. */
@@ -70,6 +76,7 @@ typedef struct {
     uint32_t front_off, back_off, z_off;        /* back_off = front_off single-buffered; z_off 0: no depth buffer */
     uint32_t heap_off, heap_end;
     uint32_t vram;
+    int owned;                          /* (W1b) the engine the program's (rg_glwin_gpu's owned) */
 } rg_glwin_blocks;
 
 /* A device's side of the present path (the Matrox's: mga_glwin.c). */
@@ -87,6 +94,10 @@ typedef struct rg_glwin_dev {
      * engine idle, drawing into the hidden buffer; out filled as its full-screen open fills it (the window's fields
      * are glwin's). 0, or -1 with rg_set_error. */
     int  (*attach)(const rg_glwin_blocks *b, const rg_open *o, rg_opened *out);
+    /* (W1b) The lock's resync with the engine the program's (owned), when the device's rings and set-up engines run:
+     * GLOS may have reset the engine to settle it (rg/settle.h), so they are forgotten as a reset forgets them. NULL:
+     * win's resync. */
+    void (*resync_owned)(void);
 } rg_glwin_dev;
 
 /* The pre-flight (above): 0, the present path there (*bpp: the screen's bits a pixel); RG_GLWIN_SOFT; 1, GLOS won't

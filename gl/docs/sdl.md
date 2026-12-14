@@ -153,7 +153,12 @@ of the numbers and structures they use (`SDL_glos.h`):
 
 Elsewhere (plain DOS, an 8- or 32-bit desktop, GLOS without a Matrox card)
 the same program takes the screen as before; under GLOS it then runs as a
-session. `SDL_VIDEO_DRIVER=vesa` forces that. From GLOS's API 2.5 on
+session. `SDL_VIDEO_DRIVER=vesa` forces that, and so does DOS-GL's
+`DGL_FULLSCREEN=1` (patch 0018): the `glos` driver stands aside for it, as
+DOS-GL's own window path does. (Before 0018 the `glos` driver made such a
+program an app first, and DOS-GL, asked for the screen, then found the
+desktop's: under GLOS 2.29 on a Matrox desktop, `DGL-ERROR the linear
+framebuffer at d0000000 could not be mapped` and an exit.) From GLOS's API 2.5 on
 (patch 0010), its sound still goes into GLOS's mixer: the program is not
 made a GLOS app, and the mixer keeps the card for it while it has a stream
 open, so it plays on every card GLOS drives (its Crystal chips' WSS side, and
@@ -184,6 +189,7 @@ chains to SDL's.
 | `0010-dos-glos-audio-in-sessions` | the `glos` audio driver also for a program that has the screen under GLOS (API 2.5): not made an app; the rate probe's stream closed only after the real one opens | backend change |
 | `0011-dos-glos-fullscreen-apps` | a fullscreen OpenGL window under the `glos` video driver asks DOS-GL for a full-screen GLOS app (`DGL_GLOS_FULL`, DOS-GL API 1.8): no frame, the desktop alive behind it, Alt+Tab | backend change |
 | `0017-dos-timer-dos-gl-clock-and-idle-sleeps` | the timer reads DOS-GL's clock (`dglTimeNS`: the TSC, no PIT reads) when built with DOS-GL 1.11 or later, uclock() otherwise; `SDL_Delay` sleeps only when every other thread waits too (the scheduler's `DOS_YieldIdle`, which the audio drivers' waits for room use), through GLOS's `SLEEP` for a GLOS app (above) | performance + DOS-GL backend |
+| `0018-dos-glos-dgl-fullscreen-is-a-session` | `DGL_FULLSCREEN=1` keeps the `glos` drivers off (`GLOS_WindowsFromGlos`): the program takes the screen as a session through `vesa`, its sound in GLOS's mixer as a session's (0010), as DOS-GL's own `dgl_glos_want` and GLOS's docs have it; made an app first, it had DOS-GL refuse the desktop's screen and end | bug fix |
 | `0007-dos-audio-give-up-a-silent-card` | with BLASTER naming the wrong IRQ the card never asks for audio, the ring stays full and the program hung closing the device; once a full ring has not drained for a second, the driver logs why (an error: is the card on IRQ n?) and gives the device up, and the program carries on silent | bug fix |
 
 `tools/sdl/build.sh` applies them to a copy of the pinned source; the
