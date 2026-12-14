@@ -1110,6 +1110,21 @@ static int culled(const dgl_cvtx *v, int n)
     return 0;
 }
 
+/* (texq.c) A vertex whose units carry q (dgl_gl.tex_proj: glTexCoord4's own): the coordinates divided by it, and the
+ * clip position (the chip divides by its w) over q's weight (dgl_texq_fold): the same point, its 1/w, which the chip
+ * interpolates the textures by, times q. By review: the chip may interpolate the colour and the fog slot by it too
+ * (then weighted by q; w is 1 in NFSIISE's draws); depth is z over w, unchanged. */
+static DGL_COLD void vert_q(cvert *o, const dgl_cvtx *c)
+{
+    dgl_cvtx d = *c;
+    const float k = 1.0f / dgl_texq_fold(&d);
+    o->x = c->x * k, o->y = c->y * k, o->z = c->z * k, o->w = c->w * k;
+    if (swap_st)
+        o->s = d.s1, o->t = d.t1, o->s1 = d.s, o->t1 = d.t;
+    else
+        o->s = d.s, o->t = d.t, o->s1 = d.s1, o->t1 = d.t1;
+}
+
 static void vert(cvert *o, const dgl_cvtx *c, const dgl_cvtx *colour)
 {
     o->x = c->x, o->y = c->y, o->z = c->z, o->w = c->w;
@@ -1119,6 +1134,8 @@ static void vert(cvert *o, const dgl_cvtx *c, const dgl_cvtx *colour)
     else
         o->s = c->s, o->t = c->t, o->s1 = c->s1, o->t1 = c->t1;
     o->fog = c->eye_d;
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        vert_q(o, c);
 }
 
 /* By whole periods so that the smallest coordinate is in [0, 1) (the TNT2 back end's: a float's interpolation loses
@@ -2027,6 +2044,7 @@ static void caps(dgl_caps *c)
     }
     c->hw_tnl = tnl_on;                         /* (GL_DGL_hw_tnl: games' presets read it) */
     c->fog_coord = 1;                           /* (GL_EXT_fog_coord: eye_d per pixel) */
+    c->q_rhw = 1;                               /* (texq.c: the position over q, vert_q: the chip's 1/w times q) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }

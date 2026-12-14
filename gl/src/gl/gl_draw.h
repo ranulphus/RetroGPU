@@ -116,4 +116,17 @@ int dgl_poly_general(const GLint *ids, int n, GLint provoking);
  * or from an immediate-mode buffer (imm). */
 void dgl_assemble(GLenum mode, GLsizei count, const GLint *idx, GLint first, const dgl_vin *imm);
 
+/* glTexCoord4's q divided at each pixel (texq.c; out of line and, under DJGPP, after all other code; dgl_texq_given:
+ * gl_state.h) */
+void  dgl_texq_keep(int index);         /* immediate mode's vertex index: sets 0 and 1's current q kept with it */
+void  dgl_texq_draw(GLsizei count, const GLint *idx, GLint first, const void *imm);   /* the draw's tex_vq */
+float dgl_texq_vertex(GLint i, const void *imm, int u);   /* the draw's vertex i's q of set u */
+void *dgl_texq_snapshot_imm(int count);                   /* (lists.c) a compiled primitive's q, or NULL: all 1 */
+void *dgl_texq_snapshot_arrays(GLint lo, GLint hi, dgl_vin *v);   /* (lists.c; v's coordinates divided by q) */
+void  dgl_texq_list_use(const void *snap);                /* (lists.c) a list's primitive plays: its q */
+void  dgl_texq_list_done(void);
+/* A back end with dgl_caps.q_rhw: vertex c's q units (dgl_gl.tex_proj) divided by their q in place, and the weight
+ * its 1/w is multiplied by for the textures (|q| of the unit drawn; unit 0's when both are) */
+float dgl_texq_fold(dgl_cvtx *c);
+
 #endif

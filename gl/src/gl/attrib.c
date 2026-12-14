@@ -82,6 +82,8 @@ static void tc4(float s, float t, float r, float q)
     dgl_gl.tq_live |= 1u;
     dgl_gl.tq_used |= q != 1.0f;
     dgl_prog_attr_used |= q != 1.0f;
+    if (q != 1.0f && !(dgl_gl.proj_ok & 2))
+        dgl_texq_given();               /* (texq.c: each vertex's q kept from now on, divided at each pixel) */
     if (q != 1.0f && q != 0.0f) {
         s /= q;
         t /= q;

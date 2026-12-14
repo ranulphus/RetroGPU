@@ -62,6 +62,11 @@ typedef struct {
     int fog_coord;                  /* GL_EXT_fog_coord: the back end fogs each vertex by dgl_cvtx.eye_d on its CPU
                                      * path (the front end puts the vertex's fog coordinate there, its sign kept, and
                                      * gives such draws neither its tnl nor its fast hook: gl/src/gl/fogcoord.c) */
+    int q_rhw;                      /* (texq.c) units in dgl_gl.tex_proj (s, t, r undivided, q in dgl_cvtx.q, q1) drawn
+                                     * on the CPU path by dividing them at the vertex and multiplying the 1/w the card
+                                     * interpolates the textures by with one q (dgl_texq_fold): glTexCoord4's q
+                                     * divided at each pixel where the units share it. (Without this or proj_tex: q
+                                     * divided at the vertices, as given) */
 } dgl_caps;
 
 /* D7/D8: what a program costs on the card (GL_PROGRAM_NATIVE_*), from the back end's compile (prog_native) */

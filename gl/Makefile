@@ -102,12 +102,14 @@ build/build_id: FORCE
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
 build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o \
-build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -ffunction-sections
-# (GL_EXT_fog_coord's and the packed pixel types', wholly so: no switch's table left in their .text either)
-build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -fno-jump-tables
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/texq.o: DJ_CFLAGS += -ffunction-sections
+# (GL_EXT_fog_coord's, the packed pixel types' and texq.c's, wholly so: no switch's table left in their .text either)
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fno-jump-tables
 # (the windowed-GL plan's present path, all cold: its few statics in sections of their own, which the linker puts after
 # every object's data, so the drawing paths' data keep their places too)
 build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o: DJ_CFLAGS += -fdata-sections
+# (texq.c's statics so too: glTexCoord4's q, gl/docs/backend-interface.md)
+build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fdata-sections
 # (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
 # their own after the hot code)
 build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
@@ -227,7 +229,7 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq
 UNIT_cpurate := src/dgl/cpurate.c
 # (clockstart: DOS-GL's clock measured at init, outside GLOS's GPU lock; clock.c reads GLOS's header for its checks)
 UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c
@@ -235,7 +237,7 @@ build/host/test_clockstart: HOST_CFLAGS += -I$(GLOS)/include
 UNIT_kcache := src/backend/mga/kcache.c src/backend/mga/vram.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
-UNIT_progff := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_progff := src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_nv40vp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/tnt2/nv40vp.c
 UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
@@ -244,18 +246,19 @@ UNIT_r300fp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r300fp
 UNIT_r500vs := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_progparse := $(UNIT_progff) src/gl/progparse.c
 UNIT_texstore := src/gl/texstore.c src/gl/texconv.c src/backend/mga/texconv.c
-UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
               src/gl/clip.c
-UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/fogcoord.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
+UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c
 UNIT_texconv := src/gl/texconv.c src/backend/mga/texconv.c
 UNIT_vram := src/backend/mga/vram.c
 UNIT_matrix := src/gl/matrix.c src/gl/state.c src/gl/light.c src/gl/texgen.c src/gl/clip.c
 UNIT_clip := src/gl/clip.c
-UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                  src/gl/clip.c
 UNIT_alpha0 := $(UNIT_assembly)
 UNIT_fogcoord := $(UNIT_progff) src/gl/lists.c
+UNIT_texq := $(UNIT_progff) src/gl/lists.c src/gl/attrib.c src/gl/ext.c
 UNIT_pixpack := src/gl/pixpack.c src/gl/texconv.c src/backend/mga/texconv.c $(UNIT_matrix)
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)

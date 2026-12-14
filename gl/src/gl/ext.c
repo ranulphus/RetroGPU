@@ -137,6 +137,8 @@ static void coords4(GLenum target, float s, float t, float r, float q)
     dgl_gl.tq_live |= 1u << u;
     dgl_gl.tq_used |= q != 1.0f;
     dgl_prog_attr_used |= q != 1.0f;
+    if (q != 1.0f && !(dgl_gl.proj_ok & 2))
+        dgl_texq_given();                       /* (texq.c: each vertex's q kept from now on) */
     c = u ? dgl_gl.cur_tex1 : dgl_gl.cur_tex;
     if (q != 0 && q != 1) {
         s /= q;

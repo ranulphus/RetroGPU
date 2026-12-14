@@ -97,7 +97,8 @@ The owner, 2026-12-09: "All known gaps", cube maps on the DX9 cards added, one m
 - **q of sets 0 and 1** (gap 4): `glTexCoord4f` and `glMultiTexCoord4f` keep the raw (s, t, r, q) beside the divided
   values the fixed function uses (`dgl_gl.cur_tq`, `tq_live`); immediate mode captures them while a program is on or a
   list compiles (`dgl_imm_keep`), lists keep per-vertex snapshots once programs are in use, and `inputs()` gives
-  programs the q given. GL_CURRENT_TEXTURE_COORDS reads the raw values. The fixed function still divides per vertex.
+  programs the q given. GL_CURRENT_TEXTURE_COORDS reads the raw values. The fixed function still divides per vertex
+  (until texq, 2026-12-14: docs/backend-interface.md, at each pixel on every card but the X550's family).
 - **Non-power-of-two and rectangle textures**: sizes past the power-of-two rule where the back end has `caps.npot`;
   a rectangle binding a unit (GL_TEXTURE_RECTANGLE_ARB: one level, the clamp wraps), the order cube, rectangle, 2D;
   programs' RECT lookups (one target a unit, the parser's rule).
@@ -252,7 +253,8 @@ mirror through a framebuffer object) and Echoes' Ultra (real shadow maps) wait o
 - Draws, clears and reads into an incomplete one: GL_INVALID_FRAMEBUFFER_OPERATION_EXT, nothing drawn (`dgl_draw_gate`).
 - q: `dgl_gl.tex_proj` (set at each draw where the back end has `proj_tex`) marks the units whose q can differ from 1;
   their s, t and r go undivided with q in `dgl_cvtx.q`/`q1`. Other draws and other back ends are as before (the
-  Matrox register streams unchanged). glTexCoord4's q and size-4 arrays are still divided as given.
+  Matrox register streams unchanged). glTexCoord4's q and size-4 arrays are still divided as given (texq, 2026-12-14:
+  divided at each pixel since, docs/backend-interface.md).
 - Back-end hooks (`backend.h`): `fbo` (the target changed), `fbo_check` (draws this one?), `fbo_readback` and
   `tex_readback` (a card's surface into GL's copy before a read), `fbo_free`, `read_depth` (the window's depths).
 

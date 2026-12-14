@@ -128,7 +128,8 @@ typedef struct {
     float tr, tr1;                     /* r of units 0 and 1 (cube maps), after the texture matrix */
     float br, bg, bb, ba;              /* two-sided lighting: the back's colour (light.c; the assembly picks) */
     float q, q1;                       /* D10: units 0 and 1's q where dgl_gl.tex_proj has their bit: s, t and r are
-                                        * then not divided by it (the back end divides at each pixel); else unset */
+                                        * then not divided by it (the back end divides at each pixel, or folds q into
+                                        * its 1/w: texq.c); else unset */
 } dgl_cvtx;
 
 /* Lighting's state (light.c, docs/dx7.md X2). Positions and directions in eye coordinates. */
@@ -156,8 +157,10 @@ typedef struct {
     int         tex_identity, tex1_identity;   /* texture matrices are the identity */
     int         tex_pm[2];             /* D10: a unit's texture matrix is projective (its last row not 0 0 0 1) */
     /* D10: units whose coordinates go to the back end projective (bit per unit; q in dgl_cvtx.q, q1): where the back
-     * end divides at each pixel (proj_ok, its caps' proj_tex) and the unit's q can differ from 1 by texgen on Q or a
-     * projective texture matrix. Set at each draw's start (vertex.c); glTexCoord4's q is divided out as given. */
+     * end divides at each pixel (proj_ok's bit 0, its caps' proj_tex) and the unit's q can differ from 1 by texgen on
+     * Q or a projective texture matrix; and (texq.c) where the draw's vertices carry a q of their own (tex_vq).
+     * Set at each draw's start (vertex.c). proj_ok: bit 0 the caps' proj_tex; bit 1 (texq.c) a q other than 1 was
+     * given to set 0 or 1 (or an array of four), where the back end takes q (texq_ok) */
     unsigned    tex_proj;
     int         proj_ok;
     /* Enables */
@@ -261,6 +264,12 @@ typedef struct {
     GLfloat cur_fogc;
     dgl_array fca;
     int     fogc_live, fogc_given, ext_fogc, attrib_depth;
+    /* (texq.c) texq_ok: the back end takes q in dgl_cvtx.q, q1 (the caps' proj_tex or q_rhw); tex_vq: the units of the
+     * draw being assembled whose vertices carry a q of their own (glTexCoord4's, an array's): vertex.c's general
+     * path gives their coordinates undivided, q in dgl_cvtx.q / q1 (their bits in tex_proj), and no card's transform
+     * engine or fast path takes the draw */
+    int     texq_ok;
+    unsigned tex_vq;
 } dgl_gl_state;
 
 extern dgl_gl_state dgl_gl;
@@ -314,9 +323,10 @@ void dgl_color_material_apply(void);
 extern int dgl_nm_ok;                  /* the normal matrix is the modelview's (dgl_mvp clears it) */
 void dgl_normal_matrix(float out[3][3]);   /* the normal matrix the vertices are lit with (rows: n_eye = nm n) */
 /* The state needs the general vertex path (a back end's fast path transforms without it): lighting, clip
- * planes, texture-coordinate generation, fog by the vertices' own coordinates (GL_EXT_fog_coord). */
+ * planes, texture-coordinate generation, fog by the vertices' own coordinates (GL_EXT_fog_coord), vertices with a q
+ * of their own (texq.c). */
 #define DGL_VTX_EXTRA() (dgl_gl.lighting | dgl_gl.clip_enabled | dgl_gl.texgen_on[0] | dgl_gl.texgen_on[1] | \
-                         dgl_gl.texture_cube[0] | dgl_gl.texture_cube[1] | dgl_gl.fogc_live)
+                         dgl_gl.texture_cube[0] | dgl_gl.texture_cube[1] | dgl_gl.fogc_live | (int)dgl_gl.tex_vq)
 void dgl_eye_normal(const float n[3], float out[3]);       /* light.c: n into eye coordinates (normalised if asked) */
 
 /* texgen.c */
@@ -410,6 +420,9 @@ float *dgl_fogc_snapshot_arrays(GLint lo, GLint hi);
 void  dgl_fogc_list_use(const float *snap, int n);  /* (lists.c) a list's primitive plays: its coordinates */
 void  dgl_fogc_list_done(void);
 int   dgl_fogc_query(GLenum p, double *v);          /* (get.c) glGet* of its state; 0: not its name */
+/* texq.c (gl_draw.h has the rest): a q other than 1 given to set 0 or 1, or an array of four for one, where
+ * dgl_gl.proj_ok hasn't bit 1 yet: each vertex's q kept from now on, divided at each pixel */
+void  dgl_texq_given(void);
 
 /* D8: units and coordinate sets (ext.c, vertex.c, matrix.c) */
 extern int dgl_progs_on;                /* vertex.c: bit 0 vertex, bit 1 fragment programs on (raster.c keeps it) */

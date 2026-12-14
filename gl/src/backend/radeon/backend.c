@@ -944,6 +944,23 @@ MGA_HOT static float fog_factor(float d)
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
+/* (texq.c) A vertex whose units carry q (dgl_gl.tex_proj: glTexCoord4's own): the coordinates divided by it and the
+ * 1/w the chip interpolates them by multiplied by it (dgl_texq_fold; a cube map's r divided too). By review: the
+ * Radeon may interpolate the colour and the specular's fog factor by that 1/w too (then weighted by q; w is 1 in
+ * NFSIISE's draws). */
+static DGL_COLD void project_q(const dgl_cvtx *c, radeon_vertex *v, float iw)
+{
+    dgl_cvtx d = *c;
+    v->rhw = iw * dgl_texq_fold(&d);
+    if (swap_st)
+        v->s = d.s1, v->t = d.t1;
+    else
+        v->s = d.s, v->t = d.t;
+    v->s2 = d.s1, v->t2 = d.t1;
+    if (any_cube)
+        v->q = swap_st ? d.tr1 : d.tr, v->q2 = d.tr1;
+}
+
 MGA_HOT static void project(const dgl_cvtx *c, radeon_vertex *v, const dgl_cvtx *colour)
 {
     float iw = 1.0f / c->w;
@@ -960,6 +977,8 @@ MGA_HOT static void project(const dgl_cvtx *c, radeon_vertex *v, const dgl_cvtx 
     v->s2 = c->s1, v->t2 = c->t1;
     if (any_cube)                               /* (a cube map's r, in q's place) */
         v->q = swap_st ? c->tr1 : c->tr, v->q2 = c->tr1;
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        project_q(c, v, iw);
 }
 
 static double offset_for(const radeon_vertex *p0, const radeon_vertex *p1, const radeon_vertex *p2)
@@ -1088,6 +1107,9 @@ static void mid(dgl_cvtx *o, const dgl_cvtx *a, const dgl_cvtx *b)
 {
 #define M(f) o->f = (a->f + b->f) * 0.5f
     M(x); M(y); M(z); M(w); M(r); M(g); M(b); M(a); M(s); M(t); M(s1); M(t1); M(eye_d);
+    if (dgl_gl.tex_proj) {                      /* (texq.c: units with q, project_q's) */
+        M(tr); M(tr1); M(q); M(q1);
+    }
 #undef M
 }
 
@@ -2662,6 +2684,7 @@ static void caps(dgl_caps *c)
     c->cube = 1;
     c->hw_tnl = dgl_radeon_tnl_active();
     c->fog_coord = 1;                           /* (GL_EXT_fog_coord: the CPU path's eye_d) */
+    c->q_rhw = 1;                               /* (texq.c: q in the 1/w the textures are interpolated by, project_q) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
