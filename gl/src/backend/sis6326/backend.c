@@ -27,7 +27,7 @@
  * Lines and points are drawn as quads. Clears are the 2D engine's fills (DGL_SIS6326_CLEAR=3d: the 3D engine's
  * rectangle). A stopped engine is brought back mid-run by the layer's recovery steps, or the program ends with the
  * reason. Textures live in the device's heap (the upper 4 MB, and the low 4 MB's rest beside it), written by the CPU,
- * evicted oldest first. */
+ * evicted oldest first; a sub-image goes in place where the copy is one level in a fixed format (tex_sub). */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
@@ -161,6 +161,49 @@ static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
     return 0;
 }
 
+/* n texels, RGBA8, into the chip's format at out */
+static void convert(int fmt, const uint8_t *s, int n, uint8_t *out)
+{
+    int i;
+    q_tables();
+    switch (fmt) {
+    case SIS_TEX_ARGB8888: {
+        uint32_t *d = (uint32_t *)out;
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = (uint32_t)s[3] << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
+        break;
+    }
+    case SIS_TEX_L8:
+        for (i = 0; i < n; i++, s += 4)
+            out[i] = s[0];
+        break;
+    case SIS_TEX_AL88: {                /* (the alpha in the high byte: SISTRI's tf-al88) */
+        uint16_t *d = (uint16_t *)out;
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = (uint16_t)(s[3] << 8 | s[0]);
+        break;
+    }
+    case SIS_TEX_RGB565: {
+        uint16_t *d = (uint16_t *)out;
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = (uint16_t)(q5[s[0]] << 11 | q6[s[1]] << 5 | q5[s[2]]);
+        break;
+    }
+    case SIS_TEX_ARGB1555: {
+        uint16_t *d = (uint16_t *)out;
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = (uint16_t)((s[3] >> 7) << 15 | q5[s[0]] << 10 | q5[s[1]] << 5 | q5[s[2]]);
+        break;
+    }
+    default: {                          /* ARGB4444 */
+        uint16_t *d = (uint16_t *)out;
+        for (i = 0; i < n; i++, s += 4)
+            d[i] = (uint16_t)(q4[s[3]] << 12 | q4[s[0]] << 8 | q4[s[1]] << 4 | q4[s[2]]);
+        break;
+    }
+    }
+}
+
 /* One level, RGBA8 rows, converted to the chip's format and written (tex.c: rows at their pitch, through the 8 MB
  * window when the heap is above 4 MB) */
 static void upload_level(const sis_texture *st, int level, const uint8_t *s, int w, int h)
@@ -169,7 +212,6 @@ static void upload_level(const sis_texture *st, int level, const uint8_t *s, int
     static size_t tmp_bytes;
     const int tb = sis_tex_texel_bytes(st->fmt);
     const size_t bytes = (size_t)w * h * (size_t)tb;
-    int i;
     if (bytes > tmp_bytes) {
         uint8_t *t = (uint8_t *)malloc(bytes);
         if (!t)
@@ -177,43 +219,7 @@ static void upload_level(const sis_texture *st, int level, const uint8_t *s, int
         free(tmp);
         tmp = t, tmp_bytes = bytes;
     }
-    q_tables();
-    switch (st->fmt) {
-    case SIS_TEX_ARGB8888: {
-        uint32_t *d = (uint32_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint32_t)s[3] << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
-        break;
-    }
-    case SIS_TEX_L8:
-        for (i = 0; i < w * h; i++, s += 4)
-            tmp[i] = s[0];
-        break;
-    case SIS_TEX_AL88: {                /* (the alpha in the high byte: SISTRI's tf-al88) */
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)(s[3] << 8 | s[0]);
-        break;
-    }
-    case SIS_TEX_RGB565: {
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)(q5[s[0]] << 11 | q6[s[1]] << 5 | q5[s[2]]);
-        break;
-    }
-    case SIS_TEX_ARGB1555: {
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)((s[3] >> 7) << 15 | q5[s[0]] << 10 | q5[s[1]] << 5 | q5[s[2]]);
-        break;
-    }
-    default: {                          /* ARGB4444 */
-        uint16_t *d = (uint16_t *)tmp;
-        for (i = 0; i < w * h; i++, s += 4)
-            d[i] = (uint16_t)(q4[s[3]] << 12 | q4[s[0]] << 8 | q4[s[1]] << 4 | q4[s[2]]);
-        break;
-    }
-    }
+    convert(st->fmt, s, w * h, tmp);
     (void)sis_tex_load(st, level, tmp);
 }
 
@@ -979,10 +985,57 @@ static void caps(dgl_caps *c)
 
 static void synced(void) { dgl_vram_sync_done(); }
 
+/* A rectangle of a texture written in place (SI6: GLQuake's lightmaps, 13 a second in demo1, were each made again
+ * whole, after an idle wait, at its next use): where the copy is level 0 alone, at that level's size, from colour
+ * texels (no palette), in a format not chosen by its texels' alpha (an unsized RGBA texture's on a 16-bit screen:
+ * prepare's rule; any rectangle could change the choice). The engine idle first (a queued triangle may read it), the
+ * rows converted as upload_level's and written at their pitch, the texture cache cleared before the next drawing.
+ * Anything else: made again whole at its next use. */
 static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
-    (void)t, (void)level, (void)x, (void)y, (void)w, (void)h;
-    return 0;                                   /* (made again whole at its next use) */
+    static uint8_t *row;
+    static size_t row_bytes;
+    xtex *tx = (xtex *)t->be;
+    const dgl_level *l = &t->level[level];
+    const unsigned char *rgba;
+    sis_texture st;
+    int tb, pitch, r;
+    if (!tx || level != 0 || tx->levels != 1 || tx->pal || !DGL_LEVEL_TEXELS(l) || t->dirty ||
+        l->w != (1 << tx->lw) || l->h != (1 << tx->lh) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > l->w ||
+        y + h > l->h || !rg_sis6326.active || sis_dead)
+        return 0;
+    if (rg_sis6326.bpp != 8 && l->ifc == DGL_IF_RGBA && (l->ifmt == 4 || l->ifmt == GL_RGBA))
+        return 0;                               /* (its format follows its texels' alpha: prepare) */
+    memset(&st, 0, sizeof st);
+    st.base = tx->off, st.fmt = tx->fmt, st.lw = tx->lw, st.lh = tx->lh, st.levels = 1;
+    tb = sis_tex_texel_bytes(tx->fmt);
+    pitch = sis_tex_pitch(&st, 0);
+    if (!tb || (size_t)w * (size_t)tb > row_bytes) {
+        uint8_t *n = tb ? (uint8_t *)malloc((size_t)w * (size_t)tb) : NULL;
+        if (!n)
+            return 0;
+        free(row);
+        row = n, row_bytes = (size_t)w * (size_t)tb;
+    }
+    if (!(rgba = dgl_level_rgba_rect(l, 0, x, y, w, h)))
+        return 0;
+    {
+        PROF_SCOPE(PROF_D_TEX);
+        if (sis_3d_sync(1000000) < 0) {         /* (no triangle still reading it) */
+            dgl_level_rgba_done();
+            return 0;
+        }
+        for (r = 0; r < h; r++) {
+            convert(tx->fmt, rgba + ((size_t)(y + r) * (size_t)l->w + (size_t)x) * 4, w, row);
+            memcpy((void *)(sis.fb + tx->off + (uint32_t)(y + r) * (uint32_t)pitch + (uint32_t)x * (uint32_t)tb), row,
+                   (size_t)w * (size_t)tb);
+        }
+        sis_3d_tex_written();
+    }
+    dgl_level_rgba_done();
+    tx->stamp = ++stamp;
+    dgl_texc.sub_fast++;
+    return 1;
 }
 
 static void tex_free(dgl_texture *t) { tex_drop(t); }
