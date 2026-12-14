@@ -95,6 +95,10 @@ void     sys_delay_us(uint32_t us);
  * DGL_CLOCK=uclock|tsc|ticks). The ports DOS-GL runs on: DJGPP, Linux, the host. */
 uint64_t sys_time_ns(void);
 const char *sys_clock_name(uint32_t *khz);
+/* Set by a layer holding a lock nothing may hold up (DOS-GL: GLOS's GPU lock in use, rg_lock): while it returns
+ * nonzero the clock never measures its counter's rate (110 ms to 2.4 s), a reading then is uclock()'s until one
+ * outside the lock can (the DJGPP port; the others' clocks need no measure). */
+extern int (*sys_clock_busy)(void);
 extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock) */
 extern uint32_t sys_time_held;  /* nonzero while it is held (the last reading): times read then are behind */
 

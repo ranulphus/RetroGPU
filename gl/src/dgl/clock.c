@@ -38,6 +38,22 @@ CLOCK_TEXT const char *dglClockSource(unsigned long *khz)
     return s;
 }
 
+/* GLOS's GPU lock in use: the program has the engine and isn't quiet (rg/device.h's rg_lock), so GLOS, wanting it,
+ * waits for the program, and kills it after 500 ms (its GPU watchdog). The clock never measures then (sys.h). */
+CLOCK_TEXT static int clock_busy(void)
+{
+    return rg_lock.on && rg_lock.quiet && !*rg_lock.quiet;
+}
+
+/* At dglEnumModes and dglInit (dgl_glos_want, their first step), before a GLOS window or a device takes the lock: the clock's first reading, which
+ * measures the counter's rate (110 ms to 2.4 s), here and not in the window's first engine wait inside the lock (a
+ * saver's preview, STARS.SCR /P, was killed by GLOS's watchdog: 2026-12-14). */
+CLOCK_TEXT void dgl_clock_start(void)
+{
+    sys_clock_busy = clock_busy;
+    (void)sys_time_ns();
+}
+
 CLOCK_TEXT void dgl_log_clock(void)
 {
     uint32_t k;

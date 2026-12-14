@@ -167,15 +167,16 @@ MGA_INLINE uint64_t tsc_measure_pit(const tsc_reads *r, uint64_t *tsc_at, uint64
 }
 
 /* The tick route: the counter at a change of the BIOS tick, and at the changes 8 and 16 ticks on (a tick's value
- * jumping, a late one caught up, counts as the ticks it moved; tsc_calibrate_ticks), up to three tries of about
- * 0.9 s. 0 refused (or a tick that stopped); else the rate, *tsc_at the counter at the last change. */
+ * jumping, a late one caught up, counts as the ticks it moved; tsc_calibrate_ticks), up to two tries of about
+ * 0.9 s (with the quick route's three, a measure takes 2.4 s at the most). 0 refused (or a tick that stopped); else
+ * the rate, *tsc_at the counter at the last change. */
 #define TSC_TICK_WINDOW 8u
 MGA_INLINE uint64_t tsc_measure_ticks(const tsc_reads *r, uint64_t *tsc_at)
 {
     uint64_t tsc[3], hz;
     uint32_t tick[3], k;
     int n, i;
-    for (n = 0; n < 3; n++) {
+    for (n = 0; n < 2; n++) {
         if (tsc_tick_after(r, r->tick(), &tick[0], &tsc[0]) != 0)
             return 0;
         for (i = 1; i < 3; i++) {

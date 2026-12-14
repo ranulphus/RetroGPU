@@ -356,8 +356,9 @@ int sys_cache_query(uint32_t lin, uint32_t bytes)
  * 170 ms: three samples a BIOS tick apart); where that never holds together (a GLOS machine's virtual PIT), the tick
  * route on the BIOS tick alone (about 0.9 s: 8 ticks and 8 more), and in a GLOS machine at once (GLOS's SYS STAT
  * names the machine: glos_machine; plain DOS and the system VM ask the quick route first). Without a TSC (the 486s),
- * with RDTSC faulting (CR4.TSD), with neither route holding (two more tries, 2 s apart), or with DGL_CLOCK=uclock:
- * uclock(), as before.
+ * with RDTSC faulting (CR4.TSD), with neither route holding, or with DGL_CLOCK=uclock: uclock(), as before. Never
+ * measured while sys_clock_busy says a lock nothing may hold up is held (GLOS's GPU lock: DOS-GL measures at dglInit,
+ * before its window takes it; a reading meanwhile is uclock's), the watch's measures neither.
  * DGL_CLOCK=tsc: the TSC without the watch; DGL_CLOCK=ticks: the tick route alone (tests, and machines).
  *
  * The watch: every 2 s of counts, a look at the BIOS tick (0x46C, memory: no trap) against the counter since the
@@ -373,10 +374,11 @@ int sys_cache_query(uint32_t lin, uint32_t bytes)
 #define CLK_RO __attribute__((section(".text.clockro")))     /* (DJGPP's strings go in .text: these after it) */
 
 enum { CLK_START, CLK_TSC, CLK_UCLOCK };
-enum { NM_TSC, NM_UC_ENV, NM_UC_NONE, NM_UC_FAULTS, NM_UC_REFUSED, NM_UC_BACK, NM_UC_DRIFT };
+enum { NM_TSC, NM_UC_ENV, NM_UC_NONE, NM_UC_FAULTS, NM_UC_REFUSED, NM_UC_BACK, NM_UC_DRIFT, NM_UC_NOTYET };
 static const char clk_names[][40] CLK_RO = {
     "tsc", "uclock (DGL_CLOCK=uclock)", "uclock (no TSC)", "uclock (RDTSC faults)",
-    "uclock (the TSC's rate not measured)", "uclock (the TSC went back)", "uclock (the TSC ran slow)"
+    "uclock (the TSC's rate not measured)", "uclock (the TSC went back)", "uclock (the TSC ran slow)",
+    "uclock (the TSC not measured yet)"
 };
 static const char clk_more[][32] CLK_RO = { " (ticks)", " (measured again)", " (DGL_CLOCK=tsc: not watched)",
                                             " (ticks, machine %u)" };
@@ -398,14 +400,19 @@ static struct {
     int route;                  /* the route that measured the rate: TSC_ROUTE_ */
     int again;                  /* the rate measured again by the watch */
     uint32_t machine;           /* GLOS's native machine the program runs in (glos_machine), 0 none */
-    int tries;                  /* measures left to try after both refused (uclock's clock meanwhile) */
-    uint32_t try_us;            /* ... the next at this time */
     uint32_t uc_us;             /* uclock's clock: its readings plus these (going on from the TSC's) */
     uint64_t uc_ns;
     int name;                   /* NM_ */
     jmp_buf *jb;                /* tsc_reads' */
     char text[80];              /* sys_clock_name's */
 } clk __attribute__((section(".bss.clock")));   /* (after all .data, before .bss: .bss keeps its layout) */
+int (*sys_clock_busy)(void) __attribute__((section(".bss.clock")));
+
+/* A lock nothing may hold up is held (sys.h: GLOS's GPU lock, DOS-GL's hook): no measure now. */
+static inline int clk_busy(void)
+{
+    return sys_clock_busy && sys_clock_busy();
+}
 
 static inline uint64_t rd_tsc(void)
 {
@@ -526,9 +533,10 @@ static CLK_COLD int clk_to_tsc(void)
     return 0;
 }
 
-/* uclock's clock from now on, or until a try at the TSC (tries left, 2 s apart), going on from where the clock is
- * (at the start, uclock's own readings: as before). */
-static CLK_COLD void clk_to_uclock(int name, int tries)
+/* uclock's clock from now on, going on from where the clock is (at the start, uclock's own readings: as before). No
+ * second try at the TSC: a measure takes up to 2.4 s, and it must not come in the middle of a program's run (in a
+ * GLOS app, inside its GPU lock: GLOS's watchdog ends it after 500 ms). */
+static CLK_COLD void clk_to_uclock(int name)
 {
     if (clk.mode == CLK_TSC) {
         uint64_t d = rd_tsc() - clk.base_tsc;
@@ -539,8 +547,6 @@ static CLK_COLD void clk_to_uclock(int name, int tries)
     }
     clk.mode = CLK_UCLOCK;
     clk.name = name;
-    clk.tries = tries;
-    clk.try_us = uclock_us() + clk.uc_us + 2000000u;
 }
 
 static CLK_COLD void clk_start(void)
@@ -552,13 +558,13 @@ static CLK_COLD void clk_start(void)
     if (!(e && !strcmp(e, clk_env[2])) && (clk.machine = glos_machine()) != 0)
         clk.force = TSC_ROUTE_TICKS;    /* (a GLOS machine: its virtual PIT jitters, the quick route would only fail) */
     if (e && !strcmp(e, clk_env[2]))
-        clk_to_uclock(NM_UC_ENV, 0);
+        clk_to_uclock(NM_UC_ENV);
     else if (!cpu_tsc())
-        clk_to_uclock(NM_UC_NONE, 0);
+        clk_to_uclock(NM_UC_NONE);
     else if (!tsc_reads_ok())
-        clk_to_uclock(NM_UC_FAULTS, 0);
+        clk_to_uclock(NM_UC_FAULTS);
     else if (clk_to_tsc() != 0)
-        clk_to_uclock(NM_UC_REFUSED, 2);
+        clk_to_uclock(NM_UC_REFUSED);
 }
 
 /* The rate measured again after a drift (by `force`'s route), taken if it changed that way: 1, else 0. */
@@ -584,12 +590,12 @@ static CLK_COLD void clk_look(void)
     uint32_t tick, ticks;
     int step;
     if (d >= 1ull << 63) {
-        clk_to_uclock(NM_UC_BACK, 0);
+        clk_to_uclock(NM_UC_BACK);
         return;
     }
     clk.span = d + 2u * clk.hz;
-    if (!clk.watch)
-        return;
+    if (!clk.watch || clk_busy())
+        return;                         /* (busy: the window goes on, judged at a look outside the lock) */
     tick = bios_tick();
     ticks = tsc_ticks_between(clk.watch_tick, tick);
     us = tsc_to_us(t - clk.watch_tsc, clk.mult_us);
@@ -597,7 +603,7 @@ static CLK_COLD void clk_look(void)
     if (step == TSC_WATCH_KEEP && ticks < 4096u)
         return;
     if (step == TSC_WATCH_SLOW && !clk_again(1, clk.route)) {
-        clk_to_uclock(NM_UC_DRIFT, 0);  /* (slow in the halts) */
+        clk_to_uclock(NM_UC_DRIFT);  /* (slow in the halts) */
         return;
     }
     if (step == TSC_WATCH_FAST && clk.route == TSC_ROUTE_PIT && clk.fast_left > 0) {
@@ -609,32 +615,31 @@ static CLK_COLD void clk_look(void)
     clk.watch_tick = bios_tick();
 }
 
-/* What the readings below leave to here: the start, a look, a try at the TSC again. */
+/* What the readings below leave to here: the start (not while busy: uclock's reading meanwhile), a look. */
 static CLK_COLD void clk_service(void)
 {
-    if (clk.mode == CLK_START)
-        clk_start();
-    else if (clk.mode == CLK_TSC)
+    if (clk.mode == CLK_START) {
+        if (!clk_busy())
+            clk_start();
+    } else if (clk.mode == CLK_TSC) {
         clk_look();
-    else if (clk.tries && (int32_t)(uclock_us() + clk.uc_us - clk.try_us) >= 0 && clk_to_tsc() != 0
-             && --clk.tries)
-        clk.try_us = uclock_us() + clk.uc_us + 2000000u;
+    }
 }
 
 static CLK_COLD uint32_t clk_slow_us(void)
 {
-    if (clk.mode != CLK_UCLOCK || clk.tries)
+    if (clk.mode != CLK_UCLOCK)
         clk_service();
-    if (clk.mode == CLK_UCLOCK)
+    if (clk.mode != CLK_TSC)
         return uclock_us() + clk.uc_us;
     return clk.base_us + (uint32_t)tsc_to_us(rd_tsc() - clk.base_tsc, clk.mult_us);
 }
 
 static CLK_COLD uint64_t clk_slow_ns(void)
 {
-    if (clk.mode != CLK_UCLOCK || clk.tries)
+    if (clk.mode != CLK_UCLOCK)
         clk_service();
-    if (clk.mode == CLK_UCLOCK) {
+    if (clk.mode != CLK_TSC) {
         (void)uclock_us();
         return tsc_pit_to_ns((uint64_t)uc_last) + clk.uc_ns;
     }
@@ -665,7 +670,7 @@ CLK_COLD const char *sys_clock_name(uint32_t *khz)
         (void)sys_time_us();
     if (khz)
         *khz = clk.mode == CLK_TSC ? (uint32_t)((clk.hz + 500u) / 1000u) : UCLOCKS_PER_SEC / 1000u;
-    strcpy(clk.text, clk_names[clk.name]);
+    strcpy(clk.text, clk_names[clk.mode == CLK_START ? NM_UC_NOTYET : clk.name]);
     if (clk.mode == CLK_TSC) {
         if (clk.route == TSC_ROUTE_TICKS && clk.machine)
             snprintf(clk.text + strlen(clk.text), sizeof clk.text - strlen(clk.text), clk_more[3],
