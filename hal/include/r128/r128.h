@@ -19,6 +19,17 @@ typedef struct {
 } r128_chip;
 extern r128_chip r128;                  /* the one Rage 128 this layer drives */
 
+/* A Rage 128's PCI device ID (X.org's r128 driver's list: the Rage 128 RE-RL and SE-SN, the Pro PA-PX, the Pro
+ * Ultra TF-TU, the Mobility M3 and M4), for chip.c's find and for code without the layer (GLOS's kernel:
+ * rg/vramres.h). Any other ATI display card is not this layer's: a Radeon was taken for one and its command processor
+ * started as a CCE (DOS-GL's conformance on the P3's Radeon hung at its first test). */
+#define R128_IS_CHIP(id) (((id) >= 0x5041 && (id) <= 0x5058) || ((id) >= 0x5245 && (id) <= 0x524C) || \
+                          ((id) >= 0x5345 && (id) <= 0x534E) || ((id) >= 0x5446 && (id) <= 0x5455) || \
+                          (id) == 0x4C45 || (id) == 0x4C46 || (id) == 0x4D46 || (id) == 0x4D4C)
+/* The memory's size (r128_map's): CONFIG_MEMSIZE when it is sane, else a guess */
+#define R128_VRAM_SANE(v) ((v) >= (1u << 20) && (v) <= (64u << 20))
+#define R128_VRAM_GUESS   (16u << 20)
+
 /* chip.c */
 int  r128_find(void);                   /* 0: an ATI display device on PCI (bus 0-3); fills r128's PCI fields */
 int  r128_map(void);                    /* 0: registers and framebuffer mapped, the memory size read */
@@ -42,6 +53,10 @@ int  r128_list_modes(r128_mode *out, int max);
 int  r128_find_mode(int w, int h, int bpp, r128_mode *out);
 /* The mode set by the BIOS with its linear window, then the 2D engine reset and set up for it: 0, or -1. */
 int  r128_set_mode(const r128_mode *m);
+/* ... its second half alone (r128_accel.c's R128EngineInit: the 3D scaler off, a soft reset, the default surface at
+ * pitch_bytes, the scissors, the master control's defaults, every plane written): an engine that was someone else's
+ * set up again without a mode set (the device's resync, GLOS's lock). The CCE is stopped by the reset. Cold. */
+void r128_engine_setup(int bpp, int pitch_bytes);
 void r128_text_mode(void);
 extern int r128_mode_bpp;               /* the mode's bits a pixel: 8, 15, 16 or 32 */
 

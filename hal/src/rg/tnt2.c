@@ -441,4 +441,7 @@ const rg_device rg_tnt2_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+#if !defined(__WATCOMC__)
+    .win = &rg_tnt2_win,
+#endif
 };

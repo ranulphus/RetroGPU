@@ -40,9 +40,9 @@ void savage_sr_write(uint8_t index, uint8_t value) { sys_outb(0x3C4, index); sys
 /* The S3 keys (X savage_regs.h:218-242; CR38 is write-only: it doesn't read back) */
 static void unlock(void)
 {
-    savage_cr_write(SAVAGE_CR_LOCK1, 0x48);
-    savage_cr_write(SAVAGE_CR_LOCK2, 0xA0);
-    savage_sr_write(SAVAGE_SR_LOCK, 0x06);
+    savage_cr_write(SAVAGE_CR_LOCK1, SAVAGE_KEY_CR38);
+    savage_cr_write(SAVAGE_CR_LOCK2, SAVAGE_KEY_CR39);
+    savage_sr_write(SAVAGE_SR_LOCK, SAVAGE_KEY_SR08);
 }
 
 int savage_find(void)
@@ -64,13 +64,12 @@ int savage_find(void)
     return -1;
 }
 
-/* Video memory: CR36 bits 7:5 index {2, 4, 8, 12, 16, 32, 64, 32} MB, but index 1 is 8 MB when CR68 bits 7:6 are 01
- * ("the BIOS says 4MB when it really means 8MB") (X savage_driver.c:1819-1852) */
+/* Video memory by CR36 and CR68 (savage.h's SAVAGE_VRAM_MB: X savage_driver.c:1819-1852) */
 static uint32_t vram_bytes(void)
 {
-    static const uint8_t mb[8] = { 2, 4, 8, 12, 16, 32, 64, 32 };
+    static const uint8_t mb[8] = SAVAGE_VRAM_MB;
     const unsigned k = savage_cr_read(SAVAGE_CR_CONFIG) >> 5;
-    if (k == 1 && (savage_cr_read(SAVAGE_CR_MEMCFG2) & 0xC0) == 0x40)
+    if (SAVAGE_VRAM_8MB_QUIRK(k, savage_cr_read(SAVAGE_CR_MEMCFG2)))
         return 8u << 20;
     return (uint32_t)mb[k] << 20;
 }
@@ -275,7 +274,7 @@ int savage_set_start_ps(uint32_t byte_off, int pitch_bytes)
 
 uint32_t savage_cursor_off(void)
 {
-    return ((savage.vram_bytes - 0x20000u) & ~0x1FFFFu) - 4096u;
+    return SAVAGE_CURSOR_OFF(savage.vram_bytes);   /* (savage.h) */
 }
 
 /* ---- The engine reset (X's SavageGEReset, not from a time-out's path) -------------------------------------- */

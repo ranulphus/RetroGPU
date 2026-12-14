@@ -49,43 +49,12 @@ volatile uint8_t *tnt2_fb;
 
 static const char *chip_name(uint16_t id)
 {
+#define CHIP_CASE(id, name) case id: return name;
     switch (id) {
-    case 0x0020: return "Riva TNT";
-    case 0x0028: return "Riva TNT2";
-    case 0x0029: return "Riva TNT2 Ultra";
-    case 0x002C: return "Vanta";
-    case 0x002D: return "Riva TNT2 M64";
-    case 0x00A0: return "Aladdin TNT2";
-    case 0x0110: return "GeForce2 MX";          /* (the NV11, docs/nv10.md: proven on bench E's Quadro2 MXR) */
-    case 0x0111: return "GeForce2 MX 100/200";
-    case 0x0112: return "GeForce2 Go";
-    case 0x0113: return "Quadro2 MXR";
-    case 0x0320: return "GeForce FX 5200";      /* (the NV34, docs/nv30.md: bench G's is a 0322) */
-    case 0x0321: return "GeForce FX 5200 Ultra";
-    case 0x0322: return "GeForce FX 5200";
-    case 0x0323: return "GeForce FX 5200 LE";
-    case 0x0326: return "GeForce FX 5500";
-    case 0x0327: return "GeForce FX 5100";
-    case 0x032A: return "Quadro NVS 280 PCI";
-    case 0x032B: return "Quadro FX 500/600";
-    case 0x0140: return "GeForce 6600 GT";      /* (the NV43, docs/nv40.md: p4cuda's is a 014F; envytools' pciid.rst) */
-    case 0x0141: return "GeForce 6600";
-    case 0x0142: return "GeForce 6600 LE";
-    case 0x0143: return "GeForce 6600 VE";
-    case 0x0145: return "GeForce 6610 XL";
-    case 0x0147: return "GeForce 6700 XL";
-    case 0x014A: return "Quadro NVS 440";
-    case 0x014D: return "Quadro FX 550";
-    case 0x014E: return "Quadro FX 540";
-    case 0x014F: return "GeForce 6200";
-    case 0x0390: return "GeForce 7650 GS";      /* (the G73, chipset 0x4B: p4cuda's is a 0391; envytools' pciid.rst) */
-    case 0x0391: return "GeForce 7600 GT";
-    case 0x0392: return "GeForce 7600 GS";
-    case 0x0393: return "GeForce 7300 GT";
-    case 0x0394: return "GeForce 7600 LE";
-    case 0x0395: return "GeForce 7300 GT";
+    TNT2_CHIP_LIST(CHIP_CASE)                   /* (tnt2.h) */
     default:     return NULL;
     }
+#undef CHIP_CASE
 }
 
 int tnt2_find(void)
@@ -103,8 +72,7 @@ int tnt2_find(void)
             tnt2.bar0 = mga_pci_read32(bus, dev, 0, 0x10) & ~0xFu;
             tnt2.bar1 = mga_pci_read32(bus, dev, 0, 0x14) & ~0xFu;
             tnt2.name = chip_name(tnt2.device);
-            tnt2.arch = (tnt2.device & 0x0FF0) == 0x0110 ? 10 : (tnt2.device & 0x0FF0) == 0x0320 ? 30
-                      : (tnt2.device & 0x0FF0) == 0x0140 || (tnt2.device & 0x0FF0) == 0x0390 ? 40 : 4;
+            tnt2.arch = TNT2_ARCH_OF(tnt2.device);
             return 0;
         }
     return -1;
@@ -124,8 +92,8 @@ int tnt2_map(void)
          * below it. The NV43 the same size register; its instance memory reversed in 512 KB units (p4cuda: offset X
          * below 0x80000 at size - 512 KB + X, docs/nv40.md C1), so the same 640 KB while every instance offset
          * stays below 0x80000. */
-        tnt2.fb_size = PFB[0x020C / 4] & 0xFFF00000u;
-        tnt2.fb_usable = tnt2.fb_size - (640u << 10);
+        tnt2.fb_size = TNT2_NV10_VRAM(PFB[0x020C / 4]);
+        tnt2.fb_usable = tnt2.fb_size - (TNT2_LAYER_TOP_BYTES + TNT2_PRAMIN_TOP_BYTES);   /* (640 KB: tnt2.h) */
         tnt2_fb = (volatile uint8_t *)sys_map_phys(tnt2.bar1, tnt2.fb_size);
         if (tnt2_fb)
             sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);   /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
@@ -134,12 +102,12 @@ int tnt2_map(void)
     /* The memory's size as nv_setup.c reads an NV4's PFB_BOOT_0 (confirmed on the P3's M64: 32 MB, docs/tnt2.md). */
     boot = PFB[0];
     if (boot & 0x100)
-        tnt2.fb_size = (((boot >> 12) & 0x0F) * 2 + 2) << 20;
+        tnt2.fb_size = TNT2_NV4_VRAM_STRAP(boot);
     else {
-        static const uint32_t mb[4] = { 32, 4, 8, 16 };
+        static const uint32_t mb[4] = TNT2_NV4_VRAM_MB;
         tnt2.fb_size = mb[boot & 3] << 20;
     }
-    tnt2.fb_usable = tnt2.fb_size - (128u << 10);   /* (nv_driver.c's FbUsableSize before NV40) */
+    tnt2.fb_usable = tnt2.fb_size - TNT2_LAYER_TOP_BYTES;  /* (nv_driver.c's FbUsableSize before NV40) */
     tnt2_fb = (volatile uint8_t *)sys_map_phys(tnt2.bar1, tnt2.fb_size);
     if (tnt2_fb)
         sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);       /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
@@ -297,12 +265,11 @@ static void kick_soon(void)
  * and PGRAPH's pipeline hold: an assumption, not a documented figure; docs/tnt2.md), or every command done. The chip is never more than a lap behind (ring_wait). */
 #define MARK_MARGIN (tnt2.arch == 40 ? 2048 : 1024)    /* (the NV40's FIFO cache: 512 entries, 128 before) */
 
-/* PGRAPH_STATUS, busy bits only: the NV40 keeps bit 14 (SYNC_STALL) set while idle (nouveau's nv04_gr_idle masks it
- * on the NV40 family; docs/nv40.md). */
+/* PGRAPH_STATUS, busy bits only (TNT2_PGRAPH_BUSY: the NV40 keeps bit 14 set while idle). */
 static uint32_t pgraph_busy(void)
 {
     uint32_t s = PGRAPH[0x0700 / 4];
-    return tnt2.arch == 40 ? s & ~0x4000u : s;
+    return TNT2_PGRAPH_BUSY(s, tnt2.arch);
 }
 
 uint32_t tnt2_mark(void) { return ring_laps * RING_DWORDS + (uint32_t)ring_cur; }
@@ -1842,8 +1809,8 @@ int tnt2_accel_init(void)
     uint32_t t0;
 
     PMC[0x0140 / 4] = 0x00000000;
-    PMC[0x0200 / 4] = 0xFFFF00FF;
-    PMC[0x0200 / 4] = 0xFFFFFFFF;               /* every unit on (PGRAPH among them: off after the BIOS) */
+    PMC[TNT2_PMC_ENABLE / 4] = TNT2_PMC_ENABLE_RESET;
+    PMC[TNT2_PMC_ENABLE / 4] = TNT2_PMC_ENABLE_ALL;     /* every unit on (PGRAPH among them: off after the BIOS) */
 
     /* PTIMER: nv_hw.c writes PTIMER[0x0200] and so on through a dword pointer, so at 0x9800, 0x9840, 0x9500, 0x9400;
      * the NV4's timer registers are 0x9200 (numerator), 0x9210 (denominator), 0x9140 (interrupt enable) and 0x9100

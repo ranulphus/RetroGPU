@@ -16,6 +16,9 @@
 #define SAVAGE_CR_LOCK1         0x38    /* = 0x48: CR20-3F writable */
 #define SAVAGE_CR_LOCK2         0x39    /* = 0xA0: CR40-FF writable */
 #define SAVAGE_SR_LOCK          0x08    /* = 0x06: SR09-FF writable */
+#define SAVAGE_KEY_CR38         0x48    /* (the keys: X savage_regs.h:218-242; CR38 is write-only) */
+#define SAVAGE_KEY_CR39         0xA0
+#define SAVAGE_KEY_SR08         0x06
 #define SAVAGE_CR_ID_HI         0x2D    /* the PCI device ID, high byte */
 #define SAVAGE_CR_ID_LO         0x2E
 #define SAVAGE_CR_REV           0x2F

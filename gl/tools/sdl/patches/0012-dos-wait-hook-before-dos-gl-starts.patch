@@ -33,7 +33,7 @@
          return NULL;
 --- a/src/video/dos/SDL_glosvideo.c
 +++ b/src/video/dos/SDL_glosvideo.c
-@@ -519,6 +519,11 @@
+@@ -522,6 +522,11 @@
          dglGlosHints(DGL_GLOS_FULL);
      }
  #endif

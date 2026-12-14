@@ -85,69 +85,9 @@ static const struct {
     unsigned flags;
     const char *name;
 } chips[] = {
-    { 0x5144, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
-    { 0x5145, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
-    { 0x5146, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
-    { 0x5147, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_BROKEN_STENCIL | RADEON_TILED_Z, "Radeon (R100)" },
-    { 0x5157, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
-    { 0x5158, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon 7500 (RV200)" },
-    /* (the M7: the RV200 as a laptop's, family RV200 with the mobility flag in xf86-video-ati's chipinfo; the T42's
-       is a 4C57) */
-    { 0x4C57, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "Radeon Mobility 7500 (M7)" },
-    { 0x4C58, RADEON_HAS_TCL | RADEON_HAS_HIERZ | RADEON_PLL_DUMMYREADS | RADEON_TILED_Z, "FireGL Mobility (M7)" },
-    { 0x5159, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
-    { 0x515A, RADEON_PLL_DELAY, "Radeon 7000 / VE (RV100)" },
-    /* (the R200 family's RV280, Mesa 7.11's r200_pci_ids.h; the P3's is a 5961 (2026-12-04): tiled Z, no HiZ, no PLL
-       errata (the R200 plan). Its transform engine is r200tcl.c's behind tcl.c (the R200 T&L plan: DOS-GL's
-       conformance 50/50 through it at 16 and 32 bits, default and forced, the P3, 2026-12-06)) */
-    { 0x5960, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9250 (RV280)" },
-    { 0x5961, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
-    { 0x5962, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 (RV280)" },
-    { 0x5964, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon 9200 SE (RV280)" },
-    { 0x5965, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
-    { 0x4C6E, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "FireMV 2200 (RV280)" },
-    { 0x5C61, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
-    { 0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)" },
-    /* (the R300 family's RV350, AGP, xf86-video-ati's radeon_chipinfo_gen.h: the 9600s, and the mobility parts (M10,
-       M11) of which the nc6000's is a 4E50: its own PCI GART (AIC), not PCIe's, cp.c; D6) */
-    { 0x4150, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
-    { 0x4151, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
-    { 0x4152, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
-    { 0x4153, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9550 (RV350)" },
-    { 0x4154, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)" },
-    { 0x4155, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)" },
-    { 0x4156, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)" },
-    { 0x4E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
-    { 0x4E51, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
-    { 0x4E52, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9500/9600 (M11, RV350)" },
-    { 0x4E53, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)" },
-    { 0x4E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL Mobility T2 (M10, RV350)" },
-    { 0x4E56, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M11, RV350)" },
-    /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63; Linux's RV380 family,
-       hence FORCE_VAP) */
-    { 0x5B60, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 (RV370)" },
-    { 0x5B62, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV370)" },
-    { 0x5B63, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 / X1050 (RV370)" },
-    { 0x5B64, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3100 (RV370)" },
-    { 0x5B65, RADEON_R300 | RADEON_FORCE_VAP, "FireMV 2200 (RV370)" },
-    { 0x3E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X600 (RV380)" },
-    { 0x3E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL V3200 (RV380)" },
-    /* (the R400 family's PCIe RV410, xf86-video-ati's list: bench H's X700 Pro, its own ID confirmed by DPROBE) */
-    { 0x5E48, RADEON_R300 | RADEON_R420, "FireGL V5000 (RV410)" },
-    { 0x5E4A, RADEON_R300 | RADEON_R420, "Radeon X700 XT (RV410)" },
-    { 0x5E4B, RADEON_R300 | RADEON_R420, "Radeon X700 Pro (RV410)" },
-    { 0x5E4C, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
-    { 0x5E4D, RADEON_R300 | RADEON_R420, "Radeon X700 (RV410)" },
-    { 0x5E4F, RADEON_R300 | RADEON_R420, "Radeon X700 SE (RV410)" },
-    /* (the RV530s: xf86-video-ati's ati_pciids_gen.h; athlon64's is a 71C6, docs/radeon.md's R500 part) */
-    { 0x71C0, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
-    { 0x71C2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
-    { 0x71C4, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V5200 (RV530)" },
-    { 0x71C5, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 (RV530)" },
-    { 0x71C6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1650 Pro (RV530)" },
-    { 0x71CE, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1600 Pro / X1300 XT (RV530)" },
-    { 0x71D2, RADEON_R300 | RADEON_R500 | RADEON_RV530, "FireGL V3400 (RV530)" },
-    { 0x71D6, RADEON_R300 | RADEON_R500 | RADEON_RV530, "Radeon X1700 (RV530)" },
+#define CHIP_ENTRY(id, flags, name) { id, flags, name },
+    RADEON_CHIP_LIST(CHIP_ENTRY)            /* (radeon.h) */
+#undef CHIP_ENTRY
 };
 
 int radeon_find(void)
@@ -197,8 +137,8 @@ int radeon_map(void)
     if (!radeon.mmio)
         return -1;
     radeon.vram_bytes = radeon_rd(RADEON_CONFIG_MEMSIZE);
-    if (radeon.vram_bytes < (1u << 20) || radeon.vram_bytes > (512u << 20))
-        radeon.vram_bytes = 32u << 20;
+    if (!RADEON_VRAM_SANE(radeon.vram_bytes))
+        radeon.vram_bytes = RADEON_VRAM_GUESS;
     {
         /* The CPU's window onto the memory (CONFIG_APER_SIZE): as large as the memory on the P3's 7000 VE (64 MB),
          * half of it on bench F's X550 (128 MB, a 64 MB window; the second aperture at +64 MB shows the same memory
@@ -225,7 +165,7 @@ int radeon_map(void)
     fb_mapped = radeon.vram_bytes;
     if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
                                                    memory: cursor.c) */
-        radeon.cursor_reserved = (radeon.vram_bytes - 16384u) & ~4095u;
+        radeon.cursor_reserved = RADEON_R500_CURSOR_OFF(radeon.vram_bytes);
         radeon.vram_bytes = radeon.cursor_reserved;
     }
     return 0;
@@ -372,7 +312,11 @@ uint32_t radeon_r300_tile_config(void)
 /* The 2D engine for the mode (radeon_accel.c's RADEONEngineInit and RADEONEngineRestore): a soft reset, the
  * surface, the widest scissors, the master control's defaults, the colour registers, every plane written, host
  * data little-endian. */
-static void engine_init(int bpp, int pitch_bytes)
+static
+#if defined(__GNUC__)
+__attribute__((always_inline)) inline   /* (radeon_engine_setup's copy, below) */
+#endif
+void engine_init(int bpp, int pitch_bytes)
 {
     uint32_t dt = bpp == 8 ? RADEON_DT_CI8 : bpp == 15 ? RADEON_DT_ARGB1555 : bpp == 16 ? RADEON_DT_RGB565
                 : RADEON_DT_ARGB8888;
@@ -405,6 +349,15 @@ static void engine_init(int bpp, int pitch_bytes)
     radeon_wr(RADEON_DP_WRITE_MASK, 0xFFFFFFFFu);
     radeon_sync(100000);
 }
+
+#if !defined(__WATCOMC__)  /* (DOS-GL's: Glide's Open Watcom build has no GLOS windows) */
+/* (engine_init alone, for the device's resync: inlined there and in radeon_set_mode, where it always was, so the mode
+ * set's code is as it was; this copy is cold, after all other code) */
+MGA_COLD void radeon_engine_setup(int bpp, int pitch_bytes)
+{
+    engine_init(bpp, pitch_bytes);
+}
+#endif
 
 #if defined(__GNUC__) && defined(__i386__)
 static void wc_lock(void) { __asm__ __volatile__("lock; orl $0, (%%esp)" ::: "memory"); }
@@ -496,9 +449,9 @@ uint32_t radeon_dead_marker_off(void)
     if (!radeon.mmio || !radeon.fb)
         return 0;
     m = radeon_rd(RADEON_CONFIG_MEMSIZE) & 0x1FFFFFFFu;
-    if (m < (1u << 20) || m > (256u << 20) || m > fb_mapped)
+    if (m < (1u << 20) || m > RADEON_DEAD_MARKER_MAX || m > fb_mapped)
         return 0;
-    return m - 16u;
+    return m - RADEON_DEAD_MARKER_BYTES;
 }
 
 static uint32_t crc32_zlib(const uint8_t *p, int n)

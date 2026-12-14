@@ -22,6 +22,20 @@ extern savage_chip savage;
  * neither writes the BCI nor waits on it (a write into a full queue holds the PCI bus) */
 extern int savage_dead;
 
+/* Where the layer's own things go at the top of VRAM (X savage_driver.c:1905-1947, 3200-3205): the COB, 128 KB
+ * aligned to 128 KB, at the very end ("must END at a 4MB boundary"); the cursor's 4 KB under it; the shadow status (the
+ * chip's bus-master writes) in that 4 KB's last 32 bytes. Everything from SAVAGE_CURSOR_OFF up is the layer's: the
+ * device's heap ends there (rg/savage.c), and GLOS lends none of it (rg_vram_reserved, rg/vramres.h). */
+#define SAVAGE_COB_BYTES        0x20000u
+#define SAVAGE_COB_OFF(vram)    (((vram) - 0x20000u) & ~0x1FFFFu)
+#define SAVAGE_CURSOR_OFF(vram) (SAVAGE_COB_OFF(vram) - 4096u)
+#define SAVAGE_SHADOW_BELOW     32u     /* (the shadow status: the cursor's 4 KB's last 32 bytes) */
+/* Video memory by CR36 bits 7:5, index {2, 4, 8, 12, 16, 32, 64, 32} MB, but index 1 is 8 MB when CR68 bits 7:6 are
+ * 01 ("the BIOS says 4MB when it really means 8MB") (X savage_driver.c:1819-1852): chip.c's, and GLOS's kernel's
+ * (rg_vram_measure); both registers read with the S3 keys open */
+#define SAVAGE_VRAM_MB           { 2, 4, 8, 12, 16, 32, 64, 32 }
+#define SAVAGE_VRAM_8MB_QUIRK(k, cr68) ((k) == 1 && ((cr68) & 0xC0) == 0x40)
+
 /* chip.c */
 int  savage_find(void);             /* 0: a Savage4 on PCI (buses 0-7); savage's PCI fields filled */
 int  savage_map(void);              /* 0: the registers and the frame buffer mapped, the extended registers unlocked */

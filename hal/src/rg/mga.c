@@ -903,4 +903,5 @@ const rg_device rg_mga_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+    .win = &rg_mga_win,
 };

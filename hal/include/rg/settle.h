@@ -1,0 +1,25 @@
+/* settle.h - a card's engine brought to rest by GLOS's kernel after a program on it is killed, or ran past its time in
+ * a present (the windowed DOS-GL plan, W0, 2026-12-12), before GLOS draws or frees anything the engine might still
+ * write: drained if it finishes within a bounded wait, else the family's own reset; its command processor or queue
+ * stopped either way, so nothing queued writes memory afterwards.
+ *
+ * hal/src/rg/settle.c, built into GLOS's kernel as rg/vramres.h's file is (no C library; the kernel's flags). Its
+ * waits are bounded both by mga/sys.h's clock and by a count of register reads, so a clock that doesn't move (the
+ * kernel's ticks with interrupts off) can't hold it: sys_delay_us's delays are the port's (GLOS's: ISA cycles). */
+#ifndef RG_SETTLE_H
+#define RG_SETTLE_H
+#include <stdint.h>
+
+#define RG_SETTLE_IDLE      0       /* idle already (its command processor stopped) */
+#define RG_SETTLE_DRAINED   1       /* it finished its work within the wait */
+#define RG_SETTLE_RESET     2       /* stuck or never idle: the family's reset, and idle after it */
+#define RG_SETTLE_DEAD     (-1)     /* busy after every reset: no more writes to its engine (a write into a full FIFO
+                                       holds the PCI bus), no mode set by the BIOS (it writes the engine too) */
+#define RG_SETTLE_UNKNOWN  (-2)     /* not a card this HAL settles: GLOS's own way, if any */
+
+/* The card (its PCI vendor and device) through its registers, mmio as GLOS mapped them (the Matrox: the HAL's own,
+ * mga_mmio, which GLOS's desktop uses; else UNKNOWN). bus_master(on): the card's PCI command register's bus-master bit
+ * off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is. */
+int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
+
+#endif

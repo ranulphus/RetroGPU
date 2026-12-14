@@ -518,4 +518,7 @@ const rg_device rg_r128_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+#if !defined(__WATCOMC__)
+    .win = &rg_r128_win,
+#endif
 };

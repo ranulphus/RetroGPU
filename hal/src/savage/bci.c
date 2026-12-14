@@ -50,15 +50,14 @@ uint32_t savage_shadow_word(int k)
     return *(volatile uint32_t *)(savage.fb + shadow_off + 4u * (uint32_t)k);
 }
 
-/* Where the layer's own things go at the top of VRAM (X savage_driver.c:1905-1947, 3200-3205): the COB, 128 KB
- * aligned to 128 KB, at the very end ("must END at a 4MB boundary"); the cursor's 4 KB under it; the shadow status
- * in that 4 KB's last 32 bytes */
+/* Where the layer's own things go at the top of VRAM (savage.h's SAVAGE_COB_OFF and the rest: the COB at the very end,
+ * the cursor's 4 KB under it, the shadow status in that 4 KB's last 32 bytes) */
 static void layout(int cob)
 {
-    cob_size = cob ? 0x20000u : 0u;
-    cob_off = (savage.vram_bytes - 0x20000u) & ~0x1FFFFu;
+    cob_size = cob ? SAVAGE_COB_BYTES : 0u;
+    cob_off = SAVAGE_COB_OFF(savage.vram_bytes);
     cursor_off = cob_off - 4096u;
-    shadow_off = cursor_off + 4096u - 32u;
+    shadow_off = cursor_off + 4096u - SAVAGE_SHADOW_BELOW;
     if (cob) {
         thresh_hi = cob_size / 4u + 32u - 2560u;            /* ("max command size: 2560 entries") */
         thresh_lo = thresh_hi - 2560u;

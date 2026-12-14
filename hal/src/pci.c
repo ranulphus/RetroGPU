@@ -25,17 +25,9 @@ void mga_pci_write32(int bus, int dev, int fn, int reg, uint32_t v)
 }
 
 static const struct { uint16_t id; mga_family fam; const char *name; } known[] = {
-    { 0x1000, MGA_FAMILY_G100, "MGA-G100 (PCI)" },
-    { 0x1001, MGA_FAMILY_G100, "MGA-G100 (AGP)" },
-    { 0x0520, MGA_FAMILY_G200, "MGA-G200 (PCI)" },
-    { 0x0521, MGA_FAMILY_G200, "MGA-G200 (AGP)" },
-    { 0x0525, MGA_FAMILY_G400, "MGA-G400/G450" },
-    { 0x2527, MGA_FAMILY_G400, "MGA-G550" },        /* (the G400's WARP path: Linux's DRM mga_warp.c) */
-    { 0x0522, MGA_FAMILY_G200E, "G200e" },
-    { 0x0530, MGA_FAMILY_G200E, "G200EV" },
-    { 0x0532, MGA_FAMILY_G200E, "G200eW" },
-    { 0x0533, MGA_FAMILY_G200E, "G200EH" },
-    { 0x0534, MGA_FAMILY_G200E, "G200eR2" },
+#define CHIP_ENTRY(id, fam, name) { id, fam, name },
+    MGA_CHIP_LIST(CHIP_ENTRY)                   /* (hal.h) */
+#undef CHIP_ENTRY
 };
 
 const char *mga_family_name(mga_family f)

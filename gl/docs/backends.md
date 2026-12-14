@@ -103,6 +103,31 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     first took any answer for a desktop, so under GLOS 6619e13 with no `glos display on` every full-screen
     program became an app with a window nobody saw (Echoes: "DOS-GL on Software" instead of the G200). A GLOS
     that doesn't set the bit gives no software windows.
+  - **The present path (2026-12-12, the windowed-GL plan "the app presents its own frames", W1; GLOS's
+    `docs/v1/glwin-api.md`, API 2.28):** the program draws with its card's engine into blocks of VRAM GLOS lends it
+    (front, back, depth, the texture heap, in the desktop's format: 565 at 16 bits, x888 at 32), and each swap copies
+    the finished frame into the desktop's screen with the card's 2D engine, through the window's visible rectangles.
+    `hal/src/rg/glwin.c` does it for any device:
+    - **before the window's device is picked** (its `window_ok`): VERSION lists DRAW 12 and 13 and sets
+      `GLOS_MACHINE_GPUWIN`, `DRAW_GPU` asked for the present path (`gpuwin` 1 in the request; the Matrox compositor's
+      passes 0 and never claims the card) answers `gpuwin` 1, and the desktop's format and the chip are ones the device
+      draws. A "no" is known there, so DOS-GL takes the software window (or the Matrox's compositor window), with one
+      `DGL-WARN GLWIN` line saying why;
+    - **at each swap:** the frame drained, `DRAW_PRESENT_BEGIN`, the device's copies (`rg_win_hooks.present_copy`,
+      `hal/src/rg/win_*.c`) and its fence, `DRAW_PRESENT_END` naming the block just presented (GLOS's source for
+      exposes), then the device's flip, which ends quiet (the engine free for GLOS's desktop between frames).
+      Nothing else between BEGIN and END. A covered window copies nothing. BEGIN never waits: with GLOS on the
+      screen or another present open it says `GLOS_E_REFUSED`, and the next frame asks again. The rectangles' buffer
+      holds GLOS's most, 256, from the start (`GLOS_E_ROOM` still gets one bigger retry). After a covered window, a
+      refusal, too many rectangles or any other refused BEGIN (`GLOS_E_NO_GPU` once the desktop's depth changed:
+      rendering goes on), END outside a present names the front block and GLOS fills the window from it, on every
+      card. The GPU lock's `lost`
+      resynchronises the device before BEGIN. A refusal after `DRAW_GPU` said yes gives the card back
+      (`DRAW_GPU_UNLOCK` with `GLOS_GPU_RELEASE`).
+    - **On the Matrox, opt-in:** `DGL_GLWIN=present` (`hal/src/rg/mga_glwin.c`), on 16- and 32-bit desktops. The
+      compositor's window (`DRAW_WINVRAM`, `hal/src/rg/mga_glos.c`) stays the default and the fallback. The other
+      cards follow at W2-W6 (their attached opens); until then their windows stay software ones.
+    - Tested on the host against a fake GLOS (`tests/unit/test_glwin.c`); Loop A waits for GLOS's side of the calls.
   - **Then full screen, the VBE device (2026-11-18, `hal/src/rg/vbe_soft.c`):** the software renderer on any card
     with a VBE 1.2 or later BIOS. Its buffers are system memory (`rg_sb_open`, shared with the memory device).
     Each swap copies the front buffer to the screen, through the linear framebuffer when the mode has one (VBE
