@@ -486,19 +486,24 @@ static int tri(const sis_vertex *a, const sis_vertex *b, const sis_vertex *c)
             argb[i] = v[i]->argb, fs[i] = v[i]->fs;
         if (sis_3d_span_fix && !st.flat) {  /* (the colour's four bytes and the fog/specular word's, rounded;
                                                flat shading takes c's as it is) */
-            int sh;
-            for (sh = 0; sh < 32; sh += 8) {
-                float ca[3], cf[3], dca, dcf;
-                for (i = 0; i < 3; i++)
-                    ca[i] = (float)((v[i]->argb >> sh) & 255u), cf[i] = (float)((v[i]->fs >> sh) & 255u);
-                dca = DDX(ca), dcf = DDX(cf);
-                for (i = 0; i < 3; i++) {
-                    const float a = ca[i] + cA * dca + 0.5f, f = cf[i] + cA * dcf + 0.5f;
-                    const uint32_t ai = a <= 0 ? 0u : a >= 255 ? 255u : (uint32_t)a, fi = f <= 0 ? 0u : f >= 255 ? 255u : (uint32_t)f;
-                    argb[i] = (argb[i] & ~(255u << sh)) | ai << sh;
-                    fs[i] = (fs[i] & ~(255u << sh)) | fi << sh;
+            int sh, w;
+            /* (a byte the same at all three vertices has no gradient: it stays as it is, so it is skipped; the
+               fog/specular word only when it is sent. SI6: half of the divisions, Canyon's alpha and specular) */
+            for (w = 0; w < (st.fog_on || st.spec ? 2 : 1); w++)
+                for (sh = 0; sh < 32; sh += 8) {
+                    uint32_t *out = w ? fs : argb;
+                    float c[3], dc;
+                    for (i = 0; i < 3; i++)
+                        c[i] = (float)(((w ? v[i]->fs : v[i]->argb) >> sh) & 255u);
+                    if (c[0] == c[1] && c[0] == c[2])
+                        continue;
+                    dc = DDX(c);
+                    for (i = 0; i < 3; i++) {
+                        const float a = c[i] + cA * dc + 0.5f;
+                        const uint32_t ai = a <= 0 ? 0u : a >= 255 ? 255u : (uint32_t)a;
+                        out[i] = (out[i] & ~(255u << sh)) | ai << sh;
+                    }
                 }
-            }
         }
 #undef DDX
 #undef DDY
