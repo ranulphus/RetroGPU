@@ -43,8 +43,28 @@ _Static_assert(GLOS_DRAW_PRESENT_BEGIN == GLOS_FN(GLOS_AREA_DRAW, 12) &&
 _Static_assert(GLOS_MACHINE_GPUWIN == 32, "GLOS_MACHINE_GPUWIN");
 _Static_assert(sizeof(struct glos_rect_xywh) == 16 && sizeof(struct glos_present_begin) == 64 &&
                sizeof(struct glos_present_end) == 36, "the present's structures");
-_Static_assert(sizeof(struct glos_gpu) == 100 && offsetof(struct glos_gpu, gpuwin) == 96 &&
-               offsetof(struct glos_gpu, vendor) == 48, "DRAW_GPU's 2.28 fields");
+_Static_assert(offsetof(struct glos_gpu, gpuwin) == 96 && offsetof(struct glos_gpu, vendor) == 48,
+               "DRAW_GPU's 2.28 fields");
+
+/* (W1b) DRAW_GPU's `engine` at the structure's end, after gpuwin (API 2.29: GLOS's branch w1b, c005a57d, until GLOS's
+   main has it; its header's definitions checked here, a local one for a 2.28 header): GLOS_GPU_ENGINE_OWNED where
+   GLOS leaves the engine the program's between its safe points (its desktop drawn by the CPU while the program holds
+   the card for windowed GL). Asked for at its size whatever the header: an older GLOS reads and answers its own size
+   only, so the field stays as cleared, 0, and the program keeps W1's window. */
+#ifdef GLOS_GPU_ENGINE_OWNED
+#define GPU_ENGINE_AT offsetof(struct glos_gpu, engine)
+_Static_assert(offsetof(struct glos_gpu, engine) == offsetof(struct glos_gpu, gpuwin) + 4 &&
+               offsetof(struct glos_gpu, engine) == 100 && sizeof(struct glos_gpu) == 104 &&
+               GLOS_GPU_ENGINE_OWNED == 1, "DRAW_GPU's engine");
+#else
+#define GLOS_GPU_ENGINE_OWNED 1u
+#define GPU_ENGINE_AT 100u
+_Static_assert(sizeof(struct glos_gpu) == GPU_ENGINE_AT, "DRAW_GPU's 2.28 size");
+#endif
+union gpu_ask {                         /* (the request and its answer, the engine field read by offset either way) */
+    struct glos_gpu g;
+    unsigned char b[GPU_ENGINE_AT + 4];
+};
 
 #define ROOM0 256u                      /* rectangles room for from the start: GLOS answers 256 at most (more is
                                            GLOS_E_ROOM whatever the room), so ROOM's retry is only a safety net */
@@ -78,6 +98,7 @@ static struct glw {
     rg_screen scr;                      /* the screen as DRAW_GPU described it */
     int bpp;
     uint32_t vram;
+    int owned;                          /* (W1b) DRAW_GPU's engine OWNED */
     glos_handle window;                 /* (0: the pre-flight's alone, no window yet) */
     int full;
     rg_glwin_blocks b;
@@ -322,7 +343,9 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
 {
     struct glos_version v;
     struct glos_init in;
-    struct glos_gpu gp;
+    union gpu_ask ga;
+    struct glos_gpu *const gp = &ga.g;
+    unsigned engine;
     volatile struct glos_gpu_share *sh;
     rg_glwin_gpu gg;
     rg_screen scr;
@@ -364,22 +387,22 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
         return 1;
     }
     /* The card: its registers, the program's blocks' view, the lock's page and the screen (API 2.28's size). */
-    memset(&gp, 0, sizeof gp);
-    gp.size = sizeof gp;
-    gp.gpuwin = 1;                      /* (the present path asked for, as libglos's glos_gpu_present: an app passing 0,
+    memset(&ga, 0, sizeof ga);
+    gp->size = GPU_ENGINE_AT + 4;       /* (2.28's fields and W1b's engine) */
+    gp->gpuwin = 1;                     /* (the present path asked for, as libglos's glos_gpu_present: an app passing 0,
                                            the Matrox compositor's, gets the engine alone and never claims the card) */
-    if ((r = rg_glos_call(GLOS_DRAW_GPU, &gp)) != 0) {
+    if ((r = rg_glos_call(GLOS_DRAW_GPU, gp)) != 0) {
         if (r == GLOS_E_NO_GPU)
             rg_set_error(RG_COLD_STR("DRAW_GPU: GLOS_E_NO_GPU (another app holds the card's engine, or none here)"));
         else
             rg_set_error(RG_COLD_STR("DRAW_GPU: error %d"), r);
         return soft();
     }
-    if (!gp.gpuwin) {
+    if (!gp->gpuwin) {
         rg_set_error(RG_COLD_STR("DRAW_GPU: no present for this app (gpuwin 0)"));
         return soft_release();
     }
-    screen_of(&scr, gp.surf_offset, gp.surf_pitch, gp.surf_w, gp.surf_h, &gp.surf_format);
+    screen_of(&scr, gp->surf_offset, gp->surf_pitch, gp->surf_w, gp->surf_h, &gp->surf_format);
     memset(&s, 0, sizeof s);
     s.bpp = (int)scr.bpp, s.width = s.height = 1;
     if (rg_present_format(&s, &scr) != 0) {
@@ -388,16 +411,18 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
         return soft_release();
     }
     memset(&gg, 0, sizeof gg);
-    gg.vendor = gp.vendor, gg.device = gp.device, gg.revision = gp.revision;
-    gg.vram = gp.vram, gg.fb_phys = gp.fb_phys, gg.regs_phys = gp.regs_phys, gg.regs2_phys = gp.regs2_phys;
-    gg.option = gp.option, gg.subsys = gp.subsys;
-    gg.regs = rg_glos_ptr(gp.regs);
-    gg.regs_bytes = gp.regs_bytes;
-    gg.regs2 = gp.regs2 ? rg_glos_ptr(gp.regs2) : NULL;
-    gg.regs2_bytes = gp.regs2_bytes;
-    gg.base = rg_glos_ptr(gp.base);
-    sh = rg_glos_ptr(gp.share);
-    if (!gg.regs || !gg.base || !sh || (gp.regs2 && !gg.regs2)) {
+    gg.vendor = gp->vendor, gg.device = gp->device, gg.revision = gp->revision;
+    gg.vram = gp->vram, gg.fb_phys = gp->fb_phys, gg.regs_phys = gp->regs_phys, gg.regs2_phys = gp->regs2_phys;
+    gg.option = gp->option, gg.subsys = gp->subsys;
+    gg.regs = rg_glos_ptr(gp->regs);
+    gg.regs_bytes = gp->regs_bytes;
+    gg.regs2 = gp->regs2 ? rg_glos_ptr(gp->regs2) : NULL;
+    gg.regs2_bytes = gp->regs2_bytes;
+    gg.base = rg_glos_ptr(gp->base);
+    memcpy(&engine, ga.b + GPU_ENGINE_AT, sizeof engine);
+    gg.owned = engine == GLOS_GPU_ENGINE_OWNED;
+    sh = rg_glos_ptr(gp->share);
+    if (!gg.regs || !gg.base || !sh || (gp->regs2 && !gg.regs2)) {
         rg_set_error(RG_COLD_STR("near pointers unavailable"));
         return soft_release();
     }
@@ -411,7 +436,8 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     g_->share = sh;
     g_->scr = scr;
     g_->bpp = (int)scr.bpp;
-    g_->vram = gp.vram;
+    g_->vram = gp->vram;
+    g_->owned = gg.owned;
     g_->rects = g_->first;
     g_->room = ROOM0;
     pre_ = PRE_OK;
@@ -467,6 +493,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     g_->b.bpp = bpp;
     g_->b.pitch_px = l.pitch_px;
     g_->b.vram = g_->vram;
+    g_->b.owned = g_->owned;
     colour = (uint32_t)l.pitch_px * (uint32_t)o->height * (uint32_t)(bpp / 8);
     if (block(colour, 0, &g_->b.front_off, NULL) != 0
         || (o->double_buffer && block(colour, 0, &g_->b.back_off, NULL) != 0)
@@ -481,7 +508,8 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
         g_->b.back_off = g_->b.front_off;
     g_->b.heap_end = g_->b.heap_off + hb;
     /* The engine: GLOS's lock for any device, the device's resync when someone else had it; the device's setup. */
-    rg_gpu_attach(&g_->share->held, &g_->share->lost, &g_->share->quiet, g_->share, d->dev->win->resync);
+    rg_gpu_attach(&g_->share->held, &g_->share->lost, &g_->share->quiet, g_->share,
+                  g_->owned && d->resync_owned ? d->resync_owned : d->dev->win->resync);
     rg_lock.on = 1;
     memset(out, 0, sizeof *out);
     if (d->attach(&g_->b, o, out) != 0) {
@@ -516,8 +544,8 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     out->fit = RG_COLD_STR("window");
     out->display_width = o->width;
     out->display_height = o->height;
-    RG_INFO(RG_COLD_STR("DGL-GLWIN %dx%dx%d pitch=%d front=%lx back=%lx z=%lx heap=%lx..%lx screen=%lx/%d"), o->width,
-            o->height, bpp, l.pitch_px, (unsigned long)g_->b.front_off, (unsigned long)g_->b.back_off,
+    RG_INFO(RG_COLD_STR("DGL-GLWIN %dx%dx%d engine=%s pitch=%d front=%lx back=%lx z=%lx heap=%lx..%lx screen=%lx/%d"),
+            o->width, o->height, bpp, g_->owned ? RG_COLD_STR("owned") : RG_COLD_STR("shared"), l.pitch_px, (unsigned long)g_->b.front_off, (unsigned long)g_->b.back_off,
             (unsigned long)g_->b.z_off, (unsigned long)g_->b.heap_off, (unsigned long)g_->b.heap_end,
             (unsigned long)g_->scr.off, g_->scr.pitch_bytes);
     return 0;
