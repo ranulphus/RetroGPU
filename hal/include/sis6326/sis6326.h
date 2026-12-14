@@ -352,10 +352,12 @@ extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
  * layer counts one unit a register write. sis_3d_queue_low: the least room read (for the probes);
  * sis_3d_queue_idle: the room read at sis_3d_begin (set it again after the queue changes).
  * sis_3d_idle_before_state: 1 waits for idle before the state registers are sent (0). sis_3d_tex_cache: the
- * texture cache, 2 large (TenCACHE and TenLCH, Utah-GLX's; the default), 1 small, 0 off. */
+ * texture cache, 2 large (TenCACHE and TenLCH, Utah-GLX's; the default), 1 small, 0 off.
+ * sis_3d_poll_gap (SI6's throttle, 0 by default): after each poll that finds no room, that many CPU cycles (the
+ * time stamp counter's; DJGPP builds) before TSTATUS is read again. */
 enum { SIS_QM_POLL, SIS_QM_DRAIN, SIS_QM_SYNC };
 extern int sis_3d_queue_mode, sis_3d_idle_before_state, sis_3d_tex_cache, sis_3d_tq;
-extern uint32_t sis_3d_queue_limit, sis_3d_queue_low, sis_3d_queue_idle;
+extern uint32_t sis_3d_queue_limit, sis_3d_queue_low, sis_3d_queue_idle, sis_3d_poll_gap;
 
 /* tex.c: textures in video memory as Utah-GLX laid them out: each level linear, rows at their pitch (the row's
  * bytes, at least 4), levels one after another at 32-byte alignment; the pitch control (TTXnPCTL) as log2 of the

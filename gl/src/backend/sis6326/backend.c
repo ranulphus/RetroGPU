@@ -863,10 +863,35 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     return dgl_poly_general(ids, (int)count, ids[0]);
 }
 
+/* SI6's experiments, by the environment, said when set: DGL_SIS6326_QM=poll|drain|sync (the 3D queue's discipline:
+ * sis6326.h), DGL_SIS6326_QLIMIT=N (units in flight), DGL_SIS6326_TQ=1 (the Turbo Queue on for 3D: it lost triangles
+ * on the P3), DGL_SIS6326_POLLGAP=N (CPU cycles between polls that find no room) */
+static void experiments(void)
+{
+    static int done;
+    const char *e;
+    if (done)
+        return;
+    done = 1;
+    if ((e = getenv("DGL_SIS6326_QM")) != NULL && *e)
+        sis_3d_queue_mode = !strcmp(e, "sync") ? SIS_QM_SYNC : !strcmp(e, "drain") ? SIS_QM_DRAIN : SIS_QM_POLL;
+    if ((e = getenv("DGL_SIS6326_QLIMIT")) != NULL && *e)
+        sis_3d_queue_limit = (uint32_t)strtoul(e, NULL, 10);
+    if ((e = getenv("DGL_SIS6326_TQ")) != NULL && *e)
+        sis_3d_tq = *e != '0';
+    if ((e = getenv("DGL_SIS6326_POLLGAP")) != NULL && *e)
+        sis_3d_poll_gap = (uint32_t)strtoul(e, NULL, 10);
+    if (sis_3d_queue_mode != SIS_QM_POLL || sis_3d_queue_limit || sis_3d_tq || sis_3d_poll_gap)
+        DGL_WARN("DGL-WARN sis6326: queue %s, limit %lu, Turbo Queue %s, poll gap %lu cycles (DGL_SIS6326_*)",
+                 sis_3d_queue_mode == SIS_QM_SYNC ? "sync" : sis_3d_queue_mode == SIS_QM_DRAIN ? "drain" : "poll",
+                 (unsigned long)sis_3d_queue_limit, sis_3d_tq ? "on" : "off", (unsigned long)sis_3d_poll_gap);
+}
+
 static void install(void)
 {
     valid_ok = 0;
     col_set = 0;
+    experiments();
     if (!sis.d3 && sis_3d_begin() != 0)
         warn_once(5, "the 3D engine didn't start: nothing will be drawn");
     dgl_sink.begin = tb_begin;
