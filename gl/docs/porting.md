@@ -145,7 +145,10 @@ dglShutdown();
   engine and their time-outs, the swap, `DGL_STATS`, `DGL_FRAMES`) reads the CPU's time-stamp counter on a Pentium or
   later, and DJGPP's uclock() on a 486. uclock() latches and reads the PIT, and under a virtual machine monitor each of
   its three port accesses traps: in a GLOS machine they were most of what the machine added to a game (Fifth Wheel's
-  FW1, 2026-12-13). The counter's rate is measured at the first reading (RetroGPU's `hal/include/mga/tscclock.h`):
+  FW1, 2026-12-13). The counter's rate is measured at the clock's first reading, which DOS-GL makes at
+  `dglEnumModes` and `dglInit` before any window or device takes GLOS's GPU lock, and never inside that lock (a reading
+  there is uclock()'s until one outside can measure; GLOS's watchdog ends an app that holds the engine 500 ms), nor a
+  second time if both ways fail (RetroGPU's `hal/include/mga/tscclock.h`):
   against the PIT (110 to 170 ms), or, where that never holds together (a GLOS machine's virtual PIT jitters by its
   thread's lateness), by the BIOS tick alone (about 0.9 s: two windows of 8 ticks; `tsc (ticks)`). In a GLOS machine
   (GLOS 2.22's SYS STAT names it, for any program) the tick route is taken at once: `tsc (ticks, machine 3)`. Every 2 s the
