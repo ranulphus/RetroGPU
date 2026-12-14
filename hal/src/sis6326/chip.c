@@ -383,7 +383,9 @@ int sis_map(void)
         sis_unmap();
         return -1;
     }
-    /* (no write-combining here: SI6 checks the card with it first) */
+    /* (the frame buffer write-combining where this program may set it, ring 0: plain DOS's CWSDPR0 or DOS/4GW; under
+       GLOS, GLOS's own setting. SI6 checked the card with it: docs/sis6326.md, hal/src/mtrr.c's list) */
+    sys_wc_fb(sis.fb_phys, sis.vram_bytes, 0x1039, 0x6326);
     sis_dead = 0;
     sis.tq = 0, sis.upper = 0, sis.mode_bpp = 0, sis.d3 = 0;
     return 0;
