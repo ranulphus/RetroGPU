@@ -8,7 +8,9 @@
  * colour buffers A and B (B 0 when single buffered), the depth buffer (z_off; Z16 at the colour buffers' pitch,
  * 15 bits used, cleared to SIS_3D_Z_FAR), each 4 KB aligned. The texture heap is heap_off..heap_end: the upper
  * 4 MB on an 8 MB card whose window opened (upper 1), else the low 4 MB's rest. With the upper 4 MB the low 4 MB's
- * rest is a second region, low_heap_off..low_heap_end (0, 0: none; none when a heap size was asked for). */
+ * rest is a second region, low_heap_off..low_heap_end (0, 0: none; none when a heap size was asked for). A third
+ * colour buffer for DOS-GL's swaps without vsync (SI6) is the device's own, after the depth buffer:
+ * rg_sis6326_color_off says which buffer is shown and which drawn. */
 typedef struct {
     int      active;
     int      width, height, pitch_bytes, bpp;   /* bpp 8, 15 or 16 */
