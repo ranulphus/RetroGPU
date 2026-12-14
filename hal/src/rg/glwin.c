@@ -3,6 +3,7 @@
  * rg_win_hooks (win_*.c). Cold: no drawing path runs any of it; its strings are in the cold data (RG_COLD_STR) and its
  * few statics in sections of their own (-fdata-sections: after every object's data), its state allocated. */
 #include "rg/glwin.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,6 +36,16 @@ extern char **__crt0_argv;
 #define ARGV0 NULL
 #endif
 
+/* The 2.28 ABI glwin.c is built for (GLOS main 266e79b3's header: the same structures and numbers as 4feb96b5's and
+   468c5497's): a header that moved any of it would stop the build here, not a program at run time. No code. */
+_Static_assert(GLOS_DRAW_PRESENT_BEGIN == GLOS_FN(GLOS_AREA_DRAW, 12) &&
+               GLOS_DRAW_PRESENT_END == GLOS_FN(GLOS_AREA_DRAW, 13), "DRAW 12 and 13");
+_Static_assert(GLOS_MACHINE_GPUWIN == 32, "GLOS_MACHINE_GPUWIN");
+_Static_assert(sizeof(struct glos_rect_xywh) == 16 && sizeof(struct glos_present_begin) == 64 &&
+               sizeof(struct glos_present_end) == 36, "the present's structures");
+_Static_assert(sizeof(struct glos_gpu) == 100 && offsetof(struct glos_gpu, gpuwin) == 96 &&
+               offsetof(struct glos_gpu, vendor) == 48, "DRAW_GPU's 2.28 fields");
+
 #define ROOM0 256u                      /* rectangles room for from the start: GLOS answers 256 at most (more is
                                            GLOS_E_ROOM whatever the room), so ROOM's retry is only a safety net */
 
@@ -49,10 +60,11 @@ extern char **__crt0_argv;
 
 /* DRAW_GPU_UNLOCK with EBX 1: the app's DRAW_GPU hold given back for good (the engine and registers unmapped, its
    blocks freed, the card free for another app; DRAW_GPU again is a fresh open); EBX 0 is the lock's unlock. GLOS's
-   header names it from its branch glwin-present (eec94ef2); 468c5497 doesn't yet. */
+   header names it from 2.28 on main (266e79b3); 468c5497's didn't yet. */
 #ifndef GLOS_GPU_RELEASE
 #define GLOS_GPU_RELEASE 1u
 #endif
+_Static_assert(GLOS_GPU_RELEASE == 1, "GLOS_GPU_RELEASE");
 
 /* The pre-flight's answer (pre_): 0 not asked; PRE_OK (g_ holds what DRAW_GPU gave); PRE_SOFT (why_); PRE_NOAPP */
 #define PRE_OK    1
