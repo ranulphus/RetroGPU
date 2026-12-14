@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [tqdiag] [clearmix] [cmframes=N] [heapcheck] [qmode=M] [qlimit=N] [tq3d]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [tqdiag] [tqfill] [tqdrain] [clearmix] [cmframes=N] [heapcheck] [qmode=M] [qlimit=N] [tq3d]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -35,6 +35,9 @@
  *   tqdiag    only the Turbo Queue's settings (SI6): where its overflow lands in video memory, and Gouraud cells and
  *             mip-nn's screen with bursts that spill into it, under each split, base, size and gating (SISTRI-TQF,
  *             SISTRI-TQ lines)
+ *   tqfill    only the Turbo Queue polled with ever more units in flight, its last unit at the end, then small
+ *             limits again (SI6: SISTRI-TQ lines); tqdrain: drained bursts of ever more units, then a poll, then
+ *             bursts again
  *   qdiag     only the queue check: small triangles (mip-nn's screen, the state before each, Gouraud cells)
  *             under each queue discipline, the Turbo Queue on and off, the textures low, the cache off
  *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
@@ -82,7 +85,7 @@
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
 static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
-static int mode_mipdiag, mode_clearmix, mode_heapcheck, mode_tqdiag, cm_frames = 2000;
+static int mode_mipdiag, mode_clearmix, mode_heapcheck, mode_tqdiag, mode_tqfill, mode_tqdrain, cm_frames = 2000;
 static const char *save_list;           /* save=CASE[,CASE...]: those cases' frames as <savepfx>nn.PPM */
 static const char *save_pfx = "SISF";   /* savepfx=: up to 6 characters (the numbers go on past files there) */
 static int mode_qdiag;
@@ -1276,6 +1279,121 @@ static void tq_find(const char *name, int idx)
     sis_3d_texture(NULL);
 }
 
+/* One screen under a discipline, against its truth: the pixels unlike it (SISTRI-TQ); -1 if the engine stuck */
+static long tq_screen(const char *cfg, const char *name, int kind, int mode, uint32_t limit, int rep,
+                      const uint16_t *truth, uint16_t *row)
+{
+    const uint32_t waits = sis_3d_queue_waits;
+    long differ = 0, grey = 0;
+    uint32_t t0;
+    int x, y;
+    sis_3d_queue_mode = mode, sis_3d_queue_limit = limit, sis_3d_queue_low = 0xFFFFu;
+    t0 = sys_time_us();
+    if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, kind, QBG) < 0)
+        return -1;
+    (void)sis_sync(2000000);
+    t0 = sys_time_us() - t0;
+    for (y = 0; y < H; y++) {
+        const uint16_t *t = truth + (size_t)y * W;
+        for (x = 0; x < W; x++)
+            row[x] = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+        for (x = 0; x < W; x++)
+            if (row[x] != t[x])
+                differ++, grey += row[x] == QBG;
+    }
+    hx_log("SISTRI-TQ %s %s %d: %ld pixels unlike the sync frame (grey %ld), %lu queue waits, least room %lu, %lu us",
+           cfg, name, rep, differ, grey, (unsigned long)(sis_3d_queue_waits - waits), (unsigned long)sis_3d_queue_low,
+           (unsigned long)t0);
+    return differ;
+}
+
+/* tqfill (SI6, after tqdiag): the Turbo Queue as SI2 set it (split 3, X.Org's place and size), polled with ever more
+ * units in flight, the queue's last unit (poll to TSTATUS's 0) only at the end, then the small limits again: is it
+ * the full queue that loses triangles, and does that harm what follows? Kinds: mip-nn's screen (0), the state before
+ * each triangle (1), Gouraud cells (2). SISTRI-TQ lines; passes when the engine never stuck. */
+static void tqfill(int drain)
+{
+    static const struct { const char *name; int kind, mode; uint32_t limit; } dd[] = {
+        { "gouraud-drain-64", 2, SIS_QM_DRAIN, 64 }, { "mip-drain-64", 0, SIS_QM_DRAIN, 64 },
+        { "mip-drain-128", 0, SIS_QM_DRAIN, 128 }, { "states-drain-128", 1, SIS_QM_DRAIN, 128 },
+        { "mip-drain-256", 0, SIS_QM_DRAIN, 256 }, { "gouraud-drain-256", 2, SIS_QM_DRAIN, 256 },
+        { "states-drain-256", 1, SIS_QM_DRAIN, 256 }, { "mip-drain-512", 0, SIS_QM_DRAIN, 512 },
+        { "states-drain-512", 1, SIS_QM_DRAIN, 512 }, { "gouraud-drain-512", 2, SIS_QM_DRAIN, 512 },
+        { "mip-drain-1024", 0, SIS_QM_DRAIN, 1024 }, { "mip-drain-2048", 0, SIS_QM_DRAIN, 2048 },
+        { "mip-drain-3500", 0, SIS_QM_DRAIN, 3500 },
+        { "then-mip-poll-64", 0, SIS_QM_POLL, 64 }, { "after-mip-drain-256", 0, SIS_QM_DRAIN, 256 },
+        { "after-states-drain-512", 1, SIS_QM_DRAIN, 512 } };
+    static const struct { const char *name; int kind, mode; uint32_t limit; } dp[] = {
+        { "gouraud-poll-64", 2, SIS_QM_POLL, 64 }, { "mip-poll-64", 0, SIS_QM_POLL, 64 }, { "mip-poll-128", 0, SIS_QM_POLL, 128 },
+        { "states-poll-128", 1, SIS_QM_POLL, 128 }, { "mip-poll-512", 0, SIS_QM_POLL, 512 }, { "states-poll-512", 1, SIS_QM_POLL, 512 },
+        { "mip-poll-1024", 0, SIS_QM_POLL, 1024 }, { "mip-poll-2048", 0, SIS_QM_POLL, 2048 }, { "states-poll-2048", 1, SIS_QM_POLL, 2048 },
+        { "gouraud-poll-2048", 2, SIS_QM_POLL, 2048 }, { "mip-poll-3000", 0, SIS_QM_POLL, 3000 }, { "mip-poll-3500", 0, SIS_QM_POLL, 3500 },
+        { "mip-poll-3700", 0, SIS_QM_POLL, 3700 }, { "mip-poll-full", 0, SIS_QM_POLL, 0 },
+        { "after-mip-poll-128", 0, SIS_QM_POLL, 128 }, { "after-mip-poll-1024", 0, SIS_QM_POLL, 1024 }, { "after-states-poll-512", 1, SIS_QM_POLL, 512 } };
+    const int keep_mode = sis_3d_queue_mode;
+    const uint32_t keep_limit = sis_3d_queue_limit;
+    const int nd = drain ? (int)(sizeof dd / sizeof dd[0]) : (int)(sizeof dp / sizeof dp[0]);
+    uint16_t *truth[3] = { NULL, NULL, NULL }, *row;
+    char res[600] = "";
+    int nr = 0, k, m, r, x, y, stuck = 0;
+    if (!(truth[0] = malloc((size_t)W * H * 2)) || !(truth[1] = malloc((size_t)W * H * 2)) ||
+        !(truth[2] = malloc((size_t)W * H * 2)) || !(row = malloc((size_t)W * 2))) {
+        hx_test("tqfill", 0, "no memory");
+        return;
+    }
+    if (mip_levels(toff) < 0) {
+        hx_test("tqfill", 0, "the levels couldn't be written");
+        return;
+    }
+    (void)sis_sync(2000000);
+    if (sis.tq)
+        (void)sis_tq(0);
+    for (k = 0; k < 3 && !sis_dead; k++) {      /* (the truths: the Turbo Queue off, idle after each triangle) */
+        sis_3d_queue_mode = SIS_QM_SYNC, sis_3d_queue_limit = 0;
+        if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, k, QBG) < 0)
+            break;
+        (void)sis_sync(2000000);
+        for (y = 0; y < H; y++)
+            for (x = 0; x < W; x++)
+                truth[k][(size_t)y * W + x] = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+    }
+    sisrun_step("tqfill: the Turbo Queue on (split 3 at %06lx), polled with ever more units in flight",
+                (unsigned long)SIS_TQ_OFF);
+    (void)sis_sync(2000000);
+    if (sis_tq(1) < 0) {
+        hx_test("tqfill", 0, "the Turbo Queue didn't go on");
+        return;
+    }
+    (void)sis_sync(2000000);
+    sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
+    for (m = 0; m < nd && !sis_dead; m++) {
+        const char *name = drain ? dd[m].name : dp[m].name;
+        const int kind = drain ? dd[m].kind : dp[m].kind, mode = drain ? dd[m].mode : dp[m].mode;
+        const uint32_t limit = drain ? dd[m].limit : dp[m].limit;
+        long worst = 0;
+        for (r = 1; r <= 2 && !sis_dead; r++) {
+            const long w = tq_screen("tq", name, kind, mode, limit, r, truth[kind], row);
+            if (w < 0) {
+                stuck = 1;
+                break;
+            }
+            if (w > worst)
+                worst = w;
+        }
+        if (nr < (int)sizeof res - 40)
+            nr += snprintf(res + nr, sizeof res - (size_t)nr, " %s:%ld", name, worst);
+    }
+    sis_3d_queue_mode = SIS_QM_POLL, sis_3d_queue_limit = 0;
+    (void)sis_sync(2000000);
+    (void)sis_tq(0);
+    sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
+    sis_3d_queue_mode = keep_mode, sis_3d_queue_limit = keep_limit;
+    hx_test("tqfill", !sis_dead && !stuck, "%s; the most pixels wrong of two:%s", sis_dead ? sis_dead_why :
+            "the engine never stuck", res);
+    free(truth[0]), free(truth[1]), free(truth[2]), free(row);
+    sis_3d_texture(NULL);
+}
+
 static void tqdiag(void)
 {
     enum { MIP, GOURAUD };
@@ -1566,6 +1684,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "mipdiag")) mode_mipdiag = 1;
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
         else if (!strcmp(argv[i], "tqdiag")) mode_tqdiag = 1;
+        else if (!strcmp(argv[i], "tqfill")) mode_tqfill = 1;
+        else if (!strcmp(argv[i], "tqdrain")) mode_tqdrain = 1;
         else if (!strcmp(argv[i], "clearmix")) mode_clearmix = 1;
         else if (!strcmp(argv[i], "heapcheck")) mode_heapcheck = 1;
         else if (!strncmp(argv[i], "cmframes=", 9)) cm_frames = atoi(argv[i] + 9);
@@ -1625,9 +1745,13 @@ int main(int argc, char **argv)
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
     if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix || mode_heapcheck ||
-        mode_tqdiag) {
+        mode_tqdiag || mode_tqfill || mode_tqdrain) {
         if (mode_heapcheck)
             heapcheck();
+        if (mode_tqdrain && !sis_dead)
+            tqfill(1);
+        if (mode_tqfill && !sis_dead)
+            tqfill(0);
         if (mode_tqdiag && !sis_dead)
             tqdiag();
         if (mode_clearmix && !sis_dead)
