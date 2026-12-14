@@ -2244,3 +2244,26 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
   - Both pass, as the SiS 6326's did (0.11–0.27%).
   - Screamer Rally's frame 150 is indistinguishable from the Voodoo's, so the white wash seen in sr-voodoo-150's
     frame 140 (t31) looks like the game's own fade. That trace has no reference to prove it.
+
+### t33 (2e4c721 on the card): the bias settled
+
+- **t13 passes.** Glide's conformance would be 26 of 27 (t22 is capture-only) with a passing bias.
+- **The sweep of `pm2_bias`.** Shares of t04's pixels off; 0.05% passes.
+
+  | X,Y (64ths) | t04 | t08 |
+  |---|---|---|
+  | 0,0 | 0.08% FAIL | 0.05% FAIL |
+  | −1,−1 (t32) | 0.07% FAIL | pass |
+  | −2,−2 | 0.05% FAIL | pass |
+  | −1,−2 | 0.07% FAIL | pass |
+  | −2,−3 | 0.06% FAIL | pass |
+  | −2,−1 | 0.04% | pass |
+  | −3,−3 | 0.04% | pass |
+  | −4,−4 | 0.04% | pass |
+  | **−3,−2** | **0.03%** | pass |
+
+  **The default is now −3,−2** (3/64 left, 2/64 up). It has the least t04, and its neighbours −3,−3, −4,−4 and −2,−1
+  pass too.
+- **Replays** with 2e4c721, which reads the texel's alpha as 1 where the alpha combine doesn't take it: the same as
+  t32. GTA has no pixel beyond 40 at 60, 150, 240 or 295. Screamer Rally has 0, 128, 556 and 310 at 60, 150, 250
+  and 300.

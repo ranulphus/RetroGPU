@@ -13,8 +13,8 @@
  *   chip shows the buffer at the blank and holds later drawing), swap interval 0 by the host's ScreenBase write
  *   after a sync (taken at the blank, no wait).
  * - Triangles clipped to Glide's clip window on the CPU where they reach past it (the chip walks scissored pixels at
- *   its fill rate: DOS-GL's guard band), the scissor the clip window as well; the vertices a 64th of a pixel up and
- *   left (pm2_bias=X,Y), the texture taken back by as much. The Voodoo's level per triangle
+ *   its fill rate: DOS-GL's guard band), the scissor the clip window as well; the vertices 3/64 of a pixel left and
+ *   2/64 up (pm2_bias=X,Y: t33's sweep), the texture taken back by as much. The Voodoo's level per triangle
  *   (share.c: one level bound, pieces where the level or table fog changes: the chip has no mipmaps), one filter a
  *   piece, the chip's own clamp.
  * - The combines on the texture environment MODULATE (the texel's colour and alpha times the vertex's: DECAL's
@@ -70,9 +70,11 @@ static int clip_empty;                  /* Glide's clip window holds no pixel: n
 static int have_state;                  /* the state below sent since the window opened (or the engine came back) */
 static int ramp_loaded;                 /* a ramp other than the identity in the RAMDAC's palette */
 /* The vertices' shift (pm2_bias=X,Y in 64ths of a pixel): t31's t04 and t08 had their edges a pixel right and down
- * where a sample lies on an edge (each differing pixel the Voodoo's left or upper neighbour's), so a 64th up and left
- * by default, as the ViRGE's 64th left */
-#define PM2_BIAS_DEFAULT (-1)
+ * where an edge passes close to a centre (each differing pixel the Voodoo's left or upper neighbour's). t33's sweep on
+ * bench E (t04's share of pixels off; 0.05% passes): 0,0 .08%; -1,-1 .07%; -2,-2 .05%; -1,-2 .07%; -2,-3 .06%; -2,-1
+ * .04%; -3,-3 .04%; -4,-4 .04%; -3,-2 .03%, the least, t08 passing from -2,-2 on. So 3/64 left and 2/64 up. */
+#define PM2_BIAS_DEFAULT_X (-3)
+#define PM2_BIAS_DEFAULT_Y (-2)
 static float bias_x, bias_y;
 
 static void state_again(void);
@@ -140,8 +142,8 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     memset(&o, 0, sizeof o);
     o.width = w, o.height = h, o.color_bits = 16, o.depth_bits = nAuxBuffers > 0 ? 16 : 0, o.double_buffer = 1;
     o.pitch_px = mg_config.pm2_pitch == 1024 && w <= 1024 ? 1024 : 0;
-    bias_x = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[0] : PM2_BIAS_DEFAULT) / 64.0f;
-    bias_y = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[1] : PM2_BIAS_DEFAULT) / 64.0f;
+    bias_x = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[0] : PM2_BIAS_DEFAULT_X) / 64.0f;
+    bias_y = (float)(mg_config.pm2_bias_set ? mg_config.pm2_bias[1] : PM2_BIAS_DEFAULT_Y) / 64.0f;
     if (mg_config.pm2_bias_set)
         mg_line("MGL-PM2 vertices moved %d,%d 64ths of a pixel (pm2_bias)", mg_config.pm2_bias[0],
                 mg_config.pm2_bias[1]);
