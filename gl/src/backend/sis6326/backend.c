@@ -1108,6 +1108,28 @@ static void prof_micro(void)
 }
 #endif
 
+/* The window's depths for glReadPixels(GL_DEPTH_COMPONENT) and depth textures' copies (t80): the Z16 words at the
+ * colour buffers' pitch, GL's rows up; the chip writes z x 32768 held under 1 (15 bits), so 7FFF (the clear's far
+ * value, and anything at the far plane) reads as 1, the rest as v / 32768. The engine idle first. */
+static void read_depth(int x, int y, int w, int h, float *out)
+{
+    int r, c;
+    (void)sis_3d_sync(1000000);
+    for (r = 0; r < h; r++)
+        for (c = 0; c < w; c++) {
+            const int sx = x + c, sy = rg_sis6326.height - 1 - (y + r);
+            float d = 0.0f;
+            if (rg_sis6326.active && rg_sis6326.depth_bits && sx >= 0 && sy >= 0 && sx < rg_sis6326.width &&
+                sy < rg_sis6326.height) {
+                const uint16_t v = *(const volatile uint16_t *)(sis.fb + rg_sis6326.z_off +
+                                                                (uint32_t)sy * (uint32_t)rg_sis6326.pitch_bytes +
+                                                                (uint32_t)sx * 2u);
+                d = v >= SIS_3D_Z_FAR ? 1.0f : (float)v / 32768.0f;
+            }
+            out[(size_t)r * (size_t)w + (size_t)c] = d;
+        }
+}
+
 static void stats(dgl_be_stats *s)
 {
     memset(s, 0, sizeof *s);
@@ -1129,6 +1151,7 @@ const dgl_backend dgl_sis6326_backend = {
     .tex_store = tex_store,
     .tex_change = NULL,
     .stats = stats,
+    .read_depth = read_depth,
 #ifdef MGA_PROF
     .prof_micro = prof_micro,
 #endif
