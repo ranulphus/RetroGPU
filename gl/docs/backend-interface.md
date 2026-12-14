@@ -345,6 +345,28 @@ state isn't pushed); the attribute stack's other groups (a push naming them says
 
 Tested by t83 and the unit test `test_fogcoord`.
 
+### Packed pixel types (GL 1.2, GL_EXT_packed_pixels, 2026-12-14)
+
+NFSIISE (NFS II SE's Glide on OpenGL) uploads its textures as GL_RGB 5_6_5, GL_BGRA 1_5_5_5_REV and GL_BGRA
+4_4_4_4_REV. All twelve types are taken (`gl/src/gl/pixpack.c`), the three-component ones with GL_RGB and the
+four-component ones with GL_RGBA and GL_BGRA; any other format with one is `GL_INVALID_OPERATION`. Every card offers
+GL_EXT_packed_pixels.
+
+- **Calls:** `glTexImage2D` and `glTexSubImage2D` (texture.c's `unpack` hands such rows to `dgl_px_unpack_rows`),
+  `glReadPixels` and `glGetTexImage` (read as GL_RGBA bytes by their own paths, then packed). Not `glDrawPixels`,
+  `glTexImage1D` or `glBitmap` (stubs in DOS-GL), nor `glColorTableEXT`'s tables.
+- **Exact:** a component c of n bits becomes round(255 c / (2^n - 1)) in GL's RGBA8 copy, which every back end's
+  quantisation gives back as c wherever it keeps n bits: the Matrox's rounding (`dgl_pack_row`'s TW16, TW15, TW12;
+  texstore.c's RGB565R), the NV layer's truncation. So a 565, 1555 or 4444 texture reaches a card that stores that
+  format as given, without a path of its own. (The Matrox picks its format by the texels' alpha, as for any
+  texture: a 4444 texture whose alpha is only 0 and 15 is stored as 1555, its colours to 5 bits.) Packing is
+  round(c8 (2^n - 1) / 255); the 10-bit types keep 8 bits a component, as an RGBA8 texture does.
+- **Cold:** its code and constant tables after all other code (`-ffunction-sections`, `-fno-jump-tables`, a
+  `.rodata` section of its own), its tables made at the first use (one pointer of state).
+
+Tested by t84 and the unit test `test_pixpack` (every value of the 8- and 16-bit types, the Matrox's 16-bit formats
+and truncation exhaustively).
+
 ### What stays the GL layer's
 
 - State and its dirty groups (`dgl_gl`), matrices, lighting, vertex arrays and buffers.

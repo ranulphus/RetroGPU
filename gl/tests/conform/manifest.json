@@ -258,5 +258,8 @@
  },
  "t83": {
   "_why": "GL_EXT_fog_coord (gl/src/gl/fogcoord.c): fog from each vertex's own coordinate in place of its depth, as NFSIISE (NFS II SE's Glide on OpenGL) draws its fog table: linear from 0 to 1, a coordinate a vertex in immediate mode under a glOrtho; GL_EXP and GL_EXP2 on a floor whose coordinates run against its depth, from arrays (floats, doubles with a stride, a buffer object), elements and glArrayElement; display lists (immediate and indexed) keeping their coordinates; GL_FOG_BIT's push and pop; the depth again. The coordinate's sign kept (no fog for a negative one in GL_LINEAR from 0), as the extension and Mesa have it. Each back end fogs it on its CPU path (the card's transform engine and fast paths refuse such draws). Skips itself without the extension."
+ },
+ "t84": {
+  "_why": "GL 1.2's packed pixel types (GL_EXT_packed_pixels, gl/src/gl/pixpack.c), as NFSIISE (NFS II SE's Glide on OpenGL) uploads its textures: the twelve types in every format they go with (20 pairs), each a texture of random texels and a sub-image, drawn GL_NEAREST and blended by alpha. Its own checks: glGetTexImage gives the texels back as uploaded (10-bit components within 2), glReadPixels in each type equals its RGBA bytes packed, mismatched pairs GL_INVALID_OPERATION."
  }
 }
