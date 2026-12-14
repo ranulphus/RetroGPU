@@ -13,12 +13,16 @@
  * aligned, all under SIS_STAGING_OFF; the texture heap is the upper 4 MB on an 8 MB card whose 8 MB window opens (the 3D engine reads
  * textures there, the CPU writes them through the window), else what is left of the low 4 MB. Opened, both colour
  * buffers are black and the depth buffer at its farthest (SIS_3D_Z_FAR). A swap shows the hidden buffer by the
- * display start (CR0C/0D and SR27[3:0]) and then waits for the vertical retrace whether or not vsync was asked: no
- * third buffer yet, so the next frame would otherwise be drawn into the one still on screen (the ViRGE/DX's rule).
+ * display start (CR0C/0D and SR27[3:0]). With a third colour buffer (rg_open's triple, DOS-GL's unless DGL_TRIPLE=0,
+ * after the depth buffer where the low 4 MB has room) a swap without vsync doesn't wait for the retrace: rg/tribuf.h
+ * tells from the CRTC's vertical counter (CR1C/CR1D, latched by a read of CR20) which buffer is neither shown nor
+ * waiting to be. Without one, a swap waits for the retrace whether or not vsync was asked, so the next frame isn't
+ * drawn into the one still on screen (the ViRGE/DX's rule).
  * The hardware cursor's image sits at the layer's own place (SIS_CURSOR_OFF: the chip takes it nowhere else), not
  * at the caller's offset. No GLOS window yet (window_ok 0: the windowed-GL plan after G7). */
 #include "rg/device.h"
 #include "rg/sis6326_dev.h"
+#include "rg/tribuf.h"
 #include "sis6326/sis6326.h"
 #include "sis6326/regs_sis6326.h"
 #include "mga/sys.h"
@@ -142,10 +146,26 @@ static int list_modes(rg_mode *out, int max)
 
 /* ---- Buffers and showing ------------------------------------------------- */
 
+/* Triple buffering (rg/tribuf.h): the third buffer's place (0: none), and the raster line it reads */
+static rg_tribuf tri;
+static uint32_t third_off;
+static void tri_set(uint32_t off) { (void)sis_set_start(off); }
+
+static uint32_t raster_line(void)
+{
+    uint32_t lo, hi;
+    (void)sis_cr_read(0x20);                /* (latches the counters: the data sheet's CR20) */
+    lo = sis_cr_read(0x1C);
+    hi = sis_cr_read(0x1D) & 7u;
+    return hi << 8 | lo;
+}
+
 uint32_t rg_sis6326_color_off(int front)
 {
     if (!st.double_buffer)
         return st.front_off;
+    if (tri.on)
+        return front ? rg_tri_front(&tri) : rg_tri_draw(&tri);
     return st.front_is_a == !!front ? st.front_off : st.back_off;
 }
 #define color_off rg_sis6326_color_off
@@ -181,10 +201,18 @@ static int sync(void)
 static int swap(int vsync)
 {
     uint32_t show, t0;
-    (void)vsync;                            /* (the retrace waited for either way: the file's head) */
     if (!st.active || !st.double_buffer)
         return 0;
-    show = st.front_is_a ? st.back_off : st.front_off;
+    if (tri.on && !vsync) {                 /* (the start written by tribuf, the retrace not waited for) */
+        const int o = PROF_SWITCH(PROF_FLIP);
+        t0 = sys_time_us();
+        (void)rg_tri_flip(&tri);
+        retrace_us += sys_time_us() - t0;   /* (its waits for the visible area: tribuf.c's visible, settle) */
+        PROF_BACK(o);
+        return RG_SWAP_TARGET;
+    }
+    /* (two buffers: the retrace waited for whether or not vsync was asked; the file's head) */
+    show = tri.on ? rg_tri_flip_wait(&tri) : st.front_is_a ? st.back_off : st.front_off;
     t0 = sys_time_us();
     if (hooks.wait)
         hooks.wait();
@@ -271,6 +299,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     st.double_buffer = o->double_buffer != 0;
     st.depth_bits = o->depth_bits && bpp != 8 ? SIS_3D_DEPTH_BITS : 0;     /* (Z16 holding 15 bits: SISTRI0) */
+    tri.on = 0, third_off = 0;
     colour = ALIGN4K((uint32_t)st.pitch_bytes * (uint32_t)st.height);
     st.front_off = 0;
     st.back_off = st.double_buffer ? colour : 0;
@@ -319,6 +348,19 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     /* The texture heap: the upper 4 MB through the 8 MB window, else the low 4 MB's rest */
     st.upper = sis.fb_bytes >= SIS6326_LOW_BYTES * 2u && sis_open_upper();
+    /* A third colour buffer after the depth buffer, for swaps without the retrace (rg/tribuf.h), where the low 4 MB
+       has room for it: with the upper 4 MB for textures, any room; without, where half the low 4 MB's textures stay
+       (the TNT2's rule). Only if the CRTC's line moves (tribuf measures a frame by it first: up to ~0.3 s). */
+    if (st.double_buffer && o->triple && bpp != 8) {
+        const uint32_t c = ALIGN4K(end), end3 = c + colour;
+        if (end3 <= low_room() && (st.upper || 2u * (low_room() - end3) >= low_room() - c)) {
+            if (rg_tri_init(&tri, st.front_off, st.back_off, c, st.height, raster_line, tri_set) == 0)
+                third_off = c, end = end3;
+            else
+                RG_ERR("DGL-TRIPLE off (the CRTC's line didn't move as a frame's should)");
+        }
+        tri.on = third_off != 0;
+    }
     if (st.upper) {
         st.heap_off = SIS6326_LOW_BYTES;
         st.heap_end = sis.fb_bytes;
@@ -338,8 +380,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
        earlier program's 3D drawing left cleared first: recover.c) */
     (void)sis_ece_flush();
     st.front_is_a = 1;
-    for (i = 0; i < (st.double_buffer ? 2 : 1); i++) {
-        s.off = i ? st.back_off : st.front_off;
+    for (i = 0; i < (third_off ? 3 : st.double_buffer ? 2 : 1); i++) {
+        s.off = i == 2 ? third_off : i ? st.back_off : st.front_off;
         s.pitch_bytes = st.pitch_bytes, s.bpp = st.bpp, s.width = st.width, s.height = st.height;
         target(&s);
         sis_fill(0, 0, st.width, st.height, 0);
@@ -354,9 +396,10 @@ static int open_screen(const rg_open *o, rg_opened *out)
         return -1;
     }
     (void)sis_set_start(st.front_off);
-    RG_INFO("DGL-SIS6326 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx, textures %06lx..%06lx (%s) and %06lx..%06lx",
-            st.width, st.height, st.bpp, st.pitch_bytes, (unsigned long)st.front_off, (unsigned long)st.back_off,
-            (unsigned long)st.z_off, (unsigned long)st.heap_off, (unsigned long)st.heap_end,
+    RG_INFO("DGL-SIS6326 %dx%dx%d pitch %d: A %06lx B %06lx Z %06lx C %06lx, textures %06lx..%06lx (%s) and "
+            "%06lx..%06lx", st.width, st.height, st.bpp, st.pitch_bytes, (unsigned long)st.front_off,
+            (unsigned long)st.back_off, (unsigned long)st.z_off, (unsigned long)third_off,
+            (unsigned long)st.heap_off, (unsigned long)st.heap_end,
             st.upper ? "the upper 4 MB" : "the low 4 MB", (unsigned long)st.low_heap_off,
             (unsigned long)st.low_heap_end);
     memset(out, 0, sizeof *out);
@@ -392,6 +435,10 @@ static void close_dev(void)
         return;
     graphics = 0;
     st.active = 0;
+    if (third_off)                          /* (always said: RG_INFO is compiled out of release builds) */
+        RG_ERR("DGL-TRIPLE on frame_us=%lu lines=%d top_waits=%u overtaken=%u late=%u", (unsigned long)tri.frame_us,
+               tri.lines, tri.waits, tri.overtaken, tri.late);
+    tri.on = 0, third_off = 0;
     if (mapped && sis.mode_bpp && (sis_dead || !sis_engine_settled(200000))) {
         /* (never leave the next program a stuck engine without trying: recover.c; said either way) */
         sis_engine_state s;
