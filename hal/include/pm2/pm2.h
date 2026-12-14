@@ -158,6 +158,13 @@ uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3);
    (a queued flip pending: the GP held for a frame blank), LineCount twice 2 ms apart (the video's timing running),
    Count twice (MClk running, its rate), the memory clock PLL's lock (RAMDAC 33h), MemConfig (fifo.c) */
 void pm2_stop_why(char *buf, unsigned len);
+/* The graphics processor's software reset (TI HRM 3.2.1: ResetStatus written; "the same as a hardware reset" but for
+   the PCI interface): bit 31 waited out (100 ms), the FIFO's room forgotten, pm2_dead cleared. The caller sets its
+   mode and 3D state again (pm2_set_mode, pm2_3d_begin) and writes its textures again. 0, or -1 (still resetting).
+   (fifo.c) */
+int  pm2_soft_reset(void);
+/* (mclk.c) the clock taken as the power-on one again without a write (after a reset) */
+void pm2_mclk_forget(void);
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p);
 
 /* Everything a mode set writes, worked out apart from the card (host-tested): X.Org's Permedia2Init. */

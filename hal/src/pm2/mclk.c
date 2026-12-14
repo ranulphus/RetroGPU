@@ -185,6 +185,8 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
 
 int pm2_mclk_raised(void) { return raised; }
 
+void pm2_mclk_forget(void) { raised = 0; }
+
 int pm2_mclk_restore(void)
 {
     int ok;

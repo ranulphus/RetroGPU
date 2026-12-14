@@ -1563,3 +1563,36 @@ walks the scissor's rejects:
     time, a per-operation fault after the same work, a timer after the same time;
   - a soak without uploads or without draws, for the parts.
 - The stop's line now carries its time (`PM2FILL-SOAK-STOP t=...`).
+
+## Heat runs (2026-12-13): the chip has no heatsink
+
+The owner says this board's Permedia 2 has no heatsink, so heat now leads for the ~9 s stops at 82 MHz.
+
+**`PM2FILL heat=83,75,66`** separates heat from the rest in one run, where the card allows:
+- The clock is raised to each in turn and soaked until the engine stops or `heatlimit=` seconds pass (120).
+- The clock and timings are then put back, and between raised clocks the same work runs `heatcool=` seconds (60)
+  at 50 MHz, so the chip cools under load.
+- `heatwarm=S` first runs S seconds at 50 MHz, a known warm start. `start=cold|warm` labels the card's state before
+  the run, as the operator knows it.
+- **A stop:** the clock and timings are put back, then the graphics processor's **software reset** (TI HRM 3.2.1:
+  ResetStatus written, "the same as a hardware reset" but for the PCI interface), its mode and 3D state set again,
+  and the run goes on at 50 MHz.
+  - If the reset doesn't bring the engine back, the run ends there with a line saying so (one stop a run, and a
+    power cycle).
+  - If it does, the reset is worth knowing for its own sake: the device's and GLOS's guard's dead-engine paths could
+    use it instead of a power cycle.
+- **One line a raised clock, for a table:**
+  `PM2FILL-HEAT clock_khz=82328 mclk=83 start=cold result=stop seconds=9.7` (seconds since the clock went up, less
+  the 1 s wait that found the stop), or `result=clean seconds=120.0`.
+  - Then `PM2FILL-HEAT reset ok` (with the clock measured) or `reset failed`.
+  - A stop at 50 MHz, in the warm-up or the cooling, says so: then it isn't the clock alone.
+- `pm2_soft_reset` (fifo.c) and `pm2_mclk_forget` (mclk.c) are new. test_pm2_tri checks the reset's write and the
+  engine's state.
+
+**What tells heat apart:**
+- A cold start outlasts a warm one.
+- The time to a stop grows as the clock falls, or the stop goes.
+- `soakidle=MS` (a lower duty) postpones it in time.
+- A fan or heatsink postpones or removes it.
+- A per-operation fault stops after about the same work at any start temperature. A timer stops after the same time
+  regardless.

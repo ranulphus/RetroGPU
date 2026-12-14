@@ -8,6 +8,7 @@
  * says which part of the chip's work costs.
  *
  *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc] [soakidle=MS]] [tras=NS] [pll_n=N]
+ *           [heat=83,75,66 [heatlimit=S] [heatwarm=S] [heatcool=S] [start=cold|warm]]
  *           [replay=PM2CAP.BIN [replaymodes=all,clip,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
@@ -34,7 +35,12 @@ static const char *replay_modes = "all,clip,noflip,notex,noz,noblend,nodraw";
 static const char *soak_parts = "dulsv";
 static int soak_idle_ms;                        /* soakidle=MS: the chip idle that long after each frame (its duty
                                                    lowered: a stop by heat or by work comes later, one by time not) */
-static uint32_t soak_t0;                        /* (the soak's start: the stop's time) */        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
+static uint32_t soak_t0;                        /* (the soak's start: the stop's time) */
+static double soak_last_s;                      /* (the last soak's length, s) */
+static const char *heat_list;                   /* heat=83,75,66: the clock raised to each in turn (below, heat) */
+static int heat_limit = 120, heat_warm, heat_cool = 60;
+static const char *heat_start = "unknown";      /* start=cold|warm: the card's state before the run, as the operator
+                                                   knows it */        /* soakparts=: d draws, u uploads mid-frame, l a lightmap pass, s queued
                                                    swaps, v VRAM checks each second, c CPU checks while the GP draws */
 static int want(const char *s) { return !only || !strcmp(only, s); }
 
@@ -344,7 +350,8 @@ static int soak_stopped(void)
     return 1;
 }
 
-static void soak(void)
+/* A soak of seconds (setup included: the textures and the static block written): 1 if the engine stopped */
+static int soak_for(int seconds)
 {
     static pm2_vertex tri[S_TRIS][3];
     static uint16_t buf[256 * 256];
@@ -357,27 +364,27 @@ static void soak(void)
     int i, k;
     if (pm2.vram_bytes < 0x400000u) {
         check("soak", 0, "needs 4 MB (%lu KB here)", (unsigned long)(pm2.vram_bytes >> 10));
-        return;
+        return -1;
     }
     phase = "setup";
     if (pm2_3d_zbuf(S_Z, W, 0) < 0 || pm2_3d_target(swaps ? back : S_BUF_A, W, 16, W, H) < 0)
-        return;
+        return -1;
     pm2_3d_smooth(1), pm2_3d_lb_patch = 0, pm2_3d_tex_subpatch = 0;
     for (i = 0; i < 8; i++)
         if (tex_upload(S_WORLD + (uint32_t)i * 0x20000u, 8, 100u + (uint32_t)i, buf, NULL) < 0
             || tex_upload(S_LMAP + (uint32_t)i * 0x2000u, 6, 200u + (uint32_t)i, buf, NULL) < 0) {
             check("soak", 0, "the textures couldn't be written");
-            return;
+            return -1;
         }
     if (checks) {
         block_write(S_STATIC, S_BLOCK, 7u);
         static_bad += block_check("static (at once)", S_STATIC, S_BLOCK, 7u);
     }
-    say("PM2FILL-SOAK start seconds=%d parts=%s clock_khz=%lu MemConfig %08lx BootAddress %08lx", soak_s, soak_parts,
+    say("PM2FILL-SOAK start seconds=%d parts=%s clock_khz=%lu MemConfig %08lx BootAddress %08lx", seconds, soak_parts,
         (unsigned long)pm2_mclk_measure_khz(20000u), (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG),
         (unsigned long)pm2_rd(PM2_R0_BOOT_ADDRESS));
     t0 = sec_t0 = soak_t0 = sys_time_us();
-    while (!pm2_dead && sys_time_us() - t0 < (uint32_t)soak_s * 1000000u) {
+    while (!pm2_dead && sys_time_us() - t0 < (uint32_t)seconds * 1000000u) {
         /* the frame */
         phase = "clear";
         pm2_3d_depth(1, PM2_Z_LEQUAL, 1), pm2_3d_blend(0, 0), pm2_3d_fog(0, 0);
@@ -506,6 +513,8 @@ static void soak(void)
           (unsigned long)sec, (unsigned long)frames, (unsigned long)flips, (unsigned long)uploads,
           (unsigned long)static_bad, (unsigned long)scratch_bad, (unsigned long)up_bad, (unsigned long)conc_bad,
           pm2_dead ? "; the engine stopped" : "");
+    soak_last_s = (sys_time_us() - t0) / 1e6;
+    return pm2_dead ? 1 : 0;
 }
 
 /* ---- The replay: a frame of a program's own register writes (the device's DGL_PM2_CAPTURE, PM2CAP.BIN), written
@@ -645,6 +654,80 @@ static void replay(void)
     free(w);
 }
 
+/* ---- Heat: the clock raised to each of heat_list's in turn, a soak until it stops or heat_limit seconds pass, then
+   back at 50 MHz for heat_cool seconds of the same work (the chip cooling under load) before the next. A stop: the
+   clock and timings put back, the graphics processor's software reset, its mode and state set again, and on at
+   50 MHz - or, if the reset doesn't bring it back, the run ends there (a power cycle). One PM2FILL-HEAT line a raised
+   clock: clock, start state, result (stop or clean), seconds since the clock went up; for a table. */
+static void heat(void)
+{
+    const char *p = heat_list;
+    char start[64];
+    snprintf(start, sizeof start, "%s", heat_start);
+    if (heat_warm > 0) {
+        say("PM2FILL-HEAT warm-up %d s at the power-on clock", heat_warm);
+        if (soak_for(heat_warm) != 0) {
+            say("PM2FILL-HEAT stop at the power-on clock in the warm-up (%.1f s): not the clock", soak_last_s);
+            check("heat", 0, "the engine stopped at 50 MHz");
+            return;
+        }
+        snprintf(start, sizeof start, "%s+%ds_at_50", heat_start, heat_warm);
+    }
+    while (*p && !pm2_dead) {
+        struct pm2_pll pll;
+        const unsigned mhz = (unsigned)atoi(p);
+        uint32_t t_up;
+        int stopped, r;
+        while (*p && *p != ',')
+            p++;
+        if (*p == ',')
+            p++;
+        if (!mhz)
+            continue;
+        if ((r = mhz > 83 ? -1 : pm2_mclk_set(mhz * 1000u, &pll)) != 0) {
+            say("PM2FILL-HEAT clock=%u MHz refused (%d)", mhz, r);
+            check("heat", 0, "the clock %u MHz refused", mhz);
+            break;
+        }
+        t_up = sys_time_us();
+        stopped = soak_for(heat_limit);
+        {
+            const double since = (sys_time_us() - t_up) / 1e6;
+            say("PM2FILL-HEAT clock_khz=%lu mclk=%u start=%s result=%s seconds=%.1f%s", (unsigned long)pll.khz, mhz,
+                start, stopped ? "stop" : "clean", stopped ? since - 1.0 : soak_last_s,
+                stopped ? " (since the clock went up, less the 1 s wait that found it)" : "");
+            check("heat", 1, "%u MHz from %s: %s after %.1f s", mhz, start, stopped ? "a stop" : "clean",
+                  stopped ? since - 1.0 : soak_last_s);
+        }
+        (void)pm2_mclk_restore();
+        if (stopped) {
+            if (pm2_soft_reset() != 0) {
+                say("PM2FILL-HEAT reset failed: the engine stays stopped (switch the PC off and on)");
+                pm2_dead = 1;
+                break;
+            }
+            pm2_mclk_forget();
+            if (pm2_set_mode(W, H, 16) < 0 || pm2_3d_target(0, W, 16, W, H) < 0 || pm2_3d_zbuf(ZOFF, W, 0) < 0
+                || pm2_3d_begin() < 0) {
+                say("PM2FILL-HEAT reset done but the mode and 3D state couldn't be set again (the engine %s)",
+                    pm2_dead ? "dead" : "alive");
+                pm2_dead = 1;
+                break;
+            }
+            say("PM2FILL-HEAT reset ok: the engine back, clock_khz=%lu MemConfig %08lx",
+                (unsigned long)pm2_mclk_measure_khz(20000u), (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
+        }
+        if (*p && heat_cool > 0) {
+            if (soak_for(heat_cool) != 0) {
+                say("PM2FILL-HEAT stop at the power-on clock while cooling: not the clock alone");
+                check("heat", 0, "the engine stopped at 50 MHz while cooling");
+                break;
+            }
+            snprintf(start, sizeof start, "after_%ds_at_50", heat_cool);
+        }
+    }
+}
+
 static void host_case(void)
 {
     const int n = 200000, m = 100000;
@@ -687,6 +770,11 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "replaymodes=", 12)) replay_modes = argv[i] + 12;
         else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
         else if (!strncmp(argv[i], "soakidle=", 9)) soak_idle_ms = atoi(argv[i] + 9);
+        else if (!strncmp(argv[i], "heat=", 5)) heat_list = argv[i] + 5;
+        else if (!strncmp(argv[i], "heatlimit=", 10)) heat_limit = atoi(argv[i] + 10);
+        else if (!strncmp(argv[i], "heatwarm=", 9)) heat_warm = atoi(argv[i] + 9);
+        else if (!strncmp(argv[i], "heatcool=", 9)) heat_cool = atoi(argv[i] + 9);
+        else if (!strncmp(argv[i], "start=", 6)) heat_start = argv[i] + 6;
         else if (!strncmp(argv[i], "tras=", 5)) pm2_mclk_tras_ns = (unsigned)atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "pll_n=", 6)) pm2_mclk_n = (unsigned)atoi(argv[i] + 6);
         else if (!strncmp(argv[i], "only=", 5)) only = argv[i] + 5;
@@ -721,8 +809,12 @@ int main(int argc, char **argv)
             check("mclk", r == 0, "the system clock at %lu kHz (asked %u MHz)", (unsigned long)after, mclk_mhz);
         }
     }
+    if (heat_list) {
+        heat();
+        goto done;
+    }
     if (soak_s > 0) {
-        soak();
+        (void)soak_for(soak_s);
         goto done;
     }
     if (replay_file) {

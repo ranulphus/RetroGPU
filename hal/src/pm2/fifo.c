@@ -149,6 +149,21 @@ uint32_t pm2_gp_read(uint32_t reg)
     return pm2.r0[reg >> 2];
 }
 
+int pm2_soft_reset(void)
+{
+    pm2_wait w = { 0, 0, 0 };
+    if (!pm2.r0)
+        return -1;
+    pm2_wr(PM2_R0_RESET_STATUS, 0);
+    sys_delay_us(100u);
+    while (pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u)
+        if (pm2_wait_over(&w, 100000u, PM2_POLLS_PER_US * 100000u))
+            return -1;
+    room_known = 0, pm2_quiet = 0, stuck_what = NULL, stuck_arg = 0;
+    pm2_dead = 0;
+    return 0;
+}
+
 void pm2_stop_why(char *buf, unsigned len)
 {
     uint32_t vc, l0, l1, c0, c1, t0, t1;

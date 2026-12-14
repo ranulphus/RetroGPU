@@ -552,6 +552,17 @@ static void test_tex_layout(void)
             syncs += log_regs[k] == PM2_SYNC;
         CHECK_EQ(syncs, 1);
     }
+    {
+        /* the software reset: ResetStatus written, the engine alive again, the FIFO's room read afresh */
+        int k, wrote = 0;
+        pm2_dead = 1, nlog = 0;
+        CHECK_EQ(pm2_soft_reset(), 0);
+        CHECK_EQ(pm2_dead, 0);
+        for (k = 0; k < nlog; k++)
+            wrote += log_regs[k] == PM2_R0_RESET_STATUS;
+        CHECK_EQ(wrote, 1);
+        CHECK_EQ(pm2_quiet, 0);
+    }
     t.fmt = PM2_TF_565, t.lw = 12;              /* (above 2048) */
     CHECK_EQ(pm2_tex_load(&t, src), -1);
     t.lw = 11, t.lh = 11, t.base = 3u << 20;    /* (8 MB past the 4) */
