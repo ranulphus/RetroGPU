@@ -196,6 +196,27 @@ static int sync(void)
    possible for the host to update it, and for the buffer swap to happen, before PERMEDIA has completed rendering
    the last frame"). DGL_PM2_SWAP=host: the host's flip, after a Sync. The first swap after an open waits for its
    flip to be taken, then turns the output on: nothing stale or half-drawn is shown. */
+static unsigned recoveries;
+
+int rg_pm2_recover(void)
+{
+    if (!mapped || !graphics)
+        return -1;
+    (void)pm2_mclk_restore();               /* (the clock and the timings first: the stop was at a raised clock?) */
+    if (pm2_soft_reset() != 0)
+        return -1;
+    pm2_mclk_forget();
+    pm2_keep_blank = 1;
+    if (pm2_set_mode_ex(&cur, NULL) != 0)
+        return -1;
+    first_frame = 1;
+    st.front_is_a = 1;                      /* (the mode set shows buffer A again) */
+    recoveries++;
+    RG_ERR("DGL-PM2 the engine stopped and was reset (recovery %u): going on at the power-on clock, MemConfig %08lx",
+           recoveries, (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
+    return 0;
+}
+
 /* DGL_PM2_CAPTURE=N: the graphics registers' writes from swap N to swap N + 1 (one frame, its own swap last) kept and
    written to DGL_PM2_CAPFILE (PM2CAP.BIN) for PM2FILL's replay, which times the chip's work alone. The file:
    "PM2CAP01", then u32 pairs, the frame's host time (us), width, height, the buffers' offsets (front, back), the
@@ -244,6 +265,7 @@ static int swap(int vsync)
     show = st.front_is_a ? st.back_off : st.front_off;
     t0 = sys_time_us();
     if (!host_flip && pm2_queue_start(show) == 0) {
+        pm2_dma_poke();                     /* (DMA: the frame's tail on its way while the next is written) */
         if (first_frame) {
             if (hooks.wait)
                 hooks.wait();
@@ -383,7 +405,17 @@ static int open_screen(const rg_open *o, rg_opened *out)
     {
         /* DGL_PM2_MCLK=MHz: the system clock raised (83 at most: the chip's 12 ns, Creative's "83MHZ clock"); the BIOS
            leaves the power-on 50.11 MHz. Put back at the close (pm2_text_mode). Off unless asked. */
-        const char *e = getenv("DGL_PM2_MCLK"), *cap = getenv("DGL_PM2_CAPTURE");
+        const char *e = getenv("DGL_PM2_MCLK"), *cap = getenv("DGL_PM2_CAPTURE"), *dma = getenv("DGL_PM2_DMA");
+        if (dma && (*dma == '1' || !strcmp(dma, "force"))) {
+            /* DGL_PM2_DMA=1: the graphics registers' writes through a buffer the chip fetches (docs/permedia2.md "DMA";
+               refused where VDS is present: =force overrides); DGL_PM2_DMA_KB its size (16-128, 64) */
+            const char *why, *k = getenv("DGL_PM2_DMA_KB");
+            const int got = pm2_dma_start(k ? (unsigned)atoi(k) : 64u, !strcmp(dma, "force"), &why);
+            if (got > 0)
+                RG_ERR("DGL-PM2 dma on: a buffer of %d KB, the chip fetching the registers' writes", got);
+            else
+                RG_ERR("DGL-PM2 dma refused: %s", why);
+        }
         cap_at = cap && atoi(cap) > 0 ? (unsigned)atoi(cap) : 0u, cap_swaps = 0;
         if (e && *e) {
             const unsigned mhz = (unsigned)atoi(e);
@@ -472,6 +504,17 @@ static void close_dev(void)
         return;
     pm2_blank(1);                           /* (off at once: nothing of the program's or stale shown meanwhile; the
                                                restore turns it on after the BIOS's mode 3) */
+    if (pm2_dead) {
+        /* (a stopped engine: the clock put back, then the soft reset, so the restore's engine steps run and the card
+           is usable after the exit without a power cycle) */
+        (void)pm2_mclk_restore();
+        if (pm2_soft_reset() == 0) {
+            pm2_mclk_forget();
+            RG_WARN("DGL-PM2 the engine had stopped: reset at the close (MemConfig %08lx), put back as usual",
+                    (unsigned long)pm2_rd(PM2_R0_MEM_CONFIG));
+        } else
+            RG_WARN("DGL-PM2 the engine had stopped and the reset at the close didn't bring it back");
+    }
     pm2_3d_end();
     pm2_cursor_show(0);
     {
@@ -553,18 +596,21 @@ static void get_info(rg_info *i)
 /* (DOS-GL's DGL-STAT asks once a second: the layer's counters since then beside it, a DGL-PM2 line) */
 static void get_stats(rg_stats *s)
 {
-    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0, reads0;
+    static uint32_t t_last, tris0, words0, polls0, clocks0, retrace0, reads0, kicks0, dwaits0;
     const uint32_t now = sys_time_us();
     memset(s, 0, sizeof *s);
     s->retrace_us = retrace_us;
     s->timeouts = pm2_dead ? 1u : 0u;
     if (st.active && now - t_last >= 900000u) {
-        RG_ERR("DGL-PM2 tris=%lu words=%lu polls=%lu fifo_reads=%lu clock_reads=%lu retrace_ms=%lu (since the last)",
+        RG_ERR("DGL-PM2 tris=%lu words=%lu polls=%lu fifo_reads=%lu clock_reads=%lu retrace_ms=%lu dma=%d dma_kicks=%lu "
+               "dma_waits=%lu (since the last)",
                (unsigned long)(pm2_3d_triangles - tris0), (unsigned long)(pm2_3d_words - words0),
                (unsigned long)(pm2_wait_polls - polls0), (unsigned long)(pm2_fifo_reads - reads0),
-               (unsigned long)(pm2_wait_clocks - clocks0), (unsigned long)((retrace_us - retrace0) / 1000));
+               (unsigned long)(pm2_wait_clocks - clocks0), (unsigned long)((retrace_us - retrace0) / 1000), pm2_dma_on,
+               (unsigned long)(pm2_dma_kicks - kicks0), (unsigned long)(pm2_dma_waits - dwaits0));
         t_last = now, tris0 = pm2_3d_triangles, words0 = pm2_3d_words, polls0 = pm2_wait_polls;
         clocks0 = pm2_wait_clocks, retrace0 = retrace_us, reads0 = pm2_fifo_reads;
+        kicks0 = pm2_dma_kicks, dwaits0 = pm2_dma_waits;
     }
 }
 

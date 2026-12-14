@@ -83,3 +83,6 @@ build/host32/tests/%: tests/unit/%.c $(UNIT_COMMON) $$(UNIT_$$*) build/gen/stamp
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC32    $@"
 	$(Q)$(HOST_CC) $(HOST_CFLAGS32) -Itests/shim -o $@ $< $(UNIT_COMMON) $(UNIT_$*) -lm
+# (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
+UNIT_test_pm2_dma := hal/src/mode/timing.c
+build/host/tests/test_pm2_dma: hal/src/pm2/fifo.c hal/src/pm2/dma.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h

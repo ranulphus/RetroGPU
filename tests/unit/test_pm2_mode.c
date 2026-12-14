@@ -148,6 +148,17 @@ static void on_step(const char *step, uint32_t a, uint32_t b)
     note(0x20000000u | (uint32_t)nsteps);
 }
 
+/* (no DMA here: dma.c's face, idle) */
+int pm2_dma_on;
+uint32_t *pm2_dma_buf, pm2_dma_wp, pm2_dma_kicks, pm2_dma_waits;
+int pm2_dma_room(uint32_t words) { (void)words; return 0; }
+int pm2_dma_flush(int wait) { (void)wait; return 0; }
+int pm2_dma_pending(void) { return 0; }
+void pm2_dma_poke(void) {}
+void pm2_dma_stop(void) {}
+void pm2_dma_reset(void) {}
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
 #include "../../hal/src/pm2/mode.c"
 
 static int pos(uint32_t v)                      /* the first place v was written, or -1 */

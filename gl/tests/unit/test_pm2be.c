@@ -19,6 +19,8 @@ rg_pm2_ctx rg_pm2;
 const rg_device rg_pm2_device;
 pm2_chip pm2;
 int pm2_dead;
+static int recovers;
+int rg_pm2_recover(void) { recovers++, pm2_dead = 0; return 0; }
 void pm2_stop_why(char *buf, unsigned len) { if (buf && len) buf[0] = 0; }
 int pm2_3d_lb_patch;
 
@@ -877,6 +879,23 @@ void unit_run(void)
     CHECK(ndepth >= 4);
     CHECK(ndepth >= 4 && depth_log[ndepth - 1] == 1 && depth_log[ndepth - 2] == 0 && depth_log[ndepth - 3] == 0);
     dgl_gl.depth_test = 0;
+    /* A stopped engine: the device's reset (here a stub that brings it back), the textures dropped, the state sent
+       again, the program going on; the allowance spent */
+    texture(DGL_IF_RGB, GL_RGB8, 0);
+    e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
+    CHECK(gltex.be != NULL);
+    {
+        const int left = recover_left;
+        rg_pm2.heap_off = 4096, rg_pm2.heap_end = (uint32_t)sizeof vram;    /* (the heap tex_reset makes again) */
+        static uint32_t regs[0x1000];
+        pm2.r0 = regs;                           /* (the stop's report reads region 0) */
+        pm2_dead = 1, recovers = 0;
+        engine_check();
+        CHECK(recovers == 1 && pm2_dead == 0 && recover_left == left - 1);
+        CHECK(gltex.be == NULL);                 /* (dropped: written again when next drawn with) */
+        e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
+        CHECK(e <= 2.0f && gltex.be != NULL);
+    }
     tex_drop(&gltex);
     lod_case();
     fog_floor_case();

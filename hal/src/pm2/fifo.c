@@ -52,6 +52,8 @@ int pm2_fifo_wait(unsigned n)
     if (pm2_dead || !pm2.r0)
         return -1;
     pm2_quiet = 0;
+    if (pm2_dma_on)
+        return pm2_dma_room(2u * n);
     if (room_known >= n) {
         room_known -= n;
         return 0;
@@ -103,6 +105,10 @@ static int sync_body(uint32_t timeout_us)
         return -1;
     pm2_wr(PM2_FILTER_MODE, PM2_FILTER_PASS_SYNC);
     pm2_wr(PM2_SYNC, 0);
+    if (pm2_dma_on && pm2_dma_flush(1) < 0) {   /* (the buffer's words up to the Sync fetched) */
+        stuck("sync-dma-buffer", 0);
+        return -1;
+    }
     for (;;) {
         while (pm2_rd(PM2_R0_OUT_FIFO_WORDS) == 0)
             if (pm2_wait_over(&w, timeout_us, PM2_POLLS_PER_US * timeout_us)) {
@@ -127,7 +133,8 @@ int pm2_idle(void)
 {
     if (pm2_dead || !pm2.r0)
         return 0;
-    return !(pm2_rd(PM2_R0_DMA_COUNT) & 0xFFFFu) && pm2_rd(PM2_R0_IN_FIFO_SPACE) >= pm2.fifo_idle
+    return !pm2_dma_pending() && !(pm2_rd(PM2_R0_DMA_COUNT) & 0xFFFFu)
+           && pm2_rd(PM2_R0_IN_FIFO_SPACE) >= pm2.fifo_idle
            && !(pm2_rd(PM2_R0_FIFO_DISCON) & 0x80000000u);
 }
 
@@ -161,6 +168,12 @@ int pm2_soft_reset(void)
             return -1;
     room_known = 0, pm2_quiet = 0, stuck_what = NULL, stuck_arg = 0;
     pm2_dead = 0;
+    pm2_dma_reset();
+    if (pm2_bios_mem_known) {                   /* (the reset left MemConfig 259fffff: the BIOS's timings again) */
+        pm2_wr(PM2_R0_BOOT_ADDRESS, pm2_bios_boot);
+        pm2_wr(PM2_R0_MEM_CONFIG, pm2_bios_mem_config);
+        sys_delay_us(1000u);
+    }
     return 0;
 }
 

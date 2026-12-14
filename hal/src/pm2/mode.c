@@ -673,6 +673,7 @@ void pm2_text_mode_ex(int bios)
     if (!in_mode || !pm2.r0)
         return;
     in_mode = 0;                                /* (once: the exit and fault hooks may call it again) */
+    pm2_dma_stop();                             /* (the buffer's words sent and done, the buffer given back) */
     close_check();
     (void)pm2_mclk_restore();                   /* (the power-on clock and the BIOS's timings, before anything else) */
     n = pm2_restore_writes(&found, bios, w, PM2_MAX_WRITES);

@@ -95,6 +95,17 @@ int sys_rm_int(uint8_t intno, sys_rmregs *r) { (void)intno, (void)r; return 0; }
 void *sys_alloc(uint32_t bytes) { return calloc(1, bytes); }
 void sys_free(void *p) { free(p); }
 
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
+/* (no DMA here: dma.c's face, idle) */
+int pm2_dma_on;
+uint32_t *pm2_dma_buf, pm2_dma_wp, pm2_dma_kicks, pm2_dma_waits;
+int pm2_dma_room(uint32_t words) { (void)words; return 0; }
+int pm2_dma_flush(int wait) { (void)wait; return 0; }
+int pm2_dma_pending(void) { return 0; }
+void pm2_dma_poke(void) {}
+void pm2_dma_stop(void) {}
+void pm2_dma_reset(void) {}
 #include "../../hal/src/pm2/fifo.c"
 #include "../../hal/src/pm2/mode.c"
 #include "../../hal/src/pm2/engine2d.c"
@@ -555,13 +566,20 @@ static void test_tex_layout(void)
     {
         /* the software reset: ResetStatus written, the engine alive again, the FIFO's room read afresh */
         int k, wrote = 0;
+        int mem = -1;
         pm2_dead = 1, nlog = 0;
+        pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x20, pm2_bios_mem_known = 1;
         CHECK_EQ(pm2_soft_reset(), 0);
         CHECK_EQ(pm2_dead, 0);
-        for (k = 0; k < nlog; k++)
+        for (k = 0; k < nlog; k++) {
             wrote += log_regs[k] == PM2_R0_RESET_STATUS;
+            if (log_regs[k] == PM2_R0_MEM_CONFIG)
+                mem = (int)k;
+        }
         CHECK_EQ(wrote, 1);
         CHECK_EQ(pm2_quiet, 0);
+        CHECK(mem >= 0 && log_vals[mem] == 0xa6002021u);     /* (the BIOS's timings after the reset's) */
+        pm2_bios_mem_known = 0;
     }
     t.fmt = PM2_TF_565, t.lw = 12;              /* (above 2048) */
     CHECK_EQ(pm2_tex_load(&t, src), -1);

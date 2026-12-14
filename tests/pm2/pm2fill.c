@@ -8,7 +8,8 @@
  * says which part of the chip's work costs.
  *
  *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc] [soakidle=MS]] [tras=NS] [pll_n=N]
- *           [heat=83,75,66 [heatlimit=S] [heatwarm=S] [heatcool=S] [start=cold|warm]]
+ *           [heat=83,75,66 [heatlimit=S] [heatwarm=S] [heatcool=S] [start=cold|warm]] [dma=1|2]
+ *     dma: the writes through the input DMA (2: even where VDS is present)
  *           [replay=PM2CAP.BIN [replaymodes=all,clip,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
@@ -33,6 +34,7 @@ static int soak_s;                              /* soak=N: N seconds of a GLQuak
 static const char *replay_file;                 /* replay=FILE: a frame the device captured (DGL_PM2_CAPTURE), timed */
 static const char *replay_modes = "all,clip,noflip,notex,noz,noblend,nodraw";
 static const char *soak_parts = "dulsv";
+static int use_dma;                             /* dma=1: the cases, the soak or the replay through the input DMA */
 static int soak_idle_ms;                        /* soakidle=MS: the chip idle that long after each frame (its duty
                                                    lowered: a stop by heat or by work comes later, one by time not) */
 static uint32_t soak_t0;                        /* (the soak's start: the stop's time) */
@@ -770,6 +772,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "replaymodes=", 12)) replay_modes = argv[i] + 12;
         else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
         else if (!strncmp(argv[i], "soakidle=", 9)) soak_idle_ms = atoi(argv[i] + 9);
+        else if (!strncmp(argv[i], "dma=", 4)) use_dma = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "heat=", 5)) heat_list = argv[i] + 5;
         else if (!strncmp(argv[i], "heatlimit=", 10)) heat_limit = atoi(argv[i] + 10);
         else if (!strncmp(argv[i], "heatwarm=", 9)) heat_warm = atoi(argv[i] + 9);
@@ -808,6 +811,12 @@ int main(int argc, char **argv)
                 (unsigned long)after);
             check("mclk", r == 0, "the system clock at %lu kHz (asked %u MHz)", (unsigned long)after, mclk_mhz);
         }
+    }
+    if (use_dma) {
+        const char *why;
+        const int got = pm2_dma_start(64u, use_dma == 2, &why);
+        say("PM2FILL-DMA %s%s (%d KB)", got > 0 ? "on" : "refused: ", got > 0 ? "" : why, got);
+        check("dma", got > 0, "the input DMA %s", got > 0 ? "on" : why);
     }
     if (heat_list) {
         heat();

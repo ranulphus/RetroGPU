@@ -1266,6 +1266,11 @@ static int chroma_for(float af)
 
 /* ---- A stopped engine ------------------------------------------------------- */
 
+static int recover_left = 3;            /* DGL_PM2_RECOVER=N: the engine's resets allowed (0: a stop ends the program) */
+static void chan_flush_drop(void);
+static void tex_reset(uint32_t start, uint32_t end);
+static void install(void);
+
 static void engine_check(void)
 {
     char why[400];
@@ -1277,6 +1282,17 @@ static void engine_check(void)
             (unsigned long)pm2_rd(PM2_R0_DMA_COUNT), (unsigned long)pm2_rd(PM2_R0_ERROR_FLAGS));
     pm2_stop_why(why, sizeof why);
     DGL_ERR("DGL-ERR pm2: at the stop: %s (FIFODiscon bit 31: the GP active)", why);
+    if (recover_left > 0 && rg_pm2_recover() == 0) {
+        /* (the engine reset and the mode set again: the 3D state sent again, every texture dropped - the front end
+           holds their texels, so each is written again when next drawn with; this frame's drawing so far lost) */
+        recover_left--;
+        chan_flush_drop();
+        tex_reset(rg_pm2.heap_off, rg_pm2.heap_end);
+        install();
+        DGL_ERR("DGL-ERR pm2: going on after the reset (%d more allowed; DGL_PM2_RECOVER=0: end instead)",
+                recover_left);
+        return;
+    }
     exit(3);
 }
 
@@ -1643,6 +1659,8 @@ static void pass(const wv *a, const wv *b, const wv *c, int chan, int untex)
 #define CBATCH 128
 static struct { wv v[3]; int cls; } cb[CBATCH];
 static int ncb;
+
+static void chan_flush_drop(void) { ncb = 0; }      /* (a stopped engine's kept pieces: lost with the frame) */
 
 static void chan_flush(void)
 {
@@ -2090,6 +2108,13 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 static void install(void)
 {
     const char *e = getenv("DGL_PM2_SPLIT"), *m = getenv("DGL_PM2_MODULATE"), *zp = getenv("DGL_PM2_ZPATCH");
+    static int recover_read;
+    if (!recover_read) {                /* (once a program: install runs again after a recovery) */
+        const char *r = getenv("DGL_PM2_RECOVER");
+        recover_read = 1;
+        if (r && *r)
+            recover_left = atoi(r);
+    }
     valid_ok = 0;
     lut_sig = 0xFFFFFFFFu;
     if (e && *e >= '0' && *e <= '4')

@@ -196,6 +196,17 @@ int sys_rm_int(uint8_t intno, sys_rmregs *r) { (void)intno, (void)r; return 0; }
 void *sys_alloc(uint32_t bytes) { return calloc(1, bytes); }
 void sys_free(void *p) { free(p); }
 
+/* (no DMA here: dma.c's face, idle) */
+int pm2_dma_on;
+uint32_t *pm2_dma_buf, pm2_dma_wp, pm2_dma_kicks, pm2_dma_waits;
+int pm2_dma_room(uint32_t words) { (void)words; return 0; }
+int pm2_dma_flush(int wait) { (void)wait; return 0; }
+int pm2_dma_pending(void) { return 0; }
+void pm2_dma_poke(void) {}
+void pm2_dma_stop(void) {}
+void pm2_dma_reset(void) {}
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
 #include "../../hal/src/pm2/mode.c"
 #include "../../hal/src/pm2/engine2d.c"
 

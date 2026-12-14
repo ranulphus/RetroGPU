@@ -13,6 +13,8 @@
 
 pm2_chip pm2;
 int pm2_dead;
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
 void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
 static uint32_t r0[0x2000 / 4];
 static uint8_t dac[256];
@@ -154,6 +156,20 @@ int unit_main(void)
     CHECK(pll.khz <= 66000u && pll.khz >= 65340u);
     CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
     CHECK_EQ(pm2_mclk_restore(), 1);
+    /* after a soft reset (MemConfig the chip's 259fffff, the clock power-on again): the BIOS's put back, as the first
+       map took them - a02ba39 restored 259fffff (bench E, 2026-12-14) */
+    card();
+    pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x20, pm2_bios_mem_known = 1;
+    CHECK_EQ(pm2_mclk_set(83000u, &pll), 0);
+    CHECK_EQ(pm2_mclk_restore(), 1);
+    r0[PM2_R0_MEM_CONFIG >> 2] = 0x259fffffu, r0[PM2_R0_BOOT_ADDRESS >> 2] = 0x31u;    /* (the reset's) */
+    pm2_mclk_forget();
+    CHECK_EQ(pm2_mclk_set(75000u, &pll), 0);
+    CHECK_EQ((r0[PM2_R0_MEM_CONFIG >> 2] >> 29) & 3u, 1u);  /* (the BIOS's two banks, not the reset's) */
+    CHECK_EQ(pm2_mclk_restore(), 1);
+    CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
+    CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
+    pm2_bios_mem_known = 0;
     /* a clock found other than the power-on one: refused (it couldn't be put back) */
     card();
     dac[PM2_DAC_MEMCLK_M] = 0x2E;               /* (~82 MHz, as a BIOS might leave it) */

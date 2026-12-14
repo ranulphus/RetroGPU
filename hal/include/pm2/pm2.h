@@ -60,6 +60,14 @@ int  pm2_ports_real(uint8_t *was, uint8_t *seen);
    program's mode. The device and the probes refuse to open (pm2_set_mode too), and nothing calls INT 10h. */
 uint32_t pm2_chip_config(void);
 int  pm2_vga_on(void);
+/* (a capture of the graphics registers' writes, pairs of offset and value, while pm2_cap points somewhere: the
+   device's DGL_PM2_CAPTURE, a frame's for PM2FILL's replay) */
+extern uint32_t *pm2_cap;
+extern uint32_t pm2_cap_n, pm2_cap_max;
+/* (dma.c: while pm2_dma_on a graphics register's write goes into the DMA buffer as a tag/data pair, the room
+   pm2_fifo_wait reserved; the chip fetches it) */
+extern int pm2_dma_on;
+extern uint32_t *pm2_dma_buf, pm2_dma_wp;
 #ifndef PM2_IO
 /* Region 0's direct registers. A read of the output FIFO (0x2000-0x2FFF) or of a graphics register (0x8000 up)
    is refused here (0xDEADDEAD): see pm2_sync and pm2_gp_read. */
@@ -69,13 +77,12 @@ static inline uint32_t pm2_rd(uint32_t off)
         return 0xDEADDEADu;
     return pm2.r0[off >> 2];
 }
-/* (a capture of the graphics registers' writes, pairs of offset and value, while pm2_cap points somewhere: the
-   device's DGL_PM2_CAPTURE, a frame's for PM2FILL's replay) */
-extern uint32_t *pm2_cap;
-extern uint32_t pm2_cap_n, pm2_cap_max;
 static inline void pm2_wr(uint32_t off, uint32_t v)
 {
-    pm2.r0[off >> 2] = v;
+    if (pm2_dma_on && off >= 0x8000u)
+        pm2_dma_buf[pm2_dma_wp] = (off - 0x8000u) >> 3, pm2_dma_buf[pm2_dma_wp + 1u] = v, pm2_dma_wp += 2u;
+    else
+        pm2.r0[off >> 2] = v;
     if (pm2_cap && off >= 0x8000u && pm2_cap_n + 2u <= pm2_cap_max)
         pm2_cap[pm2_cap_n] = off, pm2_cap[pm2_cap_n + 1u] = v, pm2_cap_n += 2u;
 }
@@ -163,6 +170,24 @@ void pm2_stop_why(char *buf, unsigned len);
    mode and 3D state again (pm2_set_mode, pm2_3d_begin) and writes its textures again. 0, or -1 (still resetting).
    (fifo.c) */
 int  pm2_soft_reset(void);
+/* The input DMA (dma.c; docs/permedia2.md "DMA"): start - a buffer of kb KB (16-128, halved until DOS memory has it)
+   locked, bus mastering on; the size in KB, or -1 and *why (VDS present unless force: a GLOS machine's frames can be
+   taken back). From then on the graphics registers' writes go through it. stop - what waits sent and done, the
+   buffer given back, bus mastering as found (pm2_text_mode does it first). flush - what waits sent (wait: and done).
+   room - pm2_fifo_wait's in DMA (words). pending - something not yet through. reset - after a soft reset. */
+int  pm2_dma_start(unsigned kb, int force, const char **why);
+void pm2_dma_stop(void);
+int  pm2_dma_flush(int wait);
+int  pm2_dma_room(uint32_t words);
+int  pm2_dma_pending(void);
+void pm2_dma_poke(void);            /* what waits sent if the DMA is idle (no wait): at a frame's end */
+void pm2_dma_reset(void);
+extern uint32_t pm2_dma_kicks, pm2_dma_waits;
+/* The BIOS's MemConfig and BootAddress, taken once a program at its first pm2_map (chip.c) and never again: what
+   pm2_mclk_restore and pm2_soft_reset put back (a soft reset leaves the chip's own reset values, MemConfig
+   259fffff, which a02ba39's put-back took for the BIOS's: bench E 2026-12-14) */
+extern uint32_t pm2_bios_mem_config, pm2_bios_boot;
+extern int pm2_bios_mem_known;
 /* (mclk.c) the clock taken as the power-on one again without a write (after a reset) */
 void pm2_mclk_forget(void);
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p);

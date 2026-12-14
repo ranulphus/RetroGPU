@@ -1,0 +1,130 @@
+/* test_pm2_dma.c - the Permedia 2's input DMA (hal/src/pm2/dma.c, with fifo.c's waits and Sync) on a model of the
+ * chip's DMA controller: DMAAddress then DMACount start a transfer, which the model's "chip" works through a few words
+ * at a step (slower than the host writes), DMACount counting down; the words it fetches decoded as tag/data pairs.
+ * Checked: what arrives is what was written, in order, across both halves many times; no transfer started while one
+ * runs; a Sync waits for the buffer's words and reads its tag back; refused where VDS is present unless forced;
+ * stopped cleanly. */
+#include "unit.h"
+#include <stdlib.h>
+#include <string.h>
+#include "pm2/pm2.h"
+#include "pm2/regs_pm2.h"
+#include "mga/sys.h"
+#include "mga/vds.h"
+
+pm2_chip pm2;
+int pm2_dead;
+void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
+unsigned pm2_sync_extra;
+static uint32_t regs[0x4000];               /* (region 0: the graphics registers to 0xFFFF too) */
+static uint32_t dos_mem[(128u * 1024u + 64u) / 4u + 16u];
+static int vds_on;
+
+/* the chip: the transfer under way, what it has fetched */
+static uint32_t cur_addr, cur_left, busy, fetched[40000][2], nfetched, half_word, kicks_busy, speed = 3;
+static int have_tag;
+
+static void chip_step(unsigned words)
+{
+    if (!busy && regs[PM2_R0_DMA_COUNT >> 2]) {
+        busy = 1, cur_addr = regs[PM2_R0_DMA_ADDRESS >> 2], cur_left = regs[PM2_R0_DMA_COUNT >> 2];
+    } else if (busy && regs[PM2_R0_DMA_COUNT >> 2] != cur_left)
+        kicks_busy++;                           /* (DMACount written while a transfer ran) */
+    while (busy && words--) {
+        const uint32_t w = dos_mem[(cur_addr - 0x10000u) / 4u];
+        cur_addr += 4u, cur_left--;
+        if (!have_tag)
+            half_word = w, have_tag = 1;
+        else {
+            if (nfetched < 40000u)
+                fetched[nfetched][0] = 0x8000u + half_word * 8u, fetched[nfetched][1] = w, nfetched++;
+            if (0x8000u + half_word * 8u == PM2_SYNC)
+                regs[PM2_R0_OUT_FIFO_WORDS >> 2] = 1, regs[PM2_R0_OUT_FIFO >> 2] = PM2_SYNC_TAG;
+            have_tag = 0;
+        }
+        if (!cur_left)
+            busy = 0;
+        regs[PM2_R0_DMA_COUNT >> 2] = cur_left;
+    }
+}
+
+/* the system's: time passes (a wait's poll moves the chip on), DOS memory at 1000:0000, no VDS unless vds_on */
+static uint32_t now;
+uint32_t sys_time_us(void) { return now += 3; }
+void sys_delay_us(uint32_t us) { now += us; chip_step(us); }
+void sys_outl(uint16_t port, uint32_t v) { (void)port, (void)v; }
+void *sys_dos_alloc(uint32_t bytes, uint16_t *seg) { (void)bytes; *seg = 0x1000; return dos_mem; }
+void sys_dos_free(void *p) { (void)p; }
+int vds_present(void) { return vds_on; }
+int vds_lock(uint32_t lin, uint32_t bytes, vds_lock_t *l) { l->lin = lin, l->bytes = bytes, l->phys = lin; return 0; }
+void vds_unlock(vds_lock_t *l) { (void)l; }
+uint32_t pm2_pci_read(int reg) { (void)reg; return 0x0006; }
+int pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls)
+{
+    (void)min_polls;
+    chip_step(8);
+    if (!w->polls++)
+        w->t0 = sys_time_us();
+    return sys_time_us() - w->t0 >= timeout_us;
+}
+uint8_t pm2_dac_read(uint8_t index) { (void)index; return 0; }
+
+#include "../../hal/src/pm2/fifo.c"
+#include "../../hal/src/pm2/dma.c"
+
+int unit_main(void)
+{
+    const char *why;
+    uint32_t i, sent = 0, bad = 0, kb;
+    pm2.r0 = regs;
+    regs[PM2_R0_IN_FIFO_SPACE >> 2] = 256;
+    regs[PM2_R0_OUT_FIFO_WORDS >> 2] = 1, regs[PM2_R0_OUT_FIFO >> 2] = PM2_SYNC_TAG;   /* (the Sync before DMA) */
+    /* refused where VDS is present, unless forced */
+    vds_on = 1;
+    CHECK(pm2_dma_start(16, 0, &why) < 0);
+    CHECK(!pm2_dma_on && strstr(why, "VDS") != NULL);
+    vds_on = 0;
+    /* 16 KB: two halves of 2,048 words; 6,000 writes with the chip a third as fast as the host */
+    kb = (uint32_t)pm2_dma_start(16, 0, &why);
+    CHECK(kb == 16 && pm2_dma_on);
+    for (i = 0; i < 6000u && !pm2_dead; i++) {
+        CHECK(pm2_fifo_wait(1) == 0);
+        pm2_wr(PM2_TAG(0x230 + (i % 13u)), i * 2654435761u);
+        sent++;
+        if (i % speed == 0)
+            chip_step(2);
+    }
+    CHECK(pm2_sync(1000000u) == 0);             /* (the buffer's words fetched, the Sync's tag read back) */
+    CHECK(!pm2_dead);
+    CHECK(kicks_busy == 0);
+    /* what arrived: the 6,000 in order, then FilterMode and Sync */
+    CHECK(nfetched == sent + 2u);
+    for (i = 0; i < sent && i < nfetched; i++)
+        bad += fetched[i][0] != PM2_TAG(0x230 + (i % 13u)) || fetched[i][1] != i * 2654435761u;
+    CHECK(bad == 0);
+    CHECK(nfetched >= 2 && fetched[nfetched - 2][0] == PM2_FILTER_MODE && fetched[nfetched - 1][0] == PM2_SYNC);
+    CHECK(pm2_dma_kicks > 2);                   /* (transfers started while the halves filled, not only at the end) */
+    CHECK(!pm2_dma_pending());
+    /* a second burst with a slow chip: the host waits for transfers, nothing lost */
+    nfetched = 0, speed = 9;
+    for (i = 0; i < 3000u; i++) {
+        CHECK(pm2_fifo_wait(1) == 0);
+        pm2_wr(PM2_TAG(0x231), i);
+        if (i % speed == 0)
+            chip_step(1);
+    }
+    CHECK(pm2_dma_flush(1) == 0);
+    bad = 0;
+    for (i = 0; i < 3000u && i < nfetched; i++)
+        bad += fetched[i][1] != i;
+    CHECK(nfetched == 3000u && bad == 0);
+    CHECK(kicks_busy == 0);
+    /* stopped: off, the buffer given back */
+    pm2_dma_stop();
+    CHECK(!pm2_dma_on);
+    regs[PM2_R0_IN_FIFO_SPACE >> 2] = 256;
+    CHECK(pm2_fifo_wait(1) == 0);               /* (the FIFO's own room again) */
+    return 0;
+}

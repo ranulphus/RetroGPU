@@ -141,7 +141,10 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
         found_khz = pm2_mclk_measure_khz(100000u);
         if (found_khz < 49100u || found_khz > 51100u)       /* (not the power-on 50.11 MHz: can't be put back) */
             return -2;
-        found_mem_config = pm2_rd(PM2_R0_MEM_CONFIG), found_boot = pm2_rd(PM2_R0_BOOT_ADDRESS);
+        /* (the BIOS's, as the first map took them: never read again here, after a soft reset they're the chip's
+           reset values) */
+        found_mem_config = pm2_bios_mem_known ? pm2_bios_mem_config : pm2_rd(PM2_R0_MEM_CONFIG);
+        found_boot = pm2_bios_mem_known ? pm2_bios_boot : pm2_rd(PM2_R0_BOOT_ADDRESS);
         pll_now[0] = DEFAULT_M, pll_now[1] = DEFAULT_N, pll_now[2] = DEFAULT_P;
     }
     /* (the PLL's values at khz or just below it, never above: the smallest N within 1% below, as TI's power-on N 2

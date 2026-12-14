@@ -1596,3 +1596,70 @@ The owner says this board's Permedia 2 has no heatsink, so heat now leads for th
 - A fan or heatsink postpones or removes it.
 - A per-operation fault stops after about the same work at any start temperature. A timer stops after the same time
   regardless.
+
+## a02ba39 on the card (2026-12-14): it's heat; the soft reset works; a put-back bug; recovery; the input DMA
+
+**Heat (the chip has no heatsink):**
+- `heat=83,75,66 start=cold`: 83 MHz stopped at 17.4 s, then `reset ok`. 75 MHz and 66 MHz were clean for 120 s
+  each.
+- `heat=83 heatwarm=300 start=warm`: stopped at 7.5 s, reset ok.
+- Cold outlasts warm, and 75 holds. The owner will fit a heatsink.
+- GLQuake demo1: 13.04 fps at 50 MHz, **15.68 at 75** (`DGL_PM2_MCLK=75`: M 52 N 5 P 1, MemConfig a8c380ba,
+  74,448 kHz measured, put back at close). That's ×1.20 for ×1.49 of clock, so it's partly host-bound: the
+  overlap below.
+- GLOS's pm2mclk guard put the BIOS's MemConfig back on a normal end after a reset and on a kill.
+
+**Fixed: the put-back after a soft reset.**
+- A soft reset leaves the chip's own reset values: MemConfig 259fffff, BootAddress 31h. The next raise read those
+  as "found", and its put-back wrote them back ("mclk-restored 1 259fffff").
+- The BIOS's MemConfig and BootAddress are now taken once a program, at its first `pm2_map` (`pm2_bios_mem_config`,
+  `pm2_bios_boot`), and never read again. `pm2_mclk_set` and `pm2_mclk_restore` use them.
+- `pm2_soft_reset` writes them back after the reset (BootAddress, then MemConfig), so the memory runs at the BIOS's
+  timings, not the reset's slowest.
+- Tests: test_pm2_mclk (a raise after a "reset" puts back a6002021h and 20h) and test_pm2_tri (the reset writes
+  the BIOS's MemConfig).
+
+**The device recovers from a stopped engine.**
+- `rg_pm2_recover()`, in this order:
+  1. the clock and timings put back if raised;
+  2. the soft reset;
+  3. the clock forgotten;
+  4. the mode set again (blank until the next flip, buffer A shown).
+- The back end's `engine_check` calls it before giving up. On success it:
+  - drops the pieces it kept;
+  - drops every texture (`tex_reset`: the front end holds the texels, so each is written again when next drawn with);
+  - sends its 3D state again (`install`);
+  - says so in a `DGL-ERR pm2: going on after the reset` line;
+  - and the program goes on at the power-on clock. That frame's drawing so far is lost.
+- Three recoveries a program by default. `DGL_PM2_RECOVER=N` sets the number; 0 ends the program as before.
+- At close a stopped engine gets the soft reset before the restore, so the restore's engine steps run and the card
+  is usable after the exit without a power cycle.
+- test_pm2be checks a recovery: the device stub's reset, the textures dropped, drawing on.
+
+**The input DMA (`dma.c`), off unless asked: `DGL_PM2_DMA=1`.**
+- The graphics registers' writes go into a buffer in DOS memory (16–128 KB, `DGL_PM2_DMA_KB`, default 64) as
+  tag/data pairs. The chip fetches them: DMAAddress, then DMACount, one transfer at a time.
+- `pm2_wr` routes a register's write into the buffer while `pm2_dma_on`. `pm2_fifo_wait(n)` reserves 2n words
+  there.
+- The buffer is in two halves:
+  - while one fills, what waits is sent whenever the chip's DMA is idle (looked at once each 256 words written);
+  - a full half's last part goes once the transfer before is done, then the other half is written on, all its
+    transfers done before that one started;
+  - the swap sends a frame's tail if the DMA is idle (`pm2_dma_poke`).
+- `pm2_sync` sends the buffer's words up to its Sync tag and waits for them. `pm2_idle` counts what's pending.
+- The soft reset drops what waits and lets the transfer under way finish.
+- `pm2_text_mode` and `pm2_unmap` stop it first: the transfers are done, the buffer is given back, and bus mastering
+  (PCI command bit 2) is put back as found. A stopped engine's buffer is kept locked.
+- **Refused where VDS is present** (EMM386, a GLOS native machine: frames that can be taken back) unless
+  `DGL_PM2_DMA=force`. That's the "DMA in the system VM only" until GLOS's guard can stop a killed program's
+  transfers. A transfer only reads the PC's memory.
+- The DGL-PM2 line adds `dma`, `dma_kicks` and `dma_waits`. PM2FILL's `dma=1` (2: forced) runs the cases, the
+  soak, the heat runs or a replay through it.
+- `test_pm2_dma` checks it on a model of the chip's DMA controller (a "chip" slower than the host, its words
+  decoded as tag/data pairs):
+  - 6,000 writes across both halves many times arrive in order and unchanged, the Sync's tag comes back, and no
+    transfer is started while one runs;
+  - a slower chip makes the host wait, and nothing is lost;
+  - it's refused under VDS, and the stop is clean.
+- Next with the card: PM2FILL's replay through it against through the FIFO (times and pictures), then GLQuake with
+  `DGL_PM2_DMA=1` at 50 and 75 MHz.

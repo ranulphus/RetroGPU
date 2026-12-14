@@ -17,5 +17,10 @@ typedef struct {
 
 extern rg_pm2_ctx rg_pm2;
 uint32_t rg_pm2_color_off(int front);   /* the colour buffer shown (1) or hidden (0) now */
+/* After the engine stopped (pm2_dead): the clock put back if it was raised, the graphics processor's soft reset (the
+   BIOS's memory timings again), the mode set again (blank until the next frame's flip). 0: on - the caller sends its
+   3D state again and drops its textures (their copies needn't have survived); -1: the reset didn't bring it back.
+   (bench E 2026-12-14: PM2FILL's heat runs came back from every stop this way) */
+int rg_pm2_recover(void);
 
 #endif

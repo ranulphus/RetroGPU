@@ -7,6 +7,9 @@
 #include "mga/sys.h"
 #include <string.h>
 
+uint32_t pm2_bios_mem_config, pm2_bios_boot;
+int pm2_bios_mem_known;
+
 pm2_chip pm2;
 void (*pm2_trace)(const char *step, uint32_t a, uint32_t b);
 
@@ -57,6 +60,8 @@ int pm2_map(void)
            && !pm2_wait_over(&w, 10000u, PM2_POLLS_PER_US * 10000u))
         ;
     mcf = pm2_rd(PM2_R0_MEM_CONFIG);
+    if (!pm2_bios_mem_known && mcf != 0xFFFFFFFFu && !(pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u))
+        pm2_bios_mem_config = mcf, pm2_bios_boot = pm2_rd(PM2_R0_BOOT_ADDRESS), pm2_bios_mem_known = 1;
     if ((pm2_rd(PM2_R0_RESET_STATUS) & 0x80000000u) || mcf == 0xFFFFFFFFu) {
         pm2_map_fail = mcf == 0xFFFFFFFFu ? PM2_MAP_NO_CHIP : PM2_MAP_RESET;
         pm2_unmap();
@@ -90,6 +95,7 @@ const char *pm2_map_why(void)
 
 void pm2_unmap(void)
 {
+    pm2_dma_stop();                             /* (before region 0 goes: the transfers done, the buffer given back) */
     if (pm2.fb)
         sys_unmap_phys(pm2.fb, pm2.vram_bytes);
     if (pm2.r0)
