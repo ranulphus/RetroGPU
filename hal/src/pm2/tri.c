@@ -23,6 +23,14 @@ int pm2_3d_lb_patch = 0, pm2_3d_tex_subpatch = 0;
 /* (the read enables last sent: a WaitForCompletion follows each that turns reads on, TI 5.10.1) */
 static int fb_reading = -1, lb_reading = -1;
 uint32_t pm2_3d_delta_mode, pm2_3d_draw_cmd, pm2_3d_triangles, pm2_3d_words;
+int pm2_3d_reuse = 1;
+/* (the Delta's three vertex stores as this layer last wrote them, a valid bit a slot: TI 5.2's stores keep their values
+   between triangles, so a triangle sends only the slots that differ - pm2_3d_reuse) */
+static struct {
+    uint32_t v[16];
+    uint32_t valid;
+} vst[3];
+uint32_t pm2_3d_reused;
 
 static struct {
     int on;                             /* between pm2_3d_begin and pm2_3d_end */
@@ -214,6 +222,7 @@ int pm2_3d_begin(void)
     if (pm2_dead || !pm2.r0)
         return -1;
     fb_reading = lb_reading = -1;
+    pm2_3d_forget();
     R(PM2_RASTERIZER_MODE, 0);          /* (BiasCoordinates 0 with the Delta: TI 5.2.5) */
     R(PM2_SCISSOR_MODE, 1);             /* (the user scissor: the target) */
     R(PM2_SCREEN_SIZE, 0x0FFF0FFFu);
@@ -237,11 +246,16 @@ int pm2_3d_begin(void)
     return pm2_dead ? -1 : 0;
 }
 
+void pm2_3d_forget(void) { vst[0].valid = vst[1].valid = vst[2].valid = 0; }
+
+int pm2_3d_is_on(void) { return st.on && !pm2_dead; }
+
 void pm2_3d_end(void)
 {
     if (!st.on)
         return;
     st.on = 0;
+    pm2_3d_forget();
     (void)pm2_sync(1000000u);
     pm2_engine_init();
 }
@@ -418,6 +432,89 @@ static float repeat_shift(float a, float b, float c, int wrap)
     return 0.0f;
 }
 
+/* pm2_tri with the stores reused (pm2_3d_reuse, the default): each vertex's slots worked out as pm2_tri does, the slots
+   this state reads only (z only with the localbuffer read or written: the Delta's depth gradients feed nothing else),
+   then each vertex put in the store that already holds most of it - any order while the Delta culls nothing (it sorts
+   the vertices itself: TI 5.2), the three rotations alone while it culls (an odd order would turn the face) - and
+   only the slots that differ sent, each store's in rising tag order (the input DMA packs runs of them: dma.c). A fan
+   of GLQuake's sends one new vertex a triangle, and a colour or q the same throughout not at all. */
+static int tri_reuse(const pm2_vertex *const v[3], float su, float sv, int persp)
+{
+    /* (vertex i to store perm[k][i]: the rotations first, identity before them all) */
+    static const uint8_t perm[6][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 0, 2 } };
+    const int tex = st.tex, fog = st.fog, flat = !st.smooth;
+    uint32_t w[3][16], mask, cost[3][3], cmd, tam, words = 1, best = 0xFFFFFFFFu;
+    int i, s, k, pick = 0;
+    mask = 1u << PM2_VS_X | 1u << PM2_VS_Y | (lb_reads() || lb_writes() ? 1u << PM2_VS_Z : 0u)
+           | (pm2_3d_packed ? 1u << PM2_VS_PACKED : 15u << PM2_VS_R) | (fog ? 1u << PM2_VS_F : 0u) | (tex ? 7u : 0u);
+    for (i = 0; i < 3; i++) {
+        const pm2_vertex *p = v[i];
+        const uint32_t argb = flat ? v[2]->argb : p->argb;
+        w[i][PM2_VS_X] = fbits(p->x + pm2_3d_xy_bias);
+        w[i][PM2_VS_Y] = fbits(p->y + pm2_3d_xy_bias);
+        w[i][PM2_VS_Z] = fbits(p->z < 0 ? 0.0f : p->z > 1 ? 1.0f : p->z);
+        if (pm2_3d_packed)
+            w[i][PM2_VS_PACKED] = argb;
+        else {
+            const float kc = 1.0f / pm2_3d_colour_scale;
+            w[i][PM2_VS_R] = fbits((float)(argb >> 16 & 0xFFu) * kc);
+            w[i][PM2_VS_G] = fbits((float)(argb >> 8 & 0xFFu) * kc);
+            w[i][PM2_VS_B] = fbits((float)(argb & 0xFFu) * kc);
+            w[i][PM2_VS_A] = fbits((float)(argb >> 24) * kc);
+        }
+        w[i][PM2_VS_F] = fbits(p->f);
+        if (tex) {
+            const float q = persp ? p->q : 1.0f;
+            w[i][PM2_VS_S] = fbits(st_of(p->u - su, st.t.lw) * q);
+            w[i][PM2_VS_T] = fbits(st_of(p->v - sv, st.t.lh) * q);
+            w[i][PM2_VS_Q] = fbits(q);
+        }
+    }
+    for (i = 0; i < 3; i++)
+        for (s = 0; s < 3; s++) {
+            uint32_t m = mask, n = 0;
+            int b;
+            for (b = 0; m; b++, m >>= 1)
+                if ((m & 1u) && !((vst[s].valid >> b & 1u) && vst[s].v[b] == w[i][b]))
+                    n++;
+            cost[i][s] = n;
+        }
+    for (k = 0; k < (st.cull ? 3 : 6); k++) {
+        const uint32_t c = cost[0][perm[k][0]] + cost[1][perm[k][1]] + cost[2][perm[k][2]];
+        if (c < best)
+            best = c, pick = k;
+    }
+    if (pm2_fifo_wait(best + 3u) < 0)
+        return -1;
+    tam = tex ? 1u | (persp ? 2u : 0u) : st.tam;
+    if (tex && tam != st.tam)
+        pm2_wr(PM2_TEXTURE_ADDR_MODE, st.tam = tam), words++;
+    if (flat && pm2_3d_flat_const)
+        pm2_wr(PM2_CONSTANT_COLOR, abgr(v[2]->argb)), words++;
+    for (i = 0; i < 3; i++) {
+        const int sto = perm[pick][i];
+        const uint32_t base = PM2_V0_FLOAT(0) + (uint32_t)sto * 0x80u;
+        uint32_t m = mask;
+        int b;
+        for (b = 0; m; b++, m >>= 1)
+            if (m & 1u) {
+                if ((vst[sto].valid >> b & 1u) && vst[sto].v[b] == w[i][b]) {
+                    pm2_3d_reused++;
+                    continue;
+                }
+                pm2_wr(base + 8u * (uint32_t)b, w[i][b]);
+                vst[sto].v[b] = w[i][b], vst[sto].valid |= 1u << b;
+                words++;
+            }
+    }
+    cmd = PM2_RENDER_TRAPEZOID | (tex ? PM2_RENDER_TEXTURE : 0u) | (fog ? PM2_RENDER_FOG : 0u)
+          | (pm2_3d_subpixel ? PM2_RENDER_SUBPIXEL : 0u) | (st.cull == 1 ? PM2_RENDER_REJECT_NEGATIVE : 0u);
+    pm2_wr(PM2_DRAW_TRIANGLE, pm2_3d_draw_cmd = cmd);
+    pm2_3d_words += words;
+    pm2_3d_triangles++;
+    return pm2_dead ? -1 : 0;
+}
+
 int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
 {
     const pm2_vertex *v[3] = { a, b, c };
@@ -435,6 +532,8 @@ int pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c)
         sv = repeat_shift(a->v, b->v, c->v, st.t.wrap_t);
         persp = pm2_3d_persp || a->q != b->q || a->q != c->q;
     }
+    if (pm2_3d_reuse)
+        return tri_reuse(v, su, sv, persp);
     words += 3u * (3u + (pm2_3d_packed ? 1u : 4u) + (fog ? 1u : 0u) + (tex ? 3u : 0u));
     words += 2;                         /* (TextureAddressMode, ConstantColor when they change) */
     if (pm2_fifo_wait(words) < 0)
@@ -577,6 +676,46 @@ void pm2_3d_clear_rect(int x0, int y0, int x1, int y1, int colour, uint32_t pixe
     if (st.tex)
         n = tex_regs(r, n);
     send((const uint32_t (*)[2])r, n);
+}
+
+/* A frame's fence (the device's async swap): value written into video memory at off by a one-pixel block fill
+   through the pipeline - after everything before it, and after a queued flip's blank (SuspendUntilFrameBlank holds
+   later frame-buffer writes) - so the host reads in the frame buffer which frames the chip has finished, never the
+   output FIFO. pm2_3d_clear_rect's colour fill with the frame buffer's base moved to off (as its localbuffer fill
+   moves it), the user scissor the one pixel; everything it changes put back from the layer's state. 16 bits: the low
+   half of value; 32 bits: all of it. 0 sent, -1 not (3D off, the engine dead, off not 8-byte aligned). */
+int pm2_3d_fence(uint32_t off, uint32_t value)
+{
+    const uint32_t render = PM2_RENDER_RECTANGLE | PM2_RENDER_INC_X | PM2_RENDER_INC_Y | PM2_RENDER_FAST_FILL;
+    uint32_t r[40][2];
+    int n = 0;
+    if (pm2_dead || !st.on || (off & 7u))
+        return -1;
+    R(PM2_SCISSOR_MIN_XY, 0);
+    R(PM2_SCISSOR_MAX_XY, 1u << 16 | 1u);
+    if (st.tex) {
+        R(PM2_TEXTURE_ADDR_MODE, 0);
+        R(PM2_TEXTURE_READ_MODE, 0);
+    }
+    R(PM2_FB_WINDOW_BASE, off / (uint32_t)(st.bpp / 8));
+    R(PM2_FB_READ_MODE, st.fb_pp);
+    R(PM2_FB_HARD_WRITE_MASK, 0xFFFFFFFFu);
+    R(PM2_WAIT_FOR_COMPLETION, 0);
+    R(PM2_FB_BLOCK_COLOR, st.bpp == 16 ? (value & 0xFFFFu) * 0x00010001u : value);
+    R(PM2_RECTANGLE_ORIGIN, 0);
+    R(PM2_RECTANGLE_SIZE, 1u << 16 | 1u);
+    R(PM2_RENDER, render);
+    R(PM2_FB_WINDOW_BASE, st.fb_base);
+    R(PM2_FB_READ_MODE, st.fb_pp | (st.blend ? PM2_FBRM_READ_DEST : 0u));
+    R(PM2_WAIT_FOR_COMPLETION, 0);      /* (the fill's write done before the next primitive; the reads on again) */
+    fb_reading = st.blend;
+    R(PM2_FB_HARD_WRITE_MASK, st.wmask);
+    R(PM2_SCISSOR_MIN_XY, (uint32_t)st.cy0 << 16 | (uint32_t)st.cx0);
+    R(PM2_SCISSOR_MAX_XY, (uint32_t)st.cy1 << 16 | (uint32_t)st.cx1);
+    if (st.tex)
+        n = tex_regs(r, n);
+    send((const uint32_t (*)[2])r, n);
+    return pm2_dead ? -1 : 0;
 }
 
 void pm2_3d_clear(int colour, uint32_t pixel, int depth, uint32_t z)

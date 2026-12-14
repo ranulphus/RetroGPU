@@ -91,6 +91,20 @@ void pm2_3d_texture(const pm2_texture *t);  /* NULL: texturing off */
 void pm2_3d_chroma(int mode, uint32_t lo, uint32_t hi, int reject_texel);
 /* One triangle, any order and winding: 0 sent, 1 skipped (no area, or culled on the host side), -1 dead */
 int  pm2_tri(const pm2_vertex *a, const pm2_vertex *b, const pm2_vertex *c);
+/* pm2_3d_reuse (1, the default; DOS-GL's DGL_PM2_REUSE=0 turns it off): the Delta's vertex stores keep their values
+   (TI 5.2), so a triangle sends only the slots its stores don't already hold - each vertex put in the store holding
+   most of it (any order unless the Delta culls: then rotations only), the slots the state doesn't read left out (z
+   without the localbuffer). 0: every slot of every vertex, in their old order, as before (word for word: the host
+   test's hash). pm2_3d_reused counts the slots not sent. pm2_3d_forget: what the stores hold taken as unknown (after
+   a reset, a mode set, at pm2_3d_begin and pm2_3d_end, and at each frame's start: a frame's stream stands alone). */
+extern int pm2_3d_reuse;
+extern uint32_t pm2_3d_reused;
+void pm2_3d_forget(void);
+int  pm2_3d_is_on(void);            /* between pm2_3d_begin and pm2_3d_end, the engine not dead */
+/* A frame's fence: value written at video memory's off (8-byte aligned) by a one-pixel block fill through the
+   pipeline, after all before it (after a queued flip's blank, too), the 3D state put back. 16 bits: value's low half.
+   0 sent, -1 not (3D off, dead) */
+int  pm2_3d_fence(uint32_t off, uint32_t value);
 int  pm2_3d_sync(void);             /* everything drawn: 0, or -1 (dead) */
 /* Block fills of the target (colour, its raw pixel) and the localbuffer (z, its raw 16 bits: stencil in bit 15
    with Z15) under the 3D state (TI 5.3.6: block fills use the rasteriser and the frame buffer writer only), a

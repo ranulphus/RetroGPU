@@ -32,6 +32,11 @@ static int draws, checked;
 static uint32_t last_write;
 static uint32_t log_regs[4096], log_vals[4096];
 static int nlog;
+/* (the stream hashed while hashing: test_stream's word-for-word check of the layer's writes) */
+static uint32_t stream_hash;
+static int hashing;
+static uint32_t other_hash;
+static int other_hashing;
 
 static uint32_t rnd(uint32_t n)
 {
@@ -68,6 +73,10 @@ static void pm2_wr(uint32_t off, uint32_t v)
     last_write = off;
     if (nlog < 4096)
         log_vals[nlog] = v, log_regs[nlog++] = off;
+    if (hashing)
+        stream_hash = ((stream_hash ^ off) * 16777619u ^ v) * 16777619u;
+    if (other_hashing && hashing && !(off >= PM2_V0_FLOAT(0) && off < PM2_V0_FLOAT(0) + 3u * 0x80u))
+        other_hash = ((other_hash ^ off) * 16777619u ^ v) * 16777619u;
     if (off == PM2_DRAW_TRIANGLE)
         check_draw();
 }
@@ -129,6 +138,87 @@ static pm2_texture want_t;
 
 static int near_f(double a, double b) { return fabs(a - b) <= 1e-4 * (fabs(b) > 1 ? fabs(b) : 1); }
 
+/* Whether store holds want[i] in every slot the state reads (report: each slot that doesn't, a failed check) */
+#define T(c) do { if (!(c)) { if (report) CHECK(c); ok = 0; } } while (0)
+static int reordered;
+static int vtx_ok(int store, int i, double su, double sv, int report)
+{
+    const pm2_vertex *p = want[i];
+    const uint32_t c = want_flat ? want[2]->argb : p->argb;
+    const int z = (reg(PM2_LB_WRITE_MODE) & 1u) || (reg(PM2_LB_READ_MODE) & PM2_LBRM_READ_DEST) || !pm2_3d_reuse;
+    int ok = 1;
+    T(slot(store, PM2_VS_X) == p->x + pm2_3d_xy_bias);
+    T(slot(store, PM2_VS_Y) == p->y + pm2_3d_xy_bias);
+    if (z)
+        T(slot(store, PM2_VS_Z) == (p->z < 0 ? 0.0f : p->z > 1 ? 1.0f : p->z));
+    if (pm2_3d_packed)
+        T(regs[(PM2_V0_FLOAT(PM2_VS_PACKED) + (uint32_t)store * 0x80u) >> 2] == c);
+    else {
+        T(near_f(slot(store, PM2_VS_R), ((c >> 16) & 255) / 255.0));
+        T(near_f(slot(store, PM2_VS_G), ((c >> 8) & 255) / 255.0));
+        T(near_f(slot(store, PM2_VS_B), (c & 255) / 255.0));
+        T(near_f(slot(store, PM2_VS_A), (c >> 24) / 255.0));
+    }
+    if (want_fog)
+        T(slot(store, PM2_VS_F) == p->f);
+    if (want_tex) {
+        const int persp = pm2_3d_persp || want[0]->q != want[1]->q || want[0]->q != want[2]->q;
+        const double q = persp ? p->q : 1.0;
+        const double w = (double)(1 << want_t.lw), h = (double)(1 << want_t.lh);
+        double s = (p->u - su) * w + pm2_3d_st_bias, t = (p->v - sv) * h + pm2_3d_st_bias;
+        if (!pm2_3d_st_texels)
+            s /= w, t /= h;
+        s *= pm2_3d_st_mul, t *= pm2_3d_st_mul;
+        T(near_f(slot(store, PM2_VS_S), s * q));
+        T(near_f(slot(store, PM2_VS_T), t * q));
+        T(near_f(slot(store, PM2_VS_Q), q));
+        T(fabs(slot(store, PM2_VS_S) / q) < 64);     /* (the repeats taken off keep s small) */
+    }
+    return ok;
+}
+#undef T
+
+/* (test_stream: each triangle's three stores in the slots the state reads, as the run without reuse sent them, and
+   the run with it compared: the same three vertices, in an order the Delta treats alike) */
+#define MAX_REC 4096
+static int recording = -1, nrec, rec_bad;
+static uint32_t rec[MAX_REC][3][16], rec_mask[MAX_REC], rec_cull[MAX_REC];
+static uint32_t state_mask(void)
+{
+    const uint32_t cmd = reg(PM2_DRAW_TRIANGLE);
+    const int z = (reg(PM2_LB_WRITE_MODE) & 1u) || (reg(PM2_LB_READ_MODE) & PM2_LBRM_READ_DEST);
+    return 1u << PM2_VS_X | 1u << PM2_VS_Y | (z ? 1u << PM2_VS_Z : 0u)
+           | (pm2_3d_packed ? 1u << PM2_VS_PACKED : 15u << PM2_VS_R) | (cmd & PM2_RENDER_FOG ? 1u << PM2_VS_F : 0u)
+           | (cmd & PM2_RENDER_TEXTURE ? 7u : 0u);
+}
+static uint32_t store_word(int store, int s) { return regs[(PM2_V0_FLOAT(s) + (uint32_t)store * 0x80u) >> 2]; }
+static void record_draw(void)
+{
+    static const int perm[6][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 0, 2 } };
+    const uint32_t m = state_mask();
+    int i, s, k, same = 0;
+    if (nrec >= MAX_REC)
+        return;
+    if (recording == 1) {                       /* (the run without reuse: identity order) */
+        for (i = 0; i < 3; i++)
+            for (s = 0; s < 16; s++)
+                rec[nrec][i][s] = m >> s & 1u ? store_word(i, s) : 0u;
+        rec_mask[nrec] = m, rec_cull[nrec] = (reg(PM2_DELTA_MODE) & PM2_DM_BACKFACE_CULL) != 0;
+    } else {
+        if (m != rec_mask[nrec])
+            rec_bad++;
+        for (k = 0; k < (rec_cull[nrec] ? 3 : 6) && !same; k++) {
+            same = 1;
+            for (i = 0; i < 3 && same; i++)
+                for (s = 0; s < 16; s++)
+                    if ((m >> s & 1u) && store_word(perm[k][i], s) != rec[nrec][i][s])
+                        same = 0;
+        }
+        rec_bad += !same;
+    }
+    nrec++;
+}
+
 static void check_draw(void)
 {
     const uint32_t cmd = reg(PM2_DRAW_TRIANGLE);
@@ -158,36 +248,24 @@ static void check_draw(void)
         if (want_t.wrap_t == PM2_WRAP_CLAMP)
             sv = 0;
     }
-    for (i = 0; i < 3; i++) {
-        const pm2_vertex *p = want[i];
-        const uint32_t c = want_flat ? want[2]->argb : p->argb;
-        CHECK(slot(i, PM2_VS_X) == p->x + pm2_3d_xy_bias);
-        CHECK(slot(i, PM2_VS_Y) == p->y + pm2_3d_xy_bias);
-        CHECK(slot(i, PM2_VS_Z) == (p->z < 0 ? 0.0f : p->z > 1 ? 1.0f : p->z));
-        if (pm2_3d_packed)
-            CHECK_EQ(regs[(PM2_V0_FLOAT(PM2_VS_PACKED) + (uint32_t)i * 0x80u) >> 2], c);
-        else {
-            CHECK(near_f(slot(i, PM2_VS_R), ((c >> 16) & 255) / 255.0));
-            CHECK(near_f(slot(i, PM2_VS_G), ((c >> 8) & 255) / 255.0));
-            CHECK(near_f(slot(i, PM2_VS_B), (c & 255) / 255.0));
-            CHECK(near_f(slot(i, PM2_VS_A), (c >> 24) / 255.0));
-        }
-        if (want_fog)
-            CHECK(slot(i, PM2_VS_F) == p->f);
-        if (want_tex) {
-            const int persp = pm2_3d_persp || want[0]->q != want[1]->q || want[0]->q != want[2]->q;
-            const double q = persp ? p->q : 1.0;
-            const double w = (double)(1 << want_t.lw), h = (double)(1 << want_t.lh);
-            double s = (p->u - su) * w + pm2_3d_st_bias, t = (p->v - sv) * h + pm2_3d_st_bias;
-            if (!pm2_3d_st_texels)
-                s /= w, t /= h;
-            s *= pm2_3d_st_mul, t *= pm2_3d_st_mul;
-            CHECK(near_f(slot(i, PM2_VS_S), s * q));
-            CHECK(near_f(slot(i, PM2_VS_T), t * q));
-            CHECK(near_f(slot(i, PM2_VS_Q), q));
-            CHECK(fabs(slot(i, PM2_VS_S) / q) < 64);     /* (the repeats taken off keep s small) */
-        }
+    /* (with the stores reused each vertex is in some store - any order, rotations only while the Delta culls - and
+       z is sent only with the localbuffer read or written) */
+    {
+        static const int perm[6][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 0, 2 } };
+        const int nperm = !pm2_3d_reuse ? 1 : reg(PM2_DELTA_MODE) & PM2_DM_BACKFACE_CULL ? 3 : 6;
+        int k, found = -1;
+        for (k = 0; k < nperm && found < 0; k++)
+            if (vtx_ok(perm[k][0], 0, su, sv, 0) && vtx_ok(perm[k][1], 1, su, sv, 0)
+                && vtx_ok(perm[k][2], 2, su, sv, 0))
+                found = k;
+        if (found < 0)
+            for (i = 0; i < 3; i++)
+                (void)vtx_ok(i, i, su, sv, 1);  /* (said, slot by slot) */
+        else if (pm2_3d_reuse)
+            reordered += found != 0;
     }
+    if (recording >= 0)
+        record_draw();
 }
 
 static pm2_vertex rv(void)
@@ -666,8 +744,168 @@ static void test_read_hazard(void)
     small_room = 1;
 }
 
+/* A fixed sequence of fans under every combination of texture, fog, flat shading, depth and culling: its writes
+   hashed. stream_golden is what the layer sent before the vertex stores were reused (2026-12-14, dd50e9d's tri.c) */
+static uint32_t stream_run(void)
+{
+    pm2_texture t;
+    int combo, k, i;
+    setup();
+    small_room = 0;
+    rng = 777;
+    CHECK_EQ(pm2_3d_target(0, 640, 16, 640, 480), 0);
+    CHECK_EQ(pm2_3d_zbuf(1u << 20, 640, 0), 0);
+    CHECK_EQ(pm2_3d_begin(), 0);
+    memset(&t, 0, sizeof t);
+    t.base = 2u << 20, t.fmt = PM2_TF_565, t.lw = 6, t.lh = 5, t.wrap_s = PM2_WRAP_REPEAT, t.wrap_t = PM2_WRAP_MIRROR;
+    stream_hash = 2166136261u, hashing = 1;
+    for (combo = 0; combo < 32; combo++) {
+        pm2_3d_texture(combo & 1 ? &t : NULL);
+        pm2_3d_fog(combo & 2 ? 1 : 0, 0x123456);
+        pm2_3d_smooth(!(combo & 4));
+        pm2_3d_depth(combo & 8 ? 1 : 0, PM2_Z_LESS, 1);
+        pm2_3d_cull(combo & 16 ? 1 : 0);
+        want_tex = combo & 1, want_fog = (combo & 2) != 0, want_flat = (combo & 4) != 0, want_t = t;
+        for (k = 0; k < 24; k++) {
+            pm2_vertex v[6];
+            for (i = 0; i < 6; i++)
+                v[i] = rv();
+            if (k & 1)
+                for (i = 0; i < 6; i++)
+                    v[i].argb = 0xFFFFFFFFu, v[i].q = 1.0f, v[i].f = 1.0f;     /* (one colour: GLQuake's walls) */
+            for (i = 1; i + 1 < 6; i++)
+                draw(&v[0], &v[i], &v[i + 1]);
+        }
+    }
+    hashing = 0;
+    want_tex = want_fog = want_flat = 0;
+    pm2_3d_texture(NULL), pm2_3d_fog(0, 0), pm2_3d_smooth(1), pm2_3d_depth(0, PM2_Z_LESS, 0), pm2_3d_cull(0);
+    return stream_hash;
+}
+
+/* The reuse switch off: the stream word for word as before (the hash of dd50e9d's layer). On: the same writes but
+   the stores' (none but the vertices' slots differ: the hash of everything else the same), every triangle's three
+   vertices the same (in an order the Delta treats alike), and a fan sending about one vertex a triangle. */
+static void test_stream(void)
+{
+    uint32_t h, other_off, words_off, words_on;
+    pm2_3d_reuse = 0;
+    recording = 1, nrec = 0, other_hashing = 1, other_hash = 2166136261u;
+    words_off = pm2_3d_words;
+    h = stream_run();
+    words_off = pm2_3d_words - words_off;
+    other_off = other_hash;
+    CHECK_EQ(h, 0x6737f310u);
+    CHECK(nrec > 2000);
+    pm2_3d_reuse = 1;
+    recording = 0, nrec = 0, rec_bad = 0, reordered = 0, other_hash = 2166136261u;
+    words_on = pm2_3d_words;
+    (void)stream_run();
+    words_on = pm2_3d_words - words_on;
+    other_hashing = 0, recording = -1;
+    CHECK_EQ(rec_bad, 0);
+    CHECK_EQ(other_hash, other_off);
+    CHECK(reordered > 100);                     /* (fans: the stores taken out of order) */
+    CHECK(words_on * 10u < words_off * 6u);     /* (random fans, half of them one colour: under 60% of the words) */
+    printf("test_stream: %lu words without reuse, %lu with (%lu triangles reordered)\n", (unsigned long)words_off,
+           (unsigned long)words_on, (unsigned long)reordered);
+}
+
+/* The fence: one pixel at the slot (its base the frame buffer's for the fill, the scissor that pixel, texturing off
+   meanwhile), the value in both halves at 16 bits; afterwards every register as before but the fill's own */
+static void test_fence(void)
+{
+    static uint32_t before[0x10000 / 4], at[0x10000 / 4];
+    pm2_texture t;
+    int i, first, renders = 0;
+    setup();
+    small_room = 1;
+    CHECK_EQ(pm2_3d_target(0x96000u, 640, 16, 640, 480), 0);
+    CHECK_EQ(pm2_3d_zbuf(0x12C000u, 640, 0), 0);
+    CHECK_EQ(pm2_3d_begin(), 0);
+    memset(&t, 0, sizeof t);
+    t.base = 2u << 20, t.fmt = PM2_TF_CI8, t.lw = 6, t.lh = 6, t.lut = 1;
+    pm2_3d_texture(&t);
+    pm2_3d_blend(1, PM2_BLEND_TI_BLEND);
+    pm2_3d_depth(1, PM2_Z_LEQUAL, 1);
+    pm2_3d_clip(10, 20, 300, 400);
+    pm2_3d_write_mask(0xF0F0F0F0u);
+    memcpy(before, regs, sizeof regs);
+    nlog = 0;
+    first = nlog;
+    CHECK_EQ(pm2_3d_fence(0x1C2000u, 0x12345678u), 0);
+    CHECK_EQ(overruns, 0);
+    memcpy(at, before, sizeof at);
+    for (i = first; i < nlog; i++) {
+        at[(log_regs[i] & 0xFFFFu) >> 2] = log_vals[i];
+        if (log_regs[i] == PM2_RENDER) {
+            renders++;
+            CHECK_EQ(at[PM2_FB_WINDOW_BASE >> 2], 0x1C2000u / 2u);
+            CHECK_EQ(at[PM2_FB_BLOCK_COLOR >> 2], 0x56785678u);
+            CHECK_EQ(at[PM2_SCISSOR_MIN_XY >> 2], 0u);
+            CHECK_EQ(at[PM2_SCISSOR_MAX_XY >> 2], 1u << 16 | 1u);
+            CHECK_EQ(at[PM2_TEXTURE_ADDR_MODE >> 2] & 1u, 0u);
+            CHECK_EQ(at[PM2_FB_HARD_WRITE_MASK >> 2], 0xFFFFFFFFu);
+            CHECK_EQ(at[PM2_RECTANGLE_SIZE >> 2], 1u << 16 | 1u);
+            CHECK(log_vals[i] & PM2_RENDER_FAST_FILL);
+        }
+    }
+    CHECK_EQ(renders, 1);
+    CHECK_EQ(nlog < 4096, 1);
+    for (i = 0; i < 0x10000 / 4; i++) {
+        const uint32_t off = (uint32_t)i * 4u;
+        if (off == PM2_FB_BLOCK_COLOR || off == PM2_RECTANGLE_ORIGIN || off == PM2_RECTANGLE_SIZE || off == PM2_RENDER
+            || off == PM2_WAIT_FOR_COMPLETION)
+            continue;
+        if (regs[i] != before[i])
+            CHECK_EQ(regs[i], before[i]);       /* (said with the register's value) */
+    }
+    /* refused off 3D, or a slot not 8-byte aligned */
+    CHECK_EQ(pm2_3d_fence(0x1C2004u, 1), -1);
+    pm2_3d_end();
+    CHECK_EQ(pm2_3d_fence(0x1C2000u, 1), -1);
+    CHECK_EQ(pm2_3d_is_on(), 0);
+    pm2_3d_texture(NULL), pm2_3d_blend(0, 0), pm2_3d_depth(0, PM2_Z_LESS, 0), pm2_3d_write_mask(0xFFFFFFFFu);
+}
+
+/* The fences' serials: 16-bit reads extended against the issued (across the wrap), junk ignored, done only forward,
+   the lag timed from each swap */
+static void test_fence_counts(void)
+{
+    pm2_fences f;
+    memset(&f, 0, sizeof f);
+    CHECK_EQ(pm2_fence_issue(&f, 100), 1u);
+    CHECK_EQ(pm2_fence_issue(&f, 200), 2u);
+    CHECK_EQ(pm2_fence_issue(&f, 300), 3u);
+    CHECK_EQ(pm2_fence_extend(&f, 2, 16), 2u);
+    CHECK_EQ(pm2_fence_extend(&f, 4, 32), 0u);                  /* (ahead of the issued: junk, the done kept) */
+    pm2_fence_advance(&f, 2, 450);
+    CHECK_EQ(f.done, 2u);
+    CHECK_EQ(f.lag_n, 2u);
+    CHECK_EQ(f.lag_us, 350u + 250u);
+    CHECK_EQ(f.lag_max_us, 350u);
+    CHECK_EQ(pm2_fence_extend(&f, 1, 32), 2u);                  /* (behind the seen: junk) */
+    pm2_fence_advance(&f, 1, 600);                              /* (back: nothing) */
+    CHECK_EQ(f.done, 2u);
+    pm2_fence_advance(&f, 9, 500);                              /* (past the issued: the issued) */
+    CHECK_EQ(f.done, 3u);
+    CHECK_EQ(f.lag_n, 3u);
+    CHECK_EQ(f.lag_us, 350u + 250u + 200u);
+    /* 16-bit reads across the wrap */
+    f.issued = 0x10010u, f.done = 0x1000Cu;
+    CHECK_EQ(pm2_fence_extend(&f, 0x000Eu, 16), 0x1000Eu);
+    CHECK_EQ(pm2_fence_extend(&f, 0x0010u, 16), 0x10010u);
+    CHECK_EQ(pm2_fence_extend(&f, 0xFFFFu, 16), 0x1000Cu);     /* (0xFFFF: before the seen) */
+    f.issued = 0x20003u, f.done = 0x1FFFEu;
+    CHECK_EQ(pm2_fence_extend(&f, 0xFFFFu, 16), 0x1FFFFu);
+    CHECK_EQ(pm2_fence_extend(&f, 0x0002u, 16), 0x20002u);
+}
+
 int unit_main(void)
 {
+    test_fence_counts();
+    test_stream();
+    test_fence();
     test_state();
     test_triangles();
     test_clear();

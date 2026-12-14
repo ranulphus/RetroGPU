@@ -177,6 +177,37 @@ int pm2_soft_reset(void)
     return 0;
 }
 
+uint32_t pm2_fence_issue(pm2_fences *f, uint32_t now_us)
+{
+    const uint32_t s = ++f->issued;
+    f->t_us[s & 3u] = now_us;
+    return s;
+}
+
+uint32_t pm2_fence_extend(const pm2_fences *f, uint32_t raw, int bits)
+{
+    const uint32_t d = bits == 16 ? f->issued - ((f->issued - raw) & 0xFFFFu) : raw;
+    if ((int32_t)(d - f->issued) > 0 || (int32_t)(d - f->done) < 0)
+        return f->done;
+    return d;
+}
+
+void pm2_fence_advance(pm2_fences *f, uint32_t d, uint32_t now_us)
+{
+    uint32_t s;
+    if ((int32_t)(d - f->issued) > 0)
+        d = f->issued;
+    if ((int32_t)(d - f->done) <= 0)
+        return;
+    for (s = d - f->done > 4u ? d - 3u : f->done + 1u; (int32_t)(s - d) <= 0; s++) {
+        const uint32_t lag = now_us - f->t_us[s & 3u];
+        f->lag_us += lag, f->lag_n++;
+        if (lag > f->lag_max_us)
+            f->lag_max_us = lag;
+    }
+    f->done = d;
+}
+
 void pm2_stop_why(char *buf, unsigned len)
 {
     uint32_t vc, l0, l1, c0, c1, t0, t1;

@@ -7,9 +7,11 @@
  * (GLQuake 89.6 ms for ~66 of the chip's and ~18 of the host's, 2026-12-13). Through a buffer the host runs ahead by
  * up to half of it.
  *
- * The buffer: DOS memory (sys_dos_alloc; physical = segment x 16 without VDS: plain DOS, GLOS's system VM), in two
+ * The buffer: DOS memory (sys_dos_alloc; physical = segment x 16 without VDS: plain DOS, GLOS's system VM), 256 KB by
+ * default (2026-12-14: about a frame's writes, so the host can run a frame ahead with the device's async swap), in two
  * halves. Each write is a tag/data pair (the PRM's hold format with a count of one: the tag word alone, then its
- * value). While a half fills, a transfer of what's waiting starts whenever the chip's DMA is idle; when the half is
+ * value), or with pm2_dma_pack joins the open header's run (pm2.h's pm2_dma_put: the increment and hold formats,
+ * TI PRM 3.2.4), which a kick closes. While a half fills, a transfer of what's waiting starts whenever the chip's DMA is idle; when the half is
  * full, the last of it goes once the transfer before it is done, and the other half (all of whose transfers were done
  * before that one started) is written on. pm2_sync sends what waits and waits for the transfer before its Sync.
  *
@@ -23,7 +25,8 @@
 #include "mga/prof.h"
 #include <string.h>
 
-int pm2_dma_on;
+int pm2_dma_on, pm2_dma_pack = 1;
+uint32_t pm2_dma_hdr = PM2_DMA_NO_HDR, pm2_dma_last;
 unsigned pm2_dma_poll_us;                       /* (a pause between reads of DMACount while waiting: each read is a PCI
                                                    transaction beside the chip's own fetches - A/B, 0 none) */
 uint32_t *pm2_dma_buf;
@@ -76,6 +79,7 @@ static int wait_idle(void)
 
 static void kick(void)
 {
+    pm2_dma_hdr = PM2_DMA_NO_HDR;               /* (its count final: the chip may read it from now on) */
     pm2.r0[PM2_R0_DMA_ADDRESS >> 2] = dma_phys + kp * 4u;
     pm2.r0[PM2_R0_DMA_COUNT >> 2] = pm2_dma_wp - kp;
     kp = pm2_dma_wp, last_check = pm2_dma_wp;
@@ -105,6 +109,7 @@ int pm2_dma_room(uint32_t words)
             return -1;
         half ^= 1;
         pm2_dma_wp = kp = last_check = half_start(half);
+        pm2_dma_hdr = PM2_DMA_NO_HDR;
         if (words + SPARE_WORDS > half_words)
             return -1;
         return 0;
@@ -142,8 +147,8 @@ int pm2_dma_start(unsigned kb, int force, const char **why)
                       "reads them (DGL_PM2_DMA=force overrides)", -1;
     if (kb < 16u)
         kb = 16u;
-    if (kb > 128u)
-        kb = 128u;
+    if (kb > PM2_DMA_MAX_KB)
+        kb = PM2_DMA_MAX_KB;
     for (; kb >= 16u; kb /= 2u) {
         bytes = kb * 1024u;
         if ((dma_alloc = sys_dos_alloc(bytes + 32u, &seg)) != NULL)
@@ -173,6 +178,7 @@ int pm2_dma_start(unsigned kb, int force, const char **why)
     }
     half_words = bytes / 8u, half = 0;
     pm2_dma_wp = kp = last_check = 0;
+    pm2_dma_hdr = PM2_DMA_NO_HDR;
     pm2_dma_kicks = pm2_dma_waits = 0;
     pm2_dma_on = 1;
     return (int)kb;
@@ -185,6 +191,7 @@ void pm2_dma_stop(void)
         return;
     idle = pm2_dead ? dma_idle() : pm2_dma_flush(1) == 0;
     pm2_dma_on = 0;
+    pm2_dma_hdr = PM2_DMA_NO_HDR;
     if (idle)
         vds_unlock(&dma_lock);                  /* (not idle: the lock kept, the chip may still read it) */
     if (idle) {
@@ -210,4 +217,5 @@ void pm2_dma_reset(void)
         ;
     half = 0;
     pm2_dma_wp = kp = last_check = 0;
+    pm2_dma_hdr = PM2_DMA_NO_HDR;
 }

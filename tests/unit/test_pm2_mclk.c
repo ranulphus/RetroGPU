@@ -229,5 +229,87 @@ int unit_main(void)
     CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
     CHECK_EQ(dac[PM2_DAC_MEMCLK_M], 0x1C);
     CHECK_EQ(pm2_mclk_raised(), 0);
+    locks = 1;
+    /* the default (the owner, 2026-12-14): 75 MHz on the proven CT6610 only; 83 asked for; 0 or 50 keep the power-on
+       clock; outside 40-83 refused */
+    {
+        int dflt, refused;
+        CHECK_EQ(pm2_mclk_choose(NULL, 1, &dflt, &refused), 75u);
+        CHECK(dflt == 1 && refused == 0);
+        CHECK_EQ(pm2_mclk_choose("", 1, &dflt, &refused), 75u);
+        CHECK_EQ(pm2_mclk_choose(NULL, 0, &dflt, &refused), 0u);
+        CHECK(dflt == 0 && refused == 0);
+        CHECK_EQ(pm2_mclk_choose("83", 0, &dflt, &refused), 83u);
+        CHECK(dflt == 0 && refused == 0);
+        CHECK_EQ(pm2_mclk_choose("83", 1, &dflt, &refused), 83u);
+        CHECK_EQ(pm2_mclk_choose("50", 1, &dflt, &refused), 0u);
+        CHECK(refused == 0);
+        CHECK_EQ(pm2_mclk_choose("0", 1, &dflt, &refused), 0u);
+        CHECK_EQ(pm2_mclk_choose("66", 1, &dflt, &refused), 66u);
+        CHECK_EQ(pm2_mclk_choose("84", 1, &dflt, &refused), 0u);
+        CHECK(refused == 1);
+        CHECK_EQ(pm2_mclk_choose("39", 1, &dflt, &refused), 0u);
+        CHECK(refused == 1);
+        pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x20, pm2_bios_mem_known = 1;
+        CHECK_EQ(pm2_mclk_proven(0x100F1102u), 1);
+        CHECK_EQ(pm2_mclk_proven(0x00011102u), 0);                  /* (another subsystem) */
+        pm2_bios_mem_config = 0xa8c380bau;                          /* (the BIOS's MemConfig not the CT6610's) */
+        CHECK_EQ(pm2_mclk_proven(0x100F1102u), 0);
+        pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x30;
+        CHECK_EQ(pm2_mclk_proven(0x100F1102u), 0);
+        pm2_bios_boot = 0x20, pm2_bios_mem_known = 0;
+        CHECK_EQ(pm2_mclk_proven(0x100F1102u), 0);
+        pm2_bios_mem_known = 1;
+        CHECK_EQ(pm2_mclk_set(75000u, &pll), 0);                    /* (the default's PLL and timings) */
+        CHECK(pll.m == 52 && pll.n == 5 && pll.p == 1);
+        CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa8c380bau);
+        CHECK_EQ(pm2_mclk_restore(), 1);
+    }
+    /* a clock left raised (a hang, a warm boot keeping the PLL; the BIOS wrote its own MemConfig): put back first by
+       GLOS's guard's sequence, read back, then the raise works; the writes' order keeps the clock at or under where it
+       was. From 74.45 and from 82.33 MHz (this layer's raises, the order known), and from a clock not this layer's
+       (GLOS's order, M, P, N) */
+    {
+        static const uint8_t left[3][3] = { { 52, 5, 1 }, { 23, 2, 1 }, { 0x2E, 2, 2 } };
+        static const double most[3] = { 74.5, 82.4, 999.0 };
+        int k;
+        for (k = 0; k < 3; k++) {
+            card();
+            pm2_bios_mem_config = 0xa6002021u, pm2_bios_boot = 0x20, pm2_bios_mem_known = 1;
+            dac[PM2_DAC_MEMCLK_M] = left[k][0], dac[PM2_DAC_MEMCLK_N] = left[k][1];
+            dac[PM2_DAC_MEMCLK_P] = (uint8_t)(left[k][2] | 8u);
+            CHECK(pm2_mclk_measure_khz(100000u) > 60000u);
+            CHECK_EQ(pm2_mclk_set(75000u, &pll), -2);               /* (as before: refused) */
+            norder = 0, most_mhz = 0;
+            CHECK_EQ(pm2_mclk_power_on(), 0);
+            if (most_mhz > most[k])
+                printf("from %u/%u/%u: %.2f MHz between\n", left[k][0], left[k][1], left[k][2], most_mhz);
+            CHECK(most_mhz <= most[k]);
+            CHECK(first(2) >= 0 && first(2) < first(1));            /* (the clock first, then the timings) */
+            CHECK_EQ(dac[PM2_DAC_MEMCLK_M], 0x1C);
+            CHECK_EQ(dac[PM2_DAC_MEMCLK_N], 0x02);
+            CHECK_EQ(dac[PM2_DAC_MEMCLK_P], 0x0A);
+            CHECK_EQ(r0[PM2_R0_MEM_CONFIG >> 2], 0xa6002021u);
+            CHECK_EQ(r0[PM2_R0_BOOT_ADDRESS >> 2], 0x20u);
+            CHECK_NEAR(pm2_mclk_measure_khz(100000u), 50114, 60);
+            CHECK_EQ(pm2_mclk_raised(), 0);
+            CHECK_EQ(pm2_mclk_set(75000u, &pll), 0);
+            CHECK_EQ(pm2_mclk_power_on(), -1);                      /* (raised by this program: not touched) */
+            CHECK_EQ(pm2_mclk_restore(), 1);
+        }
+        /* a PLL that won't lock: -1, said */
+        card();
+        dac[PM2_DAC_MEMCLK_M] = 52, dac[PM2_DAC_MEMCLK_N] = 5, dac[PM2_DAC_MEMCLK_P] = 9;
+        locks = 0;
+        CHECK_EQ(pm2_mclk_power_on(), -1);
+        locks = 1;
+        /* the BIOS's settings unknown: nothing done */
+        card();
+        pm2_bios_mem_known = 0;
+        dac[PM2_DAC_MEMCLK_M] = 52, dac[PM2_DAC_MEMCLK_N] = 5, dac[PM2_DAC_MEMCLK_P] = 9;
+        norder = 0;
+        CHECK_EQ(pm2_mclk_power_on(), -1);
+        CHECK_EQ(norder, 0);
+    }
     return 0;
 }

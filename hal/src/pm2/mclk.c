@@ -8,13 +8,16 @@
  * Creative's CT6610: "Permedia2 graphics processor with 83MHZ clock", "4MB 100MHz SGRAM" (Creative's page, AnandTech:
  * the research notes). Its BIOS leaves MClk at the power-on default (PM2PROBE read Count at 50.137 MHz, MemConfig
  * a6002021h: TI's 50 MHz table), Creative's Windows driver raising it; X.Org sets it only on Alpha (80 MHz, Gloria
- * Synergy: X pm2_dac.c). So pm2_mclk_set raises it on request only, to 83 MHz at most, with the SGRAM's timings for
- * 100 MHz parts at that clock set first (and CAS latency 3 above 66 MHz, as TI's -12 table at 66), and puts the
- * power-on clock and the BIOS's timings back (pm2_mclk_restore: the clock first, then the timings) - which is why it
- * refuses unless the clock found is the power-on default: a value it can put back exactly. */
+ * Synergy: X pm2_dac.c). So pm2_mclk_set raises it when a caller asks (DOS-GL's device: 75 MHz by default on the
+ * CT6610 it's proven on, 83 when asked: pm2_mclk_choose), to 83 MHz at most, with the SGRAM's timings for 100 MHz
+ * parts at that clock set first (and CAS latency 3 above 66 MHz, as TI's -12 table at 66), and puts the power-on
+ * clock and the BIOS's timings back (pm2_mclk_restore: the clock first, then the timings) - which is why it refuses
+ * unless the clock found is the power-on default: a value it can put back exactly. A clock found raised by a program
+ * that never put it back is put back first where the board is known (pm2_mclk_power_on). */
 #include "pm2/pm2.h"
 #include "pm2/regs_pm2.h"
 #include "mga/sys.h"
+#include <stdlib.h>
 #include <string.h>
 
 #define MCLK_MAX_KHZ     83000u
@@ -123,14 +126,16 @@ static uint32_t pll_khz(const uint8_t v[3])
 /* M, N and P go one at a time, in the order whose in-between clocks stay lowest (raising 50 -> 83 MHz: N, M, P, none
    above 83; lowering: M, P, N, none above 50). P with bit 3 set as X.Org writes it (0x09 for its 80 MHz; TI's HRM
    calls bits 2-7 reserved, the pixel clocks' P has its enable there) */
+static int pll_unknown;                         /* (pm2_mclk_power_on: what the PLL holds isn't known) */
+
 static void write_pll(uint8_t m, uint8_t n, uint8_t p)
 {
     static const uint8_t orders[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
     static const uint8_t index[3] = { PM2_DAC_MEMCLK_M, PM2_DAC_MEMCLK_N, PM2_DAC_MEMCLK_P };
     const uint8_t to[3] = { m, n, (uint8_t)(p & 3u) };
     uint32_t best = 0xFFFFFFFFu;
-    unsigned o, k, pick = 0;
-    for (o = 0; o < 6; o++) {
+    unsigned o, k, pick = 1;                    /* (unknown: GLOS's guard's order, M, P, N, proven on the card) */
+    for (o = 0; o < 6 && !pll_unknown; o++) {
         uint8_t v[3];
         uint32_t most = 0;
         memcpy(v, pll_now, 3);
@@ -147,6 +152,7 @@ static void write_pll(uint8_t m, uint8_t n, uint8_t p)
         pm2_dac_write(index[i], (uint8_t)(i == 2 ? to[i] | 0x08u : to[i]));
         pll_now[i] = to[i];
     }
+    pll_unknown = 0;
 }
 
 static uint32_t ceil_ns(uint32_t ns, uint32_t khz)           /* clocks covering ns at khz */
@@ -184,11 +190,34 @@ uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3)
     return v;
 }
 
+/* (the PLL's values at khz or just below it, never above: the smallest N within 1% below, as TI's power-on N 2 (the
+   reference divided by less: a faster phase detector), else the nearest; pm2_mclk_n: that N only. 0, or -1: nothing
+   within 2.5%) */
+static int search(uint32_t khz, struct pm2_pll *pll)
+{
+    uint32_t best = 0xFFFFFFFFu;
+    unsigned m, n, p;
+    memset(pll, 0, sizeof *pll);
+    for (n = pm2_mclk_n ? pm2_mclk_n : 2; n <= (pm2_mclk_n ? pm2_mclk_n : 14u) && best > khz / 100u; n++)
+        for (m = 2; m <= 255; m++) {
+            const uint32_t f = PM2_REF_KHZ * m / n;
+            if (f < PM2_VCO_MIN_KHZ || f > PM2_VCO_MAX_KHZ)
+                continue;
+            for (p = 0; p <= 3; p++)
+                if ((f >> p) <= khz && khz - (f >> p) < best)
+                    best = khz - (f >> p), pll->m = (uint8_t)m, pll->n = (uint8_t)n, pll->p = (uint8_t)p,
+                    pll->khz = f >> p, pll->vco_khz = f;
+        }
+    if (best == 0xFFFFFFFFu || best > khz / 40u)
+        return -1;
+    pll->hz = pm2_pll_hz(pll->m, pll->n, pll->p);
+    return 0;
+}
+
 int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
 {
     struct pm2_pll pll;
-    uint32_t found_khz, cfg, boot, best = 0xFFFFFFFFu, vc;
-    unsigned m, n, p;
+    uint32_t found_khz, cfg, boot, vc;
     int cas3;
     if (!pm2.r0 || pm2_dead || khz > MCLK_MAX_KHZ || khz < 40000u)
         return -1;
@@ -202,22 +231,8 @@ int pm2_mclk_set(uint32_t khz, struct pm2_pll *got)
         found_boot = pm2_bios_mem_known ? pm2_bios_boot : pm2_rd(PM2_R0_BOOT_ADDRESS);
         pll_now[0] = DEFAULT_M, pll_now[1] = DEFAULT_N, pll_now[2] = DEFAULT_P;
     }
-    /* (the PLL's values at khz or just below it, never above: the smallest N within 1% below, as TI's power-on N 2
-       (the reference divided by less: a faster phase detector), else the nearest; pm2_mclk_n: that N only) */
-    memset(&pll, 0, sizeof pll);
-    for (n = pm2_mclk_n ? pm2_mclk_n : 2; n <= (pm2_mclk_n ? pm2_mclk_n : 14u) && best > khz / 100u; n++)
-        for (m = 2; m <= 255; m++) {
-            const uint32_t f = PM2_REF_KHZ * m / n;
-            if (f < PM2_VCO_MIN_KHZ || f > PM2_VCO_MAX_KHZ)
-                continue;
-            for (p = 0; p <= 3; p++)
-                if ((f >> p) <= khz && khz - (f >> p) < best)
-                    best = khz - (f >> p), pll.m = (uint8_t)m, pll.n = (uint8_t)n, pll.p = (uint8_t)p,
-                    pll.khz = f >> p, pll.vco_khz = f;
-        }
-    if (best == 0xFFFFFFFFu || best > khz / 40u)
+    if (search(khz, &pll) != 0)
         return -1;
-    pll.hz = pm2_pll_hz(pll.m, pll.n, pll.p);
     if (pm2_sync(500000u) < 0)
         return -1;
     pm2_mclk_trouble = NULL;
@@ -299,4 +314,73 @@ int pm2_mclk_restore(void)
     if (pm2_trace)
         pm2_trace(again ? "mclk-restored-after-reset" : "mclk-restored", ok == 0, pm2_rd(PM2_R0_MEM_CONFIG));
     return ok == 0 ? (again ? 2 : 1) : -1;
+}
+
+/* The board 75 MHz is proven on (bench E, 2026-12-14: heat runs, GLQuake, the put-backs): Creative's CT6610 (PCI
+   subsystem 1102:100F) as its BIOS leaves it for NEC's uPD481850 SGRAM at the power-on clock (MemConfig a6002021h,
+   BootAddress 20h, taken at the first map). Another board's SGRAM grade, geometry and cooling are unknown: it keeps
+   the power-on clock unless asked. */
+int pm2_mclk_proven(uint32_t subsystem)
+{
+    return subsystem == PM2_CT6610_SUBSYSTEM && pm2_bios_mem_known && pm2_bios_mem_config == PM2_CT6610_MEM_CONFIG
+           && pm2_bios_boot == PM2_CT6610_BOOT;
+}
+
+/* DGL_PM2_MCLK's word to the clock asked for (MHz; 0 the power-on clock kept): unset or empty, 75 on the proven board
+   (*dflt 1) and the power-on clock elsewhere; 0 or 50 the power-on clock; 40-83 that; anything else refused
+   (*refused 1: the power-on clock) */
+unsigned pm2_mclk_choose(const char *env, int proven, int *dflt, int *refused)
+{
+    unsigned mhz;
+    *dflt = 0, *refused = 0;
+    if (!env || !*env) {
+        *dflt = proven;
+        return proven ? PM2_MCLK_DEFAULT_MHZ : 0u;
+    }
+    mhz = (unsigned)atoi(env);
+    if (mhz == 0 || mhz == 50)
+        return 0;
+    if (mhz < 40 || mhz * 1000u > MCLK_MAX_KHZ) {
+        *refused = 1;
+        return 0;
+    }
+    return mhz;
+}
+
+/* A clock found other than the power-on one that this program didn't raise: what a program left that never put it
+   back (a hang, then a warm boot that kept the RAMDAC's PLL while the BIOS wrote its own MemConfig: the memory at
+   the raised clock with the 50 MHz timings). GLOS's guard's sequence: the PLL's power-on values, its lock, then the
+   BIOS's BootAddress and MemConfig; read back (MemConfig, BootAddress, Count at 50.11 MHz within 3%). 0 done, -1 not
+   (pm2_mclk_trouble says why; nothing else tried). */
+int pm2_mclk_power_on(void)
+{
+    uint32_t vc;
+    int ok;
+    pm2_mclk_trouble = NULL;
+    if (!pm2.r0 || pm2_dead || raised || !pm2_bios_mem_known)
+        return -1;
+    if (pm2_sync(500000u) < 0)
+        return -1;
+    found_mem_config = pm2_bios_mem_config, found_boot = pm2_bios_boot;
+    /* (what the PLL holds, for the order of the three writes that keeps the clocks between lowest: a raise of this
+       layer's to the whole MHz above the clock found (or that MHz), as pm2_mclk_set would have chosen it, within 0.3%
+       of the clock found; else unknown) */
+    {
+        const uint32_t found_khz = pm2_mclk_measure_khz(20000u);
+        struct pm2_pll g;
+        unsigned mhz;
+        pll_unknown = 1;
+        for (mhz = found_khz / 1000u + 1u; mhz + 1u >= found_khz / 1000u + 1u && mhz && pll_unknown; mhz--)
+            if (mhz * 1000u <= MCLK_MAX_KHZ && search(mhz * 1000u, &g) == 0 && g.khz + found_khz / 300u >= found_khz
+                && g.khz <= found_khz + found_khz / 300u)
+                pll_now[0] = g.m, pll_now[1] = g.n, pll_now[2] = g.p, pll_unknown = 0;
+    }
+    vc = video_off();
+    ok = put_back();
+    if (verify(found_mem_config, found_boot, 50114u) < 0)
+        ok = -1;
+    video_on(vc);
+    if (pm2_trace)
+        pm2_trace("mclk-power-on", ok == 0, pm2_rd(PM2_R0_MEM_CONFIG));
+    return ok == 0 ? 0 : -1;
 }

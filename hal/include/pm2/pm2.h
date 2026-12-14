@@ -64,10 +64,36 @@ int  pm2_vga_on(void);
    device's DGL_PM2_CAPTURE, a frame's for PM2FILL's replay) */
 extern uint32_t *pm2_cap;
 extern uint32_t pm2_cap_n, pm2_cap_max;
-/* (dma.c: while pm2_dma_on a graphics register's write goes into the DMA buffer as a tag/data pair, the room
-   pm2_fifo_wait reserved; the chip fetches it) */
-extern int pm2_dma_on;
-extern uint32_t *pm2_dma_buf, pm2_dma_wp;
+/* (dma.c: while pm2_dma_on a graphics register's write goes into the DMA buffer, the room pm2_fifo_wait reserved;
+   the chip fetches it. As a tag/data pair (TI's hold format with a count of one); with pm2_dma_pack (the default)
+   a write whose tag follows the open header's last joins it - TI PRM 3.2.4's increment format, the count in bits
+   16-31, mode 1 in bits 14-15: a vertex store's slots, a run of state - and a write to the same tag again joins it
+   in the hold format (an image's or the LUT's data). The header stays open only until its words are handed to the
+   chip (a kick: pm2_dma_hdr PM2_DMA_NO_HDR), so the chip never reads a count that grows afterwards.) */
+extern int pm2_dma_on, pm2_dma_pack;
+extern uint32_t *pm2_dma_buf, pm2_dma_wp, pm2_dma_hdr, pm2_dma_last;
+#define PM2_DMA_NO_HDR      0xFFFFFFFFu
+#define PM2_DMA_DEFAULT_KB  256u            /* (each half 32 K words: a transfer is under DMACount's 64 K) */
+#define PM2_DMA_MAX_KB      256u
+static inline void pm2_dma_put(uint32_t tag, uint32_t v)
+{
+    uint32_t *const b = pm2_dma_buf;
+    const uint32_t hi = pm2_dma_hdr;
+    if (hi != PM2_DMA_NO_HDR) {
+        const uint32_t h = b[hi];
+        if (tag == pm2_dma_last + 1u && ((h & 0xC000u) == 0x4000u || h < 0x4000u)) {
+            b[hi] = (h | 0x4000u) + 0x10000u, pm2_dma_last = tag, b[pm2_dma_wp++] = v;     /* (increment) */
+            return;
+        }
+        if (tag == pm2_dma_last && !(h & 0xC000u)) {
+            b[hi] = h + 0x10000u, b[pm2_dma_wp++] = v;                                     /* (hold) */
+            return;
+        }
+    }
+    if (pm2_dma_pack)
+        pm2_dma_hdr = pm2_dma_wp, pm2_dma_last = tag;
+    b[pm2_dma_wp] = tag, b[pm2_dma_wp + 1u] = v, pm2_dma_wp += 2u;
+}
 #ifndef PM2_IO
 /* Region 0's direct registers. A read of the output FIFO (0x2000-0x2FFF) or of a graphics register (0x8000 up)
    is refused here (0xDEADDEAD): see pm2_sync and pm2_gp_read. */
@@ -80,7 +106,7 @@ static inline uint32_t pm2_rd(uint32_t off)
 static inline void pm2_wr(uint32_t off, uint32_t v)
 {
     if (pm2_dma_on && off >= 0x8000u)
-        pm2_dma_buf[pm2_dma_wp] = (off - 0x8000u) >> 3, pm2_dma_buf[pm2_dma_wp + 1u] = v, pm2_dma_wp += 2u;
+        pm2_dma_put((off - 0x8000u) >> 3, v);
     else
         pm2.r0[off >> 2] = v;
     if (pm2_cap && off >= 0x8000u && pm2_cap_n + 2u <= pm2_cap_max)
@@ -124,6 +150,19 @@ extern unsigned pm2_sync_extra;     /* words other than the Sync tag the last pm
 extern int pm2_quiet;               /* nothing written to the FIFO since the last pm2_sync came back (the engine idle) */
 uint32_t pm2_error_flags(int clear);/* ErrorFlags (bit 0: a write to a full FIFO), cleared if asked */
 uint32_t pm2_gp_read(uint32_t reg); /* a graphics register after a Sync; 0xDEADDEAD if the Sync failed */
+/* Frame fences (the device's async swap: docs/permedia2.md, "The async swap"). Each swap's serial goes into the stream
+   after its queued flip (pm2_3d_fence), and the host reads the slot in video memory, never the output FIFO. issue:
+   the next serial, its swap's time kept. extend: the slot's raw read (16 or 32 bits) to the serial it means; one ahead
+   of the issued or behind the seen is junk (the done kept). advance: done moved on to d (forward only, the issued at
+   most), each serial passed timed from its swap (lag: as the host saw it; the last four kept). */
+typedef struct {
+    uint32_t issued, done;
+    uint32_t t_us[4];
+    uint32_t lag_us, lag_max_us, lag_n;
+} pm2_fences;
+uint32_t pm2_fence_issue(pm2_fences *f, uint32_t now_us);
+uint32_t pm2_fence_extend(const pm2_fences *f, uint32_t raw, int bits);
+void     pm2_fence_advance(pm2_fences *f, uint32_t d, uint32_t now_us);
 
 /* ---- mode.c: modes through the timing generator, the pixel PLL and the RAMDAC */
 
@@ -161,6 +200,19 @@ extern const char *pm2_mclk_trouble;
 extern uint32_t pm2_mclk_restored_khz;
 uint32_t pm2_mclk_measure_khz(uint32_t us);
 int  pm2_mclk_set(uint32_t khz, struct pm2_pll *got);
+/* The default (the owner, 2026-12-14): 75 MHz (74.45: M 52 N 5 P 1, MemConfig a8c380ba) on the board it's proven on,
+   83 only when asked. proven: Creative's CT6610 (PCI subsystem 1102:100F, read at config 2Ch) with the BIOS's
+   settings taken at the first map (MemConfig a6002021h, BootAddress 20h). choose: DGL_PM2_MCLK's word (NULL or empty:
+   the default) to the MHz asked for, 0 = the power-on clock kept (0 and 50 say so; above 83 or below 40 refused).
+   power_on: a clock found other than the power-on one that this program didn't raise (left by a program that never
+   put it back, a warm boot keeping the PLL) put back first, GLOS's guard's sequence, read back: 0, or -1. */
+#define PM2_MCLK_DEFAULT_MHZ    75u
+#define PM2_CT6610_SUBSYSTEM    0x100F1102u
+#define PM2_CT6610_MEM_CONFIG   0xa6002021u
+#define PM2_CT6610_BOOT         0x20u
+int  pm2_mclk_proven(uint32_t subsystem);
+unsigned pm2_mclk_choose(const char *env, int proven, int *dflt, int *refused);
+int  pm2_mclk_power_on(void);
 int  pm2_mclk_restore(void);
 int  pm2_mclk_raised(void);
 uint32_t pm2_mclk_mem_config(uint32_t bios, uint32_t khz, int *cas3);
@@ -173,7 +225,7 @@ void pm2_stop_why(char *buf, unsigned len);
    mode and 3D state again (pm2_set_mode, pm2_3d_begin) and writes its textures again. 0, or -1 (still resetting).
    (fifo.c) */
 int  pm2_soft_reset(void);
-/* The input DMA (dma.c; docs/permedia2.md "DMA"): start - a buffer of kb KB (16-128, halved until DOS memory has it)
+/* The input DMA (dma.c; docs/permedia2.md "DMA"): start - a buffer of kb KB (16-256, halved until DOS memory has it)
    locked, bus mastering on; the size in KB, or -1 and *why (VDS present unless force: a GLOS machine's frames can be
    taken back). From then on the graphics registers' writes go through it. stop - what waits sent and done, the
    buffer given back, bus mastering as found (pm2_text_mode does it first). flush - what waits sent (wait: and done).

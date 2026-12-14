@@ -567,7 +567,9 @@ at 32 bits is untried (every blend run has been at 16).
   - Opened, both colour buffers are black (the mode set clears A) and the localbuffer is at its farthest (FFFF, or
     7FFF with the stencil 0).
 - **Swap:** the blank's start (`pm2_vsync_wait`), ScreenBase written there (PM2FLIP: taken within 31 µs), then waits
-  until it is taken (bounded). Whether vsync was asked or not: no third buffer yet.
+  until it is taken (bounded). Whether vsync was asked or not: no third buffer yet. (Since 2026-12-13 the flip is
+  queued in the command stream instead, and since 2026-12-14 the swap is async with the input DMA: "The 75 MHz
+  default, the async swap and a frame of lead", at the end.)
 - **2D, cursor, reads:** 2D is the layer's. The cursor is the RAMDAC's, its image in the RAMDAC whatever offset the
   caller gives. Reads return RGBA8 (8 bits through the mode's RGB 3:3:2 palette).
 - **No window:** `window_ok` 0.
@@ -1053,6 +1055,10 @@ What this shows:
   - It is at 512x384 or below, or with point sampling (NEAREST at 24.9: GLQuake's own `gl_texturemode`).
 
 ## The clock (2026-12-13): the chip ran at its power-on 50 MHz
+
+**Now (2026-12-14, the owner): DOS-GL's device raises it to 75 MHz by default on the CT6610 it's proven on, and to 83
+only when asked** (`DGL_PM2_MCLK`). The details are in "The 75 MHz default, the async swap and a frame of lead", at the
+end. The history follows.
 
 PM2PROBE read Count, which runs on MClk (TI HRM 3.3.7), at **50.137 MHz**. That is TI's power-on default, 50.11
 MHz from the 14.318 MHz crystal with the memory clock PLL at 1Ch/02h/02h (HRM 3.6.28-30, 5.9.2).
@@ -1603,7 +1609,8 @@ The owner says this board's Permedia 2 has no heatsink, so heat now leads for th
 - `heat=83,75,66 start=cold`: 83 MHz stopped at 17.4 s, then `reset ok`. 75 MHz and 66 MHz were clean for 120 s
   each.
 - `heat=83 heatwarm=300 start=warm`: stopped at 7.5 s, reset ok.
-- Cold outlasts warm, and 75 holds. The owner will fit a heatsink.
+- Cold outlasts warm, and 75 holds. The owner will fit a heatsink. (With it, 83 held 120 s: t15 below. **75 became
+  the default** on 2026-12-14 for this reason: the margin without a heatsink. The end of this page has the details.)
 - GLQuake demo1: 13.04 fps at 50 MHz, **15.68 at 75** (`DGL_PM2_MCLK=75`: M 52 N 5 P 1, MemConfig a8c380ba,
   74,448 kHz measured, put back at close). That's ×1.20 for ×1.49 of clock, so it's partly host-bound: the
   overlap below.
@@ -1778,3 +1785,194 @@ The chip alone takes 28–33 ms a frame (the replays at 83). The suspects:
 - Log lines: `DGL-PM2 dma on: … PCI command read …, written …` and `DGL-PM2 dma off: PCI command read …,
   written …`.
 - test_pm2_dma checks both cases.
+
+## The 75 MHz default, the async swap and a frame of lead (2026-12-14)
+
+### The swap's cost (t27, frozen dd50e9d, the system VM, 83 MHz)
+
+GLQuake demo1 averaged over the run's DGL-STAT lines:
+
+| Run | fps | drain_ms a second | drain a frame | retrace_ms | present_ms | lag_us |
+|---|---|---|---|---|---|---|
+| FIFO | 17.08 | 1 | 0.06 ms | 0 | 0 | 0/0 |
+| DMA 64 KB | 17.95 | 56 | 3.1 ms | 0 | 0 | 0/0 |
+| DMA 128 KB | 18.18 | 124 | 6.9 ms | 0 | 0 | 0/0 |
+
+- **The device had no `async_swap`**, so the front end drained the card before every swap (`drain_with_hook`, then
+  `dgl_sync`).
+- **The device's swap never waited on the host:** it queues SuspendUntilFrameBlank, so `retrace_ms` was 0.
+- **The blank's wait is the chip's.** The chip sits idle from the frame's end to the blank, about 8.3 ms on average
+  at 60 Hz. The host feels it only as waits for room in the next frame.
+- **Host and chip didn't overlap.** A frame was close to the host's work plus the chip's plus the blank:
+  - FIFO: ~17 + 33.4 + 8.3 ≈ 58.7 ms, against 58.5 measured.
+  - DMA 128 KB: about 1 ms of overlap.
+  - GLQuake's own code is 3.3% of a frame (the t21 profile), so there's nothing to hide the swap under. Overlap has
+    to come from the buffer's lead.
+- **The buffer's lead was paid back at the drain.** Going from 64 KB to 128 KB cut waits from 267 to 167, but the
+  drain grew from 3.1 to 6.9 ms, for +1.3%.
+- **What it takes:** no drain at the swap, plus a buffer that holds about a frame.
+
+### The memory clock: 75 MHz by default
+
+- **Defaults:** unset `DGL_PM2_MCLK` gives **75 MHz** (74.45: M 52 N 5 P 1, MemConfig a8c380ba, BootAddress 30h).
+  - This applies only on the board it's proven on: PCI subsystem 1102:100F (Creative's CT6610), with the BIOS's
+    MemConfig a6002021h and BootAddress 20h as taken at the first map. `pm2_mclk_proven`.
+  - Another board keeps the power-on clock unless asked: its SGRAM's grade, its geometry and its cooling are
+    unknown.
+- **The other values:**
+  - `DGL_PM2_MCLK=83` asks for 83 (82.33).
+  - `=50` or `=0` keeps the power-on 50.11 MHz.
+  - 40–83 gives that clock. Anything else is refused and said.
+  - `pm2_mclk_choose` turns the variable into a clock.
+- **The log line:** `DGL-PM2 mclk 74448 kHz (default: DGL_PM2_MCLK=50 keeps the power-on clock, =83 asks for 83)
+  (was 50108): …`.
+- **Why 75:**
+  - Without a heatsink, 75 was clean for 120 s cold. 83 stopped at 17.4 s cold and 7.5 s warm.
+  - With the heatsink, 83 held 120 s, but 75 keeps the margin for the CT6610s that have none.
+  - A heat stop is recoverable within the program: `rg_pm2_recover` puts the clock back and resets the engine; the
+    program goes on at 50 MHz, three times by default.
+  - GLOS's guard (d89e9164) puts the clock back when MemConfig differs at a session's end. It was proven at 74.4
+    MHz (a kill at 18 s).
+- **The warm-boot fix:**
+  - **The case:** a program hangs at a raised clock and never puts it back. A warm boot may keep the RAMDAC's PLL
+    while the video BIOS writes its own MemConfig, leaving the memory at 75 MHz with the 50 MHz timings. Before
+    this, the next open refused to raise (-2) and left the clock that way.
+  - **Now:** on the proven board, a clock found other than the power-on one, which this program didn't raise, is
+    put back first (`pm2_mclk_power_on`). GLOS's guard's sequence: the PLL's power-on values, its lock, then the
+    BIOS's BootAddress and MemConfig, read back (MemConfig, BootAddress, Count at 50.11 within 3%).
+  - **The write order:** when the clock found is one of this layer's raises (75 → 52/5/1, 83 → 23/2/1, matched
+    within 0.3%), the three writes go in the order that keeps the clocks in between lowest. Otherwise they go in
+    GLOS's order, M, P, N.
+  - **The log line:** `DGL-PM2 mclk found at … kHz, not the power-on 50.11 MHz …: … put back`.
+  - `DGL_PM2_MCLK_FIX=0` refuses instead, as before.
+  - Whether a warm boot really keeps the TVP4020's PLL hasn't been measured.
+- **Tests:** test_pm2_mclk checks:
+  - the choice and the proven-board test;
+  - 75's PLL and MemConfig;
+  - the put-back from 74.45 MHz, from 82.33 MHz (no write in between above where it was) and from a clock not ours;
+  - refusals when the PLL won't lock, when this program raised the clock itself, and when the BIOS's settings are
+    unknown.
+
+### The async swap (`DGL_PM2_ASYNC=0`: off)
+
+- **When it's on:** whenever the input DMA is on, the frame is double-buffered at 16 or 32 bits, the host flip isn't
+  asked for, and the first frame's fence read back. The swap then answers the front end's `async_swap` with 1, so
+  the front end skips its drain (gl/docs/fe.md).
+- **The fence:**
+  - The open takes a 4 KB page after the localbuffer, before the heap (at 640x480x16, 1C2000h). The heap shrinks by 4 KB.
+  - Each swap queues SuspendUntilFrameBlank, then `pm2_3d_fence`: a one-pixel block fill of the swap's serial into
+    that page.
+    - It's `pm2_3d_clear_rect`'s colour fill with FBWindowBase moved there and the scissor at that pixel, texturing
+      off meanwhile.
+    - Everything it changes is put back from the layer's state, so the swap still returns RG_SWAP_TARGET alone, not
+      ENGINE: the front end doesn't re-send textures and LUTs every frame.
+  - The suspension holds later frame-buffer writes until the blank, so the serial is written only after the flip,
+    and after all of that frame's writes.
+  - **The host reads the page through the frame buffer**, 16 or 32 bits as the mode. It never reads the output FIFO
+    and never sends a Sync.
+    - `pm2_fence_extend` widens 16 bits against the issued serials. A value ahead of the issued, or behind the seen,
+      is ignored.
+    - An engine found idle has done everything (`pm2_idle`), which covers a last fill still held in the chip.
+- **`frames_done`:** how many async swaps the chip has shown. The front end's texture blocks retired in those frames
+  go back to the heap, its existing segments (vram.h). The pm2 back end already retires through `dgl_vram_retire`,
+  and steady GLQuake has no other per-frame Sync.
+- **Lag 1:** swap N returns once frame N-1 is shown. While it waits it polls the fence, keeps the DMA's waiting words
+  going (`pm2_dma_poke`) and runs the program's wait hook about once a millisecond.
+  - Half a second without the fence: a Sync settles it, counted as `fence_timeouts`.
+  - The front end counts this wait in `drain_ms`.
+- **The first frame's check:** the first swap waits for its flip (the output comes on then) and reads the fence back
+  after a Sync. Found: `DGL-PM2 async swap on: the fence at … read back`. Not found: `… async swap off …`, and the
+  front end drains as before.
+- **Sync, reset, recovery:** a Sync marks every fence done. `rg_pm2_recover` writes the page as the last serial and
+  marks all done.
+- **Stats:**
+  - `rg_stats`' lag fields (DGL-STAT's `lag_us`): a swap's time until the host saw its fence.
+  - The DGL-PM2 line adds `reused`, `pack`, `async`, `lag_waits` and `fence_timeouts`.
+- **Two colour buffers are enough.** The in-stream flip holds the next frame's writes, so nothing is drawn into the
+  buffer on screen.
+  - A third buffer would hide the blank's stall itself, since SuspendUntilFrameBlank stops the whole graphics
+    processor. It needs the flip out of the stream (the host writes ScreenBase, latched at the blank, when the
+    frame's fence passes) and 600 KB.
+  - At 640x480x16 that leaves a heap of 1,696 KB against demo1's 1,617 KB in use. So it's later, and only where the
+    heap has room.
+
+### A frame of lead
+
+- **The buffer:** `DGL_PM2_DMA_KB` 16–256, 256 by default (halved until DOS memory has it; each half is 32 K words,
+  under DMACount's 64 K).
+- **Packed DMA** (`DGL_PM2_PACK=0` gives tag/data pairs, as before):
+  - **Increment:** a write whose tag follows the open header's last one joins it (TI PRM 3.2.4's increment format:
+    count in bits 16–31, mode 1 in bits 14–15). A vertex store's slots, or a run of state.
+  - **Hold:** a write to the same tag again joins it in the hold format (the LUT's data, an image's).
+  - A lone write is still a plain pair, byte for byte.
+  - A header closes when its words are handed to the chip (a kick, a half's switch), so no count grows after the
+    chip may have read it.
+  - **Not used:** the indexed format. Its major group is bits 4–8 in the PRM, and the Delta's tags (230h up) don't
+    fit that.
+- **The Delta's stores reused** (`DGL_PM2_REUSE=0` sends every slot of every vertex, as before; PM2FILL's
+  `reuse=0`): the stores keep their values (TI 5.2), and `pm2_tri` now:
+  - works out each vertex's slots;
+  - leaves out the slots the state doesn't read (z without the localbuffer);
+  - puts each vertex in the store that already holds most of it. Any order while the Delta culls nothing, since it
+    sorts the vertices itself; only the three rotations while it culls, since an odd order would turn the face.
+    DOS-GL culls on the host.
+  - sends only the slots that differ, each store's in rising tag order, so they pack into runs.
+  - A GLQuake fan sends one new vertex a triangle. A colour, q or fog that stays the same isn't sent again.
+  - Each swap, `pm2_3d_begin` and `pm2_3d_end` forget what the stores hold, so a frame's stream stands alone for a
+    capture and PM2FILL's replay.
+- **Checks that the conformance stays the same:**
+  - **Reuse off:** test_pm2_tri runs a fixed stream: fans under every mix of texture, fog, flat, depth and culling,
+    768 fans, 3,072 triangles. Its writes hash to **6737f310**, the value dd50e9d's layer sent, word for word.
+  - **Reuse on:**
+    - every write but the stores' hashes the same;
+    - every triangle's three vertices are the same in the slots the state reads (any order, rotations while
+      culling);
+    - the words fall from 86,895 to 48,989 on that mix of random and one-colour fans.
+    - The layer's other tests check each vertex in whichever store holds it.
+  - **Packing:** test_pm2_dma's chip model decodes the hold and increment formats from the words as they were at
+    each kick.
+    - A GLQuake-like stream of 20,000 writes, with runs, repeats, scattered state and kicks mid-run, arrives
+      unchanged in 7,506 headers, against 20,000 as pairs.
+    - No word changes after its kick.
+    - The replay goes through the same `pm2_wr`, so PM2FILL's `dma=1 replay=…` replays a capture through the
+      packer: `pack=0` for the pairs, `dmakb=` for the buffer.
+  - The new fence fill is host-tested too:
+    - the pixel, its value in both halves at 16 bits, the scissor and texturing off at the fill;
+    - every register as before afterwards, but the fill's own.
+- **On the card:** the chip has to agree with the reading of the PRM (increment runs on the Delta's tags; the stores
+  in any order give the same pixels). Conformance with each switch settles it.
+
+### The switches
+
+| Variable | Default | Off / other |
+|---|---|---|
+| `DGL_PM2_MCLK` | 75 on the proven CT6610, else the power-on clock | `=83`; `=50` or `=0` the power-on clock |
+| `DGL_PM2_MCLK_FIX` | the warm-boot put-back on | `=0` refused as before |
+| `DGL_PM2_DMA` | off (unchanged) | `=1` (the system VM), `=force` |
+| `DGL_PM2_DMA_KB` | 256 | 16–256 |
+| `DGL_PM2_PACK` | packed (with DMA) | `=0` tag/data pairs |
+| `DGL_PM2_REUSE` | the stores reused (FIFO and DMA) | `=0` every slot every time |
+| `DGL_PM2_ASYNC` | on with DMA | `=0` the front end drains each swap |
+| `DGL_PM2_SWAP` | the flip in the stream | `=host` the host's flip after a Sync (no async) |
+
+### Estimates for GLQuake demo1
+
+The analysis, before any run of this. At 75 MHz the frame is +3.0 ms against 83, from t21's 50 and 83 MHz pair:
+about 28 ms of the frame scales with the clock.
+
+| Setup | 83 MHz | 75 MHz |
+|---|---|---|
+| FIFO (t27) | 17.08 measured | ~16.4 |
+| DMA 128 KB, the drain each swap (t27) | 18.18 measured | ~17.2 |
+| + async swap, the same buffer | ~19 | ~18 |
+| + a frame of lead (256 KB, packed, stores reused), two buffers, the flip in the stream | ~25–30 | ~21–26 |
+| + a third buffer, the host's flip at the fence (later) | ~29–31 | ~27–29 |
+| The chip alone (replay with DMA: 30.7 ms; ~33.7 at 75) | 32.6 | 29.7 |
+
+- **The 60 Hz rounding:** with two buffers and the chip the limit, a frame rounds up to 33.3 or 50 ms. At 75 MHz the
+  chip's ~33.7 ms straddles 33.3, so the third buffer is worth more at the default clock.
+- **The next limits are the chip's fill.** From the replay's modes at 83:
+  - texture fetch, about 17 ms (all 33.4 against notex 16.7);
+  - blending, about 9 ms (the lightmap pass: noblend 24.1);
+  - the walk outside the screen, 5 ms (clip 28.3: exact host clipping is a trade once the host has time to spare);
+  - the 60 Hz rounding.

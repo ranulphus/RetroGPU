@@ -8,8 +8,11 @@
  * says which part of the chip's work costs.
  *
  *   PM2FILL [reps=N] [only=CASE] [mclk=MHZ] [soak=SECONDS [soakparts=dulsvc] [soakidle=MS]] [tras=NS] [pll_n=N]
- *           [heat=83,75,66 [heatlimit=S] [heatwarm=S] [heatcool=S] [start=cold|warm]] [dma=1|2]
- *     dma: the writes through the input DMA (2: even where VDS is present)
+ *           [heat=83,75,66 [heatlimit=S] [heatwarm=S] [heatcool=S] [start=cold|warm]] [dma=1|2 [dmakb=N]
+ *           [pack=0|1]] [reuse=0|1]
+ *     dma: the writes through the input DMA (2: even where VDS is present); dmakb its buffer (16-256, 256 as DOS-GL's
+ *     device); pack=0 tag/data pairs, as before 2026-12-14 (1, the default: TI's increment and hold formats).
+ *     reuse=0: the layer's triangles send every slot of every vertex (1, the default: the Delta's stores reused).
  *           [replay=PM2CAP.BIN [replaymodes=all,clip,noflip,notex,noz,noblend,nodraw]]
  *     mclk: the system clock raised for the cases, 83 at most; put back. soak: a GLQuake-like mix instead of the cases
  *     (below, at soak). tras, pll_n: the raised clock's row-active time (84 ns) and PLL N (the smallest), for A/B.
@@ -35,6 +38,7 @@ static const char *replay_file;                 /* replay=FILE: a frame the devi
 static const char *replay_modes = "all,clip,noflip,notex,noz,noblend,nodraw";
 static const char *soak_parts = "dulsv";
 static int use_dma;                             /* dma=1: the cases, the soak or the replay through the input DMA */
+static unsigned dma_kb = PM2_DMA_DEFAULT_KB;    /* dmakb=N: its buffer */
 static int soak_idle_ms;                        /* soakidle=MS: the chip idle that long after each frame (its duty
                                                    lowered: a stop by heat or by work comes later, one by time not) */
 static uint32_t soak_t0;                        /* (the soak's start: the stop's time) */
@@ -604,6 +608,7 @@ static void replay(void)
             static float vs[3][16];
             if (!p3_sync_ok("replay"))
                 break;
+            pm2_3d_forget();                    /* (the capture writes the Delta's stores itself) */
             syncs = dropped = 0;
             t0 = sys_time_us();
             for (i = 0; i < n && !pm2_dead; i++) {
@@ -653,6 +658,7 @@ static void replay(void)
         check("replay", 1, "%s: %.1f ms of the chip's (the frame took the host %.1f ms)", names[m], us_best / 1000.0,
               head[1] / 1000.0);
     }
+    pm2_3d_forget();
     free(w);
 }
 
@@ -774,6 +780,9 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "soakidle=", 9)) soak_idle_ms = atoi(argv[i] + 9);
         else if (!strncmp(argv[i], "dma=", 4)) use_dma = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "dmapoll=", 8)) pm2_dma_poll_us = (unsigned)atoi(argv[i] + 8);
+        else if (!strncmp(argv[i], "dmakb=", 6)) dma_kb = (unsigned)atoi(argv[i] + 6);
+        else if (!strncmp(argv[i], "pack=", 5)) pm2_dma_pack = atoi(argv[i] + 5) != 0;
+        else if (!strncmp(argv[i], "reuse=", 6)) pm2_3d_reuse = atoi(argv[i] + 6) != 0;
         else if (!strncmp(argv[i], "heat=", 5)) heat_list = argv[i] + 5;
         else if (!strncmp(argv[i], "heatlimit=", 10)) heat_limit = atoi(argv[i] + 10);
         else if (!strncmp(argv[i], "heatwarm=", 9)) heat_warm = atoi(argv[i] + 9);
@@ -815,8 +824,9 @@ int main(int argc, char **argv)
     }
     if (use_dma) {
         const char *why;
-        const int got = pm2_dma_start(64u, use_dma == 2, &why);
-        say("PM2FILL-DMA %s%s (%d KB)", got > 0 ? "on" : "refused: ", got > 0 ? "" : why, got);
+        const int got = pm2_dma_start(dma_kb, use_dma == 2, &why);
+        say("PM2FILL-DMA %s%s (%d KB, %s; the stores %s)", got > 0 ? "on" : "refused: ", got > 0 ? "" : why, got,
+            pm2_dma_pack ? "packed" : "tag/data pairs", pm2_3d_reuse ? "reused" : "sent whole");
         check("dma", got > 0, "the input DMA %s", got > 0 ? "on" : why);
     }
     if (heat_list) {
