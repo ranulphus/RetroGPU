@@ -56,6 +56,21 @@ build/host/libmgahal.a: $(HAL_HOST:%.c=build/host/%.o)
 	ar rcs $@ $^
 hal-host: build/host/libmgahal.a
 
+# The HAL's files GLOS's kernel builds for the windowed-GL plan (its own list of the HAL's files: GLOS's Makefile,
+# HAL_SRCS), compiled with the kernel's flags (its KCFLAGS: freestanding, no C library's headers, no FPU registers,
+# warnings as errors), so that a change here that would break GLOS's build fails in RetroGPU's host tier first.
+KERNEL_HAL_SRCS := hal/src/rg/vramres.c hal/src/rg/settle.c
+KERNEL_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
+                -fno-delete-null-pointer-checks -mgeneral-regs-only -O2 -Wall -Wextra -Werror -nostdinc \
+                -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Ihal/include -DMGA_GLOS=1
+build/kernel/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
+-include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
+.PHONY: hal-kernel-check
+
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
 
@@ -80,10 +95,11 @@ DJ_SHIM := -Itests/shim -DHX_BUILD_ID='"$(BUILD_ID)"'
 build/djgpp/%.EXE: build/djgpp/libmgahal.a tests/shim/hx.c tests/shim/hx.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
-	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ $(DJ_SRC_$*) tests/shim/hx.c build/djgpp/libmgahal.a -lm
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ $(DJ_SRC_$*) tests/shim/hx.c build/djgpp/libmgahal.a -lc -lm
 DJ_SRC_HELLO := tests/shim/hello.c
-DJ_SRC_SOFTBNCH := tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c
-build/djgpp/SOFTBNCH.EXE: tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/soft/internal.h
+DJ_SRC_SOFTBNCH := tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/x87math.c
+build/djgpp/SOFTBNCH.EXE: tests/soft/softbench.c hal/src/soft/raster.c hal/src/soft/texture.c hal/src/soft/internal.h \
+                          hal/src/x87math.c
 build/djgpp/SOFTBNCH.EXE: DJ_CFLAGS += -DSOFTBENCH_HX -mtune=pentium2 -Itests/shim
 DJ_SRC_PROBE := tests/hal/probe.c
 DJ_SRC_HOOKS := tests/hal/hooks.c
@@ -92,6 +108,7 @@ DJ_SRC_STACKPG := tests/shim/stackpg.c
 DJ_SRC_MOUSETST := tests/shim/mousetst.c
 DJ_SRC_JOYTEST := tests/shim/joytest.c
 DJ_SRC_SBBEEP := tests/shim/sbbeep.c
+DJ_SRC_ESDAC := tests/shim/esdac.c
 DJ_SRC_FPCHECK := tests/hal/fpcheck.c
 DJ_SRC_TWODTEST := tests/hal/twodtest.c tests/hal/sw2d.c
 DJ_SRC_WARPTRI := tests/hal/warptri.c
@@ -107,9 +124,16 @@ DJ_SRC_VRAMBUS := tests/hal/vrambus.c
 DJ_SRC_FOGPROBE := tests/hal/fogprobe.c
 DJ_SRC_CLOCKMON := tests/hal/clockmon.c
 DJ_SRC_MSPLIT := tests/hal/msplit.c
+# MATHBNCH (tests/hal/mathbnch.c): DOS-GL's maths, the x87's (hal/src/x87math.c), against DJGPP's libm, which links
+# first here (fdlibm's doubles too, as "-lGL -lm" gave them), where every other program takes libc's doubles.
+build/djgpp/MATHBNCH.EXE: tests/hal/mathbnch.c hal/src/x87math.c hal/include/mga/x87math.h tests/shim/hx.c tests/shim/hx.h \
+                          build/djgpp/libmgahal.a
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJLD    $@"
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ tests/hal/mathbnch.c hal/src/x87math.c tests/shim/hx.c build/djgpp/libmgahal.a -lm
 # The S3 ViRGE/DX (docs/virge.md): its register layer as a library of its own (hal/src/virge, not part of the
 # Matrox HAL's), VPROBE (PCI, IDs, the BIOS's modes, the linear window) and VTWOD (its 2D against sw2d.c).
-VIRGE_SRCS := hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c
+VIRGE_SRCS := hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c hal/src/x87math.c
 build/djgpp/libvirge.a: $(VIRGE_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
@@ -145,7 +169,9 @@ build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
 # the table alone.
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
             hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
-            hal/src/rg/savage.c hal/src/rg/sis6326.c
+            hal/src/rg/savage.c hal/src/rg/sis6326.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c \
+            hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c \
+            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
@@ -394,6 +420,7 @@ build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c
 build/djgpp/JOYTEST.EXE: tests/shim/joytest.c
 build/djgpp/SBBEEP.EXE: tests/shim/sbbeep.c
+build/djgpp/ESDAC.EXE: tests/shim/esdac.c
 build/djgpp/FPCHECK.EXE: tests/hal/fpcheck.c tests/unit/fpcheck.inc hal/include/mga/fp.h hal/include/mga/setupconv.h
 dostests-djgpp: build/djgpp/HELLO.EXE build/djgpp/PROBE.EXE build/djgpp/HOOKS.EXE build/djgpp/SCALE.EXE \
                 build/djgpp/STACKPG.EXE build/djgpp/MOUSETST.EXE build/djgpp/JOYTEST.EXE build/djgpp/SBBEEP.EXE \
@@ -424,6 +451,7 @@ help:
 	@echo "check-exports  verify module name and exported names against the games"
 	@echo "check-clib     verify the DLL links only self-contained C-library code"
 	@echo "tests-host     build and run host unit tests"
+	@echo "bench-check    Loop B's run.py on the host (no bench PC)"
 	@echo "hal-ow|hal-djgpp|hal-host   build the shared HAL for each toolchain"
 	@echo "header         regenerate glide/include/glide/glide2.h from glide/abi/"
 	@echo "setup-ow|setup-djgpp        install pinned toolchains"
@@ -438,10 +466,10 @@ help:
 gl-%:
 	$(MAKE) -C gl $*
 
--include $(shell find build -name '*.d' 2>/dev/null)
+-include $(shell find build -name '*.d' -type f 2>/dev/null)
 
 # ---- Loop A (86Box) ------------------------------------------------------
-.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext
+.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext bench-check
 86box:
 	$(DEV) tools/86box/build.sh
 
@@ -450,11 +478,16 @@ gl-%:
 loopa-cfgcheck:
 	$(PYTHON) tools/loopa/cfgcheck.py
 
+# Loop B's run.py on the host (tools/bench/test_run.py): RUN.BAT, the verdict, --direct's log files, whole jobs
+# against a fake GLOS. No bench PC.
+bench-check:
+	$(PYTHON) tools/bench/test_run.py
+
 # The harness's machine options: 486 profiles, the VBE card, and more
 # (tools/loopa/selftest_ext.py; CHECKS="486 vbe" runs some).
 loopa-selftest-ext: dostests build/djgpp/STACKPG.EXE build/djgpp/PROBE.EXE build/djgpp/WARPTRI.EXE build/djgpp/MODETEST.EXE \
                     build/djgpp/VRAMBUS.EXE build/djgpp/FOGPROBE.EXE \
-                    build/djgpp/CLOCKMON.EXE v86test
+                    build/djgpp/CLOCKMON.EXE build/djgpp/ESDAC.EXE v86test
 	$(DEV) $(PYTHON) tools/loopa/selftest_ext.py $(CHECKS)
 
 # The HAL's 2D primitives, cursor and display start on every Matrox card

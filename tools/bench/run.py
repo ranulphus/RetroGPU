@@ -38,6 +38,17 @@ C:\\BENCH) gives C:\\BENCH\\TEST and C:\\BENCH\\OUT. Results:
 out/bench/<pc>/<job>/ (serial.log, files/ = the PC's C:\\OUT, *.png,
 capture-*.png, result.json; over ssh also stdout.txt, what the job printed).
 
+--direct (ssh only) runs the job's session in GLOS's direct mode (glos run
+--direct: IOPL 3). A protected-mode program's COM1 writes then go to the PC's
+own UART, not GLOS's log, so its lines reach the host another way: RUN.BAT sets
+HX_LOGFILE=C:\\OUT\\HX.LOG (the hx shim's lines) and DGL_LOG=C:\\OUT\\DGL.LOG
+(DOS-GL's DGL- lines and its devices'), and any other *.LOG a program writes in
+C:\\OUT counts too (a game's own: --set RTCW_LOG=C:\\OUT\\RTCW.LOG). They come
+back with C:\\OUT, go into serial.log where the program ran (before HX-EXIT,
+each after an HX-LOGFILE line naming it) and judge the job as live lines do.
+RUN.BAT's own SERSAY lines (real-mode code, still trapped) come live as ever;
+the program's don't, so --idle defaults to --timeout and HX-CAPTURE can't grab.
+
 Statuses: PASS FAIL CRASH HANG TIMEOUT NOT-PICKED-UP.
 """
 import argparse
@@ -78,6 +89,10 @@ def extender_of(exe):
         head = f.read(4096)
     return "cwsdpmi" if b"go32stub" in head or b"CWSDPMI" in head else "dos4gw"
 DOS83 = re.compile(r"^[A-Z0-9_$~!#%&-]{1,8}(\.[A-Z0-9_$~!#%&-]{1,3})?$")
+# A direct-mode job's log files in OUT (--direct): the variable that names each, and its name. One file each: two
+# FILE handles appending to one file in one DOS program would each seek to the end their own SFT entry knows (DOS
+# doesn't share a file's size between opens) and write over the other's lines.
+DIRECT_LOGS = (("HX_LOGFILE", "HX.LOG"), ("DGL_LOG", "DGL.LOG"))
 
 
 def load_config():
@@ -189,6 +204,59 @@ def on_drive(pc, run):
     return out
 
 
+class Verdict:
+    """What a job's lines say of it: every program's HX-DONE, the bench records, Glide's MGL-EXIT."""
+
+    def __init__(self):
+        self.done = self.rec = None
+        self.game_exit = False
+
+    def line(self, text):
+        if text.startswith("HX-DONE "):
+            # Every program must pass (--cmd jobs run several).
+            self.done = (self.done is not False) and text.split()[1:2] == ["0"]
+        elif text.startswith("HX-STAT bench T "):
+            # A bench record (dgk's -dbtest, DOSBench's programs): ok and skip pass, anything else fails. It
+            # judges the job only where no program said HX-DONE: games (Echoes' ECHB ends through
+            # dgk_app_bench_stop, which writes the record and exits); DOSBench's HX-DONE stays its verdict.
+            st = re.search(r" status=(\S+)", text)
+            self.rec = (self.rec is not False) and st is not None and st.group(1) in ("ok", "skip")
+        elif text.startswith("MGL-EXIT frames="):
+            self.game_exit = True
+
+    def status(self, game):
+        if game:
+            return "PASS" if self.game_exit else "CRASH"
+        return {True: "PASS", False: "FAIL", None: "CRASH"}[self.done if self.done is not None else self.rec]
+
+
+def direct_logs(files):
+    """A direct-mode job's program lines from its C:\\OUT as fetched into files: HX.LOG, DGL.LOG, then any other *.LOG
+    (a game's own) by name; [(NAME, [line, ...])], blank lines and CRs dropped."""
+    try:
+        names = [n for n in os.listdir(files) if n.upper().endswith(".LOG")]
+    except OSError:
+        return []
+    first = [name for _, name in DIRECT_LOGS]
+    names.sort(key=lambda n: (first.index(n.upper()) if n.upper() in first else len(first), n.upper()))
+    logs = []
+    for n in names:
+        with open(os.path.join(files, n), "rb") as f:
+            text = f.read().decode("latin-1")
+        logs.append((n.upper(), [l.rstrip() for l in text.replace("\r", "").split("\n") if l.strip()]))
+    return logs
+
+
+def with_logs(seen, logs):
+    """The job's serial lines with a direct-mode job's log files' lines where its programs ran: before RUN.BAT's
+    HX-EXIT (at the end when there is none, as after a time-out), each file's after an HX-LOGFILE line naming it."""
+    at = next((i for i, l in enumerate(seen) if l.startswith("HX-EXIT")), len(seen))
+    mid = []
+    for name, lines in logs:
+        mid += ["HX-LOGFILE %s lines=%d" % (name, len(lines))] + lines
+    return seen[:at] + mid + seen[at:]
+
+
 def build_job(a, pc, cfg, job, token, jd, upload=True):
     """Write the job directory, RUN.BAT and (for the poller, which uploads by FTP) UP.TXT; return the file
     names."""
@@ -228,6 +296,10 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
     if drive_of(pc) != "C" or base_of(pc):
         # (the hx shim's frames and files: C:\OUT unless HX_OUT says otherwise; programs' own paths are theirs)
         run += ["SET HX_OUT=%s" % dos_dir(pc, "OUT")]
+    if a.direct and not upload:
+        # (a direct-mode program's COM1 lines never reach GLOS's log: they go to files, fetched with C:\OUT; on_drive
+        # moves them with OUT)
+        run += ["SET %s=C:\\OUT\\%s" % (var, name) for var, name in DIRECT_LOGS]
     for spec in a.set:
         name, _, value = spec.partition("=")
         if "=" not in value:
@@ -291,11 +363,13 @@ def main():
     ap.add_argument("--game", help="game key from tools/games/games.json, installed on the PC")
     ap.add_argument("--cmd", action="append", default=[], help="RUN.BAT line (repeatable) instead of --exe")
     ap.add_argument("--direct", action="store_true",
-                    help="ssh: the job's session in GLOS's direct mode (glos run --direct: IOPL 3, the real interrupt flag)")
+                    help="ssh: the job's session in GLOS's direct mode (glos run --direct: IOPL 3, the real interrupt "
+                    "flag); the program's lines come from C:\\OUT's HX.LOG, DGL.LOG and other *.LOG files")
     ap.add_argument("--timeout", type=float, default=900, help="seconds from pick-up to HX-EXIT")
     ap.add_argument("--pickup", type=float, default=300, help="seconds for the PC to pick the job up")
     ap.add_argument("--idle", type=float, help="silent seconds that count as a hang (default 180; games "
-                    "log nothing per frame, so for --game only --timeout applies)")
+                    "log nothing per frame, and a --direct job's program nothing live, so for --game and --direct "
+                    "only --timeout applies)")
     ap.add_argument("--capwait", type=int, default=4, help="seconds the PC holds a frame on HX-CAPTURE")
     ap.add_argument("--transport", choices=["auto", "ssh", "poller"], default="auto",
                     help="ssh: through GLOS's agent on the PC; poller: its BENCH.BAT; auto (default): ssh if "
@@ -308,7 +382,7 @@ def main():
         a.file.append("%s=TRACE.BIN" % a.replay)
         a.args = ("C:\\TEST\\TRACE.BIN %s %s" % (a.frames, a.args)).strip()
     if a.idle is None:
-        a.idle = a.timeout if a.game else 180
+        a.idle = a.timeout if a.game or a.direct else 180
     if not (a.exe or a.game or a.cmd):
         ap.error("one of --exe, --replay, --game, --cmd is needed")
     pc = cfg["pc"][a.pc]
@@ -375,8 +449,8 @@ def main():
     cap = Capture(pc.get("capture", ""), pc.get("capture_opts", ""), out)
     log = open(os.path.join(out, "serial.log"), "w")
     t0 = time.time()
-    picked = exited = upload_end = done = rec = ended = None
-    last, status, game_exit = t0, None, False
+    picked = exited = upload_end = ended = None
+    last, status, verdict, seen = t0, None, Verdict(), []
     while True:
         now = time.time()
         got = lines.poll()
@@ -391,20 +465,11 @@ def main():
                 continue
             log.write(text + "\n")
             log.flush()
+            seen.append(text)
             print(text, flush=True)
+            verdict.line(text)
             if text.startswith("HX-CAPTURE "):
                 cap.grab(text.split(None, 1)[1])
-            elif text.startswith("HX-DONE "):
-                # Every program must pass (--cmd jobs run several).
-                done = (done is not False) and text.split()[1:2] == ["0"]
-            elif text.startswith("HX-STAT bench T "):
-                # A bench record (dgk's -dbtest, DOSBench's programs): ok and skip pass, anything else fails. It
-                # judges the job only where no program said HX-DONE: games (Echoes' ECHB ends through
-                # dgk_app_bench_stop, which writes the record and exits); DOSBench's HX-DONE stays its verdict.
-                st = re.search(r" status=(\S+)", text)
-                rec = (rec is not False) and st is not None and st.group(1) in ("ok", "skip")
-            elif text.startswith("MGL-EXIT frames="):
-                game_exit = True
             elif text.startswith("HX-EXIT"):
                 exited = now
             elif text.startswith("HX-UPLOAD-END"):
@@ -428,11 +493,7 @@ def main():
             break
         if not got:
             time.sleep(0.05)
-    if status is None:
-        if a.game:
-            status = "PASS" if game_exit else "CRASH"
-        else:
-            status = {True: "PASS", False: "FAIL", None: "CRASH"}[done if done is not None else rec]
+    log.close()
     stuck = status in ("HANG", "TIMEOUT")
     files = os.path.join(out, "files")
     if glos:
@@ -462,13 +523,27 @@ def main():
     if http_srv:
         http_srv.shutdown()
     os.makedirs(files, exist_ok=True)
+    # A direct-mode job's program lines, from the files its RUN.BAT and programs wrote in OUT (fetched only when the PC
+    # still answered): judged as live lines are, and put into serial.log where they ran.
+    logs = direct_logs(files) if glos and a.direct else []
+    for name, got in logs:
+        print("bench: %s: %d lines" % (name, len(got)), flush=True)
+        for text in got:
+            print(text, flush=True)
+            verdict.line(text)
+    if logs:
+        with open(os.path.join(out, "serial.log"), "w") as f:
+            f.write("".join(l + "\n" for l in with_logs(seen, logs)))
+    if status is None:
+        status = verdict.status(a.game)
     for fn in sorted(os.listdir(files)):
         if fn.upper().endswith(".PPM"):
             w, h, rgb = png.read_ppm(os.path.join(files, fn))
             png.write_png(os.path.join(out, fn[:-4].lower() + ".png"), w, h, rgb)
     result = {"job": job, "pc": a.pc, "card": pc["card"], "status": status, "transport": "ssh" if glos else "poller",
               "exe": a.exe, "args": a.args, "ovl": a.ovl, "game": a.game, "cmd": a.cmd,
-              "uploaded": received, "upload_complete": bool(upload_end),
+              "uploaded": received, "upload_complete": bool(upload_end), "direct": a.direct,
+              "logs": dict((name, len(got)) for name, got in logs),
               "elapsed_s": round(time.time() - t0, 1)}
     json.dump(result, open(os.path.join(out, "result.json"), "w"), indent=1)
     print("bench: %s %s (%d files %s) -> %s" % (job, status, len(received), "fetched" if glos else "uploaded", out),

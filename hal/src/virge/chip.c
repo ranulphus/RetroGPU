@@ -110,13 +110,15 @@ int virge_map(void)
 {
     if (!virge.bar0)
         return -1;
-    open_window();
+    /* The maps first: in a GLOS machine the CRTC ports reach the card only once a map of its memory has given the
+     * machine the screen (before it, CR40's "as found" would be a virtual VGA's 0). */
     virge.fb = (volatile uint8_t *)sys_map_phys(virge.bar0, virge.vram_bytes);
     virge.mmio = (volatile uint8_t *)sys_map_phys(virge.bar0 + VIRGE_MMIO_OFFSET, VIRGE_MMIO_SIZE);
     if (!virge.fb || !virge.mmio) {
         virge_unmap();
         return -1;
     }
+    open_window();
     /* (at ring 0 only: the card's memory alone, its registers at +16 MB outside the range; any card not known bad,
      * mtrr_card_known_bad (D6-G): the Trio3D checked with it on bench A, 2026-12-03, the ViRGE/DX not yet) */
     sys_wc_fb(virge.bar0, virge.vram_bytes, 0x5333, virge.device_id);

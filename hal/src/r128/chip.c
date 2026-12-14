@@ -33,13 +33,10 @@ void r128_pll_wr(int index, uint32_t v)
     r128_wr(R128_CLOCK_CNTL_DATA, v);
 }
 
-/* A Rage 128's PCI device ID (X.org's r128 driver's list: the Rage 128 RE-RL and SE-SN, the Pro PA-PX, the Pro
- * Ultra TF-TU, the Mobility M3 and M4). Any other ATI display card is not this layer's: a Radeon was taken for one
- * and its command processor started as a CCE (DOS-GL's conformance on the P3's Radeon hung at its first test). */
+/* A Rage 128's PCI device ID (r128.h's list) */
 static int is_r128(uint16_t id)
 {
-    return (id >= 0x5041 && id <= 0x5058) || (id >= 0x5245 && id <= 0x524C) || (id >= 0x5345 && id <= 0x534E) ||
-           (id >= 0x5446 && id <= 0x5455) || id == 0x4C45 || id == 0x4C46 || id == 0x4D46 || id == 0x4D4C;
+    return R128_IS_CHIP(id);
 }
 
 int r128_find(void)
@@ -70,8 +67,8 @@ int r128_map(void)
     if (!r128.mmio)
         return -1;
     r128.vram_bytes = r128_rd(R128_CONFIG_MEMSIZE);
-    if (r128.vram_bytes < (1u << 20) || r128.vram_bytes > (64u << 20))
-        r128.vram_bytes = 16u << 20;
+    if (!R128_VRAM_SANE(r128.vram_bytes))
+        r128.vram_bytes = R128_VRAM_GUESS;
     r128.fb = (volatile uint8_t *)sys_map_phys(r128.fb_phys, r128.vram_bytes);
     if (!r128.fb) {
         r128_unmap();
@@ -178,7 +175,11 @@ static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 32 ? 4 : 2; }
 /* The 2D engine for the mode (r128_accel.c's R128EngineInit): the 3D scaler off, a soft reset, the default
  * surface and scissors, the master control's defaults, the Bresenham and colour registers cleared, every plane
  * written, host data little-endian. */
-static void engine_init(int bpp, int pitch_bytes)
+static
+#if defined(__GNUC__)
+__attribute__((always_inline)) inline   /* (r128_engine_setup's copy, below) */
+#endif
+void engine_init(int bpp, int pitch_bytes)
 {
     uint32_t dt = bpp == 8 ? R128_DT_CI8 : bpp == 15 ? R128_DT_ARGB1555 : bpp == 16 ? R128_DT_RGB565
                 : R128_DT_ARGB8888;
@@ -205,6 +206,15 @@ static void engine_init(int bpp, int pitch_bytes)
     r128_wr(R128_DP_DATATYPE, r128_rd(R128_DP_DATATYPE) & ~R128_HOST_BIG_ENDIAN_EN);
     r128_sync(100000);
 }
+
+#if !defined(__WATCOMC__)  /* (DOS-GL's: Glide's Open Watcom build has no GLOS windows) */
+/* (engine_init alone, for the device's resync: inlined there and in r128_set_mode, where it always was, so the mode
+ * set's code is as it was; this copy is cold, after all other code) */
+MGA_COLD void r128_engine_setup(int bpp, int pitch_bytes)
+{
+    engine_init(bpp, pitch_bytes);
+}
+#endif
 
 #if defined(__GNUC__) && defined(__i386__)
 static void wc_lock(void) { __asm__ __volatile__("lock; orl $0, (%%esp)" ::: "memory"); }

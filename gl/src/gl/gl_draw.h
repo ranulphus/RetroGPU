@@ -21,7 +21,9 @@ extern void (*dgl_prog_imm)(int index);
 extern int (*dgl_prog_gate)(void);
 /* (D10b, gap 4) immediate mode's vertices keep a program's attributes (dgl_prog_imm) while a program is on or a list
  * is being compiled (dgl_imm_keep_now after either changes); a list's primitives keep them (progdraw.c's snapshots,
- * NULL when no program attribute was ever given: dgl_prog_attr_used) and install them while they play */
+ * NULL when no program attribute was ever given: dgl_prog_attr_used) and install them while they play. Their fog
+ * coordinates (GL_EXT_fog_coord) too, and while the fog's source is the coordinate: dgl_prog_imm (progdraw.c's) hands
+ * each vertex's to fogcoord.c (dgl_fogc_keep) first. */
 extern int dgl_imm_keep, dgl_prog_attr_used, dgl_list_compiling;
 void dgl_imm_keep_now(void);
 void *dgl_prog_snapshot_imm(int count);

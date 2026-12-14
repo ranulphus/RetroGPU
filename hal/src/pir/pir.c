@@ -1,12 +1,14 @@
 /* pir.c - the program IR (pir.h): making programs, running them, renumbering their temps. */
 #include "pir/pir.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* (DJGPP's libm: no exp2f or log2f) */
-static float ex2(float x) { return powf(2.0f, x); }
-static float lg2(float x) { return logf(x) * 1.44269504088896341f; }
+/* (2^x and log2 x as such: F2XM1 and FYL2X under DJGPP, mga/x87math.h. log2 of a power of two is exact, so LOG's
+ * exponent is the power's, where logf(x) / ln 2 had come out a little under for some) */
+static float ex2(float x) { return mga_exp2f(x); }
+static float lg2(float x) { return mga_log2f(x); }
 
 /* ---- The opcodes ---------------------------------------------------------------------------------------------- */
 
@@ -144,11 +146,11 @@ void pir_eval(int op, const float a[4], const float b[4], const float c[4], floa
     case PIR_EX2: x = ex2(a[0]); r[0] = r[1] = r[2] = r[3] = x; break;
     case PIR_LG2: x = lg2(fabsf(a[0])); r[0] = r[1] = r[2] = r[3] = x; break;
     case PIR_RCP: x = 1.0f / a[0]; r[0] = r[1] = r[2] = r[3] = x; break;
-    case PIR_RSQ: x = 1.0f / sqrtf(fabsf(a[0])); r[0] = r[1] = r[2] = r[3] = x; break;
-    case PIR_POW: x = powf(a[0], b[0]); r[0] = r[1] = r[2] = r[3] = x; break;
-    case PIR_COS: x = cosf(a[0]); r[0] = r[1] = r[2] = r[3] = x; break;
-    case PIR_SIN: x = sinf(a[0]); r[0] = r[1] = r[2] = r[3] = x; break;
-    case PIR_SCS: r[0] = cosf(a[0]), r[1] = sinf(a[0]), r[2] = r[3] = 0.0f; break;
+    case PIR_RSQ: x = 1.0f / mga_sqrtf(fabsf(a[0])); r[0] = r[1] = r[2] = r[3] = x; break;
+    case PIR_POW: x = mga_powf(a[0], b[0]); r[0] = r[1] = r[2] = r[3] = x; break;
+    case PIR_COS: x = mga_cosf(a[0]); r[0] = r[1] = r[2] = r[3] = x; break;
+    case PIR_SIN: x = mga_sinf(a[0]); r[0] = r[1] = r[2] = r[3] = x; break;
+    case PIR_SCS: r[0] = mga_cosf(a[0]), r[1] = mga_sinf(a[0]), r[2] = r[3] = 0.0f; break;
     case PIR_EXP:
         x = floorf(a[0]);
         r[0] = ex2(x), r[1] = a[0] - x, r[2] = ex2(a[0]), r[3] = 1.0f;
@@ -167,7 +169,7 @@ void pir_eval(int op, const float a[4], const float b[4], const float c[4], floa
         /* (GL_ARB_vertex_program's: x and y at least 0, the exponent clamped within +-128; 0^0 = 1) */
         float lx = a[0] > 0 ? a[0] : 0.0f, ly = a[1] > 0 ? a[1] : 0.0f, w = a[3];
         w = w > 128.0f ? 128.0f : w < -128.0f ? -128.0f : w;
-        r[0] = 1.0f, r[1] = lx, r[2] = lx > 0 ? (ly == 0 && w == 0 ? 1.0f : powf(ly, w)) : 0.0f, r[3] = 1.0f;
+        r[0] = 1.0f, r[1] = lx, r[2] = lx > 0 ? (ly == 0 && w == 0 ? 1.0f : mga_powf(ly, w)) : 0.0f, r[3] = 1.0f;
         break;
     }
     default: r[0] = r[1] = r[2] = r[3] = 0.0f; break;

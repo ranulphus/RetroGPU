@@ -3,10 +3,8 @@
 #   make                  libGL.a and the examples (DJGPP)
 #   make tests-host       host unit tests (Linux gcc)
 #   make loopa TEST=hello [CARD=g450] [ARGS=--fail]    run an example in 86Box
-#   make quake / loopa-quake GAME=quake2   the Quake ports (tools/quake)
-#   make halflife / loopa-halflife MODE=play   Half-Life on Xash3D FWGS (tools/halflife)
-#   make doom / loopa-doom MODE=timedemo   PrBoom-plus on SDL3 and DOS-GL (tools/doom)
-#   make duke3d / loopa-duke3d MODE=hash   JFDuke3D on SDL3, dgk and DOS-GL (tools/duke3d)
+#   (the game ports: Quake, Quake II, Half-Life, PrBoom-plus, Duke3D, ClassiCube: the DOS-Ports repository,
+#    ~/DOS-Ports, which builds against this tree: make -C ~/DOS-Ports all)
 #   make sdl / sdl-examples / loopa-sdl   SDL3 on DOS with DOS-GL (tools/sdl, docs/sdl.md)
 #   make conform-bench PC=bench-g400 [TESTS=...]   the conformance suite on a bench PC
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
@@ -20,7 +18,8 @@ include config.mk
 .SECONDEXPANSION:
 
 MGAHAL   := $(abspath $(CURDIR)/..)
-# GLOS's API header (src/dgl/glos.c) comes from its checkout beside RetroGPU (GLOS, default ~/GLOS), on main.
+# GLOS's API header (src/dgl/glos.c) comes from its checkout beside RetroGPU (GLOS, default ~/GLOS), on main; another
+# tree (GLOS=...) is mounted in the dev container (MGA_EXTRA_DIR) and passed to the makes there.
 BUILD_ID := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
 Q ?= @
 
@@ -67,18 +66,23 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/savage/tex.c src/rg/savage.c \
               src/sis6326/chip.c src/sis6326/queue.c src/sis6326/engine2d.c src/sis6326/cursor.c src/sis6326/tri.c \
               src/sis6326/tex.c src/sis6326/recover.c src/rg/sis6326.c \
-              src/rg/mem.c src/rg/vbe_soft.c src/soft/raster.c src/soft/texture.c port/djgpp.c)
+              src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_tnt2.c \
+              src/rg/win_radeon.c src/rg/win_r128.c src/rg/win_savage.c src/rg/win_mem.c \
+              src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
 ct_flags = $(if $(filter t33 t45 t59,$(1)),-DCT_STENCIL=8)$(if $(filter t45,$(1)), -DCT_DEPTH=24)$(if $(filter t47 t48,$(1)), -DCT_SAMPLES=4)
-DGL_SRCS := $(wildcard src/dgl/*.c) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
+# (src/dgl/clock.c, the clock's API: the archive's last member, after the HAL's port with the clock itself, so that
+# what the two add goes after all the drawing code, which keeps its addresses: clock.c, gl/docs/dx7.md)
+DGL_LAST := src/dgl/clock.c
+DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
             $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
             $(wildcard src/backend/savage/*.c) $(wildcard src/backend/sis6326/*.c)
 LIB := build/lib/libGL.a
 
-.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench classicube loopa-classicube quake loopa-quake halflife loopa-halflife doom loopa-doom duke3d loopa-duke3d setup-djgpp setup-ow setup-nasm dostools 86box clean help
+.PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help
 all: lib examples
 
 build/djgpp/%.o: %.c build/prof_mode
@@ -100,7 +104,16 @@ build/build_id: FORCE
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
 build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
-build/djgpp/src/dgl/cpurate.o: DJ_CFLAGS += -ffunction-sections
+build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o \
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -ffunction-sections
+# (GL_EXT_fog_coord's and the packed pixel types', wholly so: no switch's table left in their .text either)
+build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o: DJ_CFLAGS += -fno-jump-tables
+# (the windowed-GL plan's present path, all cold: its few statics in sections of their own, which the linker puts after
+# every object's data, so the drawing paths' data keep their places too)
+build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o: DJ_CFLAGS += -fdata-sections
+# (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
+# their own after the hot code)
+build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -110,13 +123,17 @@ build/prof_mode: FORCE
 # Generated: stubs for the GL 1.1 functions not implemented, and the
 # dglGetProcAddress table (tools/gen_stubs.py; files rewritten only on change).
 GEN_SRCS := build/gen/stubs.c build/gen/procs.c
-$(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS)
+$(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS) $(DGL_LAST)
 	$(Q)python3 tools/gen_stubs.py src/gl src/dgl build/gen
 
-$(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS))
+# It takes no function from DJGPP's libm (fdlibm, software): its maths are the x87's (mga/x87math.h), whatever
+# order a program links in. tools/nolibm.sh refuses a library that would.
+$(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS)) \
+        $(DGL_LAST:%.c=build/djgpp/%.o)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  AR      $@"
 	$(Q)rm -f $@ && $(DJAR) rcs $@ $^
+	$(Q)sh tools/nolibm.sh $@ $(DJGPP_PREFIX) || { rm -f $@; exit 1; }
 lib: $(LIB)
 
 # Examples: one directory each, linked with the guest test shim (HX- lines).
@@ -125,7 +142,7 @@ build/exe/%.EXE: $(LIB) $(MGAHAL)/tests/shim/hx.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -o $@ $(wildcard examples/$(shell echo $* | tr A-Z a-z)/*.c) \
-	  $(MGAHAL)/tests/shim/hx.c $(LIB) -lm
+	  $(MGAHAL)/tests/shim/hx.c $(LIB) -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 build/exe/HELLO.EXE: $(wildcard examples/hello/*.c)
 build/exe/PROBE.EXE: $(wildcard examples/probe/*.c) src/dgl/dgl.h
@@ -141,10 +158,10 @@ examples: $(foreach e,$(EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
 # CPURATE.EXE (the rating plan): the CPU measure alone, no card, no library; one line on stdout. GLOS ships it and runs it at
 # its first start.
 cpurate: build/exe/CPURATE.EXE
-build/exe/CPURATE.EXE: tools/perf/cpurate_main.c src/dgl/cpurate.c src/dgl/cpurate.h
+build/exe/CPURATE.EXE: tools/perf/cpurate_main.c src/dgl/cpurate.c src/dgl/cpurate.h $(MGAHAL)/hal/src/x87math.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -o $@ tools/perf/cpurate_main.c src/dgl/cpurate.c -lm
+	$(Q)$(DJCC) $(DJ_CFLAGS) -o $@ tools/perf/cpurate_main.c src/dgl/cpurate.c $(MGAHAL)/hal/src/x87math.c -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 
 # SDL3 (third_party/sdl, pinned upstream, with tools/sdl/patches) as a static
@@ -164,7 +181,7 @@ build/exe/$(1).EXE: $$(wildcard examples/$(2)/*.c) $(SDL_LIB) $(LIB) $(MGAHAL)/t
 	@mkdir -p $$(dir $$@)
 	$$(Q)echo "  DJLD    $$@"
 	$$(Q)$$(DJCC) $$(DJ_CFLAGS) $$(DJ_TESTFLAGS) -Ibuild/sdl/dos/include -o $$@ $$(wildcard examples/$(2)/*.c) \
-	  $(MGAHAL)/tests/shim/hx.c $(SDL_LIB) $(LIB) -lm
+	  $(MGAHAL)/tests/shim/hx.c $(SDL_LIB) $(LIB) -lc -lm
 endef
 $(foreach e,$(SDL_EXAMPLES),$(eval $(call sdl_example,$(shell echo $(e) | tr a-z A-Z),$(e))))
 sdl-examples: $(foreach e,$(SDL_EXAMPLES),build/exe/$(shell echo $(e) | tr a-z A-Z).EXE)
@@ -180,7 +197,7 @@ build/exe/conform/%.EXE: $(LIB) tests/conform/ct_dos.c tests/conform/ct.h tests/
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -DCT_NAME='"$*"' $(call ct_flags,$(shell echo $* | tr A-Z a-z)) -o $@ $(wildcard tests/conform/$(shell echo $* | tr A-Z a-z)_*.c) \
-	  tests/conform/ct_dos.c $(MGAHAL)/tests/shim/hx.c $(LIB) -lm
+	  tests/conform/ct_dos.c $(MGAHAL)/tests/shim/hx.c $(LIB) -lc -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 build/host/conform/%: $$(wildcard tests/conform/$$*_*.c) tests/conform/ct_host.c tests/conform/ct.h tests/conform/ct_tex.h
 	@mkdir -p $(dir $@)
@@ -192,10 +209,10 @@ conform-host: $(foreach t,$(CONFORM),build/host/conform/$(t))
 # drawing in memory, compared with OSMesa natively, in the dev container; at
 # BPP bits a pixel (16 by default; 8 dithered, 32).
 soft-tilecheck:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s rig-build
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s GLOS=$(GLOS) rig-build
 	sh tools/conform/tilecheck.sh
 soft-conform:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s rig-build conform-host && \
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s GLOS=$(GLOS) rig-build conform-host && \
 	  python3 tools/conform/run.py --soft --bpp $(or $(BPP),16) $(TESTS)'
 conform: conform-dos dostools
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --card $(CARD) \
@@ -205,58 +222,6 @@ conform-bench: conform-dos
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --refs $(TESTS)'
 	python3 tools/conform/run.py --bench $(PC) $(if $(PRE),--pre "$(PRE)") $(TESTS)
 
-# ClassiCube (M5): build against libGL.a, and run it in 86Box with the
-# procedural test texture pack (tools/classicube/mkpack.py): singleplayer,
-# DGL_EXIT_AFTER frames, DGL_STATS lines, console screenshots.
-CC_FRAMES ?= 300
-classicube: lib
-	tools/classicube/build.sh
-build/cc/default.zip: tools/classicube/mkpack.py
-	@mkdir -p $(dir $@)
-	python3 tools/classicube/mkpack.py $@
-loopa-classicube: classicube build/cc/default.zip dostools
-	$(MGAHAL)/tools/dev python3 $(MGAHAL)/tools/loopa/run.py --name classicube --exe build/cc/CCDOS.EXE \
-	  --card $(CARD) --out $(CURDIR)/out/classicube-$(CARD) --args="--singleplayer" \
-	  --file "build/cc/default.zip=/TEST/TEXPACKS/DEFAULT.ZIP" \
-	  --pre "SET DGL_EXIT_AFTER=$(CC_FRAMES)" --pre "SET DGL_STATS=1" \
-	  --timeout 1500 --idle 300 --shots 60,120,180
-
-# The Quake ports (tools/quake): the pinned forks built against libGL.a, run
-# in 86Box on the owner's game data (tools/quake/fixtures.py; never committed).
-#   make loopa-quake GAME=quake|lq|quake2 [CARD=g450]
-quake: lib
-	tools/quake/build.sh
-loopa-quake: quake dostools
-	tools/quake/run.sh $(GAME) $(CARD)
-
-# Half-Life (tools/halflife): the pinned Xash3D FWGS and hlsdk-portable forks
-# built into one executable against libGL.a, run in 86Box on the owner's WON
-# data (tools/halflife/fixtures.py; never committed).
-#   make loopa-halflife MODE=boot|server|maps|map|keys|play [CARD=g450]
-halflife: lib
-	tools/halflife/build.sh
-loopa-halflife: halflife dostools
-	tools/halflife/run.sh $(MODE) $(CARD)
-
-# PrBoom-plus (tools/doom): the pinned fork (a local repository, ~/prboom-plus-dos)
-# built on SDL3 (build/sdl/dos) and libGL.a, run in 86Box on the owner's IWADs
-# (tools/doom/fixtures.py; never committed).
-#   make loopa-doom MODE=nodraw|timedemo|play|keys|cmd [CARD=g450]
-doom: lib sdl
-	tools/doom/build.sh
-loopa-doom: doom dostools
-	tools/doom/run.sh $(MODE) $(CARD)
-
-# JFDuke3D (tools/duke3d): the fork's dos branch (a local repository, ~/jfduke3d-dos) on SDL3 (build/sdl/dos and,
-# for the Linux reference, build/sdl/host), libGL.a, dgk (~/dgk) and GLOS's FM driver (~/GLOS), run in 86Box on the
-# shareware data (tools/duke3d/fixtures.py fetches it; never committed).
-#   make loopa-duke3d MODE=hash|sound|play|demo|cmd [CARD=g450] [VIDMODE=gl] [DEMO=1|2|3]
-#   (demo: the Atomic Edition's own demos, a private fixture: tools/duke3d/fixtures.py --atomic)
-duke3d: lib sdl sdl-host
-	tools/duke3d/build.sh --host
-loopa-duke3d: duke3d dostools
-	tools/duke3d/run.sh $(MODE) $(CARD)
-
 # Host unit tests.
 HOST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -Iinclude -I$(MGAHAL)/hal/include
 build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/glext.h
@@ -265,11 +230,15 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0
+              cpurate alpha0 kcache clockstart fogcoord pixpack
 UNIT_cpurate := src/dgl/cpurate.c
+# (clockstart: DOS-GL's clock measured at init, outside GLOS's GPU lock; clock.c reads GLOS's header for its checks)
+UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c
+build/host/test_clockstart: HOST_CFLAGS += -I$(GLOS)/include
+UNIT_kcache := src/backend/mga/kcache.c src/backend/mga/vram.c
 UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
-UNIT_progff := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_progff := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_nv40vp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/tnt2/nv40vp.c
 UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
@@ -278,17 +247,19 @@ UNIT_r300fp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r300fp
 UNIT_r500vs := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_progparse := $(UNIT_progff) src/gl/progparse.c
 UNIT_texstore := src/gl/texstore.c src/gl/texconv.c src/backend/mga/texconv.c
-UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_lists := src/gl/lists.c src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
               src/gl/clip.c
-UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
+UNIT_buffer := src/gl/buffer.c src/gl/vertex.c src/gl/fogcoord.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/backend/mga/combine.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c
 UNIT_texconv := src/gl/texconv.c src/backend/mga/texconv.c
 UNIT_vram := src/backend/mga/vram.c
 UNIT_matrix := src/gl/matrix.c src/gl/state.c src/gl/light.c src/gl/texgen.c src/gl/clip.c
 UNIT_clip := src/gl/clip.c
-UNIT_assembly := src/gl/vertex.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
+UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                  src/gl/clip.c
 UNIT_alpha0 := $(UNIT_assembly)
+UNIT_fogcoord := $(UNIT_progff) src/gl/lists.c
+UNIT_pixpack := src/gl/pixpack.c src/gl/texconv.c src/backend/mga/texconv.c $(UNIT_matrix)
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -o $@ $< tests/unit/unit.c $(UNIT_$*) -lm
@@ -308,7 +279,8 @@ build/rig/%.o: %.c
 build/rig/mgahal/%.o: $(MGAHAL)/%.c
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -MMD -MP -c -o $@ $<
-build/rig/libGL.a: $(DGL_SRCS:%.c=build/rig/%.o) $(GEN_SRCS:%.c=build/rig/%.o) $(call hal_objs,rig,$(RIG_HAL))
+build/rig/libGL.a: $(DGL_SRCS:%.c=build/rig/%.o) $(GEN_SRCS:%.c=build/rig/%.o) $(call hal_objs,rig,$(RIG_HAL)) \
+                   $(DGL_LAST:%.c=build/rig/%.o)
 	$(Q)rm -f $@ && ar rcs $@ $^
 build/rig/conform/%: build/rig/libGL.a tests/conform/ct_rig.c tests/conform/ct.h $$(wildcard tests/conform/$$*_*.c)
 	@mkdir -p $(dir $@)
@@ -322,14 +294,14 @@ build/rig/glqlike: build/rig/libGL.a tests/rig/glqlike.c tests/conform/ct_rig.c 
 	  tests/conform/ct_rig.c build/rig/libGL.a -lm
 # The software renderer's per-triangle cost (docs/b2.md B2.9): FRAMES=, PROF=1 (then tools/soft/attr.py).
 soft-meshbench:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s rig-build build/rig/softmesh && \
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev sh -c '$(MAKE) -s GLOS=$(GLOS) rig-build build/rig/softmesh && \
 	  cd build/rig && CT_OUT=/tmp DGL_DEVICE=mem FRAMES=$(or $(FRAMES),40) $(if $(PROF),PROF=1) ./softmesh | grep softmesh: && \
 	  $(if $(PROF),python3 ../../tools/soft/attr.py ./softmesh samples.txt | head -24,true)'
 build/rig/rigbench: build/rig/libGL.a tests/rig/rigbench.c
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -static -o $@ tests/rig/rigbench.c build/rig/libGL.a -lm
 rig-build: $(foreach t,$(CONFORM),build/rig/conform/$(t)) build/rig/rigbench
 rig:
-	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s rig-build
+	MGA_EXTRA_DIR=$(GLOS) $(MGAHAL)/tools/dev $(MAKE) -s GLOS=$(GLOS) rig-build
 .PHONY: rig rig-build
 
 # Loop A: the shared harness (86Box with the local patches), run in the
@@ -347,7 +319,7 @@ setup-djgpp:
 	$(MAKE) -C $(MGAHAL) setup-djgpp DJGPP_PREFIX=$(DJGPP_PREFIX)
 setup-ow:
 	$(MAKE) -C $(MGAHAL) setup-ow
-# NASM for the Build engine's assembly (tools/duke3d's DOS build)
+# NASM for the Build engine's assembly (DOS-Ports' Duke3D build: tools/duke3d there)
 setup-nasm:
 	$(MAKE) -C $(MGAHAL) setup-nasm
 # The 16-bit DOS helpers Loop A and the bench put in C:\HX (built with Open Watcom).

@@ -10,6 +10,7 @@
 #include "soft/soft.h"
 #include "internal.h"
 #include "mga/fp.h"
+#include "mga/x87math.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -121,7 +122,7 @@ static void sample_one(const soft_texture *tx, double bias, double s, double t, 
         rho = ux > uy ? ux : uy;
         if (vx > rho) rho = vx;
         if (vy > rho) rho = vy;
-        lambda = rho > 0 ? log(rho) / log(2.0) + bias : -1e30;
+        lambda = rho > 0 ? mga_log2(rho) + bias : -1e30;
         if (tx->mag_filter == SOFT_LINEAR && (min == SOFT_NEAREST_MIPMAP_NEAREST || min == SOFT_NEAREST_MIPMAP_LINEAR))
             c = 0.5;
     }
@@ -173,7 +174,8 @@ void soft_sample(const soft_texture *tx, double bias, double aniso, double s, do
     }
     if (aniso > 1 && (tx->min_filter != tx->mag_filter || tx->levels > 1)) {
         double w = tx->level[0].w, h = tx->level[0].h;
-        double lx = sqrt(dsdx * w * dsdx * w + dtdx * h * dtdx * h), ly = sqrt(dsdy * w * dsdy * w + dtdy * h * dtdy * h);
+        double lx = mga_sqrt(dsdx * w * dsdx * w + dtdx * h * dtdx * h),
+               ly = mga_sqrt(dsdy * w * dsdy * w + dtdy * h * dtdy * h);
         int along_x = lx >= ly;
         double major = along_x ? lx : ly, minor = along_x ? ly : lx;
         int n = minor > 0 ? (int)ceil(major / minor - 1e-9) : (int)aniso, i, k;
@@ -256,7 +258,7 @@ static int ilog2(int v)
 }
 
 /* log2(v), v > 0, to about 1/300: the exponent and a table of the top 8
- * bits of the mantissa (a level of detail needs no more; log() costs a
+ * bits of the mantissa (a level of detail needs no more; a logarithm costs a
  * hundred cycles a piece). */
 static float log2_tab[256];
 
@@ -267,7 +269,7 @@ static double fast_log2(double v)
     if (!log2_tab[255]) {
         int m;
         for (m = 0; m < 256; m++)
-            log2_tab[m] = (float)(log(1.0 + (m + 0.5) / 256.0) / log(2.0));
+            log2_tab[m] = (float)mga_log2(1.0 + (m + 0.5) / 256.0);
     }
     x.d = v;
     e = (int)((x.u >> 52) & 0x7FF) - 1023;

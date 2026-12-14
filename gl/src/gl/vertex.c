@@ -30,9 +30,9 @@ static int set_array(dgl_array *a, GLint size, GLenum type, GLsizei stride, cons
 
 void dgl_arrays_forget_buffer(const dgl_buffer *b)
 {
-    dgl_array *a[5] = { &dgl_gl.va, &dgl_gl.ca, &dgl_gl.ta, &dgl_gl.ta1, &dgl_gl.na };
+    dgl_array *a[6] = { &dgl_gl.va, &dgl_gl.ca, &dgl_gl.ta, &dgl_gl.ta1, &dgl_gl.na, &dgl_gl.fca };
     int i;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 6; i++)
         if (a[i]->buf == b) {
             a[i]->buf = NULL;
             a[i]->ptr = NULL;
@@ -73,6 +73,7 @@ static dgl_array *client_array(GLenum a)
     case GL_COLOR_ARRAY: return &dgl_gl.ca;
     case GL_TEXTURE_COORD_ARRAY: return dgl_tc_array(dgl_gl.client_unit);
     case GL_NORMAL_ARRAY: return &dgl_gl.na;
+    case GL_FOG_COORDINATE_ARRAY_EXT: return dgl_gl.ext_fogc ? &dgl_gl.fca : NULL;    /* (fogcoord.c's) */
     default: return NULL;
     }
 }
@@ -449,6 +450,8 @@ MGA_HOT static const dgl_cvtx *get(GLint idx, const dgl_vin *imm)
         fetch(idx, &in);
         dgl_transform(&in, &dgl_vslot[slot]);
     }
+    if (__builtin_expect(dgl_gl.fogc_live, 0))         /* (GL_EXT_fog_coord: fog by the vertex's own coordinate) */
+        dgl_vslot[slot].eye_d = dgl_fogc_eye(idx);
     vc.key[slot] = idx;
     vc.gen[slot] = vc.cur;
     dgl_vslot_sink[slot] = 0;
@@ -684,14 +687,15 @@ void dgl_prog_route_update(void)
 int dgl_progs_on;                       /* (D7/D8: bit 0 vertex, bit 1 fragment programs on: dgl_gl's two flags
                                          * mirrored here, beside the vertex path's data, for its per-vertex test) */
 int dgl_imm_keep;                       /* (D10b) dgl_progs_on, or a list being compiled: immediate mode's vertices
-                                         * keep a program's attributes */
+                                         * keep a program's attributes; or the fog's source the vertices' coordinates
+                                         * (GL_EXT_fog_coord): they keep their fog coordinate */
 int dgl_prog_attr_used;                 /* (D10b) a program was enabled, or a generic attribute, a set 2-7 or a q
                                          * other than 1 was given: lists keep a program's attributes */
 int dgl_list_compiling;
 void dgl_imm_keep_now(void)
 {
     dgl_prog_attr_used |= dgl_progs_on != 0;
-    dgl_imm_keep = dgl_progs_on != 0 || dgl_list_compiling;
+    dgl_imm_keep = dgl_progs_on != 0 || dgl_list_compiling || dgl_gl.fog_src == GL_FOG_COORDINATE_EXT;
 }
 
 /* D9: whether points need more than the plain square: a sprite, or ARB_point_parameters' size by distance and its
@@ -750,7 +754,8 @@ MGA_HOT static void assemble(GLenum mode, GLsizei count, const GLint *idx, GLint
             dgl_sink.end();
         return;
     }
-    if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && dgl_sink.tnl(mode, count, idx, first)) {
+    if (dgl_sink.tnl && (!imm || dgl_sink.tnl_imm || imm_tnl_ok(count)) && !dgl_gl.fogc_live &&
+        dgl_sink.tnl(mode, count, idx, first)) {   /* (GL_EXT_fog_coord's fog: the engines' is by eye z) */
         cur_imm = NULL;
         if (dgl_sink.end)
             dgl_sink.end();
@@ -980,6 +985,8 @@ void APIENTRY glArrayElement(GLint i)
         array_coords(&dgl_gl.ta1, i, 1);
     if (dgl_gl.na.enabled)
         read_normal(&dgl_gl.na, i, dgl_gl.cur_normal);
+    if (dgl_gl.fca.enabled)
+        dgl_fogc_element(i);                    /* (GL_EXT_fog_coord) */
     if (dgl_gl.va.enabled) {
         read_comps(&dgl_gl.va, i, v.pos, 4, 0);
         imm_vertex(v.pos[0], v.pos[1], v.pos[2], v.pos[3]);

@@ -297,8 +297,11 @@ def config_text(a, serial, cimg, bootimg, extra_hdd, tail=""):
         "@DYNAREC@": str(getattr(a, "dynarec", 1)),
         # COM2 (--com2) is 86Box's named-pipe device on the bridge's pty.
         "@COM2@": "1\nserial2_device = pipe" if getattr(a, "com2", False) else "0",
-        # LPT1 is there only for --net plip: 86Box's PLIP device, a network card on a parallel port.
-        "@LPT1@": "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
+        # LPT1: for --net plip (86Box's PLIP device, a network card on a parallel port), or --lpt1 DEVICE (GLOS's
+        # printing: text_prt, 86Box's Generic Text Printer, whose pages are kept in the run's printer/; none, the port
+        # with nothing on it); else no LPT1 at all.
+        "@LPT1@": ("1\nlpt1_device = %s" % a.lpt1 if a.lpt1 != "none" else "1") if getattr(a, "lpt1", None)
+                  else "1" if "plip" in (getattr(a, "net", None), (getattr(a, "net2", None) or ":").split(":")[0]) else "0",
         # Sections appended at the end: the network card (--net), COM2's pipe.
         "@TAIL@": tail,
         "@RENDERER@": "sdl_software",
@@ -351,17 +354,16 @@ def run_bat_lines(a, exe_name, game):
     else:
         run_lines = ["SET PATH=C:\\HX;A:\\FREEDOS\\BIN"]
     run_lines += ["C:", "CD \\TEST", "SERSAY HX-BOOT loop=A test=%s" % a.name]
-    wrap = (getattr(a, "wrap", "") + " ") if getattr(a, "wrap", "") else ""
     if a.mouse != "none":
         run_lines += ["CTMOUSE"]
     run_lines += a.pre
     if a.cmd:
         run_lines += a.cmd
     elif game:
-        run_lines += ["D:", "CD \\" + game["cwd"]] + [wrap + l + (" " + a.args if a.args else "") for l in game["run"]]
+        run_lines += ["D:", "CD \\" + game["cwd"]] + [l + (" " + a.args if a.args else "") for l in game["run"]]
         run_lines += ["C:", "SERSAY HX-GAME-EXIT"]
     else:
-        run_lines += ["%sC:\\TEST\\%s %s" % (wrap, exe_name, a.args or "")]
+        run_lines += ["C:\\TEST\\%s %s" % (exe_name, a.args or "")]
     run_lines += ["VMODE", "SERSAY HX-EXIT program returned without ending the run",
                   "UTEXIT 124"]
     return run_lines
@@ -438,18 +440,22 @@ def game_disk(a, vm, tmp):
         return None, None, ""
     game = json.load(open(a.games_file))[a.game]
     fix = os.environ.get("FIXTURES_DIR", os.path.join(CACHE, "fixtures"))
-    # The D: image's size comes from the game (63 x 16 x cylinders, at most 1023:
-    # the BIOS CHS limit, about 504 MB).
+    # The D: image's size comes from the game (63 x 16 x cylinders). Up to 1023 cylinders (the BIOS CHS limit, about
+    # 504 MB) mkimage.sh makes it; past that, mkimage-lba.sh: the same size in cylinders of 255 heads (at most 2 GB),
+    # a FAT16 LBA partition (0Eh) the BIOS's INT 13h extensions read.
     cyl = int(game.get("cylinders", 406))
-    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh"), a.game,
-                               os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
+    heads = 16
+    if cyl > 1023:
+        heads, cyl = 255, -(-cyl * 16 // 255)
+    gimg_src = subprocess.run([os.path.join(ROOT, "tools/games/mkimage.sh" if heads == 16 else "tools/games/mkimage-lba.sh"),
+                               a.game, os.path.join(fix, game["fixture"]), game["dir"], str(cyl)],
                               check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
     gimg = os.path.join(vm, "game.img")
     sh(["cp", "--sparse=always", gimg_src, gimg])
     if a.sound is None:
         a.sound = game.get("sound", "")
-    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, 16, %d, 0, ide\nhdd_02_fn = %s\n"
-                                        "hdd_02_ide_channel = 0:1\n" % (cyl, gimg))
+    return game, Disk(gimg, tmp, "d"), ("hdd_02_parameters = 63, %d, %d, 0, ide\nhdd_02_fn = %s\n"
+                                        "hdd_02_ide_channel = 0:1\n" % (heads, cyl, gimg))
 
 
 def scratch_cyls(mb):
@@ -810,6 +816,9 @@ def run(a):
         if os.path.isdir(shots):
             for i, fn in enumerate(sorted(os.listdir(shots))):
                 shutil.copyfile(os.path.join(shots, fn), os.path.join(out, "screen-%d%s" % (i, os.path.splitext(fn)[1])))
+        pages = os.path.join(vm, "printer")     # (--lpt1 text_prt: the Generic Text Printer's pages, a file each)
+        if os.path.isdir(pages):
+            shutil.copytree(pages, os.path.join(out, "printer"), dirs_exist_ok=True)
         if not a.keep_vm:
             shutil.rmtree(vm, ignore_errors=True)
     finally:
@@ -882,6 +891,8 @@ def main():
                     help="bf6 (Pentium II 350, the default), 486dx2 (i486DX2-66, no CR4) or 486dx4 "
                     "(iDX4-100, VME/PVI), both on a Shuttle HOT-433A")
     ap.add_argument("--sound", default=None)
+    ap.add_argument("--lpt1", metavar="DEVICE", help="LPT1 with 86Box's DEVICE on it: text_prt (the Generic Text "
+                    "Printer: its pages kept in the run's printer/), none (the port alone)")
     ap.add_argument("--net", choices=sorted(hostio.NICS), help="network card on SLiRP user networking "
                     "(ne2k is ISA at 300h, IRQ 10)")
     ap.add_argument("--net-switch", metavar="NAME", help="--net's card on 86Box's local network switch NAME "
@@ -904,13 +915,10 @@ def main():
                     "ssh_steps and OUT/ssh.log; a failed step fails the job")
     ap.add_argument("--ssh-key", metavar="FILE", help="the private key for --ssh-steps")
     ap.add_argument("--ssh-user", default="glos", help="the user for --ssh-steps")
-    ap.add_argument("--wrap", default="", help="prefix for the program's command line in RUN.BAT "
-                    "(e.g. C:\\GLOS\\GLOS.EXE /RUN), for --exe and --game jobs")
     ap.add_argument("--dynarec", type=int, choices=(0, 1), default=1, help="86Box's dynamic recompiler")
     ap.add_argument("--boot-cfg", choices=["default"] + sorted(d[4:] for d in os.listdir(HERE) if d.startswith("dos-")),
                     default="default", help="boot floppy variant: default (FreeDOS 1.4, no XMS driver), himemx "
-                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB), glosshell, "
-                    "glosshell-himemx and glosshell-umbpci (GLOS as the shell, from C:\\TEST\\GLOS.EXE); "
+                    "(HIMEMX.EXE and DOS=HIGH), umbpci (UMBPCI.SYS's UMBs, HIMEMX, DOS=HIGH,UMB); "
                     "tools/loopa/mkgolden-variant.sh")
     ap.add_argument("--timeout", type=float, default=float(os.environ.get("LOOPA_TIMEOUT", 300)))
     ap.add_argument("--idle", type=float, default=float(os.environ.get("LOOPA_IDLE", 60)))

@@ -28,6 +28,9 @@
 
 void rg_mga_clear_all(void);            /* mga.c */
 void rg_mga_graphics(void);
+/* (The window entries mga.c calls, rg_mga_window_ok, _window_modes, rg_mga_glos_open, _show and _close, are
+ * mga_glwin.c's since the windowed-GL plan's W1: each is this file's rg_mga_winvram_* unless DGL_GLWIN=present asks
+ * for the present path. Renamed, not changed: this file's code is byte for byte as it was.) */
 
 #if defined(__DJGPP__) && !defined(DGL_RIG)
 
@@ -36,7 +39,7 @@ extern char **__crt0_argv;
 static unsigned blocks[8], nblocks;
 static glos_handle window;
 
-int rg_mga_window_ok(void) { return (rg_glos_caps() & GLOS_MACHINE_GLWIN) != 0; }
+int rg_mga_winvram_ok(void) { return (rg_glos_caps() & GLOS_MACHINE_GLWIN) != 0; }
 
 static void free_all(void)
 {
@@ -74,7 +77,7 @@ static int block(uint32_t min, uint32_t max, uint32_t *off, uint32_t *bytes)
 
 static int shown;                       /* (GLOS 2.7) the display itself on the window's pixels at the last show */
 
-void rg_mga_glos_show(uint32_t off)
+void rg_mga_winvram_show(uint32_t off)
 {
     struct glos_winvram v;
     if (!window)
@@ -124,7 +127,7 @@ void rg_mga_glos_slow(void)
     }
 }
 
-void rg_mga_glos_close(void)
+void rg_mga_winvram_close(void)
 {
     if (!rg_lock.on)
         return;
@@ -135,7 +138,7 @@ void rg_mga_glos_close(void)
 
 /* 0 in a window; 1 when GLOS won't have the program as an app (it runs
    full-screen, as a session); -1 on an error. */
-int rg_mga_glos_open(const rg_open *o, rg_opened *out)
+int rg_mga_winvram_open(const rg_open *o, rg_opened *out)
 {
     static struct glos_gpu g;
     static struct glos_init in;
@@ -271,7 +274,7 @@ int rg_mga_glos_open(const rg_open *o, rg_opened *out)
     rg_mga.front_is_a = 1;
     rg_mga.active = 1;
     rg_mga_clear_all();
-    rg_mga_glos_show(rg_mga.front_off);
+    rg_mga_winvram_show(rg_mga.front_off);
     if (!(o->glos_flags & RG_GLOS_HIDDEN))
         visible();                              /* (hidden: the program shows it, or it is embedded) */
     memset(out, 0, sizeof *out);
@@ -295,7 +298,7 @@ int rg_mga_glos_open(const rg_open *o, rg_opened *out)
 /* The sizes a window can have: the usual ones that fit in the desktop's work
    area (the screen less the task bar) with a frame and a title bar, then
    those up to the screen's size, which are shown full screen. */
-int rg_mga_window_modes(rg_mode *out, int max)
+int rg_mga_winvram_modes(rg_mode *out, int max)
 {
     static const int sizes[][2] = { { 320, 200 }, { 320, 240 }, { 400, 300 }, { 512, 384 }, { 640, 400 },
                                     { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 1024 } };
@@ -321,12 +324,12 @@ int rg_mga_window_modes(rg_mode *out, int max)
 
 #else   /* the rig and the host: no GLOS */
 
-int rg_mga_window_ok(void) { return 0; }
-int rg_mga_window_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
-int rg_mga_glos_open(const rg_open *o, rg_opened *out) { (void)o; (void)out; return -1; }
-void rg_mga_glos_show(uint32_t off) { (void)off; }
+int rg_mga_winvram_ok(void) { return 0; }
+int rg_mga_winvram_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
+int rg_mga_winvram_open(const rg_open *o, rg_opened *out) { (void)o; (void)out; return -1; }
+void rg_mga_winvram_show(uint32_t off) { (void)off; }
 int rg_mga_glos_shown(void) { return 0; }
 void rg_mga_glos_slow(void) { }
-void rg_mga_glos_close(void) { }
+void rg_mga_winvram_close(void) { }
 
 #endif

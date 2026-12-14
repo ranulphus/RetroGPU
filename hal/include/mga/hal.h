@@ -47,6 +47,21 @@ typedef struct {
 extern mga_chip mga;                 /* the device in use */
 extern volatile uint8_t *mga_fb;     /* mapped framebuffer (BAR0) */
 
+/* The chips the HAL knows (vendor 102B): X(device ID, family, name) each, for pci.c's mga_find and for code without
+ * the HAL's state (GLOS's kernel: rg/vramres.h) */
+#define MGA_CHIP_LIST(X) \
+    X(0x1000, MGA_FAMILY_G100, "MGA-G100 (PCI)") \
+    X(0x1001, MGA_FAMILY_G100, "MGA-G100 (AGP)") \
+    X(0x0520, MGA_FAMILY_G200, "MGA-G200 (PCI)") \
+    X(0x0521, MGA_FAMILY_G200, "MGA-G200 (AGP)") \
+    X(0x0525, MGA_FAMILY_G400, "MGA-G400/G450") \
+    X(0x2527, MGA_FAMILY_G400, "MGA-G550")      /* (the G400's WARP path: Linux's DRM mga_warp.c) */ \
+    X(0x0522, MGA_FAMILY_G200E, "G200e") \
+    X(0x0530, MGA_FAMILY_G200E, "G200EV") \
+    X(0x0532, MGA_FAMILY_G200E, "G200eW") \
+    X(0x0533, MGA_FAMILY_G200E, "G200EH") \
+    X(0x0534, MGA_FAMILY_G200E, "G200eR2")
+
 /* pci.c / chip.c */
 uint32_t mga_pci_read32(int bus, int dev, int fn, int reg);
 void     mga_pci_write32(int bus, int dev, int fn, int reg, uint32_t v);

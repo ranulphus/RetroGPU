@@ -37,9 +37,8 @@ Statuses: `PASS FAIL CRASH HANG TIMEOUT NOT-PICKED-UP`.
 A bench PC that runs GLOS (the graphical DOS; its agent is an SSH server in the supervisor) is driven
 through it instead, with the poller as the fallback (GLOS PRD D10, H8):
 
-- **On the PC,** AUTOEXEC starts `C:\GLOS\GLOS.EXE` before the packet driver and `BENCH.BAT`. GLOS owns the
-  network card while it runs, so the two never run together. If GLOS can't start, or is told to leave
-  (`glos exit`), the boot goes on to the poller.
+- **On the PC,** GLOS runs natively (since hosted GLOS's end, 2026-12-09: no `GLOS.EXE` under a DOS) and owns
+  the network card. The poller serves the PCs that boot a DOS instead.
 - **On the host,** the PC's entry in `bench.toml` has `ssh = "HOST[:PORT]"` (and `ssh_key`). `run.py` asks
   there for `glos ver`; if GLOS answers, the job goes over SSH, and otherwise through the poller as
   above. `--transport ssh` or `poller` insists on one.
@@ -51,6 +50,25 @@ through it instead, with the poller as the fallback (GLOS PRD D10, H8):
   4. `C:\OUT` is fetched by SFTP into `files/`; what the job printed goes to `stdout.txt`;
   5. the PC does not reboot. On `HANG` or `TIMEOUT` the job is killed (`glos kill`), and the `reset` hook
      runs only if even that gets no answer.
+- **`--direct`** runs the job's session in GLOS's direct mode (`glos run --direct`: IOPL 3, the real
+  interrupt flag; `docs/rage128.md`'s bursts want it). Protected-mode code at IOPL 3 bypasses GLOS's I/O
+  bitmap, so a program's COM1 writes go to the PC's own UART and never reach `glos log`; only RUN.BAT's
+  `SERSAY` lines (real-mode code, still trapped) come live. So:
+  - `RUN.BAT` sets `HX_LOGFILE=C:\OUT\HX.LOG` (the hx shim's lines, `tests/shim/hx.c`) and
+    `DGL_LOG=C:\OUT\DGL.LOG` (DOS-GL's `DGL-` lines, its devices' included: `gl/src/dgl/log.c`), moved with
+    `OUT` to the PC's drive and base. One file each: two handles appending to one file in one DOS program
+    would each seek to the end their own SFT entry knows and write over the other's lines.
+  - After the job they come back with `C:\OUT`, with any other `*.LOG` a program wrote there (a game's own:
+    `--set RTCW_LOG=C:\OUT\RTCW.LOG`). Their lines judge the job as live lines do (`HX-DONE`, bench records,
+    `MGL-EXIT`) and go into `serial.log` before `HX-EXIT`, each file's after an `HX-LOGFILE NAME lines=N`
+    line (the files' lines are in order within a file, not between files). `result.json` has `"direct"`
+    and `"logs"` (each file's line count).
+  - The program says nothing live, so `--idle` defaults to `--timeout`, and `HX-CAPTURE` can't trigger a
+    grab. A job that hangs is still killed, and its files are fetched if the PC answers.
+  - Glide's runtime has no log file (`glide/src/rt/log.c`: COM1 only): its `MGL-` lines, `MGL-EXIT` among
+    them, are lost in direct mode, so a `--game` job there ends `CRASH`.
+  - `make bench-check` (`tools/bench/test_run.py`) runs `run.py`'s RUN.BAT, verdicts and `--direct` jobs
+    against a fake GLOS on the host.
 - `result.json` says which way the job went (`"transport"`).
 - `tools/bench/glosssh.py HOST[:PORT] KEY COMMAND...` runs one command on such a PC (`glos shot > s.png`,
   `glos stat`, a DOS command line).
@@ -170,11 +188,9 @@ The container needs the host's network so SLiRP's `10.0.2.2` reaches
 `HX-CAPTURE` path, FTP upload, reboot, hang detection and the reset hook;
 frames from it match Loop A pixel for pixel.
 
-With GLOS: `vpc.py start g200 --glos DIR`, where DIR holds `GLOS.EXE`, `GLOSK.BIN`, `keys/HOSTKEY` and
-`keys/AUTHKEYS` (GLOS's `make glos-cache` fills `~/.cache/mga-glide/glos/bin` so, with its public test
-keys). GLOS's SSH port is forwarded to the host's loopback at the port `bench.toml` gives the PC.
-
-Dry run of the SSH transport (2026-10-11, vbench-g200, GLOS at its M5 A8):
+`vpc.py start --glos` (hosted GLOS.EXE before the poller, its SSH port forwarded to the host's loopback) was
+retired with hosted GLOS (2026-12-09); GLOS's native cases boot GLOS's own disks in Loop A instead. The SSH
+transport's dry run it gave, kept as history (2026-10-11, vbench-g200, GLOS at its M5 A8):
 
 | Job | Way | Result |
 |---|---|---|

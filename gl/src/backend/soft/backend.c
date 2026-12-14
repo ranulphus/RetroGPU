@@ -423,6 +423,7 @@ static void validate(int draw)
     st.fog = dgl_gl.fog;
     st.fog_mode = dgl_gl.fog_mode == GL_LINEAR ? SOFT_FOG_LINEAR : dgl_gl.fog_mode == GL_EXP ? SOFT_FOG_EXP : SOFT_FOG_EXP2;
     st.fog_per_vertex = 0;                      /* (per pixel: OSMesa's gallium drivers fog each fragment; t10) */
+    st.fog_signed = dgl_gl.fogc_live;           /* (GL_EXT_fog_coord's coordinate as given: Mesa's too) */
     st.fog_start = dgl_gl.fog_start, st.fog_end = dgl_gl.fog_end, st.fog_density = dgl_gl.fog_density;
     st.fog_color[0] = dgl_gl.fog_color[0], st.fog_color[1] = dgl_gl.fog_color[1], st.fog_color[2] = dgl_gl.fog_color[2];
     {
@@ -667,8 +668,10 @@ static void sample4(pir_quad *q, int unit, int target, int op, const float c[4][
                         c[p][0], c[p][1], c[px | 1][0] - c[px][0], c[py | 2][0] - c[py][0], c[px | 1][1] - c[px][1],
                         c[py | 2][1] - c[py][1], out[p]);
         }
-        if (t->level[0].ifc == DGL_IF_ALPHA)    /* (an ALPHA texel is (0, 0, 0, A) to a program; kept as (1, 1, 1, A)
-                                                 * for the core's environments) */
+        if (t->level[0].ifc == DGL_IF_ALPHA || (t->level[0].ifc == DGL_IF_DEPTH && t->depth_mode == GL_ALPHA))
+                                                /* (an ALPHA texel is (0, 0, 0, A) to a program, a depth texture's in
+                                                 * GL_ALPHA mode too, compared or not, as Mesa's: t81; kept as
+                                                 * (1, 1, 1, A) for the core's environments) */
             for (p = 0; p < 4; p++)
                 out[p][0] = out[p][1] = out[p][2] = 0.0f;
     }
@@ -964,6 +967,7 @@ static void caps(dgl_caps *c)
     c->stencil_sides = 2;
     c->stencil_wrap = 1;
     c->occlusion_query = 32;
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: eye_d per pixel) */
 }
 
 static void synced(void) { }

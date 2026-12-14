@@ -89,6 +89,20 @@ void *sys_real_ptr(uint16_t seg, uint16_t off);
 /* Monotonic microsecond-ish clock for timeouts (resolution varies). */
 uint32_t sys_time_us(void);
 void     sys_delay_us(uint32_t us);
+/* The same clock in nanoseconds, 64 bits (DOS-GL's dglTimeNS: SDL's timer), and what it reads, with its rate in kHz
+ * (the DJGPP port: "tsc", the CPU's time-stamp counter measured against the PIT at sys_clock_start, "tsc (ticks)"
+ * measured by the BIOS tick where the PIT jitters, or "uclock ..." with the reason: mga/tscclock.h;
+ * DGL_CLOCK=uclock|tsc|ticks). The ports DOS-GL runs on: DJGPP, Linux, the host. */
+uint64_t sys_time_ns(void);
+const char *sys_clock_name(uint32_t *khz);
+/* The clock's counter measured now, once (the DJGPP port: its rate, 110 ms to 2.4 s; the others' clocks need no
+ * measure): by a layer at its start, before any lock (DOS-GL's dglEnumModes and dglInit, Glide's grGlideInit). Until
+ * then, and in a program that never asks, the clock is uclock()'s: a reading never measures, as a program's first
+ * may be inside a lock nothing may hold up (GLOS's GPU lock: its watchdog ends the app after 500 ms). */
+void sys_clock_start(void);
+/* Set by a layer holding such a lock (DOS-GL: GLOS's GPU lock in use, rg_lock): while it returns nonzero neither
+ * sys_clock_start nor the port's watch measures. */
+extern int (*sys_clock_busy)(void);
 extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock) */
 extern uint32_t sys_time_held;  /* nonzero while it is held (the last reading): times read then are behind */
 

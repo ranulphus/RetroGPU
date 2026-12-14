@@ -44,10 +44,28 @@ UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6
 UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
 # (the 3D probes' OpenGL reference itself: coverage once, texels, wraps, Z, blending, fog)
 UNIT_test_sisref := tests/sis6326/sisref.c
+# (GLOS's kernel's part of the windowed-GL plan: the reserved ranges, the measure (the Matrox's probe: chip.c), the
+# settle; the HAL's state and the port the test's own)
+UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/chip.c
+# (the present every device shares, the memory device's CPU copy, the device-neutral GPU lock)
+UNIT_test_rgpresent := hal/src/rg/rgpresent.c hal/src/rg/glos.c hal/src/rg/mem.c hal/src/rg/win_mem.c hal/src/rg/log.c
+# (each family's window hooks against fake layers that log their calls)
+UNIT_test_winhooks := hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c hal/src/rg/win_radeon.c hal/src/rg/win_r128.c \
+                      hal/src/rg/win_savage.c hal/src/rg/rgpresent.c
+# (the present path every device shares, against a fake GLOS and a fake device: GLOS's header from its checkout,
+# GLOS in config.mk; without it, or before its API 2.28, the test says SKIP)
+UNIT_test_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c
+UNIT_CFLAGS_test_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c
-UNIT32_TESTS := test_trap test_setupgold test_fp test_edges test_softcov test_softfmt test_softtile
+# (test_x87math includes hal/src/x87math.c itself: its x87 forms in the 32-bit build, mga/x87math.h)
+build/host/tests/test_x87math build/host32/tests/test_x87math: hal/src/x87math.c hal/include/mga/x87math.h
+# (test_tscclock: the DJGPP port's clock arithmetic, mga/tscclock.h alone; 32-bit too, as DOS does 64-bit sums)
+UNIT_test_tscclock :=
+build/host/tests/test_tscclock build/host32/tests/test_tscclock: hal/include/mga/tscclock.h
+UNIT32_TESTS := test_trap test_setupgold test_fp test_edges test_softcov test_softfmt test_softtile test_x87math \
+                test_tscclock
 
 # The software core's speed by class of state (gl/docs/b2.md B2.8): 32-bit, x87, the DOS library's flags.
 SOFTBENCH_CFLAGS := -std=gnu99 -O2 -march=i586 -mtune=pentium2 -m32 -mfpmath=387 -Wall -Wextra -Werror -Ihal/include

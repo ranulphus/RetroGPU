@@ -29,9 +29,9 @@
 #include "mga/prof.h"
 #if defined(__WATCOMC__)
 /* The Glide runtime's Open Watcom build links no maths library: floor through fp.h's exact one (ceil its mirror),
- * ldexp as a multiply by an exact power of two (the same result), and the natural log by a series (mg_ln's, good
- * to about 1e-7: only the mipmap level D uses it, and Glide draws one level a triangle). DJGPP's build keeps libm,
- * so DOS-GL's triangles are the same as before. */
+ * ldexp as a multiply by an exact power of two (the same result), and log2 by a series (mg_ln's, good to about
+ * 1e-7: only the mipmap level D uses it, and Glide draws one level a triangle). DJGPP's build (DOS-GL) has
+ * mga/x87math.h's: FSCALE, exact as well, and FYL2X. */
 #include "mga/fp.h"
 static double pow2(int n)
 {
@@ -53,9 +53,10 @@ static double ln_series(double v)
 }
 #define floor(v)    mga_floor(v)
 #define ceil(v)     (-mga_floor(-(v)))
-#define ldexp(v, n) ((v) * pow2(n))
-#define log(v)      ln_series(v)
+#define mga_ldexp(v, n) ((v) * pow2(n))
+#define mga_log2(v)     (ln_series(v) / 0.6931471805599453)
 #else
+#include "mga/x87math.h"
 #include <math.h>
 #endif
 
@@ -145,7 +146,7 @@ void virge_tex_load(const virge_texture *t, int level, const void *texels)
 static int32_t fx20(double v) { return (int32_t)floor(v * 1048576.0 + 0.5); }
 static int32_t fx7(double v) { return (int32_t)floor(v * 128.0 + 0.5); }
 static int32_t fx15(double v) { return (int32_t)floor(v * 32768.0 + 0.5); }
-static int32_t fxn(double v, int bits) { return (int32_t)floor(ldexp(v, bits) + 0.5); }
+static int32_t fxn(double v, int bits) { return (int32_t)floor(mga_ldexp(v, bits) + 0.5); }
 static uint32_t pair(int32_t hi, int32_t lo) { return ((uint32_t)hi << 16) | ((uint32_t)lo & 0xFFFF); }
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -222,7 +223,7 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
          * moved by whole textures so none is negative (the engine wraps). */
         double half = tex.linear ? 0.5 : 0, umin, vmin, qmax = 0, umax = 0;
         L = tex.log2size;
-        size = ldexp(1.0, L);
+        size = mga_ldexp(1.0, L);
         for (i = 0; i < 3; i++) {
             val[i][A_U] = v[i]->s * size - half;
             val[i][A_V] = v[i]->t * size - half;
@@ -242,10 +243,10 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
         if (tex.persp && qmax > 0) {
             /* W's largest 2^wbits, unless U would not fit 31 bits; none
              * below 2^16 (86Box's model divides 2^46 by W into 32 bits). */
-            while (wbits > 16 && ldexp(umax, wbits - PERSP_UW_SHIFT) >= 2147483647.0)
+            while (wbits > 16 && mga_ldexp(umax, wbits - PERSP_UW_SHIFT) >= 2147483647.0)
                 wbits--;
             for (i = 0; i < 3; i++) {
-                double qn = clampd(v[i]->oow / qmax, ldexp(1.0, 16 - wbits), 1.0);
+                double qn = clampd(v[i]->oow / qmax, mga_ldexp(1.0, 16 - wbits), 1.0);
                 val[i][A_W] = qn;
                 val[i][A_U] *= qn, val[i][A_V] *= qn;
             }
@@ -280,7 +281,7 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
             rho2 = dudx * dudx + dvdx * dvdx;
             if (dudy * dudy + dvdy * dvdy > rho2)
                 rho2 = dudy * dudy + dvdy * dvdy;
-            lod = rho2 > 0 ? 0.5 * log(rho2) / log(2.0) : -16;
+            lod = rho2 > 0 ? 0.5 * mga_log2(rho2) : -16;
             val[i][A_D] = clampd(lod + 0.5, 0, maxd);
         }
         {
@@ -352,7 +353,7 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
     /* (Z along a line: 16 fractional bits in 86Box's model, which starts each
      * line's Z at TZS << 1 and adds TdZdX to that; the data book says S16.15
      * for TdZdX as for TZS and TdZdY. Bench C decides: docs/virge.md.) */
-    WR(VIRGE_3D_DZDX, (int32_t)floor(ldexp(sx * grad[A_Z][0], z_dx_frac) + 0.5));
+    WR(VIRGE_3D_DZDX, (int32_t)floor(mga_ldexp(sx * grad[A_Z][0], z_dx_frac) + 0.5));
     WR(VIRGE_3D_DZDY, fx15(grad[A_Z][0] * dx02 - grad[A_Z][1]));
     WR(VIRGE_3D_ZS, fx15(clampd(grad[A_Z][2], 0, 65535.99)));
     fifo_wait(9);

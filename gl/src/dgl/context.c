@@ -435,6 +435,8 @@ static void after_init(const DGLConfig *cp)
         dgl_ftrace_init();
         e = getenv("DGL_STATS");
         stats_on = e ? atoi(e) : 0;
+        if (stats_on)
+            dgl_log_clock();
         stats_t0 = sys_time_us();
         stats_tris0 = be_tris();
         stats_tnl0 = be_tris_tnl();
@@ -455,6 +457,7 @@ static void after_init(const DGLConfig *cp)
                          (cc.point_sprite ? DGL_X_SPRITE : 0) | (cc.stencil_sides >= 2 ? DGL_X_TWOSIDE : 0) |
                          (cc.stencil_sides >= 1 ? DGL_X_SEPSTENCIL : 0) | (cc.stencil_wrap ? DGL_X_WRAP : 0) |
                          (cc.occlusion_query ? DGL_X_QUERY : 0);
+        dgl_gl.ext_fogc = cc.fog_coord != 0;    /* (GL_EXT_fog_coord: its names GL_INVALID_ENUM without) */
     }
     dgl_prog_reset();                   /* (D7/D8: the default programs bound, the environment cleared) */
     dgl_fbo_reset();                    /* (D10: the window bound, no objects) */
@@ -736,9 +739,15 @@ static void swap_buffers(void)
                 dgl_be->stats(&bs);
                 if (bs.tnl_draws | bs.tnl_fog_cpu | bs.tnl_small_cpu)
                     DGL_ERR("DGL-TNLSTAT draws=%lu fogged=%lu fog_to_cpu=%lu small_to_cpu=%lu vbo_hits=%lu "
-                            "vbo_made=%lu", (unsigned long)bs.tnl_draws, (unsigned long)bs.tnl_fogged,
-                            (unsigned long)bs.tnl_fog_cpu, (unsigned long)bs.tnl_small_cpu,
-                            (unsigned long)bs.tnl_vbo_hits, (unsigned long)bs.tnl_vbo_made);   /* (totals so far) */
+                            "vbo_made=%lu vbo_evicted=%lu vbo_drops=%lu inline=%lu prog_fetched=%lu ffv_built=%lu "
+                            "vs_made=%lu waits=%lu wait_ms=%lu", (unsigned long)bs.tnl_draws,
+                            (unsigned long)bs.tnl_fogged, (unsigned long)bs.tnl_fog_cpu,
+                            (unsigned long)bs.tnl_small_cpu, (unsigned long)bs.tnl_vbo_hits,
+                            (unsigned long)bs.tnl_vbo_made, (unsigned long)bs.tnl_vbo_evicted,
+                            (unsigned long)bs.tnl_vbo_drops, (unsigned long)bs.tnl_inline,
+                            (unsigned long)bs.tnl_prog_fetched, dgl_ffv_built, (unsigned long)bs.tnl_vs_made,
+                            (unsigned long)bs.tnl_waits, (unsigned long)(bs.tnl_wait_us / 1000u));   /* (totals so
+                                                 * far; the D7-D9 ones and the waits: the R300 and NV30 back ends) */
             }
             drain_us = 0;
             present0_us = stats.present_us;

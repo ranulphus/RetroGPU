@@ -1,0 +1,29 @@
+RetroGPU local patch 0141: the WARP model puts map 1's TEXWIDTH and TEXHEIGHT back after a triangle that draws no row.
+
+The model (0122) sets each triangle up with a copy of the HAL's trap.c, which writes the increments, TEXWIDTH and
+TEXHEIGHT among them, to both maps, then map 1's own with the first trapezoid it draws. A two-texture triangle with
+no row to draw (above row 0, which DOS-GL's guard band sends, or a sliver between two rows' centres) never drew one,
+so map 1 kept map 0's sizes, and vid_mga_warp.c takes every following triangle's map 1 size from those registers:
+DOS-GL's Quake 3 lightmaps (128x128) were sampled at their walls' texture sizes, halved and clamped, until the host
+next wrote the sizes (wrong lightmaps that moved with r_picmip, the G450 and the G400 alike, 2026-12-11; DOS-GL's
+conformance t77). The real WARPs never write TEXWIDTH or TEXHEIGHT. Now such a triangle puts map 1's back, with the
+values its first trapezoid would have written; a triangle that draws is unchanged.
+--- a/src/video/mgahal/trap.c
++++ b/src/video/mgahal/trap.c
+@@ -718,4 +718,16 @@
+         }
+         WR(MGAREG_YDSTLEN + MGAREG_EXEC, ((uint32_t)(ys & 0xFFFF) << 16) | (uint32_t)(ye - ys));
+     }
++    /* RetroGPU local patch 0141: map 1's sizes back when no trapezoid was drawn. The increments above reached both
++     * maps, TEXWIDTH and TEXHEIGHT among them, and map 1's own come with its first trapezoid: a triangle with no row
++     * to draw (above row 0, or between two rows' centres) left map 1 at map 0's sizes, and vid_mga_warp.c takes the
++     * next triangle's map 1 size from those registers (DOS-GL's Quake 3 lightmaps sampled at their walls' texture
++     * sizes, 2026-12-11). The real WARPs never write TEXWIDTH or TEXHEIGHT. */
++    if ((flags & MGA_S_TEX2) && map1_sizes) {
++        const int tw = ctx->tex_tw1, th = ctx->tex_th1;
++        WR(MGAREG_TEXCTL2, ctx->texctl2_1 | TEXCTL2_MAP1);
++        WR(MGAREG_TEXWIDTH, TEXWH(tw, 8 - tw - k1, (1u << tw) - 1));
++        WR(MGAREG_TEXHEIGHT, TEXWH(th, 8 - th - k1, (1u << th) - 1));
++        WR(MGAREG_TEXCTL2, ctx->texctl2_1);
++    }
+ }

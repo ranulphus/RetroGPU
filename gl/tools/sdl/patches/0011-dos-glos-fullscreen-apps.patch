@@ -1,6 +1,6 @@
 --- a/src/video/dos/SDL_glosvideo.c
 +++ b/src/video/dos/SDL_glosvideo.c
-@@ -512,6 +512,13 @@
+@@ -515,6 +515,13 @@
      cfg.depth_bits = device->gl_config.depth_size > 0 ? 16 : 0;
      cfg.double_buffer = device->gl_config.double_buffer ? 1 : 0;
      cfg.vsync = data->gl_swap_interval != 0;
