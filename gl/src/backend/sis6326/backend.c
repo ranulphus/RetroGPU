@@ -40,6 +40,7 @@
 #include "mga/fp.h"
 #include "mga/x87math.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -881,6 +882,16 @@ static void experiments(void)
         sis_3d_tq = *e != '0';
     if ((e = getenv("DGL_SIS6326_POLLGAP")) != NULL && *e)
         sis_3d_poll_gap = (uint32_t)strtoul(e, NULL, 10);
+    if ((e = getenv("DGL_SIS6326_TQCFG")) != NULL && *e) {     /* split,base KB,SR3D D7,SR34 D0 (-1: as found) */
+        int split = 3, size = -1, thr = -1;
+        unsigned long base_kb = SIS_TQ_OFF >> 10;
+        if (sscanf(e, "%d,%lu,%d,%d", &split, &base_kb, &size, &thr) >= 1) {
+            sis_tq_base = (uint32_t)(base_kb << 10) & 0x3F8000u, sis_tq_size_bit = size, sis_tq_threshold = thr;
+            sis_3d_tq_split = split & 3;
+            DGL_WARN("DGL-WARN sis6326: Turbo Queue split %d, base %06lx, SR3D D7 %d, SR34 D0 %d (DGL_SIS6326_TQCFG)",
+                     split & 3, (unsigned long)sis_tq_base, size, thr);
+        }
+    }
     if (sis_3d_queue_mode != SIS_QM_POLL || sis_3d_queue_limit || sis_3d_tq || sis_3d_poll_gap)
         DGL_WARN("DGL-WARN sis6326: queue %s, limit %lu, Turbo Queue %s, poll gap %lu cycles (DGL_SIS6326_*)",
                  sis_3d_queue_mode == SIS_QM_SYNC ? "sync" : sis_3d_queue_mode == SIS_QM_DRAIN ? "drain" : "poll",

@@ -39,7 +39,7 @@ int sis_3d_span_fix = 1;
 int sis_3d_blend_raw;
 uint32_t sis_3d_last_primset, sis_3d_triangles, sis_3d_queue_waits;
 uint32_t sis_3d_queue_limit = 0u, sis_3d_queue_low = 0xFFFFu, sis_3d_queue_idle, sis_3d_poll_gap;
-int sis_3d_queue_mode = SIS_QM_POLL, sis_3d_idle_before_state, sis_3d_tex_cache = 2, sis_3d_tq;
+int sis_3d_queue_mode = SIS_QM_POLL, sis_3d_idle_before_state, sis_3d_tex_cache = 2, sis_3d_tq, sis_3d_tq_split = 3;
 static int tq_before_3d;                    /* (the Turbo Queue as sis_3d_begin found it, for sis_3d_end) */
 extern uint32_t sis_queue_credits;          /* (queue.c: room known free; a 2D command zeroes it) */
 
@@ -144,7 +144,7 @@ int sis_3d_begin(void)
     if (tq)
         (void)sis_tq(0);
     tq_before_3d = tq;
-    sis_tq_split = 3;                       /* (Utah-GLX's: 2D 4 KB, 3D 28 KB) */
+    sis_tq_split = sis_3d_tq_split;         /* (3, Utah-GLX's: 2D 4 KB, 3D 28 KB) */
     sis_sr_write(SIS_SR_3D, (uint8_t)(sis_sr_read(SIS_SR_3D) | 0x04));
     sis.d3 = 1;
     if (tq && sis_3d_tq)                    /* (off by default: the P3 lost triangles through it) */

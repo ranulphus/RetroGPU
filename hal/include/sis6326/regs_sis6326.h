@@ -36,6 +36,7 @@
 #define SIS_SR_FLIP_HI          0x32
 #define SIS_SR_MISC7            0x38    /* D[7:4]: the cursor's address bits 21:18 */
 #define SIS_SR_TQ_SPLIT         0x3C    /* D[1:0]: the queue's 2D/3D split (00: all 2D) */
+#define SIS_SR_TQ_THRESH        0x34    /* D0: the hardware command queue's threshold low (the P3's BIOS: set) */
 #define SIS_SR_TQ_SIZE          0x3D    /* D7: X.Org clears it on later revisions ("Queue is 30K") */
 
 /* The 2D engine (BAR1 + offset; the general register format) */

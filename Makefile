@@ -224,11 +224,13 @@ DJ_SRC_SISTRI := tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sis
 # SISRESET: an engine found stuck (docs/sis6326.md, "The stuck engine"): its state read, recover.c's steps tried in
 # turn until it reads idle, each logged; everything else put back as found.
 DJ_SRC_SISRESET := tests/sis6326/sisreset.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+# SISWC (SI6): the CPU's writes to the card's memory timed and checked, for GLOS's write-combining setting (VWC's twin)
+DJ_SRC_SISWC := tests/sis6326/siswc.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 # GLOS runs a DOS program that carries its window mark (GLOS-GLW in .data) in the system VM with the card's own VGA
 # ports; an unmarked one in an NDOS machine whose ports are virtual (GLOS API 2.22). The raw-register programs carry
 # it (tests/sis6326/sisrun.c, sisprobe.c, tests/rg/rgdev.c); glw-check says so of each.
 GLW_EXES := $(addprefix build/djgpp/,SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE SISMMIO.EXE \
-            SISRESET.EXE SISTRI0.EXE SISTRI.EXE RGDEV.EXE)
+            SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -ac GLOS-GLW $$f); echo "$$f GLOS-GLW x$$n"; [ $$n -gt 0 ] || exit 1; done
 .PHONY: glw-check
@@ -360,6 +362,7 @@ build/djgpp/SISMMIO.EXE: tests/sis6326/sismmio.c $(SIS_RUN)
 build/djgpp/SISTRI0.EXE: tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
 build/djgpp/SISTRI.EXE: tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
 build/djgpp/SISRESET.EXE: tests/sis6326/sisreset.c $(SIS_RUN)
+build/djgpp/SISWC.EXE: tests/sis6326/siswc.c $(SIS_RUN)
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a

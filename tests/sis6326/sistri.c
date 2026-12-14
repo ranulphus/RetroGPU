@@ -6,7 +6,7 @@
  * within tol steps of 5 bits), passing when no more than a fraction of the drawn pixels is off.
  *
  *   SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=32768|65535|65536] [zmul=F] [k=MIN,MAX] [low] [15] [notq]
- *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [clearmix] [cmframes=N] [heapcheck] [qmode=M] [qlimit=N] [tq3d]
+ *          [rawblend] [prset] [nofix] [glref] [texdiag] [texfmt] [tridiag] [mipdiag] [qdiag] [tqdiag] [clearmix] [cmframes=N] [heapcheck] [qmode=M] [qlimit=N] [tq3d]
  *          [save=CASE[,CASE...]|save=all] [savepfx=NAME]
  *
  *   n         triangles a case (60; the textured ones half)          only=CASE   that case alone
@@ -32,6 +32,9 @@
  *   mipdiag   only the level-of-detail checks (mip-nn, mip-nl, mip-ln, mip-ll: GL's mipmap filters): flat
  *             levels, the level (or the blend of two) each of 384 samples shows against the chip's rule (and
  *             OpenGL's), at 16 scales and 12 shapes (SISTRI-MIP lines: the pixels)
+ *   tqdiag    only the Turbo Queue's settings (SI6): where its overflow lands in video memory, and Gouraud cells and
+ *             mip-nn's screen with bursts that spill into it, under each split, base, size and gating (SISTRI-TQF,
+ *             SISTRI-TQ lines)
  *   qdiag     only the queue check: small triangles (mip-nn's screen, the state before each, Gouraud cells)
  *             under each queue discipline, the Turbo Queue on and off, the textures low, the cache off
  *             (SISTRI-Q lines: CRC, the wrong pixels by kind, the time); passes when the layer's default draws
@@ -79,7 +82,7 @@
 
 static uint32_t zoff = 1 * MB, toff = 6 * MB;   /* (Z low: the 3D engine's Z wraps at 4 MB; textures high) */
 static int pitch, bpp = 16, low, ntri = 60, fog_inverted = -1, mode_texdiag, mode_texfmt, mode_tridiag, prset;
-static int mode_mipdiag, mode_clearmix, mode_heapcheck, cm_frames = 2000;
+static int mode_mipdiag, mode_clearmix, mode_heapcheck, mode_tqdiag, cm_frames = 2000;
 static const char *save_list;           /* save=CASE[,CASE...]: those cases' frames as <savepfx>nn.PPM */
 static const char *save_pfx = "SISF";   /* savepfx=: up to 6 characters (the numbers go on past files there) */
 static int mode_qdiag;
@@ -1187,6 +1190,198 @@ static void qdiag(void)
     sis_3d_texture(NULL);
 }
 
+/* ---- tqdiag (SI6): where the Turbo Queue's overflow goes, and whether any of its settings draws 3D right. With the
+ * Turbo Queue off the engine's FIFO holds one triangle, so the CPU can't run ahead of a large one (SI6's profile:
+ * the chip idle ~30% of Canyon's frame); with it on, qdiag lost triangles whenever more than ~64 units were in it
+ * (SI2). For each setting (the split, the base, SR3D D7, SR34 D0's threshold), in turn:
+ *   - the overflow found: two screen-sized trilinear triangles keep the engine busy while up to 1024 writes of
+ *     TEXBORDER, each its own marked value, go in behind them; then all of video memory is searched for the marks
+ *     (SISTRI-TQF: how many, where, the dwords around the first: the queue's entries in memory, if that is where
+ *     they went);
+ *   - Gouraud cells and mip-nn's screen drawn by drain-256 (bursts from idle that spill into it) and poll (to the
+ *     queue's last unit), twice each, against the Turbo Queue off's sync frames (SISTRI-TQ).
+ * The riskiest setting (SR3D D7 set: X.Org's "62K" of the 530) last; a stuck engine ends it. Passes when the engine
+ * never stuck: the lines are the result. */
+#define TQ_MARK 0x5A5A0000u
+static uint32_t tq_scan(uint32_t mark, uint32_t *first, uint32_t *last, uint32_t *in_order, int show)
+{
+    const uint32_t top = low ? SIS6326_LOW_BYTES : sis.fb_bytes;
+    uint32_t off, n = 0, prev = 0;
+    *first = *last = 0, *in_order = 1;
+    for (off = 0; off < top; off += 4) {
+        const uint32_t v = *(volatile uint32_t *)(sis.fb + off);
+        if ((v & 0xFFFFF000u) != mark)
+            continue;
+        if (!n++) {
+            *first = off;
+            if (show) {
+                const uint32_t a = off >= 16 ? off - 16 : 0;
+                const volatile uint32_t *d = (const volatile uint32_t *)(sis.fb + a);
+                hx_log("SISTRI-TQF the first at %06lx: %06lx: %08lx %08lx %08lx %08lx | %08lx %08lx %08lx %08lx %08lx "
+                       "%08lx", (unsigned long)off, (unsigned long)a, (unsigned long)d[0], (unsigned long)d[1],
+                       (unsigned long)d[2], (unsigned long)d[3], (unsigned long)d[4], (unsigned long)d[5],
+                       (unsigned long)d[6], (unsigned long)d[7], (unsigned long)d[8], (unsigned long)d[9]);
+            }
+        } else if ((v & 0xFFFu) <= prev)
+            *in_order = 0;
+        prev = v & 0xFFFu;
+        *last = off;
+    }
+    return n;
+}
+
+static void tq_find(const char *name, int idx)
+{
+    static const float big[2][3][2] = { { { 0, 0 }, { 640, 0 }, { 0, 480 } }, { { 640, 0 }, { 640, 480 }, { 0, 480 } } };
+    const uint32_t mark = TQ_MARK | (uint32_t)(idx & 15) << 12;
+    uint32_t before, first, last, ordered, n, room0, room1, room2, i, t0, t_idle;
+    int h, j;
+    before = tq_scan(mark, &first, &last, &ordered, 0);
+    room0 = SIS_3D_STATUS_FREE(sis_3d_status());
+    clear();
+    mip_tex.min_filter = SIS_MIN_LINEAR_MIP_LINEAR;
+    sis_3d_texture(&mip_tex);
+    for (h = 0; h < 2; h++) {
+        sis_vertex v[3];
+        for (j = 0; j < 3; j++) {
+            memset(&v[j], 0, sizeof v[j]);
+            v[j].x = big[h][j][0], v[j].y = big[h][j][1], v[j].z = 0.5f, v[j].w = 1;
+            v[j].argb = 0xFFFFFFFFu, v[j].fs = 0xFF000000u;
+            v[j].u = big[h][j][0] / 16.0f, v[j].v = big[h][j][1] / 16.0f;     /* (8 texels a pixel: level 3) */
+        }
+        if (sis_tri(&v[0], &v[1], &v[2]) < 0)
+            return;
+    }
+    room1 = SIS_3D_STATUS_FREE(sis_3d_status());
+    n = room1 > 72u ? room1 - 64u : 8u;     /* (never more than the room it says: a full queue holds the bus) */
+    if (n > 1024u)
+        n = 1024u;
+    for (i = 0; i < n; i++)
+        sis_wr32(SIS_3D_TEXBORDER, mark | i);
+    room2 = SIS_3D_STATUS_FREE(sis_3d_status());
+    t0 = sys_time_us();
+    if (sis_sync(2000000) < 0) {
+        hx_log("SISTRI-TQF %s: the engine never went idle after the burst (%s)", name, sis_dead_why);
+        return;
+    }
+    t_idle = sys_time_us() - t0;
+    i = tq_scan(mark, &first, &last, &ordered, 1);
+    hx_log("SISTRI-TQF %s: room %lu idle, %lu after the two triangles, %lu after %lu marked writes; idle %lu us "
+           "later; marks in memory %lu (before %lu), %06lx..%06lx, %s; sr2c=%02x sr3c=%02x sr3d=%02x sr0b=%02x "
+           "sr27=%02x sr34=%02x", name, (unsigned long)room0, (unsigned long)room1, (unsigned long)room2, (unsigned long)n,
+           (unsigned long)t_idle, (unsigned long)i, (unsigned long)before, (unsigned long)first, (unsigned long)last,
+           ordered ? "in order" : "out of order", sis_sr_read(SIS_SR_TQ_BASE), sis_sr_read(SIS_SR_TQ_SPLIT),
+           sis_sr_read(SIS_SR_TQ_SIZE), sis_sr_read(SIS_SR_MISC1), sis_sr_read(SIS_SR_ENGINE),
+           sis_sr_read(SIS_SR_TQ_THRESH));
+    sis_3d_texture(NULL);
+}
+
+static void tqdiag(void)
+{
+    enum { MIP, GOURAUD };
+    static const struct { const char *name; int split; uint32_t base; int size, thr; } c[] = {
+        { "tq", 3, SIS_TQ_OFF, -1, -1 },            /* (SI2's: Utah-GLX's split, X.Org's place and size) */
+        { "tq-base-3.5mb", 3, 0x380000u, -1, -1 },
+        { "tq-thr0", 3, SIS_TQ_OFF, -1, 0 },        /* (SR34 D0 clear: the BIOS sets the low threshold) */
+        { "tq-split2", 2, SIS_TQ_OFF, -1, -1 },
+        { "tq-split1", 1, SIS_TQ_OFF, -1, -1 },
+        { "tq-split0", 0, SIS_TQ_OFF, -1, -1 },
+        { "tq-62k", 3, SIS_TQ_OFF, 1, -1 } };
+    static const struct { const char *name; int kind, mode; uint32_t limit; } d[] = {
+        { "gouraud-drain-256", GOURAUD, SIS_QM_DRAIN, 256 }, { "gouraud-poll", GOURAUD, SIS_QM_POLL, 0 },
+        { "mip-drain-256", MIP, SIS_QM_DRAIN, 256 }, { "mip-poll", MIP, SIS_QM_POLL, 0 },
+        { "mip-poll-128", MIP, SIS_QM_POLL, 128 } };
+    const int keep_mode = sis_3d_queue_mode, keep_split = sis_tq_split;
+    const uint32_t keep_limit = sis_3d_queue_limit;
+    uint16_t *truth[2] = { NULL, NULL }, *row;
+    char good[400] = "", bad[400] = "";
+    int ng = 0, nb = 0, k, m, r, x, y;
+    if (!(truth[0] = malloc((size_t)W * H * 2)) || !(truth[1] = malloc((size_t)W * H * 2)) ||
+        !(row = malloc((size_t)W * 2))) {
+        hx_test("tqdiag", 0, "no memory");
+        return;
+    }
+    if (mip_levels(toff) < 0) {
+        hx_test("tqdiag", 0, "the levels couldn't be written");
+        return;
+    }
+    (void)sis_sync(2000000);
+    if (sis.tq)
+        (void)sis_tq(0);
+    for (k = 0; k < 2 && !sis_dead; k++) {      /* (the truths: the Turbo Queue off, idle after each triangle) */
+        sis_3d_queue_mode = SIS_QM_SYNC, sis_3d_queue_limit = 0;
+        if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, k == MIP ? 0 : 2, QBG) < 0)
+            break;
+        (void)sis_sync(2000000);
+        for (y = 0; y < H; y++)
+            for (x = 0; x < W; x++)
+                truth[k][(size_t)y * W + x] = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+    }
+    sisrun_step("tqdiag: the Turbo Queue off, a burst behind two big triangles (the FIFO alone)");
+    tq_find("off", 0);
+    for (k = 0; k < (int)(sizeof c / sizeof c[0]) && !sis_dead; k++) {
+        long worst = 0;
+        sisrun_step("tqdiag %s: split %d, base %06lx, SR3D D7 %d, SR34 D0 %d", c[k].name, c[k].split,
+                    (unsigned long)c[k].base, c[k].size, c[k].thr);
+        sis_tq_split = c[k].split, sis_tq_base = c[k].base, sis_tq_size_bit = c[k].size, sis_tq_threshold = c[k].thr;
+        (void)sis_sync(2000000);
+        if (sis_tq(1) < 0)
+            break;
+        (void)sis_sync(2000000);
+        sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
+        sis_3d_queue_mode = SIS_QM_POLL, sis_3d_queue_limit = 0;
+        tq_find(c[k].name, k + 1);
+        for (m = 0; m < (int)(sizeof d / sizeof d[0]) && !sis_dead; m++)
+            for (r = 0; r < 2 && !sis_dead; r++) {
+                const uint32_t waits = sis_3d_queue_waits;
+                long differ = 0, grey = 0;
+                uint32_t t0;
+                sis_3d_queue_mode = d[m].mode, sis_3d_queue_limit = d[m].limit, sis_3d_queue_low = 0xFFFFu;
+                t0 = sys_time_us();
+                if (mip_screen(SIS_MIN_NEAREST_MIP_NEAREST, d[m].kind == MIP ? 0 : 2, QBG) < 0)
+                    break;
+                (void)sis_sync(2000000);
+                t0 = sys_time_us() - t0;
+                for (y = 0; y < H; y++) {
+                    const uint16_t *t = truth[d[m].kind] + (size_t)y * W;
+                    for (x = 0; x < W; x++)
+                        row[x] = *(volatile uint16_t *)(sis.fb + (uint32_t)y * pitch + (uint32_t)x * 2);
+                    for (x = 0; x < W; x++)
+                        if (row[x] != t[x])
+                            differ++, grey += row[x] == QBG;
+                }
+                hx_log("SISTRI-TQ %s %s %d: %ld pixels unlike the sync frame (grey %ld), %lu queue waits, least room "
+                       "%lu, %lu us", c[k].name, d[m].name, r + 1, differ, grey,
+                       (unsigned long)(sis_3d_queue_waits - waits), (unsigned long)sis_3d_queue_low,
+                       (unsigned long)t0);
+                if (differ > worst)
+                    worst = differ;
+            }
+        sis_3d_queue_mode = SIS_QM_POLL, sis_3d_queue_limit = 0;
+        (void)sis_sync(2000000);
+        (void)sis_tq(0);
+        if (c[k].thr >= 0)                  /* (SR34 as found again) */
+            sis_sr_write(SIS_SR_TQ_THRESH, sis_found_sr[SIS_SR_TQ_THRESH]);
+        if (c[k].size >= 0)
+            sis_sr_write(SIS_SR_TQ_SIZE, sis_found_sr[SIS_SR_TQ_SIZE]);
+        sis_tq_split = keep_split, sis_tq_base = SIS_TQ_OFF, sis_tq_size_bit = -1, sis_tq_threshold = -1;
+        sis_3d_queue_idle = SIS_3D_STATUS_FREE(sis_3d_status());
+        sis_3d_texture(NULL);
+        if (sis_dead)
+            nb += snprintf(bad + nb, sizeof bad - (size_t)nb, " %s:stuck", c[k].name);
+        else if (worst) {
+            if (nb < (int)sizeof bad - 40)
+                nb += snprintf(bad + nb, sizeof bad - (size_t)nb, " %s:%ld", c[k].name, worst);
+        } else if (ng < (int)sizeof good - 30)
+            ng += snprintf(good + ng, sizeof good - (size_t)ng, " %s", c[k].name);
+    }
+    sis_3d_queue_mode = keep_mode, sis_3d_queue_limit = keep_limit;
+    hx_test("tqdiag", !sis_dead, "%s; right every time:%s; wrong (most pixels):%s",
+            sis_dead ? sis_dead_why : "the engine never stuck", ng ? good : " none", nb ? bad : " none");
+    free(truth[0]), free(truth[1]), free(row);
+    sis_3d_texture(NULL);
+}
+
 /* ---- heapcheck: textures into the upper 4 MB the way DOS-GL's back end writes them (sis_tex_load: the CPU through
  * the 8 MB window; no texture goes through the 2D engine, which wraps at 4 MB: SIS8MB), each at an address whose
  * low-4 MB twin (4 MB down) holds a known pattern first: the twin unchanged and the texture read back right. The
@@ -1370,6 +1565,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "tridiag")) mode_tridiag = 1;
         else if (!strcmp(argv[i], "mipdiag")) mode_mipdiag = 1;
         else if (!strcmp(argv[i], "qdiag")) mode_qdiag = 1;
+        else if (!strcmp(argv[i], "tqdiag")) mode_tqdiag = 1;
         else if (!strcmp(argv[i], "clearmix")) mode_clearmix = 1;
         else if (!strcmp(argv[i], "heapcheck")) mode_heapcheck = 1;
         else if (!strncmp(argv[i], "cmframes=", 9)) cm_frames = atoi(argv[i] + 9);
@@ -1393,7 +1589,7 @@ int main(int argc, char **argv)
            low ? "low (1 MB, 2 MB)" : "Z low (1 MB), textures high (6 MB)", sis_tq_wanted ? "on" : "off",
            sis_3d_blend_raw ? ", raw blend codes" : "", mode_texdiag ? "; texdiag" : "", mode_texfmt ? "; texfmt" : "",
            mode_tridiag ? "; tridiag" : "", mode_mipdiag ? "; mipdiag" : "",
-           mode_qdiag ? "; qdiag" : mode_clearmix ? "; clearmix" : "",
+           mode_qdiag ? "; qdiag" : mode_tqdiag ? "; tqdiag" : mode_clearmix ? "; clearmix" : "",
            save_list ? "; save=" : "", save_list ? save_list : "", sis_3d_queue_mode,
            (unsigned long)sis_3d_queue_limit, sis_3d_tq);
     if (low)
@@ -1428,9 +1624,12 @@ int main(int argc, char **argv)
         sis_3d_extra_enables(SIS_EN_PRSET);
     sis_3d_target(0, pitch, bpp, W, H);
     sis_3d_zbuf(zoff, pitch);
-    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix || mode_heapcheck) {
+    if (mode_texdiag || mode_texfmt || mode_tridiag || mode_mipdiag || mode_qdiag || mode_clearmix || mode_heapcheck ||
+        mode_tqdiag) {
         if (mode_heapcheck)
             heapcheck();
+        if (mode_tqdiag && !sis_dead)
+            tqdiag();
         if (mode_clearmix && !sis_dead)
             clearmix();
         if (mode_qdiag && !sis_dead)

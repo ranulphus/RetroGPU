@@ -175,6 +175,11 @@ extern sis_engine_state sis_stuck_state;
 int  sis_tq(int on);                /* on: SR2C = SIS_TQ_OFF / 32 KB, SR3C's split, SR27 D7; after an idle wait */
 extern int sis_tq_split;            /* SR3C D[1:0] the queue's 2D/3D split: 0 all 2D (X.Org's), 3 2D 4 KB and 3D
                                        28 KB (Utah-GLX's; sis_3d_begin sets it) */
+/* SI6's Turbo Queue trials (SISTRI tqdiag; DGL_SIS6326_TQCFG): its base (SIS_TQ_OFF by default; a multiple of 32 KB
+ * under 4 MB), SR3D D7 (-1 X.Org's rule: clear on the revisions it lists; 0 clear; 1 set) and SR34 D0, the data
+ * sheet's "hardware command queue threshold low" (-1 as found: the P3's BIOS sets it; 0 clear; 1 set) */
+extern uint32_t sis_tq_base;
+extern int sis_tq_size_bit, sis_tq_threshold;
 int  sis_idle(void);                /* 1: the engine is idle now (82AA D14 clear, 8284 D31 clear while an expansion
                                        of ours is out; with 3D on, TSTATUS D1 set) */
 int  sis_busy_now(void);            /* (its opposite, read once: queue.c's rule) */
@@ -357,6 +362,7 @@ extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
  * time stamp counter's; DJGPP builds) before TSTATUS is read again. */
 enum { SIS_QM_POLL, SIS_QM_DRAIN, SIS_QM_SYNC };
 extern int sis_3d_queue_mode, sis_3d_idle_before_state, sis_3d_tex_cache, sis_3d_tq;
+extern int sis_3d_tq_split;             /* the split sis_3d_begin sets (3: Utah-GLX's) */
 extern uint32_t sis_3d_queue_limit, sis_3d_queue_low, sis_3d_queue_idle, sis_3d_poll_gap;
 
 /* tex.c: textures in video memory as Utah-GLX laid them out: each level linear, rows at their pitch (the row's

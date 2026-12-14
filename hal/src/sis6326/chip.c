@@ -25,7 +25,7 @@ static int fast_on;                 /* SR2F D4 set by sis_set_start_fast */
  * after SR30/31 since it latches them) */
 static const uint8_t restore_list[] = {
     0x07,                                   /* (SR07 D2: the DAC's palette for direct colour, sis_gamma_ramp) */
-    SIS_SR_ENGINE, SIS_SR_TQ_BASE, SIS_SR_TQ_SPLIT, SIS_SR_TQ_SIZE, SIS_SR_MISC1, SIS_SR_LFB_BASE, SIS_SR_LFB_CTRL,
+    SIS_SR_ENGINE, SIS_SR_TQ_BASE, SIS_SR_TQ_SPLIT, SIS_SR_TQ_SIZE, SIS_SR_TQ_THRESH, SIS_SR_MISC1, SIS_SR_LFB_BASE, SIS_SR_LFB_CTRL,
     SIS_SR_GFX_MODE, SIS_SR_CRT_OVERFLOW, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
     SIS_SR_MISC7, SIS_SR_FB_SIZE, SIS_SR_FLIP_LO, SIS_SR_FLIP_MID, SIS_SR_FLIP_HI, SIS_SR_3D
 };

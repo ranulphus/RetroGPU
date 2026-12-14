@@ -140,15 +140,21 @@ static int queue_30k(uint8_t rev)
     return 0;
 }
 
+uint32_t sis_tq_base = SIS_TQ_OFF;
+int sis_tq_size_bit = -1, sis_tq_threshold = -1;
+
 int sis_tq(int on)
 {
     if (sis.mmio && !sis_dead && wait_idle(SIS_WAIT_US, "before the Turbo Queue changed") < 0 && on)
         return -1;
     if (on) {
-        sis_sr_write(SIS_SR_TQ_BASE, (uint8_t)(SIS_TQ_OFF >> 15));
+        const int size = sis_tq_size_bit >= 0 ? sis_tq_size_bit : queue_30k(sis.revision) ? 0 : -1;
+        sis_sr_write(SIS_SR_TQ_BASE, (uint8_t)((sis_tq_base >> 15) & 0x7F));
         sis_sr_write(SIS_SR_TQ_SPLIT, (uint8_t)((sis_sr_read(SIS_SR_TQ_SPLIT) & 0xFC) | (sis_tq_split & 3)));
-        if (queue_30k(sis.revision))
-            sis_sr_write(SIS_SR_TQ_SIZE, (uint8_t)(sis_sr_read(SIS_SR_TQ_SIZE) & 0x7F));
+        if (size >= 0)
+            sis_sr_write(SIS_SR_TQ_SIZE, (uint8_t)((sis_sr_read(SIS_SR_TQ_SIZE) & 0x7F) | (size ? 0x80 : 0)));
+        if (sis_tq_threshold >= 0)
+            sis_sr_write(SIS_SR_TQ_THRESH, (uint8_t)((sis_sr_read(SIS_SR_TQ_THRESH) & ~0x01) | (sis_tq_threshold ? 1 : 0)));
         sis_sr_write(SIS_SR_ENGINE, (uint8_t)(sis_sr_read(SIS_SR_ENGINE) | 0xC0));
         sis.tq = 1;
     } else {
