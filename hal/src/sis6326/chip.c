@@ -19,6 +19,7 @@ int sis_restore_ok;
 char sis_restore_why[160];
 
 static int kept;                    /* the found registers read (sis_map), to be put back (sis_unmap) */
+static int sr07_before_text = -1;   /* SR07 as read back just before the text mode's set (sis_text_mode), or -1 */
 static int fast_on;                 /* SR2F D4 set by sis_set_start_fast */
 
 /* The registers the layer may change, put back at sis_unmap in this order (the queue and the engine first, SR32
@@ -417,7 +418,8 @@ void sis_unmap(void)
     sis_restore_ok = 1;
     *w = 0;
     for (i = 0; i < sizeof restore_list; i++) {
-        const uint8_t r = restore_list[i], v = sis_sr_read(r);
+        const uint8_t r = restore_list[i];
+        const uint8_t v = r == 0x07 && sr07_before_text >= 0 ? (uint8_t)sr07_before_text : sis_sr_read(r);
         if (v != sis_found_sr[r]) {
             if (sis_restore_ok)
                 say(w, (int)sizeof sis_restore_why, "SR%02X %02x, found %02x", (unsigned long)r, (unsigned long)v,
@@ -433,6 +435,7 @@ void sis_unmap(void)
         sis_restore_ok = 0;
     }
     kept = 0;
+    sr07_before_text = -1;
     sis_release();                          /* (last: the registers were put back through the card's own ports) */
 }
 
@@ -642,6 +645,13 @@ void sis_text_mode(void)
     if (sis.upper)
         sis_sr_write(SIS_SR_LFB_CTRL, sis_mode_sr21);
     sis.upper = 0;
+    /* SR07 (whose D2 sis_gamma_ramp clears) put back and read back before the text mode is set: in a GLOS machine
+       the VGA ports stop being the card's once its program's text mode is set (they read 0, writes go nowhere: GLOS,
+       2026-12-14), so sis_unmap's read-back after it would see 00 */
+    if (kept) {
+        sis_sr_write(0x07, sis_found_sr[0x07]);
+        sr07_before_text = sis_sr_read(0x07);
+    }
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     bios_int10(&r);
