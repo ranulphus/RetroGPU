@@ -4,7 +4,7 @@
  * hasn't yet counted it at 0x46C: 3 to 5 times a minute of tight reading in
  * 86Box, and a HAL wait's (uint32_t)(now - start) then reads as 71 minutes.
  * The port's clock is the CPU's time-stamp counter where there is one (its
- * rate measured at the first reading, against the PIT or by the BIOS tick:
+ * rate measured at sys_clock_start, against the PIT or by the BIOS tick:
  * mga/tscclock.h; DGL_CLOCK=ticks takes the second), else
  * uclock() held over those steps. S seconds (60) by the BIOS tick of raw
  * uclock(), then S of sys_time_us() and sys_time_ns(), each read alone as a
@@ -51,7 +51,8 @@ int main(int argc, char **argv)
             said = t;
         }
     } while (t - t0 < ticks);
-    us_last = sys_time_us();                    /* (the first reading measures the TSC's rate) */
+    sys_clock_start();                          /* (the TSC's rate measured, as DOS-GL's init does) */
+    us_last = sys_time_us();
     ns_last = sys_time_ns();
     name = sys_clock_name(&khz);
     for (i = 0; name[i] && i + 1 < sizeof source; i++)

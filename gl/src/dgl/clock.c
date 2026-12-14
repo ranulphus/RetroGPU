@@ -1,9 +1,9 @@
 /* clock.c - DOS-GL's clock for programs (v1.11, dosgl.h: dglTimeNS, dglClockSource) and its DGL-CLOCK line.
  *
  * The clock is the HAL's (hal/port/djgpp.c, mga/tscclock.h): the CPU's time-stamp counter where there is one, its
- * rate measured at the first reading (against the PIT, or by the BIOS tick where the PIT jitters: a GLOS machine);
- * uclock() otherwise. SDL's DOS timer reads it for SDL_GetTicks and its waits (gl/tools/sdl/patches/0017), so that
- * neither reads the PIT, whose ports trap in a GLOS machine.
+ * rate measured when DOS-GL starts it (dgl_clock_start: against the PIT, or by the BIOS tick where the PIT jitters: a
+ * GLOS machine); uclock() before that and otherwise. SDL's DOS timer reads it for SDL_GetTicks and its waits
+ * (gl/tools/sdl/patches/0017), so that neither reads the PIT, whose ports trap in a GLOS machine, once DOS-GL started.
  *
  * This file is the archive's last member (gl/Makefile, DGL_LAST), after the HAL's port, and its code and strings are
  * in sections of their own (DJGPP's strings are .text's otherwise): with the clock's, they go after all the drawing
@@ -45,13 +45,14 @@ CLOCK_TEXT static int clock_busy(void)
     return rg_lock.on && rg_lock.quiet && !*rg_lock.quiet;
 }
 
-/* At dglEnumModes and dglInit (dgl_glos_want, their first step), before a GLOS window or a device takes the lock: the clock's first reading, which
- * measures the counter's rate (110 ms to 2.4 s), here and not in the window's first engine wait inside the lock (a
- * saver's preview, STARS.SCR /P, was killed by GLOS's watchdog: 2026-12-14). */
+/* At dglEnumModes and dglInit (dgl_glos_want, their first step), before a GLOS window or a device takes the lock: the
+ * counter's rate measured (110 ms to 2.4 s; once a run), here and never at a reading such as the window's first engine
+ * wait inside the lock (a saver's preview, STARS.SCR /P, was killed by GLOS's watchdog: 2026-12-14). Readings before
+ * (SDL's timer from SDL_Init) are uclock()'s, and the counter's clock goes on from them. */
 CLOCK_TEXT void dgl_clock_start(void)
 {
     sys_clock_busy = clock_busy;
-    (void)sys_time_ns();
+    sys_clock_start();
 }
 
 CLOCK_TEXT void dgl_log_clock(void)

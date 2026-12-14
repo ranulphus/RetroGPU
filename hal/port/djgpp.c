@@ -352,13 +352,15 @@ int sys_cache_query(uint32_t lin, uint32_t bytes)
  *
  * uclock() latches and reads the PIT; in GLOS's machines each of its three port accesses traps, and DOS-GL reads its
  * clock in every engine wait, the swap and the statistics, SDL's timer through dglTimeNS. So the TSC
- * (mga/tscclock.h): its rate measured at the first reading, then read alone. The quick route against uclock() (110 to
+ * (mga/tscclock.h): its rate measured once, when the program asks (sys_clock_start: DOS-GL's dglEnumModes and dglInit,
+ * Glide's grGlideInit), then read alone; until then, and in a program that never asks (the HAL's own, GLOS's GPUTEST),
+ * uclock()'s clock, as before. Never at a reading: a program's first may be inside a lock nothing may hold up (a GLOS
+ * app's engine wait inside its GPU lock: GLOS's watchdog ends it after 500 ms). The quick route against uclock() (110 to
  * 170 ms: three samples a BIOS tick apart); where that never holds together (a GLOS machine's virtual PIT), the tick
  * route on the BIOS tick alone (about 0.9 s: 8 ticks and 8 more), and in a GLOS machine at once (GLOS's SYS STAT
  * names the machine: glos_machine; plain DOS and the system VM ask the quick route first). Without a TSC (the 486s),
- * with RDTSC faulting (CR4.TSD), with neither route holding, or with DGL_CLOCK=uclock: uclock(), as before. Never
- * measured while sys_clock_busy says a lock nothing may hold up is held (GLOS's GPU lock: DOS-GL measures at dglInit,
- * before its window takes it; a reading meanwhile is uclock's), the watch's measures neither.
+ * with RDTSC faulting (CR4.TSD), with neither route holding, or with DGL_CLOCK=uclock: uclock(), as before. Nor
+ * while sys_clock_busy says such a lock is held (DOS-GL's: GLOS's GPU lock in use), the watch's measures neither.
  * DGL_CLOCK=tsc: the TSC without the watch; DGL_CLOCK=ticks: the tick route alone (tests, and machines).
  *
  * The watch: every 2 s of counts, a look at the BIOS tick (0x46C, memory: no trap) against the counter since the
@@ -378,7 +380,7 @@ enum { NM_TSC, NM_UC_ENV, NM_UC_NONE, NM_UC_FAULTS, NM_UC_REFUSED, NM_UC_BACK, N
 static const char clk_names[][40] CLK_RO = {
     "tsc", "uclock (DGL_CLOCK=uclock)", "uclock (no TSC)", "uclock (RDTSC faults)",
     "uclock (the TSC's rate not measured)", "uclock (the TSC went back)", "uclock (the TSC ran slow)",
-    "uclock (the TSC not measured yet)"
+    "uclock (the TSC not asked for)"
 };
 static const char clk_more[][32] CLK_RO = { " (ticks)", " (measured again)", " (DGL_CLOCK=tsc: not watched)",
                                             " (ticks, machine %u)" };
@@ -615,21 +617,19 @@ static CLK_COLD void clk_look(void)
     clk.watch_tick = bios_tick();
 }
 
-/* What the readings below leave to here: the start (not while busy: uclock's reading meanwhile), a look. */
-static CLK_COLD void clk_service(void)
+/* The program's moment to measure (sys.h): once, and not while busy. */
+CLK_COLD void sys_clock_start(void)
 {
-    if (clk.mode == CLK_START) {
-        if (!clk_busy())
-            clk_start();
-    } else if (clk.mode == CLK_TSC) {
-        clk_look();
-    }
+    if (clk.mode == CLK_START && !clk_busy())
+        clk_start();
 }
 
+/* What the readings below leave to here: the watch's look (before sys_clock_start, and after uclock() took over, a
+ * reading is uclock's). */
 static CLK_COLD uint32_t clk_slow_us(void)
 {
-    if (clk.mode != CLK_UCLOCK)
-        clk_service();
+    if (clk.mode == CLK_TSC)
+        clk_look();
     if (clk.mode != CLK_TSC)
         return uclock_us() + clk.uc_us;
     return clk.base_us + (uint32_t)tsc_to_us(rd_tsc() - clk.base_tsc, clk.mult_us);
@@ -637,8 +637,8 @@ static CLK_COLD uint32_t clk_slow_us(void)
 
 static CLK_COLD uint64_t clk_slow_ns(void)
 {
-    if (clk.mode != CLK_UCLOCK)
-        clk_service();
+    if (clk.mode == CLK_TSC)
+        clk_look();
     if (clk.mode != CLK_TSC) {
         (void)uclock_us();
         return tsc_pit_to_ns((uint64_t)uc_last) + clk.uc_ns;
@@ -666,8 +666,6 @@ CLK_TEXT uint64_t sys_time_ns(void)
  * again)" after the watch's, and DGL_CLOCK=tsc's; or uclock and why. */
 CLK_COLD const char *sys_clock_name(uint32_t *khz)
 {
-    if (clk.mode == CLK_START)
-        (void)sys_time_us();
     if (khz)
         *khz = clk.mode == CLK_TSC ? (uint32_t)((clk.hz + 500u) / 1000u) : UCLOCKS_PER_SEC / 1000u;
     strcpy(clk.text, clk_names[clk.mode == CLK_START ? NM_UC_NOTYET : clk.name]);

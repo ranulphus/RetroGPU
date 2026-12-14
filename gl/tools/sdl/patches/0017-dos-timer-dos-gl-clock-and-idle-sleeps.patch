@@ -131,10 +131,10 @@ index 551c27d..63e7528 100644
 +#endif
 +
 +/* With DOS-GL (1.11 or later), its clock: the CPU's time-stamp counter on a
-+   Pentium or later, its rate measured once against the PIT when first read
-+   (DGL_CLOCK=uclock or tsc chooses; dglClockSource says which), uclock()
-+   on a 486. uclock() latches and reads the PIT: three port accesses each
-+   time, and under a virtual machine monitor each one traps (in a GLOS
++   Pentium or later from DOS-GL's start (dglEnumModes, dglInit: its rate
++   measured once), uclock()'s before that and on a 486 (DGL_CLOCK=uclock or
++   tsc chooses; dglClockSource says which). uclock() latches and reads the
++   PIT: three port accesses each time, and under a VMM each traps (in a GLOS
 +   machine they were most of what a machine added to a game: SDL_GetTicks at
 +   every event pump, the waits polling it). The counter is read without a
 +   trap, and it is the clock DOS-GL times its own work by (DGL_STATS). */

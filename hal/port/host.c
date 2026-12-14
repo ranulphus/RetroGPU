@@ -104,6 +104,7 @@ uint64_t sys_time_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
 int (*sys_clock_busy)(void);             /* (nothing to measure here) */
+void sys_clock_start(void) {}
 const char *sys_clock_name(uint32_t *khz)
 {
     if (khz)
