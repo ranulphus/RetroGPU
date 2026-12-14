@@ -1,0 +1,35 @@
+DOS Sound Blaster: no 10 ms yield while the ring holds less than two chunks
+
+WaitDevice also yields once 10 ms have passed since the last yield (0006), so
+that mixing slower than playback still lets the main thread run. At a stream's
+start the last yield is long past: the audio thread mixed one chunk, yielded on
+that rule, and a game's main thread then kept the CPU for a frame or more while
+the card played that chunk, so the next DMA half played silence (an underrun at
+every start: gl's SDLBEEP --busy 37 counted 1 of 100 chunks, 2026-12-14). The
+rule now waits until two chunks are queued: the card has the next half ready
+before the main thread gets its turn.
+
+diff --git a/src/audio/dos/SDL_dosaudio_sb.c b/src/audio/dos/SDL_dosaudio_sb.c
+index 1ed8e0c..179b0c4 100644
+--- a/src/audio/dos/SDL_dosaudio_sb.c
++++ b/src/audio/dos/SDL_dosaudio_sb.c
+@@ -177,12 +177,18 @@ static void SoundBlasterIRQHandler_End(void) {}
+ // mixing while there is room, and yield when the ring is full. Mixing that
+ // is slower than playback would never fill it, so also yield once 10 ms
+ // have passed since the last yield: the main thread must keep running.
++// Not while the ring holds less than two chunks, though: the card is
++// playing one half and the main thread may then keep the CPU for a frame
++// or more, so the next half would play silence. (The stream's first turn
++// mixed one chunk and yielded on this rule, its last yield long past: the
++// second chunk came a frame late, an underrun at every start.)
+ static bool DOSSOUNDBLASTER_WaitDevice(SDL_AudioDevice *device)
+ {
+     struct SDL_PrivateAudioData *hidden = device->hidden;
+     const int size = hidden->ring_size;
+ 
+-    if (SDL_GetTicksNS() - hidden->last_yield_ns >= SDL_MS_TO_NS(10)) {
++    if (hidden->ring_write - isr_ring_read >= 2 * hidden->chunk_size &&
++        SDL_GetTicksNS() - hidden->last_yield_ns >= SDL_MS_TO_NS(10)) {
+         DOS_Yield();
+         hidden->last_yield_ns = SDL_GetTicksNS();
+     }
