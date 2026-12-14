@@ -11,7 +11,9 @@
  * const: DJGPP puts read-only data in .text), kept by `used`. Under GLOS (API 2.22) an unmarked DOS program runs in
  * an NDOS machine whose VGA ports (3C4/3C5...) are virtual until it goes full-screen (the P3: SISTRI read SR0C as 0
  * there and sized the card at 1 MB); a marked one runs in the system VM with the card's own. */
+#ifndef SISRUN_NO_GLW                   /* (SISWCM: SISWC in a machine, for GLOS's write-combining there) */
 __attribute__((used)) char __sis_glw_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
+#endif
 
 const char *sisrun_prog = "SIS";
 static int nstep;

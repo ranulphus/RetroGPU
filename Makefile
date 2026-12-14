@@ -226,6 +226,8 @@ DJ_SRC_SISTRI := tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sis
 DJ_SRC_SISRESET := tests/sis6326/sisreset.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
 # SISWC (SI6): the CPU's writes to the card's memory timed and checked, for GLOS's write-combining setting (VWC's twin)
 DJ_SRC_SISWC := tests/sis6326/siswc.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+# (SISWCM: the same without GLOS's window mark, so GLOS runs it in a machine rather than the system VM)
+DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # GLOS runs a DOS program that carries its window mark (GLOS-GLW in .data) in the system VM with the card's own VGA
 # ports; an unmarked one in an NDOS machine whose ports are virtual (GLOS API 2.22). The raw-register programs carry
 # it (tests/sis6326/sisrun.c, sisprobe.c, tests/rg/rgdev.c); glw-check says so of each.
@@ -363,6 +365,8 @@ build/djgpp/SISTRI0.EXE: tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/si
 build/djgpp/SISTRI.EXE: tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
 build/djgpp/SISRESET.EXE: tests/sis6326/sisreset.c $(SIS_RUN)
 build/djgpp/SISWC.EXE: tests/sis6326/siswc.c $(SIS_RUN)
+build/djgpp/SISWCM.EXE: tests/sis6326/siswc.c $(SIS_RUN)
+build/djgpp/SISWCM.EXE: DJ_CFLAGS += -DSISRUN_NO_GLW
 build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
 build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
 build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
