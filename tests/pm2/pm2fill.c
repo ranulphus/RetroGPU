@@ -773,6 +773,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "soakparts=", 10)) soak_parts = argv[i] + 10;
         else if (!strncmp(argv[i], "soakidle=", 9)) soak_idle_ms = atoi(argv[i] + 9);
         else if (!strncmp(argv[i], "dma=", 4)) use_dma = atoi(argv[i] + 4);
+        else if (!strncmp(argv[i], "dmapoll=", 8)) pm2_dma_poll_us = (unsigned)atoi(argv[i] + 8);
         else if (!strncmp(argv[i], "heat=", 5)) heat_list = argv[i] + 5;
         else if (!strncmp(argv[i], "heatlimit=", 10)) heat_limit = atoi(argv[i] + 10);
         else if (!strncmp(argv[i], "heatwarm=", 9)) heat_warm = atoi(argv[i] + 9);

@@ -24,6 +24,8 @@
 #include <string.h>
 
 int pm2_dma_on;
+unsigned pm2_dma_poll_us;                       /* (a pause between reads of DMACount while waiting: each read is a PCI
+                                                   transaction beside the chip's own fetches - A/B, 0 none) */
 uint32_t *pm2_dma_buf;
 uint32_t pm2_dma_wp;
 uint32_t pm2_dma_kicks, pm2_dma_waits;
@@ -32,7 +34,8 @@ static void *dma_alloc;
 static vds_lock_t dma_lock;
 static uint32_t dma_phys, half_words, kp, last_check;
 static int half;
-static uint16_t pci_cmd_was;
+static int bm_set;                              /* (bus mastering turned on by pm2_dma_start: only then turned off) */
+uint16_t pm2_dma_pci_read_at_start, pm2_dma_pci_written_at_start, pm2_dma_pci_read_at_stop, pm2_dma_pci_written_at_stop;
 
 #define KICK_WORDS 256u                         /* (a transfer started once this much waits and the DMA is idle) */
 #define CHECK_WORDS 256u                        /* (the DMA's state read once this much is written: a PCI read) */
@@ -58,12 +61,15 @@ static int wait_idle(void)
         return 0;
     pm2_dma_waits++;
     o = PROF_SWITCH(PROF_FIFO);
-    while (!dma_idle())
+    while (!dma_idle()) {
         if (pm2_wait_over(&w, 1000000u, PM2_POLLS_PER_US * 1000000u)) {
             pm2_dead = 1;
             PROF_BACK(o);
             return -1;
         }
+        if (pm2_dma_poll_us)
+            sys_delay_us(pm2_dma_poll_us);
+    }
     PROF_BACK(o);
     return 0;
 }
@@ -155,8 +161,16 @@ int pm2_dma_start(unsigned kb, int force, const char **why)
     }
     dma_phys = dma_lock.phys;
     (void)pm2_sync(500000u);                    /* (the FIFO's writes before done: the order kept) */
-    pci_cmd_was = (uint16_t)pm2_pci_read(0x04);
-    pci_command((uint16_t)(pci_cmd_was | 4u));  /* (bus mastering) */
+    /* (bus mastering, PCI command bit 2: set only if it isn't, by reading the register as it is now and changing that
+       bit alone; at the stop cleared only if set here, again bit 2 alone of what reads then. Never a saved whole word
+       written back: bench E 2026-12-14 found 0006 - I/O decode off - after a DMA run, the saved word's bit 0 clear) */
+    pm2_dma_pci_read_at_start = (uint16_t)pm2_pci_read(0x04);
+    pm2_dma_pci_written_at_start = 0;
+    bm_set = !(pm2_dma_pci_read_at_start & 4u);
+    if (bm_set) {
+        pm2_dma_pci_written_at_start = (uint16_t)(pm2_dma_pci_read_at_start | 4u);
+        pci_command(pm2_dma_pci_written_at_start);
+    }
     half_words = bytes / 8u, half = 0;
     pm2_dma_wp = kp = last_check = 0;
     pm2_dma_kicks = pm2_dma_waits = 0;
@@ -176,7 +190,13 @@ void pm2_dma_stop(void)
     if (idle) {
         sys_dos_free(dma_alloc);
         dma_alloc = NULL, pm2_dma_buf = NULL;
-        pci_command(pci_cmd_was);               /* (bus mastering as found) */
+        pm2_dma_pci_read_at_stop = (uint16_t)pm2_pci_read(0x04);
+        pm2_dma_pci_written_at_stop = 0;
+        if (bm_set && (pm2_dma_pci_read_at_stop & 4u)) {
+            pm2_dma_pci_written_at_stop = (uint16_t)(pm2_dma_pci_read_at_stop & ~4u);
+            pci_command(pm2_dma_pci_written_at_stop);
+        }
+        bm_set = 0;
     }
 }
 

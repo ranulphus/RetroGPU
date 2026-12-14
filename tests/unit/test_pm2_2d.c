@@ -199,6 +199,7 @@ void sys_free(void *p) { free(p); }
 /* (no DMA here: dma.c's face, idle) */
 int pm2_dma_on;
 uint32_t *pm2_dma_buf, pm2_dma_wp, pm2_dma_kicks, pm2_dma_waits;
+uint16_t pm2_dma_pci_read_at_start, pm2_dma_pci_written_at_start, pm2_dma_pci_read_at_stop, pm2_dma_pci_written_at_stop;
 int pm2_dma_room(uint32_t words) { (void)words; return 0; }
 int pm2_dma_flush(int wait) { (void)wait; return 0; }
 int pm2_dma_pending(void) { return 0; }

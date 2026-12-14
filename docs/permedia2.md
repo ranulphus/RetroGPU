@@ -1753,3 +1753,28 @@ GP).
 
 **GLOS's guard should write all ones too:** 0x1100 = FFFFFFFFh, and FBHardwareWriteMask FFFFFFFFh if its engine is
 alive. It should never write its start snapshot of either.
+
+## DMA in the system VM: +4%, and the PCI command (2026-12-14)
+
+**t25 (83 MHz, the system VM, 64 KB):** 17.95 fps, against 17.20 through the FIFO in a machine. Per frame:
+- 84 transfers of ~1,100 words;
+- 11.7 waits at a half's switch;
+- ~48,000 reads of DMACount, about 26 ms at 0.55 us each.
+
+The chip alone takes 28–33 ms a frame (the replays at 83). The suspects:
+1. **Our DMACount polls compete with the chip's DMA reads for the PCI bus.**
+2. **The tag/data pairs double the words fetched:** ~94 K a frame.
+3. **8 K-word halves** keep the host at most ~3 ms of the chip's work ahead, so the flip's wait for the blank isn't hidden.
+
+**`DGL_PM2_DMA_POLL_US=N`** (PM2FILL `dmapoll=N`) pauses N us between DMACount's reads in a wait. It's an A/B switch, 0 by default.
+
+**The PCI command.** After a DMA run, bench E's 02:04.0 read 0006 (I/O decode off).
+- dma.c was the only PCI config write in the Permedia 2 code: its stop wrote back the whole word it had read at the
+  start.
+- Now bus mastering (bit 2) is set only if it's off, on a fresh read; this card's 0007 has it on, so nothing is
+  written at all.
+- At the stop, only bit 2 is cleared, and only if the start set it, on a fresh read. A saved whole word is never
+  written back.
+- Log lines: `DGL-PM2 dma on: … PCI command read …, written …` and `DGL-PM2 dma off: PCI command read …,
+  written …`.
+- test_pm2_dma checks both cases.

@@ -54,13 +54,14 @@ static void chip_step(unsigned words)
 static uint32_t now;
 uint32_t sys_time_us(void) { return now += 3; }
 void sys_delay_us(uint32_t us) { now += us; chip_step(us); }
-void sys_outl(uint16_t port, uint32_t v) { (void)port, (void)v; }
+static uint32_t pci_cmd = 0x0007, pci_writes;  /* (the PCI command register: bus mastering on as the BIOS left it) */
+void sys_outl(uint16_t port, uint32_t v) { if (port == 0xCFC) pci_cmd = v & 0xFFFFu, pci_writes++; }
 void *sys_dos_alloc(uint32_t bytes, uint16_t *seg) { (void)bytes; *seg = 0x1000; return dos_mem; }
 void sys_dos_free(void *p) { (void)p; }
 int vds_present(void) { return vds_on; }
 int vds_lock(uint32_t lin, uint32_t bytes, vds_lock_t *l) { l->lin = lin, l->bytes = bytes, l->phys = lin; return 0; }
 void vds_unlock(vds_lock_t *l) { (void)l; }
-uint32_t pm2_pci_read(int reg) { (void)reg; return 0x0006; }
+uint32_t pm2_pci_read(int reg) { (void)reg; return pci_cmd; }
 int pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls)
 {
     (void)min_polls;
@@ -126,9 +127,18 @@ int unit_main(void)
         bad += fetched[i][1] != i;
     CHECK(nfetched == 3000u && bad == 0);
     CHECK(kicks_busy == 0);
-    /* stopped: off, the buffer given back */
+    /* stopped: off, the buffer given back; bus mastering was on already: the PCI command never written */
     pm2_dma_stop();
     CHECK(!pm2_dma_on);
+    CHECK(pci_writes == 0 && pci_cmd == 0x0007);
+    /* bus mastering off at the start: bit 2 set alone; at the stop bit 2 cleared alone of what reads then (here I/O
+       decode turned off meanwhile by someone else: left so, not put back from a saved word) */
+    pci_cmd = 0x0003, pci_writes = 0;
+    CHECK(pm2_dma_start(16, 0, &why) > 0);
+    CHECK(pci_cmd == 0x0007 && pci_writes == 1);
+    pci_cmd = 0x0006;
+    pm2_dma_stop();
+    CHECK(pci_cmd == 0x0002 && pci_writes == 2);
     regs[PM2_R0_IN_FIFO_SPACE >> 2] = 256;
     CHECK(pm2_fifo_wait(1) == 0);               /* (the FIFO's own room again) */
     return 0;

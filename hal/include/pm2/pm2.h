@@ -186,6 +186,10 @@ int  pm2_dma_pending(void);
 void pm2_dma_poke(void);            /* what waits sent if the DMA is idle (no wait): at a frame's end */
 void pm2_dma_reset(void);
 extern uint32_t pm2_dma_kicks, pm2_dma_waits;
+extern unsigned pm2_dma_poll_us;    /* a pause between DMACount's reads in a wait (DGL_PM2_DMA_POLL_US; 0: none) */
+/* (the PCI command register as dma.c read and wrote it: written 0 = not written; for the device's log lines) */
+extern uint16_t pm2_dma_pci_read_at_start, pm2_dma_pci_written_at_start, pm2_dma_pci_read_at_stop,
+                pm2_dma_pci_written_at_stop;
 /* The BIOS's MemConfig and BootAddress, taken once a program at its first pm2_map (chip.c) and never again: what
    pm2_mclk_restore and pm2_soft_reset put back (a soft reset leaves the chip's own reset values, MemConfig
    259fffff, which a02ba39's put-back took for the BIOS's: bench E 2026-12-14) */

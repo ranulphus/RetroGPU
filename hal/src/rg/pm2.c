@@ -409,10 +409,13 @@ static int open_screen(const rg_open *o, rg_opened *out)
         if (dma && (*dma == '1' || !strcmp(dma, "force"))) {
             /* DGL_PM2_DMA=1: the graphics registers' writes through a buffer the chip fetches (docs/permedia2.md "DMA";
                refused where VDS is present: =force overrides); DGL_PM2_DMA_KB its size (16-128, 64) */
-            const char *why, *k = getenv("DGL_PM2_DMA_KB");
+            const char *why, *k = getenv("DGL_PM2_DMA_KB"), *pu = getenv("DGL_PM2_DMA_POLL_US");
+            pm2_dma_poll_us = pu ? (unsigned)atoi(pu) : 0u;
             const int got = pm2_dma_start(k ? (unsigned)atoi(k) : 64u, !strcmp(dma, "force"), &why);
             if (got > 0)
-                RG_ERR("DGL-PM2 dma on: a buffer of %d KB, the chip fetching the registers' writes", got);
+                RG_ERR("DGL-PM2 dma on: a buffer of %d KB, the chip fetching the registers' writes; PCI command read "
+                       "%04x, written %04x%s", got, pm2_dma_pci_read_at_start, pm2_dma_pci_written_at_start,
+                       pm2_dma_pci_written_at_start ? "" : " (none: bus mastering already on)");
             else
                 RG_ERR("DGL-PM2 dma refused: %s", why);
         }
@@ -495,6 +498,11 @@ static void close_dev(void)
         return;
     graphics = 0;
     st.active = 0;
+    if (pm2_dma_on) {                       /* (the input DMA stopped first, its PCI command read and written said) */
+        pm2_dma_stop();
+        RG_ERR("DGL-PM2 dma off: PCI command read %04x, written %04x%s", pm2_dma_pci_read_at_stop,
+               pm2_dma_pci_written_at_stop, pm2_dma_pci_written_at_stop ? "" : " (none: bus mastering left as it was)");
+    }
     if (pm2_cap) {                          /* (a capture cut short by the close) */
         free(pm2_cap);
         pm2_cap = NULL;
