@@ -257,6 +257,13 @@ It found six places where 86Box differed, and GLOS's tests found more. Local pat
   count for the rest). 86Box loaded the counter only when it ran out: after a stop and a start the first
   interrupt came wherever the count stood at the stop, and after power-on one sample after the start. The
   CMI8738 model reloads at a start already. Found by GLOS. Selftest `es1371` covers both DACs.
+- **0144:** the old dynarec no longer stops with `fatal("Over limit!")` (guest frozen, Loop A `HANG`) when a
+  block's last instruction, begun just below `BLOCK_MAX`, has more code than the room left before the block's
+  stubs. That block is thrown away (the recompile pass ran its instructions through the interpreter anyway)
+  and compiled again on its next visit, ending before that instruction; the next block starts there. Blocks
+  that fit compile as before. Found by GLOS twice, depending on code layout: its native loader's Adler-32
+  loop (2026-12-11) and its boot on `termmach-bf6-g200` (2026-12-15). `86box.log` says
+  `codegen: block ... ran past its code space` instead.
 - **0003 dropped:** it indexed the 16-bit DAC palette by each component's top bits. A real G400 indexes it by the
   component's own value, the layout its BIOS loads, so the runtimes' ramps, written for 0003, put every frame on
   the card's monitor at an eighth of its brightness. `dac_set_ramp` now writes the BIOS's layout.
