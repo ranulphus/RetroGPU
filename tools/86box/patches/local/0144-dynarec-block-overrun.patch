@@ -1,0 +1,177 @@
+MGA-Glide local patch 0144: the old dynarec ends a block before an instruction whose code
+doesn't fit, instead of stopping with fatal("Over limit!").
+
+A block's code ends once it passes BLOCK_MAX (1620 bytes), after the instruction that crosses
+it; that instruction and the block's exit must still fit below BLOCK_GPF_OFFSET (2004), where
+the #GP and exit stubs are. An instruction with long code begun just below BLOCK_MAX ran into
+the stubs, and codegen_block_end_recompile() stopped 86Box with fatal("Over limit!"): the
+guest froze and Loop A saw a HANG. Which block
+meets it depends on code layout: GLOS's native loader (ssh-member, 2026-12-11) and its boot on
+termmach-bf6-g200 (2026-12-15) hit it deterministically.
+
+Now such a block is never run, and nothing is lost: a recompile pass runs every instruction
+through the interpreter as it compiles it. The block is compiled again on its next visit
+(was_recompiled = 0, as 386_dynarec.c does after a changed FPU top), its end (codeblock_t's new
+max_pos, BLOCK_MAX until then) moved to where the long instruction's code began: it ends before
+that instruction, and the next block starts there. Blocks that fit compile exactly as before.
+While compiling, code that would leave the block's data[] (into the next block's header) is
+written over the end of its own code instead, so a block thrown away harms no other. 86box.log
+says "codegen: block ... ran past its code space" (the first 8 times).
+
+--- a/src/codegen/codegen.h
++++ b/src/codegen/codegen.h
+@@ -99,6 +99,9 @@ typedef struct codeblock_t {
+ 
+     int was_recompiled;
+     int TOP;
++    /*MGA-Glide 0144: the code position at which the block ends: BLOCK_MAX, or less once its code
++      ran past BLOCK_GPF_OFFSET (codegen_block_end_recompile)*/
++    int max_pos;
+ 
+     uint32_t pc;
+     uint32_t _cs;
+@@ -320,12 +323,29 @@ extern int block_pos;
+ 
+ #define CPU_BLOCK_END() cpu_block_end = 1
+ 
++/*MGA-Glide 0144: past BLOCK_MAX the block ends after this instruction. While a block is compiled
++  (not while codegen_block_start_recompile() writes the stubs at their fixed places), code that
++  would leave the block's data[] (into the next block) is written over its own end instead: such
++  a block is never run (codegen_block_end_recompile).*/
++extern int codegen_in_recompile;
++extern int codegen_block_overrun;
++
++static inline void
++codegen_block_past_max(void)
++{
++    CPU_BLOCK_END();
++    if (codegen_in_recompile && (block_pos > (int) sizeof(codeblock[0].data) - 8)) {
++        codegen_block_overrun = 1;
++        block_pos             = BLOCK_MAX;
++    }
++}
++
+ static inline void
+ addbyte(uint8_t val)
+ {
+     codeblock[block_current].data[block_pos++] = val;
+     if (block_pos >= BLOCK_MAX) {
+-        CPU_BLOCK_END();
++        codegen_block_past_max();
+     }
+ }
+ 
+@@ -336,7 +356,7 @@ addword(uint16_t val)
+     *p          = val;
+     block_pos += 2;
+     if (block_pos >= BLOCK_MAX) {
+-        CPU_BLOCK_END();
++        codegen_block_past_max();
+     }
+ }
+ 
+@@ -347,7 +367,7 @@ addlong(uint32_t val)
+     *p          = val;
+     block_pos += 4;
+     if (block_pos >= BLOCK_MAX) {
+-        CPU_BLOCK_END();
++        codegen_block_past_max();
+     }
+ }
+ 
+@@ -358,7 +378,7 @@ addquad(uint64_t val)
+     *p          = val;
+     block_pos += 8;
+     if (block_pos >= BLOCK_MAX) {
+-        CPU_BLOCK_END();
++        codegen_block_past_max();
+     }
+ }
+ 
+--- a/src/codegen/codegen_x86-64.c
++++ b/src/codegen/codegen_x86-64.c
+@@ -52,6 +52,12 @@ int        block_pos;
+ 
+ uint32_t codegen_endpc;
+ 
++/*MGA-Glide 0144: see codegen_block_end_recompile()*/
++int             codegen_block_overrun;
++static int      codegen_ins_pos;
++static uint32_t codegen_ins_pc;
++static int      codegen_overruns;
++
+ int        codegen_block_cycles;
+ static int codegen_block_ins;
+ static int codegen_block_full_ins;
+@@ -228,6 +234,7 @@ codegen_block_init(uint32_t phys_addr)
+ 
+     block->valid       = 1;
+     block->ins         = 0;
++    block->max_pos     = BLOCK_MAX;
+     block->pc          = cs + cpu_state.pc;
+     block->_cs         = cs;
+     block->pnt         = block_current;
+@@ -401,6 +408,8 @@ codegen_block_start_recompile(codeblock_t *block)
+ 
+     block->was_recompiled = 1;
+ 
++    codegen_block_overrun = 0;
++
+     codegen_flat_ds = !(cpu_cur_status & CPU_STATUS_NOTFLATDS);
+     codegen_flat_ss = !(cpu_cur_status & CPU_STATUS_NOTFLATSS);
+ }
+@@ -528,8 +537,23 @@ codegen_block_end_recompile(codeblock_t *block)
+     addbyte(0x5b); /*POP RDX*/
+     addbyte(0xC3); /*RET*/
+ 
+-    if (block_pos > BLOCK_GPF_OFFSET)
+-        fatal("Over limit!\n");
++    /*MGA-Glide 0144: the code ran into the #GP and exit stubs: the last instruction began below
++      BLOCK_MAX, but its code was longer than the room left (upstream: fatal "Over limit!"). The
++      block is never run: this pass also ran each instruction through the interpreter, as every
++      recompile does, so nothing is lost. On its next visit it is compiled again (as after a
++      changed FPU top, 386_dynarec.c) and ends where that instruction's code began, below
++      BLOCK_MAX, so the end above fits; the next block starts at that instruction. Should the code
++      come out longer then, another overrun only moves the end further back.*/
++    if (codegen_block_overrun || (block_pos > BLOCK_GPF_OFFSET)) {
++        if (codegen_overruns++ < 8)
++            pclog("codegen: block %08X ran past its code space (instruction %08X from byte %d, end at %d%s): "
++                  "interpreted, compiled again to end before it\n", block->pc, codegen_ins_pc, codegen_ins_pos,
++                  block_pos, codegen_block_overrun ? ", past data[]" : "");
++        block->max_pos        = codegen_ins_pos;
++        block->was_recompiled = 0;
++        recomp_page           = -1;
++        return;
++    }
+ 
+     remove_from_block_list(block, block->pc);
+     block->next = block->prev = NULL;
+@@ -889,8 +913,8 @@ fpu_sf_check_exceptions(void)
+     }
+ }
+ 
+-void
+-codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_pc, uint32_t old_pc)
++static void
++codegen_generate_ins(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_pc, uint32_t old_pc)
+ {
+     codeblock_t *block           = &codeblock[block_current];
+     uint32_t     op_32           = use32;
+@@ -1309,4 +1333,17 @@ codegen_skip:
+     codegen_endpc = (cs + cpu_state.pc) + 8;
+ }
+ 
++/*MGA-Glide 0144: one instruction; a block that once ran past its code space ends at max_pos.*/
++void
++codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_pc, uint32_t old_pc)
++{
++    codegen_ins_pos = block_pos;
++    codegen_ins_pc  = cs + old_pc;
++
++    codegen_generate_ins(opcode, op, fetchdat, new_pc, old_pc);
++
++    if (block_pos >= codeblock[block_current].max_pos)
++        CPU_BLOCK_END();
++}
++
+ #endif
