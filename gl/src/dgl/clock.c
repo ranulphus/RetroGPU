@@ -48,10 +48,13 @@ CLOCK_TEXT static int clock_busy(void)
 /* At dglEnumModes and dglInit (dgl_glos_want, their first step), before a GLOS window or a device takes the lock: the
  * counter's rate measured (110 ms to 2.4 s; once a run), here and never at a reading such as the window's first engine
  * wait inside the lock (a saver's preview, STARS.SCR /P, was killed by GLOS's watchdog: 2026-12-14). Readings before
- * (SDL's timer from SDL_Init) are uclock()'s, and the counter's clock goes on from them. */
+ * (SDL's timer from SDL_Init) are uclock()'s, and the counter's clock goes on from them. A change mid-run (the port's
+ * watch: measured again, kept, or the counter taken back from a uclock() that stopped) logs the DGL-CLOCK line again,
+ * with or without DGL_STATS. */
 CLOCK_TEXT void dgl_clock_start(void)
 {
     sys_clock_busy = clock_busy;
+    sys_clock_changed = dgl_log_clock;
     sys_clock_start();
 }
 
