@@ -284,21 +284,23 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
     clamp cuts; GL_CLAMP as GL_CLAMP_TO_EDGE);
   - levels: the chip's own at each pixel by default; `DGL_VIRGE_LOD=host` chooses GL's level and filter a piece at a
     time (the Permedia 2's); no trilinear filter;
-  - `GL_MAX_TEXTURE_SIZE` 512 (the chip's; conformance t27 skips its 1024 frame by capability).
+  - `GL_MAX_TEXTURE_SIZE` 512 (the chip's; conformance t27 copies the frame in tiles below 1024, as main's SiS 6326
+    work made it).
 - **The layer (VR2):** `virge_find` takes the chip only as the primary VGA card (its PCI I/O decode on; behind a
   bridge, the bridge's VGA Enable): the layer drives its CRTC through the VGA's ports, and a second ViRGE would
   otherwise outrank the other cards in DOS-GL's choice.
 - **Loop A (86Box's ViRGE/DX, provisional until bench C):** the conformance runner's `--machine` and `--mem` (VR0)
   run the 486dx4 with bench C's 32 MB as well as bf6, results apart. bf6 at 46bc38f (VR2): 40 of the 53 tests run
-  pass (32 skip by capability). Of the 13 failures, these led to changes since (b47d201, ebbb1fe; their reruns owed):
-  t06's clamped quad (the clamp cuts), t27's 1024 texture (its frame apart, skipped below 1024), t76's additive clouds
-  (by the alpha blend), t83's negative fog coordinates (signed), t21's DECAL (two passes). The rest are the luminance
-  and 50% approximations above (t09, t20, t21's panel C, t22, t24, t25, t28, t30, t85_1), as designed. Reruns at
-  ebbb1fe: t06, t07, t27 (t27_1 skipped at 512), t77 and t83 pass; t21 0.11 (panel C alone). The manifest's `virge`
-  class gives each approximated frame its measured fraction and a little more, each with its `_why`, all provisional
-  until bench C; t76's own alpha-0 check is excused in Loop A only (86Box's dither, below). Owed: the 486dx4 run,
-  VTRI and Glide's ViRGE conformance (the layer's change), VR0's Matrox REGCRC, then bench C (VR3) and the Trio3D
-  (VR4).
+  pass (32 skip by capability). Of the 13 failures, these led to changes since (b47d201, ebbb1fe): t06's clamped
+  quad (the clamp cuts), t27's 1024 texture (its frame apart below 1024; since main's merge, main's tiles), t76's
+  additive clouds (by the alpha blend), t83's negative fog coordinates (signed), t21's DECAL (two passes). The rest are
+  the luminance and 50% approximations above (t09, t20, t21's panel C, t22, t24, t25, t28, t30, t85_1), as designed.
+  Reruns at ebbb1fe: t06, t07, t27 (t27_1 skipped at 512), t77 and t83 pass; t21 0.11 (panel C alone). The
+  manifest's `virge` class gives each approximated frame its measured fraction and a little more, each with its
+  `_why`, all provisional until bench C; t76's own alpha-0 check is excused in Loop A only (86Box's dither, below).
+  The 486dx4 at 32 MB measured every frame as bf6 did, to four decimals. Owed: VTRI and Glide's ViRGE conformance
+  (the layer's change), VR0's Matrox REGCRC, t27 again after main's merge (its tiles), then bench C (VR3) and the
+  Trio3D (VR4).
 
 ## The owner's answers (2026-11-12)
 

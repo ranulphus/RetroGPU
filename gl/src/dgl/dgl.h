@@ -39,6 +39,11 @@ void dgl_regcrc(const char *at);          /* REGCRC=1: a DGL-REGCRC line (contex
 #else
 #define dgl_regcrc(at) ((void)0)
 #endif
+/* Texture memory short while swaps don't wait for the card (context.c): the retired blocks of the oldest frame the
+   card hasn't finished back once it has (the device's frames_wait: its fence, at the card's pace), not a Sync of
+   everything queued. 1 some came back; 0 none can this way (no such frame, the device can't wait, or 0.25 s): the
+   caller syncs. */
+int  dgl_reap_wait(void);
 void dgl_snap_init(void);                 /* snap.c: read DGL_SNAP, DGL_SNAPDIR */
 void dgl_snap_frame(unsigned long swap);  /* capture if swap is listed */
 /* clock.c: DGL_STATS's DGL-CLOCK line, the clock DOS-GL (and SDL, through dglTimeNS) times by; dgl_clock_start, the

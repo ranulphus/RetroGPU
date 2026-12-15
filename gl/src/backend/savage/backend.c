@@ -32,7 +32,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GUARD 4.0f                      /* NDC units either side: the clipper's planes beyond the viewport */
+/* NDC units either side: the clipper's planes beyond the viewport. 4.0 kept: the Savage4's GLQuake runs at 640x480 (61-68
+   fps, docs/savage.md) couldn't have walked the ~5 M pixels a frame a 4.0 band gives GLQuake's triangles (the
+   Permedia 2's chip did, 2026-12-13: docs/permedia2.md), so its rasteriser doesn't walk what its scissor rejects.
+   DGL_SAVAGE_GUARD=x (>= 1; 1.01: the viewport's edges) for the A/B on the card. */
+static float guard_ndc = 4.0f;
+#define GUARD guard_ndc
 #define LOD_OFFSET 10                   /* dBias's 1/32 levels: GL's first level step (docs/savage.md, SMIP) */
 
 /* The combiner's fields (docs/savage.md, S4-4) */
@@ -1109,6 +1114,8 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 static void install(void)
 {
+    const char *g = getenv("DGL_SAVAGE_GUARD");
+    guard_ndc = g && atof(g) >= 1.0 ? (float)atof(g) : 4.0f;
     valid_ok = 0;
     col_set = 0;
     savage_3d_init(rg_savage.back_off, rg_savage.width, rg_savage.height, rg_savage.bpp, rg_savage.z_off,

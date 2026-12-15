@@ -43,8 +43,24 @@ typedef struct {
     int  radeon_bias_set;
     int  savage_dma;           /* the Savage4: 0 (default) commands through the BCI window, 1 by DMA from DOS memory */
     int  savage_kick;          /* the Savage4 with DMA: entries collected before a kick (0: the layer's) */
+    int  pm2_mclk;             /* the Permedia 2: its memory clock in MHz (-1, the default: 75 on the proven CT6610,
+                                  DOS-GL's; 83 at most; 0 or 50 the power-on 50.11 MHz) */
+    int  pm2_pitch;            /* the Permedia 2: 1024 opens at the Voodoo's stride, LFB locks straight into video
+                                  memory (2.2 MB of textures at 640x480 without a depth buffer, 1.1 MB with); 0 the
+                                  mode's own, every lock through the shadow; -1 (default) 1024 without a depth buffer,
+                                  else the mode's own */
+    int  pm2_bias[2];          /* the Permedia 2: vertices moved by this many 64ths of a pixel (pm2_bias=X,Y; -3,-2 by
+                                  default: set pm2_bias_set) */
+    int  pm2_bias_set;
+    int  lfb_read;             /* a read lock through the shadow: video memory read 16, 32 or 64 bits at a time (0, the
+                                  default: 64 where the CPU's x87 loads a quadword, else 32; 16 the old pixel-by-pixel
+                                  copy) */
     int  wc;                   /* the frame buffer write-combining by an MTRR where the game is at ring 0 (DOS/4GW
                                   without a memory manager): 0 never, 1 cards checked with it (default), 2 any */
+    int  sis_bias[2];          /* the SiS 6326: vertices moved by this many 64ths of a pixel in x and y beyond the
+                                * layer's half pixel (sis_bias=X,Y; set: sis_bias_set; else -3,-3), the texture
+                                * moved back */
+    int  sis_bias_set;
 } mg_config_t;
 
 extern mg_config_t mg_config;

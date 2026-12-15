@@ -36,12 +36,13 @@ static void stats(dgl_be_stats *s)
 #include "mga/fp.h"
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
+#include "mga/x87math.h"
 #include <math.h>
 static volatile double micro_in = 123.456;
 static volatile int32_t micro_out;
 static __attribute__((noinline)) int32_t micro_cast(double v) { return (int32_t)v; }
 static __attribute__((noinline)) int32_t micro_floor(double v) { return mga_ifloor(v); }
-static __attribute__((noinline)) int32_t micro_lrint(double v) { return (int32_t)lrint(v); }
+static __attribute__((noinline)) int32_t micro_lrint(double v) { return (int32_t)mga_lrintf((float)v); }
 static __attribute__((noinline)) double micro_div(double v) { return 1.0 / v; }
 
 static void prof_micro(void)

@@ -65,6 +65,10 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/rg/radeon.c src/pir/pir.c \
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \
+              src/pm2/chip.c src/pm2/wait.c src/pm2/fifo.c src/pm2/mode.c src/pm2/engine2d.c src/pm2/cursor.c \
+              src/pm2/tri.c src/pm2/tex.c src/pm2/mclk.c src/pm2/dma.c src/mode/timing.c src/rg/pm2.c \
+              src/sis6326/chip.c src/sis6326/queue.c src/sis6326/engine2d.c src/sis6326/cursor.c src/sis6326/tri.c \
+              src/sis6326/tex.c src/sis6326/recover.c src/rg/sis6326.c \
               src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_tnt2.c \
               src/rg/win_radeon.c src/rg/win_r128.c src/rg/win_savage.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/x87math.c)
@@ -78,7 +82,8 @@ DGL_LAST := src/dgl/clock.c
 DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
             $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
-            $(wildcard src/backend/savage/*.c)
+            $(wildcard src/backend/savage/*.c) $(wildcard src/backend/pm2/*.c) \
+            $(wildcard src/backend/sis6326/*.c)
 # (the ViRGE's back end, V4: the archive's last member, after the clock's; see DGL_APART)
 DGL_LATE := src/backend/virge/backend.c
 LIB := build/lib/libGL.a
@@ -255,10 +260,17 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack texq virgebe
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe
 # (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
 UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
 build/host/test_virgebe: src/backend/virge/backend.c $(MGAHAL)/hal/include/virge/virge.h
+UNIT_pm2be := src/backend/mga/vram.c
+build/host/test_pm2be: src/backend/pm2/backend.c $(MGAHAL)/hal/include/pm2/tri.h   # (the test includes the back end)
+# pm2town: GLBENCH's Toy Town (GTOWN.PAK) replayed through the Permedia 2 back end, its chip's triangles counted by
+# cause (a tool, not a test: build/host/pm2town ~/GLOSBench/build/data/GTOWN.PAK)
+build/host/pm2town: tests/unit/pm2town.c src/backend/pm2/backend.c src/backend/mga/vram.c $(MGAHAL)/hal/include/pm2/tri.h
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) $(HOST_CFLAGS) -O2 -o $@ tests/unit/pm2town.c src/backend/mga/vram.c -lm
 UNIT_cpurate := src/dgl/cpurate.c
 # (clockstart: DOS-GL's clock measured at init, outside GLOS's GPU lock; clock.c reads GLOS's header for its checks)
 UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c

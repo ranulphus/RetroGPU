@@ -42,6 +42,32 @@ void dgl_vram_init(uint32_t start, uint32_t end)
     }
 }
 
+void dgl_vram_init2(uint32_t start1, uint32_t end1, uint32_t start2, uint32_t end2)
+{
+    uint32_t gap;
+    dgl_vram_init(start1, end1);
+    start2 = (start2 + GRAIN - 1) & ~(GRAIN - 1);
+    if (end2 <= start2)
+        return;
+    if (!nblocks) {
+        dgl_vram_init(start2, end2);
+        return;
+    }
+    gap = blocks[0].off + blocks[0].size;
+    if (start2 < gap)
+        return;                                 /* (overlapping regions: the first alone) */
+    if (start2 > gap) {
+        blocks[1].off = gap;
+        blocks[1].size = start2 - gap;
+        blocks[1].used = 1;                     /* (not in heap_used: never allocated) */
+        nblocks = 2;
+    }
+    blocks[nblocks].off = start2;
+    blocks[nblocks].size = end2 - start2;
+    blocks[nblocks].used = 0;
+    nblocks++;
+}
+
 uint32_t dgl_vram_used(void) { return heap_used; }
 
 int dgl_vram_alloc(uint32_t size, uint32_t *off)

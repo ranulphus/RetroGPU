@@ -6,6 +6,8 @@ UNIT_test_fmt := glide/src/rt/fmt.c
 UNIT_test_leload := tests/shim/leload.c build/gen/glapi_names.c
 UNIT_test_trap := hal/src/setup/trap.c tests/unit/refrast.c
 UNIT_test_texfmt := glide/src/tex/texfmt.c
+# (test_pm2glide: the Permedia 2 Glide back end's blend recipes and its alpha test through the chroma test's bounds)
+UNIT_test_pm2glide := glide/src/backend/pm2/rules.c
 UNIT_test_regtrace := hal/src/debug/regtrace.c
 UNIT_test_plan := hal/src/vbe.c tests/unit/refrast.c
 UNIT_test_present := hal/src/present.c hal/src/engine.c hal/src/texhw.c hal/src/setup/trap.c tests/unit/refrast.c
@@ -34,8 +36,30 @@ build/host/tests/test_r128_mode: hal/src/r128/mode.c hal/include/r128/mode.h
 # tools/nv40ctx; its loops compare signed with unsigned)
 UNIT_test_nv40ctx := tools/nv40ctx/ctxnv40.c hal/src/tnt2/ctxnv40.c
 UNIT_CFLAGS_test_nv40ctx := -Itools/nv40ctx -Wno-sign-compare
+# (test_pm2_mode includes hal/src/pm2/mode.c itself, its card of registers the test's)
+UNIT_test_pm2_mode := hal/src/mode/timing.c hal/src/pm2/wait.c
+build/host/tests/test_pm2_mode: hal/src/pm2/mode.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h hal/include/pm2/tri.h
+# (test_pm2_2d likewise includes mode.c and engine2d.c, on its model of the rectangle primitive, against sw2d.c)
+UNIT_test_pm2_2d := hal/src/mode/timing.c tests/hal/sw2d.c hal/src/pm2/wait.c
+UNIT_CFLAGS_test_pm2_2d := -Itests/hal
+build/host/tests/test_pm2_2d: hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h
+# (test_pm2_tri likewise includes fifo.c, mode.c, engine2d.c, tri.c and tex.c, on its model of the Delta's stores)
+UNIT_test_pm2_tri := hal/src/mode/timing.c hal/src/pm2/wait.c
+# (test_pm2_mclk includes mclk.c itself, on its model of Count, the memory clock's PLL, MemConfig and BootAddress)
+UNIT_test_pm2_mclk := hal/src/mode/timing.c
+build/host/tests/test_pm2_mclk: hal/src/pm2/mclk.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h
+build/host/tests/test_pm2_tri: hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/engine2d.c hal/src/pm2/tri.c \
+                               hal/src/pm2/tex.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h hal/include/pm2/tri.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
+# (the SiS 6326 layer's 2D and cursor image against a model of its engine: the layer's registers go to the test)
+UNIT_test_sis6326 := hal/src/sis6326/engine2d.c hal/src/sis6326/queue.c hal/src/sis6326/cursor.c tests/hal/sw2d.c
+UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
+# (its 3D set-up: the vertex slots, the sort and the direction bit, the queue's room, the state and texture layout)
+UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/queue.c hal/src/sis6326/recover.c
+UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
+# (the 3D probes' OpenGL reference itself: coverage once, texels, wraps, Z, blending, fog)
+UNIT_test_sisref := tests/sis6326/sisref.c
 # (GLOS's kernel's part of the windowed-GL plan: the reserved ranges, the measure (the Matrox's probe: chip.c), the
 # settle; the HAL's state and the port the test's own)
 UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/chip.c
@@ -87,3 +111,6 @@ build/host32/tests/%: tests/unit/%.c $(UNIT_COMMON) $$(UNIT_$$*) build/gen/stamp
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC32    $@"
 	$(Q)$(HOST_CC) $(HOST_CFLAGS32) -Itests/shim -o $@ $< $(UNIT_COMMON) $(UNIT_$*) -lm
+# (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
+UNIT_test_pm2_dma := hal/src/mode/timing.c
+build/host/tests/test_pm2_dma: hal/src/pm2/fifo.c hal/src/pm2/dma.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h

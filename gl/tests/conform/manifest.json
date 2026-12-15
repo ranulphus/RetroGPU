@@ -18,7 +18,12 @@
  "combine": {
   "virge": {"frac": 0.461, "_why": "The one-unit passes: the coloured lightmap by its luminance (the ViRGE's lightmap pair of a coloured texture, as t20's: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). ), and (ONE, ONE), (DST_COLOR, SRC_COLOR) and (DST_COLOR, ONE) a 50% blend (listed). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 43.53% of pixels past the tolerance, worst 134 levels; provisional until bench C's card (VR3)."},
   "tol": 36,
-  "_why": "The G400 combiner's multiplies drop bits ((a*b)>>8 in 86Box's model, which truncates; the datasheet's '16:16:16, saturate, rup' is not settled on silicon), and unit 1's x2 and x4 (modbright) scale the loss of two multiplies in a row: those quads come out a few levels darker than Mesa (worst 25 and 33). x1, ADD and unit 0's x2 stay within 17."
+  "_why": "The G400 combiner's multiplies drop bits ((a*b)>>8 in 86Box's model, which truncates; the datasheet's '16:16:16, saturate, rup' is not settled on silicon), and unit 1's x2 and x4 (modbright) scale the loss of two multiplies in a row: those quads come out a few levels darker than Mesa (worst 25 and 33). x1, ADD and unit 0's x2 stay within 17.",
+  "pm2": {
+   "tol": 24,
+   "ignore": [[19, 29, 211, 231], [224, 29, 416, 231], [429, 249, 621, 451]],
+   "_why": "One unit, so the test's passes: x2 (DST_COLOR, SRC_COLOR), x4 (that, then DST_COLOR, ONE) and unit 0's x2 (DST_COLOR, ONE) need a source factor that reads the destination, which none of the Permedia 2's three blends has (docs/permedia2.md, 'Blending for PM4'): x2 is drawn as the 1x modulate and DST_COLOR, ONE leaves the destination (DGL-WARN pm2), so those three quads show the 1x picture. x1 (a channel at a time through the write masks), ADD and the lightmap ignored are GL's at the default tolerance."
+  }
  },
  "t33": {
   "only": [
@@ -82,6 +87,10 @@
   "soft8": {
    "frac": 0.03,
    "_why": "8 bits: the destination is read back as a dithered palette level, blended, and dithered again with the same pixel's threshold, so the errors correlate and the 4x4 box no longer averages them away (worst 46 levels on 1.8% of pixels). A property of blending into a dithered 3-3-2 buffer."
+  },
+  "pm2": {
+   "ignore": [[19, 239, 211, 441]],
+   "_why": "The bottom-left quad, ONE_MINUS_DST_COLOR, ZERO (Cs (1 - Cd)): the Permedia 2 blends three ways only (84, 81, 16: docs/permedia2.md, 'Blending for PM4'), none with a source factor that reads the destination, so it is drawn as SRC_ALPHA, ONE_MINUS_SRC_ALPHA (DGL-WARN pm2). The other five quads are GL's: the colour modulates a channel at a time through the write masks, flat alpha in slices of 1/32."
   }
  },
  "t16_0": {

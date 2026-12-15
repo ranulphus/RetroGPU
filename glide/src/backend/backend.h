@@ -74,5 +74,7 @@ extern const mg_backend mg_radeon_backend; /* the ATI Radeon, R100 family (backe
 extern const mg_backend mg_r300_backend; /* the ATI Radeon, R300 family (backend/r300) */
 extern const mg_backend mg_nv30_backend; /* the NVIDIA NV30 family, Rankine (backend/nv30) */
 extern const mg_backend mg_savage_backend; /* the S3 Savage4 (backend/savage) */
+extern const mg_backend mg_pm2_backend; /* the 3Dlabs Permedia 2 (backend/pm2) */
+extern const mg_backend mg_sis6326_backend; /* the SiS 6326 (backend/sis6326) */
 
 #endif

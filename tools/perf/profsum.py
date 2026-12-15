@@ -48,6 +48,9 @@ def main():
     ap.add_argument("logs", nargs="+")
     ap.add_argument("--skip", type=int, default=2)
     ap.add_argument("--raw", action="store_true", help="leave the timers' own cost in each stage")
+    ap.add_argument("--pm2", action="store_true",
+                    help="the Permedia 2's names for the HAL's stages it reuses: splane=sync (the host in a Sync), "
+                         "sinc=emit (the layer's FIFO writes of a triangle), strap=upload (texels through the aperture)")
     a = ap.parse_args()
     rc = 0
     for path in a.logs:
@@ -57,6 +60,15 @@ def main():
             rc = 1
             continue
         tot, order = {}, []
+        if a.pm2:
+            ren = {"splane": "sync", "sinc": "emit", "strap": "upload"}
+            for kv in lines:
+                for old, new in ren.items():
+                    if old in kv:
+                        kv[new] = kv.pop(old)
+                    if "_n" in kv and old in kv["_n"]:
+                        kv["_n"][new] = kv["_n"].pop(old)
+            WAITS.add("sync")
         for kv in lines:
             for k, v in kv.items():
                 if k == "_n":
