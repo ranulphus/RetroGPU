@@ -19,8 +19,12 @@
 
 /* The card (its PCI vendor and device) through its registers, mmio as GLOS mapped them (the Matrox: the HAL's own,
  * mga_mmio, which GLOS's desktop uses; else UNKNOWN; on the G200 and the G400 family the program's DMA ring waited to
- * its end and its WARPs suspended, before or instead of the reset). bus_master(on): the card's PCI command register's
- * bus-master bit off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is. */
+ * its end and its WARPs suspended, before or instead of the reset. The Permedia 2 - 104C:3D07, 3D3D:0007 and 0009 - the
+ * caller's own mapping of region 0, 16 KB at least). bus_master(on): the card's PCI command register's bus-master bit
+ * off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is (the Permedia 2: DEAD leaves
+ * it off, a DMA transfer still counted). The Permedia 2's soft reset keeps the display's registers as the program left
+ * them (as pm2_soft_reset does) but leaves MemConfig and BootAddress at the chip's reset values (259fffff, 31h on the
+ * CT6610): after a RESET the caller writes the BIOS's back, with the memory clock they go with. */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
 #endif

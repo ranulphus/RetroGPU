@@ -103,6 +103,10 @@ void sys_clock_start(void);
 /* Set by a layer holding such a lock (DOS-GL: GLOS's GPU lock in use, rg_lock): while it returns nonzero neither
  * sys_clock_start nor the port's watch measures. */
 extern int (*sys_clock_busy)(void);
+/* Set by a layer that logs (DOS-GL: its DGL-CLOCK line again): called once a change of the clock mid-run, at a reading
+ * outside such a lock (the DJGPP port's watch: the TSC measured again, kept, or taken back from a uclock() that
+ * stopped; sys_clock_name says which). */
+extern void (*sys_clock_changed)(void);
 extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock) */
 extern uint32_t sys_time_held;  /* nonzero while it is held (the last reading): times read then are behind */
 

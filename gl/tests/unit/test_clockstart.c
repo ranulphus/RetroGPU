@@ -14,6 +14,7 @@
 rg_gpu_lock rg_lock;                    /* (the HAL's, rg/glos.c) */
 dgl_context dgl_ctx;                    /* (context.c's: glos.c's dglGetGlosWindow reads it) */
 int (*sys_clock_busy)(void);            /* (the port's) */
+void (*sys_clock_changed)(void);        /* (the port's) */
 static int starts, starts_busy, starts_hooked, starts_before_window = -1;
 
 void sys_clock_start(void)

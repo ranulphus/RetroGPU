@@ -3,11 +3,10 @@
  * family's sequence is its layer's own (named below), on the registers GLOS mapped instead of the layer's mapping;
  * register names from the layers' headers. No C library: GLOS's kernel builds this file.
  *
- * Not here yet (their layers are on branches, not main; their recovery code there is the reference when they merge):
- * the SiS 6326 (sis6326/recover.c: no engine reset exists in its data sheet or in X.Org's driver; its steps, safest
- * first: a longer wait, 8284 written back, a staging-area fill, an enhanced colour expansion, the 3D engine off and
- * on (SR39 D2), the engine's registers off and on (SR27 D6), the Turbo Queue off and on (SR27 D7), the sequencer's
- * synchronous reset (SR00 D1)); the Permedia 2 (pm2's bounded FIFO waits and its Sync; pm2_dead on a time-out). */
+ * Not here yet: the SiS 6326 (its recovery code, sis6326/recover.c, the reference: no engine reset exists in its data
+ * sheet or in X.Org's driver; its steps, safest first: a longer wait, 8284 written back, a staging-area fill, an
+ * enhanced colour expansion, the 3D engine off and on (SR39 D2), the engine's registers off and on (SR27 D6), the
+ * Turbo Queue off and on (SR27 D7), the sequencer's synchronous reset (SR00 D1)). */
 #include "rg/settle.h"
 #include "mga/hal.h"
 #include "mga/mmio.h"
@@ -20,6 +19,7 @@
 #include "r128/regs_r128.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
+#include "pm2/regs_pm2.h"
 
 #define DRAIN_US    100000u             /* the wait for work already queued to finish */
 #define DRAIN_POLLS 400000u             /* ... bounded by reads too (each a bus cycle, ~0.3-1 us), whatever the clock */
@@ -344,6 +344,106 @@ static int savage_settle(volatile uint32_t *r, void (*bus_master)(int on))
     return ok ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
 }
 
+/* ---- The Permedia 2 (TI TVP4020 104C:3D07, 3Dlabs' 3D3D:0007; the Permedia 2v 3D3D:0009) -------------------------
+   Region 0 (pm2/regs_pm2.h; TI TVP4020 HRM 3.2): ResetStatus (written: the graphics processor's soft reset, "the same
+   as a hardware reset" but for the PCI interface; bit 31 while it runs), InFIFOSpace (the input FIFO's free words: 258
+   idle on the CT6610), DMACount (bits 0-15: the input DMA's words left; "undefined action if written when not zero":
+   never written here), FIFODiscon (bit 31: the graphics processor active).
+
+   A program killed with DOS-GL's input DMA on (pm2's dma.c, DGL_PM2_DMA=1) may leave a transfer reading its DOS memory.
+   Idle: no words left to fetch, the FIFO empty, the processor not active. Drained: so within the wait (the transfer
+   finishes into the FIFO, the processor works through it). Else stuck (the processor stopped: at a raised clock, heat):
+   the soft reset with bus mastering left on, so a transfer held by the full FIFO finishes into the processor afresh
+   (its words run once more: what they draw, GLOS draws over); idle after it: RESET. Still not: bus mastering off (no
+   more reads of the PC's memory), the soft reset again; idle: bus mastering back as found, RESET; else DEAD, bus
+   mastering left off - a transfer still counted, fetched from nowhere - and the next program mustn't turn bus
+   mastering on while DMACount isn't 0 (pm2's dma.c refuses then).
+
+   The soft reset puts the display's registers to the chip's own values too (bench E, 2026-12-14, the layer's reset in
+   Glide's live Screamer Rally: VClkCtl 0, the pixel clock off; ChipConfig 26h, the SVGA on): kept here as the layer's
+   pm2_soft_reset keeps them (fifo.c, c09f697) - VClkCtl, ChipConfig, FIFODiscon (its control bits: bit 31 is the
+   processor's state), the apertures and the timing generator, VideoControl last; BypassWriteMask all ones, as the mode
+   set and GLOS's guard write it (undefined after a reset). So after a RESET the display is what the program left, as
+   after a kill without one, and GLOS's guard puts back its snapshot as it always has.
+   MemConfig and BootAddress are not kept: the reset leaves the chip's own values (259fffff on the CT6610: its slowest
+   timings, CAS 3, refresh every ~700 clocks - safe at any clock up to the chip's 83 MHz; BootAddress 31h), and the
+   settle can't know the BIOS's or the memory clock they go with, so the caller writes them back right after (GLOS's
+   pm2_settle: its guard's snapshot from the session's start, the PLL first). Nothing here touches the clock or the
+   RAMDAC. Only the mapping passed in is used (region 0's first 0x4000 bytes), no DOS-GL state. */
+#define PM2_DISCON_GP_ACTIVE 0x80000000u
+#define PM2_VTG_REGS         12u            /* the timing generator: ScreenBase (0x3000) to VideoControl (0x3058) */
+#define PM2_PCI_PERMEDIA2V   0x0009u        /* (3Dlabs' Permedia 2v: region 0's control registers as the Permedia 2's;
+                                               the layer doesn't drive it) */
+_Static_assert(PM2_R0_SCREEN_BASE + 8u * (PM2_VTG_REGS - 1u) == PM2_R0_VIDEO_CONTROL, "the timing generator's last");
+
+static int pm2_idle_regs(const volatile uint32_t *r, int arg)
+{
+    (void)arg;
+    return !(R(PM2_R0_DMA_COUNT) & 0xFFFFu) && R(PM2_R0_IN_FIFO_SPACE) >= 256u
+           && !(R(PM2_R0_FIFO_DISCON) & PM2_DISCON_GP_ACTIVE);
+}
+
+static int pm2_reset_done(const volatile uint32_t *r, int arg)
+{
+    (void)arg;
+    return !(R(PM2_R0_RESET_STATUS) & 0x80000000u);
+}
+
+/* The display's registers the soft reset puts to the chip's own values (above), read once before the first reset. */
+typedef struct {
+    uint32_t vclk, cc, discon, ap1, ap2, vtg[PM2_VTG_REGS];
+} pm2_display;
+
+static void pm2_display_read(const volatile uint32_t *r, pm2_display *d)
+{
+    unsigned i;
+    d->vclk = R(PM2_R0_VCLK_CTL), d->cc = R(PM2_R0_CHIP_CONFIG), d->discon = R(PM2_R0_FIFO_DISCON);
+    d->ap1 = R(PM2_R0_APERTURE_ONE), d->ap2 = R(PM2_R0_APERTURE_TWO);
+    for (i = 0; i < PM2_VTG_REGS; i++)
+        d->vtg[i] = R(PM2_R0_SCREEN_BASE + 8u * i);
+}
+
+/* The soft reset, then the display's registers as read (the layer's order); a reset that never ends writes nothing
+   back. */
+static void pm2_settle_reset(volatile uint32_t *r, const pm2_display *d)
+{
+    unsigned i;
+    R(PM2_R0_RESET_STATUS) = 0;
+    sys_delay_us(100u);
+    if (!wait_idle(r, 0, pm2_reset_done, DRAIN_US))
+        return;
+    R(PM2_R0_CHIP_CONFIG) = d->cc;
+    R(PM2_R0_FIFO_DISCON) = d->discon & ~PM2_DISCON_GP_ACTIVE;
+    R(PM2_R0_APERTURE_ONE) = d->ap1;
+    R(PM2_R0_APERTURE_TWO) = d->ap2;
+    R(PM2_R0_BYPASS_MASK) = 0xFFFFFFFFu;
+    R(PM2_R0_VCLK_CTL) = d->vclk;
+    for (i = 0; i < PM2_VTG_REGS; i++)      /* (VideoControl last) */
+        R(PM2_R0_SCREEN_BASE + 8u * i) = d->vtg[i];
+}
+
+static int pm2_settle(volatile uint32_t *r, void (*bus_master)(int on))
+{
+    pm2_display d;
+    if (pm2_idle_regs(r, 0))
+        return RG_SETTLE_IDLE;
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
+        return RG_SETTLE_DRAINED;
+    pm2_display_read(r, &d);
+    pm2_settle_reset(r, &d);
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
+        return RG_SETTLE_RESET;
+    if (bus_master)
+        bus_master(0);
+    pm2_settle_reset(r, &d);
+    if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US)) {
+        if (bus_master)
+            bus_master(1);
+        return RG_SETTLE_RESET;
+    }
+    return RG_SETTLE_DEAD;                  /* (bus mastering left off) */
+}
+
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on))
@@ -377,6 +477,11 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
         return RG_SETTLE_UNKNOWN;
     case 0x5333u:
         return device == SAVAGE_PCI_SAVAGE4 ? savage_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
+    case PM2_PCI_VENDOR_TI:
+        return device == PM2_PCI_TVP4020 ? pm2_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
+    case PM2_PCI_VENDOR_3DLABS:
+        return device == PM2_PCI_PERMEDIA2 || device == PM2_PCI_PERMEDIA2V ? pm2_settle(r, bus_master)
+                                                                            : RG_SETTLE_UNKNOWN;
     default:
         return RG_SETTLE_UNKNOWN;
     }
