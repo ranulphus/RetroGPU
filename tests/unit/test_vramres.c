@@ -13,6 +13,7 @@
 #include "radeon/regs_radeon.h"
 #include "r128/regs_r128.h"
 #include "savage/regs_savage.h"
+#include "pm2/regs_pm2.h"
 #include "mga/regs_mga.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -378,23 +379,56 @@ static void test_settle_savage(void)
     CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
 }
 
-/* The Permedia 2: region 0 as TI's HRM gives it (settle.c's offsets, written out here). The model's soft reset: a
-   written ResetStatus (a marker 1 kept there, so the write of 0 shows), then what the scenario says it does. */
-#define P2_RESET  0x0000u
-#define P2_SPACE  0x0018u
-#define P2_DMA    0x0030u
-#define P2_DISCON 0x0068u
+/* The Permedia 2 (pm2/regs_pm2.h's region 0). The model's soft reset: a written ResetStatus (a marker, bit 0, kept
+   there so the write of 0 shows; bit 31 too while a reset that never ends runs), the display's registers to the
+   chip's own values (bench E: VClkCtl 0, ChipConfig 26h, the timing generator and apertures 0, BypassWriteMask
+   undefined), then what the scenario says the engine does. */
+#define P2_RESET  PM2_R0_RESET_STATUS
+#define P2_SPACE  PM2_R0_IN_FIFO_SPACE
+#define P2_DMA    PM2_R0_DMA_COUNT
+#define P2_DISCON PM2_R0_FIFO_DISCON
+#define P2_VTG(i) (PM2_R0_SCREEN_BASE + 8u * (i))   /* (11: VideoControl) */
 static int p2_resets, p2_reset_helps;   /* resets seen; from which one (1, 2) the engine comes back, 0 never */
+static int p2_reset_hangs;              /* the first resets whose ResetStatus bit 31 never clears */
 static uint32_t p2_dma_after;           /* DMACount after a reset that helps */
 
-static void p2_idle(void) { REG(P2_DMA) = 0, REG(P2_SPACE) = 258, REG(P2_DISCON) = 0; }
-static void p2_busy(uint32_t dma) { REG(P2_DMA) = dma, REG(P2_SPACE) = 0, REG(P2_DISCON) = 0x80000000u; }
+/* (FIFODiscon's bit 31 the processor's state, bit 0 a control bit the engine leaves alone) */
+static void p2_idle(void) { REG(P2_DMA) = 0, REG(P2_SPACE) = 258, REG(P2_DISCON) &= ~0x80000000u; }
+static void p2_busy(uint32_t dma) { REG(P2_DMA) = dma, REG(P2_SPACE) = 0, REG(P2_DISCON) |= 0x80000000u; }
+
+/* (a program's mode: what the settle's reset is to keep) */
+static void p2_program_display(void)
+{
+    unsigned i;
+    REG(PM2_R0_VCLK_CTL) = 0x42u, REG(PM2_R0_CHIP_CONFIG) = 0x04u, REG(PM2_R0_APERTURE_ONE) = 0x10u;
+    REG(PM2_R0_APERTURE_TWO) = 0x0u, REG(P2_DISCON) |= 1u;
+    for (i = 0; i < 12u; i++)
+        REG(P2_VTG(i)) = 0x100u + i;
+}
+static int p2_program_display_kept(void)
+{
+    unsigned i;
+    if (REG(PM2_R0_VCLK_CTL) != 0x42u || REG(PM2_R0_CHIP_CONFIG) != 0x04u || REG(PM2_R0_APERTURE_ONE) != 0x10u
+        || REG(PM2_R0_APERTURE_TWO) != 0x0u || (REG(P2_DISCON) & 0x80000001u) != 1u
+        || REG(PM2_R0_BYPASS_MASK) != 0xFFFFFFFFu)
+        return 0;
+    for (i = 0; i < 12u; i++)
+        if (REG(P2_VTG(i)) != 0x100u + i)
+            return 0;
+    return 1;
+}
+
 static void p2_watch(void)
 {
-    if (REG(P2_RESET) == 1u)
+    unsigned i;
+    if (REG(P2_RESET) & 1u)
         return;
-    REG(P2_RESET) = 1u;
     p2_resets++;
+    REG(P2_RESET) = p2_resets <= p2_reset_hangs ? 0x80000001u : 1u;
+    REG(PM2_R0_VCLK_CTL) = 0, REG(PM2_R0_CHIP_CONFIG) = 0x26u, REG(P2_DISCON) &= ~1u;
+    REG(PM2_R0_APERTURE_ONE) = REG(PM2_R0_APERTURE_TWO) = 0, REG(PM2_R0_BYPASS_MASK) = 0x69adf30eu;
+    for (i = 0; i < 12u; i++)
+        REG(P2_VTG(i)) = 0;
     if (p2_reset_helps && p2_resets >= p2_reset_helps) {
         p2_idle();
         REG(P2_DMA) = p2_dma_after;
@@ -407,7 +441,7 @@ static void p2_fresh(int helps, uint32_t dma_after)
 {
     fresh();
     REG(P2_RESET) = 1u;
-    p2_resets = 0, p2_reset_helps = helps, p2_dma_after = dma_after;
+    p2_resets = 0, p2_reset_helps = helps, p2_reset_hangs = 0, p2_dma_after = dma_after;
     on_tick = p2_watch;
 }
 
@@ -424,23 +458,45 @@ static void test_settle_pm2(void)
     idle_at = clock_us + 2000, become_idle = p2_idle;
     CHECK_EQ(rg_engine_settle(0x3D3D, 0x0007, regs, bus_master), RG_SETTLE_DRAINED);
     CHECK(p2_resets == 0 && bm_n == 0);
-    /* stuck: the soft reset with bus mastering on, the held transfer finishing into the reset processor */
+    /* stuck: the soft reset with bus mastering on, the held transfer finishing into the reset processor; the
+       program's display kept across it */
     p2_fresh(1, 500);
     p2_busy(500);
+    p2_program_display();
     CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_RESET);
     CHECK(p2_resets == 1 && bm_n == 0);
     CHECK(REG(P2_DMA) == 0);
+    CHECK(p2_program_display_kept());
     /* stuck after the first reset: bus mastering off, the second reset, then back on as found */
     p2_fresh(2, 0);
     p2_busy(800);
+    p2_program_display();
     CHECK_EQ(rg_engine_settle(0x3D3D, 0x0009, regs, bus_master), RG_SETTLE_RESET);
     CHECK(p2_resets == 2 && bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    CHECK(p2_program_display_kept());
     /* dead: no reset helps, a transfer still counted: bus mastering left off */
     p2_fresh(0, 0);
     p2_busy(800);
     CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_DEAD);
     CHECK(p2_resets == 2 && bm_n == 1 && bm_log[0] == 0);
     CHECK(REG(P2_DMA) == 800);              /* (never written while not zero: TI's "undefined action") */
+    /* the first reset never ends (nothing written back after it), bus mastering off, the second brings it back: the
+       display as read before the first */
+    p2_fresh(2, 0);
+    p2_reset_hangs = 1;
+    p2_busy(800);
+    p2_program_display();
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(p2_resets == 2 && bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    CHECK(p2_program_display_kept());
+    /* no reset ever ends: nothing written back (the chip's own values stay), DEAD */
+    p2_fresh(0, 0);
+    p2_reset_hangs = 2;
+    p2_busy(800);
+    p2_program_display();
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK(p2_resets == 2 && bm_n == 1 && bm_log[0] == 0);
+    CHECK(REG(PM2_R0_VCLK_CTL) == 0 && REG(PM2_R0_CHIP_CONFIG) == 0x26u && REG(PM2_R0_BYPASS_MASK) == 0x69adf30eu);
     /* not these */
     CHECK_EQ(rg_engine_settle(0x104C, 0x3D04, regs, NULL), RG_SETTLE_UNKNOWN);
     CHECK_EQ(rg_engine_settle(0x3D3D, 0x0008, regs, NULL), RG_SETTLE_UNKNOWN);
