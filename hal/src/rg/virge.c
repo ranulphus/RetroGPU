@@ -156,22 +156,27 @@ static int swap(int vsync)
     if (!st.active || !st.double_buffer)
         return 0;
     show = st.front_is_a ? st.back_off : st.front_off;
-    /* A swap without the retrace waits for it too on a card of 4 MB or less (all ViRGE/DXs): no room for a third
-     * buffer, and the chip takes a start only at the blank, so the next frame would be drawn into the one on screen
-     * (the owner's choice, 2026-11-27). The start first, then the retrace (virge_flip, cursor.c): with the retrace
-     * first bench A's Trio3D (2026-12-03) showed every frame a refresh late, and bench C's ViRGE/DX flashed (VFLIP,
-     * 2026-12-15). */
-    if (vsync || virge.vram_bytes <= (4u << 20)) {
+    /* A swap without the retrace waits for it too (the owner's choice for 4 MB cards, 2026-11-27; every card since
+     * 2026-12-15): the chip takes a start only at the blank, so with two buffers the next frame would be drawn into
+     * the one on screen until then (a third buffer would let it go on, where the memory allows: not yet). The start
+     * first, then the retrace (virge_flip, cursor.c): with the retrace first bench A's Trio3D (2026-12-03) showed
+     * every frame a refresh late, and bench C's ViRGE/DX flashed (VFLIP, 2026-12-15). */
+    (void)vsync;
+    {
         uint32_t t0 = sys_time_us();
         if (st.hooks.wait)
             st.hooks.wait();
         virge_flip(show, 1);
         retrace_us += sys_time_us() - t0;
-    } else
-        virge_set_start(show);
+    }
     st.front_is_a = !st.front_is_a;
     return RG_SWAP_TARGET;
 }
+#if defined(__DJGPP__) && defined(__GNUC__)
+/* (The branch without the wait's 32 bytes kept as padding, never run: DOS-GL's code after this file keeps its
+   addresses, so the other cards' hot paths don't move with the ViRGE's swap.) */
+__asm__(".text\n\t.skip 32, 0xCC\n\t.text");
+#endif
 
 static int present_front(void) { return 0; }   /* (no scaled modes) */
 

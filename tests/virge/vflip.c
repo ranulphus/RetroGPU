@@ -8,7 +8,9 @@
  *
  * Phase 1, blue: the retrace wait, then the start written (the Matrox order).
  * Phase 2, green: the start written, then the retrace wait (the TNT2's order, docs/tnt2.md; virge_flip's).
- * Bench C's ViRGE/DX, watched by the owner 2026-12-15: blue flashed, green steady (docs/virge.md).
+ * Phase 3, red: the start written and no wait at all, the hidden buffer cleared at once (a swap that returns before
+ *   the start's latch, as Glide's interval 0 did: the next frame drawn into the buffer still on screen).
+ * Bench C's ViRGE/DX, watched by the owner 2026-12-15: blue flashed black (more blue than black), green steady.
  * Lines: VFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds). */
 #include "hx.h"
 #include "virge/virge.h"
@@ -19,7 +21,7 @@
 #define W 640
 #define H 480
 
-static void phase(const char *name, int start_first, uint16_t colour, uint32_t off[2], int pitch, int secs)
+static void phase(const char *name, int order, uint16_t colour, uint32_t off[2], int pitch, int secs)
 {
     uint32_t t0 = sys_time_us(), t;
     unsigned frames = 0, fails = 0;
@@ -30,7 +32,9 @@ static void phase(const char *name, int start_first, uint16_t colour, uint32_t o
         if (t - t0 >= (uint32_t)secs * 1000000u)
             break;
         virge_sync(500000);
-        if (start_first) {
+        if (order == 2)                         /* (no wait: the latch comes while the buffer is cleared) */
+            virge_set_start(off[!shown]);
+        else if (order == 1) {
             virge_set_start(off[!shown]);
             if (virge_vsync_wait(50000) != 0)
                 fails++;
@@ -53,7 +57,7 @@ static void phase(const char *name, int start_first, uint16_t colour, uint32_t o
         frames++;
     }
     hx_log("VFLIP-PHASE %s order=%s frames=%u retrace_timeouts=%u frame_us=%lu", name,
-           start_first ? "start-then-retrace" : "retrace-then-start", frames, fails,
+           order == 2 ? "start-no-wait" : order == 1 ? "start-then-retrace" : "retrace-then-start", frames, fails,
            frames ? (unsigned long)((sys_time_us() - t0) / frames) : 0ul);
 }
 
@@ -86,8 +90,9 @@ int main(int argc, char **argv)
     virge_set_start(off[0]);
     phase("blue", 0, 0x001F, off, m.pitch_bytes, secs);       /* RGB555 blue */
     phase("green", 1, 0x03E0, off, m.pitch_bytes, secs);      /* RGB555 green */
+    phase("red", 2, 0x7C00, off, m.pitch_bytes, secs);        /* RGB555 red */
     virge_text_mode();
     virge_unmap();
-    hx_test("ran", 1, "both phases shown");
+    hx_test("ran", 1, "the three phases shown");
     hx_done(0);
 }

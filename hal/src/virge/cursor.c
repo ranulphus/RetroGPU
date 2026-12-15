@@ -97,7 +97,10 @@ int virge_set_start(uint32_t byte_off)
     return 0;
 }
 
-/* A flip: the start written, then retraces waits (0: none), always in that order. The chip takes the start at the
+/* A flip: the start written, then retraces waits (at least one, whatever the caller's interval), always in that order.
+ * The wait is the start's latch: until the next retrace begins the chip still shows the old front, and drawing into it
+ * then shows (a swap that returned at once, as Glide's interval 0 did, drew the next frame on screen: VFLIP's red
+ * phase). The chip takes the start at the
  * vertical blank: one written after the retrace wait is shown a frame late while the next frame is drawn into the
  * buffer on screen (bench A's Trio3D 2026-12-03: black flicker every frame; bench C's ViRGE/DX 2026-12-15, VFLIP
  * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
@@ -108,25 +111,31 @@ int virge_flip(uint32_t byte_off, int retraces)
 {
     if (virge_set_start(byte_off) != 0)
         return -1;
-    while (retraces-- > 0)
+    do
         if (virge_vsync_wait(50000) != 0)
             return -1;
+    while (--retraces > 0);
     return 0;
 }
 #if defined(__DJGPP__) && defined(__GNUC__)
-/* (The guard's 80 bytes kept as padding, never run: DOS-GL's code after this file keeps its addresses, so the other
-   cards' hot paths don't move with the ViRGE's flip.) */
-__asm__(".text\n\t.skip 80, 0xCC\n\t.text");
+/* (Padding, never run: the guard's 80 bytes less the retrace wait's growth, so DOS-GL's code after this file keeps
+   its addresses and the other cards' hot paths don't move with the ViRGE's flip.) */
+__asm__(".text\n\t.skip 48, 0xCC\n\t.text");
 #endif
 
+/* The next vertical retrace's start, by input status 1 (3DAh bit 3). The retrace lasts two lines (64 us at 640x480),
+ * so the port is read back to back and the clock only every 64th read: on bench C's 486 in a GLOS machine the clock
+ * (the PIT, trapped) made each read of both take long enough to miss the pulse, and 66-70 of VFLIP's ~180 waits a
+ * phase ran out their 50 ms (2026-12-15). */
 int virge_vsync_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();
+    unsigned n = 0;
     while (sys_inb(0x3DA) & 0x08)               /* out of any retrace in progress */
-        if (sys_time_us() - t0 >= timeout_us)
+        if (!(++n & 63) && sys_time_us() - t0 >= timeout_us)
             return -1;
     while (!(sys_inb(0x3DA) & 0x08))            /* to the next one's start */
-        if (sys_time_us() - t0 >= timeout_us)
+        if (!(++n & 63) && sys_time_us() - t0 >= timeout_us)
             return -1;
     return 0;
 }

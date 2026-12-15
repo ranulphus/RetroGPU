@@ -183,7 +183,8 @@ static void swap(int swap_interval)
     sync_said();
     /* The start first, then the retrace (virge_flip): the chip takes it at the blank (bench A's Trio3D: the retrace
      * first showed every frame a refresh late; bench C's ViRGE/DX, VFLIP watched: the retrace first flashed, the
-     * start first steady; GTA's replay flashed while virge_flip waited for the retrace first in the blank's lines). */
+     * start first steady). Interval 0 waits for one retrace too: the start's latch, before the next frame is drawn
+     * into the buffer still on screen (a Voodoo's swap shows at once; this chip's only at the blank). */
     PROF_BACK(PROF_G_VSYNC);
     virge_flip(mg.buf_off[mg.back], swap_interval);
     PROF_BACK(PROF_G_SWAP);

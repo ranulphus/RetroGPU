@@ -320,7 +320,21 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
     retrace it waited for the retrace and wrote the start right after its start: the retrace-first order (and if
     reading the clock between two polls of 3DAh took over 20 us, as it may on the 486 in a machine, a horizontal blank
     passed for those lines too). Since then `virge_flip` writes the start with nothing before it, then waits (the TNT2's order,
-    VFLIP's green), for Glide's swap and the device's alike, on both chips. To be watched again on bench C.
+    VFLIP's green), for Glide's swap and the device's alike, on both chips. Watched again (54f94b5): "all basically
+    the same", so the guard wasn't GTA's flashes. Since then:
+    - **GTA swaps at interval 1:** its trace's 300 `grBufferSwap` are all `grBufferSwap(1)`, and GLPLAY replays them so
+      (no `--novsync` on the bench); each frame clears, draws, writes the back buffer twice through the LFB, and
+      swaps. So the swap waits for a retrace begun after the start was written, and the "swap returned before the
+      latch" case (interval 0) isn't GTA's. It is closed all the same: `virge_flip` waits for at least one retrace
+      whatever the interval (Glide's 0 did no wait: the next frame drawn into the buffer still on screen until the
+      blank), and the device's swap without vsync on a card over 4 MB waits too (a third buffer there would let it
+      go on: not yet). VFLIP's red phase shows the case: the start written, no wait, the clear at once.
+    - **The retrace wait missed retraces on bench C:** VFLIP's waits there timed out (50 ms) 66-70 times of about
+      180 a phase, against none in Loop A: the vertical retrace lasts two lines (64 us), and each poll read the clock
+      as well (the PIT, trapped in a GLOS machine on the 486). It now reads the clock every 64th poll. A late return
+      never let drawing into the shown buffer (the start was written before the wait), but frames took up to 50 ms
+      longer.
+    - **Still open:** what GTA's flashes are, if not these; to be watched again with VFLIP's three phases.
   - **GLQuake** (the 486 build, MAX_LIGHTMAPS 64): faulted at start-up, the build's memory fit, not the back end.
     **Fifth Wheel FW1 at LOW:** SDL3's CPUID faulted at video init (bench C's 486 has none: every SDL3 program's
     SIGILL); SDL patch 0021 (branch sdl-cpuid, proven on Loop A's 486dx2) guards it, cherry-picked onto virge4.
