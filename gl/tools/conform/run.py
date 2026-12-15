@@ -8,6 +8,10 @@ Runs inside the dev container (make conform CARD=g450 [TESTS="t01 t02"]
 [PRE="SET DGL_GUARD_PX=800"], the last a RUN.BAT line before every test).
 Results: out/conform/<card>/<test>/ (serial.log, frames, diffs, result.json)
 and out/conform/summary-<card>.json. Exit status 0 when every test passes.
+--machine M (make conform MACHINE=M [MEM=MB]) runs Loop A's board M (run.py's
+profiles: bf6, 486dx2, 486dx4) with MB of memory, its results apart:
+out/conform/<card>-<M>/<test>/ and out/conform/summary-<card>-<M>.json (the
+card's tolerances all the same); a 486's runs get longer time-outs.
 
 The software renderer (make soft-conform [BPP=8|32]; docs/b2.md): --soft
 runs each test's 32-bit Linux build (make rig, ct_rig.c) on the memory device
@@ -47,12 +51,26 @@ def tests_available():
 
 PRE = []                                            # --pre: RUN.BAT lines for every test
 MGA = MGAHAL
+MACHINE = None                                      # --machine: Loop A's board (None: run.py's default, bf6)
+MEM = None                                          # --mem: its memory in MB (None: run.py's default)
+# (a board's time-outs against the P2 board's: the emulated 486s run the tests several times slower)
+SLOW = {"486dx2": 6, "486dx4": 4}
+
+
+def label(card):
+    """The results' name: the card's, and the board's with --machine (each board's runs and summary apart)."""
+    return card + "-" + MACHINE if MACHINE else card
 
 
 def run_dos(test, card, out):
     exe = os.path.join(ROOT, "build", "exe", "conform", test.upper() + ".EXE")
-    cmd = [sys.executable, os.path.join(MGAHAL, "tools", "loopa", "run.py"), "--name", "%s-%s" % (card, test),
-           "--exe", exe, "--card", card, "--out", out, "--timeout", "240", "--idle", "90"]
+    k = SLOW.get(MACHINE, 1)
+    cmd = [sys.executable, os.path.join(MGAHAL, "tools", "loopa", "run.py"), "--name", "%s-%s" % (label(card), test),
+           "--exe", exe, "--card", card, "--out", out, "--timeout", str(240 * k), "--idle", str(90 * k)]
+    if MACHINE:
+        cmd += ["--machine", MACHINE]
+    if MEM:
+        cmd += ["--mem", str(MEM)]
     for line in PRE + MANIFEST.get(test, {}).get("pre", []):   # RUN.BAT lines (e.g. SET DGL_...)
         cmd += ["--pre", line]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -141,7 +159,7 @@ def frames_skipped(out):
 
 
 def check(test, card, pc=None):
-    out = os.path.join(ROOT, "out", "conform", pc or card, test)
+    out = os.path.join(ROOT, "out", "conform", pc or label(card), test)
     ref = os.path.join(ROOT, "out", "conform", "ref", test)
     only = MANIFEST.get(test, {}).get("only")
     rend = card                                 # (whose tolerances: the software renderer's on SOFT_DOS cards,
@@ -161,7 +179,7 @@ def check(test, card, pc=None):
     else:
         run_ref(test, ref)
         res = run_dos(test, card, out)
-    report = {"test": test, "card": res.get("card", card) if pc else card, "run": res["status"], "frames": {}}
+    report = {"test": test, "card": res.get("card", card) if pc else label(card), "run": res["status"], "frames": {}}
     ok = res["status"] == "PASS"
     if ok and skipped(out):                     # (a feature this card doesn't advertise: ct_has, CT-SKIP)
         report.update(run="SKIPPED", ok=True, why=skipped(out))
@@ -204,7 +222,14 @@ def main():
     ap.add_argument("--soft", action="store_true", help="the software renderer natively (the Linux builds, in memory)")
     ap.add_argument("--bpp", type=int, default=16, choices=(8, 16, 32),
                     help="--soft, or a card of SOFT_DOS: the colour depth (results as soft, soft8, soft32)")
+    ap.add_argument("--machine", help="Loop A's board (tools/loopa/run.py's profiles: bf6, 486dx2, 486dx4); results "
+                    "in out/conform/<card>-<machine>/ and summary-<card>-<machine>.json")
+    ap.add_argument("--mem", type=int, help="with Loop A: the PC's memory in MB (bench C's 486: 32)")
     a = ap.parse_args()
+    if (a.machine or a.mem) and (a.soft or a.bench or a.refs):
+        ap.error("--machine and --mem are Loop A's (not with --soft, --bench or --refs)")
+    global MACHINE, MEM
+    MACHINE, MEM = a.machine, a.mem
     if a.card is None:
         # (a bench PC's own card, as Glide's runner takes it: its tolerances and excuses are the manifest's for that
         # card; t38's Radeon excuse was missed on the P3 when g450's were used, 2026-12-01)
@@ -239,7 +264,8 @@ def main():
         worst = max([f.get("frac", 1.0) or 0 for f in r["frames"].values()] or [1.0])
         print("conform %-4s %-5s %s run=%-9s frames=%d worst-frac=%.4f" % (
             r["test"], r["card"], "PASS" if r["ok"] else "FAIL", r["run"], len(r["frames"]), worst), flush=True)
-    json.dump(reports, open(os.path.join(ROOT, "out", "conform", "summary-%s.json" % (a.bench or a.card)), "w"), indent=1)
+    json.dump(reports, open(os.path.join(ROOT, "out", "conform", "summary-%s.json" % (a.bench or label(a.card))), "w"),
+              indent=1)
     return 0 if all(r["ok"] for r in reports) else 1
 
 

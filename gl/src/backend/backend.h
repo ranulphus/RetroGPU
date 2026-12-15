@@ -161,6 +161,11 @@ typedef struct dgl_backend {
     /* Diagnostics */
     void (*stats)(dgl_be_stats *s);
     void (*prof_micro)(void);       /* DGL_STATS=3 in PROF=1 builds: single operations' costs (or NULL) */
+
+    /* (at the end: every other field keeps its place) The card's 3D draws 16-bit pixels only as RGB555 (the
+     * ViRGE/DX's and the Trio3D's): dglInit's colour fit (context.c's fit_colour) opens a 15-bit mode where a program
+     * asks for 16 bits, or for a depth the card doesn't draw, and refuses 16 bits asked for exactly. */
+    int draws_555;
 } dgl_backend;
 
 extern const dgl_backend dgl_mga_backend, dgl_soft_backend, dgl_tnt2_backend, dgl_r128_backend, dgl_radeon_backend,

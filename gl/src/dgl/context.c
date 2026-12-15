@@ -266,13 +266,48 @@ static int opened(const DGLConfig *c, const rg_opened *op)
     return 0;
 }
 
+/* The colour fit of a back end whose 3D draws 16-bit pixels only as RGB555 (draws_555: the ViRGE/DX's and the
+ * Trio3D's, docs/virge.md V4): every depth but 15 given as 15. A program's 16 bits (nearly every program asks for
+ * them) and 24 (packed, not drawn in V4) said in a DGL-INFO line, not a warning; another depth in fit_colour's
+ * DGL-WARN; exact: any of them refused, naming 15. (Out of line and after all other code, DGL_COLD, its strings
+ * too, MGA_COLD_DATA: the code after this file keeps its places.) */
+static const char fit555_refused[] MGA_COLD_DATA = "%dx%d at %d bits: this card's 3D draws 15 bits (RGB555)";
+static const char fit555_info[] MGA_COLD_DATA =
+    "DGL-INFO asked %dx%dx%d: given %dx%dx15 (the card's 3D draws 16-bit pixels as RGB555)";
+static const char fit555_warn[] MGA_COLD_DATA = "DGL-WARN asked %dx%dx%d%s: given %dx%dx15%s (the card's closest)";
+static const char fit555_z24[] MGA_COLD_DATA = " Z24", fit555_z16[] MGA_COLD_DATA = " Z16";
+static const char fit555_no[] MGA_COLD_DATA = "";
+static DGL_COLD int fit_colour_555(rg_open *o, int exact)
+{
+    const int want = o->color_bits ? o->color_bits : 16;
+    if (want == 15)
+        return 0;
+    if (exact) {
+        dgl_set_error(fit555_refused, o->width, o->height, want);
+        return -1;
+    }
+    if (want == 16 || want == 24) {
+        DGL_INFO(fit555_info, o->width, o->height, want, o->width, o->height);
+    } else {
+        DGL_WARN(fit555_warn, o->width, o->height, want, o->depth_bits > 16 ? fit555_z24 : fit555_no, o->width,
+                 o->height, o->depth_bits > 16 ? fit555_z16 : fit555_no);
+        if (o->depth_bits > 16)
+            o->depth_bits = 16;
+    }
+    o->color_bits = 15;
+    return 0;
+}
+
 /* The best fit (the owner, 2026-11-27): a colour depth the card doesn't draw at that size is given as 16 bits (the
- * device would refuse it: a G100, the ViRGE, a size a card draws only at 16), said in a DGL-WARN line; exact: an
- * error naming what it draws instead. (Sizes: the device's own rules, scaled where the BIOS lacks one.) */
+ * device would refuse it: a G100, a size a card draws only at 16), said in a DGL-WARN line; exact: an error naming
+ * what it draws instead. (Sizes: the device's own rules, scaled where the BIOS lacks one.) The ViRGE's 15 bits:
+ * fit_colour_555. */
 static int fit_colour(rg_open *o, int exact)
 {
     rg_mode m[64];
     int want = o->color_bits ? o->color_bits : 16, n, i, has_depth = 0, size_any = 0, size_at = 0;
+    if (dgl_be->draws_555)
+        return fit_colour_555(o, exact);
     if (want == 16)
         return 0;
     n = dgl_dev->modes(m, 64);

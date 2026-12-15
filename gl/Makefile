@@ -6,6 +6,7 @@
 #   (the game ports: Quake, Quake II, Half-Life, PrBoom-plus, Duke3D, ClassiCube: the DOS-Ports repository,
 #    ~/DOS-Ports, which builds against this tree: make -C ~/DOS-Ports all)
 #   make sdl / sdl-examples / loopa-sdl   SDL3 on DOS with DOS-GL (tools/sdl, docs/sdl.md)
+#   make conform CARD=virge [MACHINE=486dx4] [MEM=32] [TESTS=...]   the conformance suite in Loop A (a board, its MB)
 #   make conform-bench PC=bench-g400 [TESTS=...]   the conformance suite on a bench PC
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
 #   make soft-tilecheck   its tiles against drawing at once, every frame byte for byte (docs/b2.md B2.7)
@@ -216,6 +217,7 @@ soft-conform:
 	  python3 tools/conform/run.py --soft --bpp $(or $(BPP),16) $(TESTS)'
 conform: conform-dos dostools
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --card $(CARD) \
+	  $(if $(MACHINE),--machine $(MACHINE)) $(if $(MEM),--mem $(MEM)) \
 	  $(if $(BPP),--bpp $(BPP)) $(if $(PRE),--pre "$(PRE)") $(TESTS)'
 # The same on a bench PC (RetroGPU's tools/bench/run.py, on the host: the PC must reach it).
 conform-bench: conform-dos
