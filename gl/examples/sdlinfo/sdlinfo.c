@@ -18,6 +18,9 @@ int main(int argc, char **argv)
     if (hx_failures())
         hx_done(1);
     hx_log("drivers video=%s audio=%s", SDL_GetCurrentVideoDriver(), SDL_GetCurrentAudioDriver());
+    /* What SDL found the CPU to have: nothing on a CPU without CPUID (a 486; SDL patch 0021). */
+    hx_log("cpu mmx=%d sse=%d sse2=%d cacheline=%d simd=%u", SDL_HasMMX(), SDL_HasSSE(), SDL_HasSSE2(),
+           SDL_GetCPUCacheLineSize(), (unsigned)SDL_GetSIMDAlignment());
 
     displays = SDL_GetDisplays(&n);
     hx_test("displays", displays && n > 0, "%d display(s)", n);
