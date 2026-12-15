@@ -342,14 +342,20 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
       (the clock every 1024th poll; the 50 ms limit kept, and Glide's `flip_timeouts`). The flip path is MGA_COLD
       (after all code under DJGPP) with cursor.c's .text kept by padding, so DOS-GL's other code keeps its addresses.
     - **Watched again (0e86d15):** VFLIP's blue and green 1 time-out each in 420 frames (19 ms), red none; GTA's
-      `flip_timeouts=50` of 295: better, but with GLOS busy elsewhere (`vif-stuck`, GLPLAY's learned `direct`) the
-      two-line pulse still slips by about one swap in six. So the waits now take the subsystem status's vertical sync
-      bit (VSY, 8504h bit 0, read through MMIO), which the chip sets at each vertical sync and holds until written
-      back: the flip clears it, writes the start, and waits for it (the start latched by then). Clearing it writes
-      the interrupts' enables too, 0: nothing takes the chip's interrupt (DOS-GL and Glide poll; GLOS's display code
-      and the BIOS don't touch it). A chip or model whose VSY never sets within a wait falls back to 83DAh's retrace
-      for good (`virge_vsync_by`; Glide's `MGL-WINCLOSE ... vsync=vsy|3da`, VFLIP's lines too). VFLIP's green phase is
-      the swaps' own `virge_flip` now.
+      `flip_timeouts=50` of 295. A try of the subsystem status's sticky vertical sync bit (VSY, 8504h bit 0, 3567cc8)
+      found the card never sets it with the interrupts' enables at 0 (VFLIP and GTA `vsync=3da`: the fallback, as
+      before), and enabling the chip's interrupt under GLOS is a risk: reverted, 83DAh through MMIO stays.
+    - **GTA's flashes found: the Open Watcom build's clock.** A wait that truly ran out its 50 ms had seen three
+      vertical syncs since the start was written, so the start had latched: real time-outs can't show the old buffer.
+      But Glide's OVL is built with Open Watcom, whose `sys_time_us` is the BIOS tick (54.9 ms steps,
+      `hal/port/ow_dos4g.c`): the 50 ms limit came at the next tick, 0-55 ms after the start was written, before the
+      retrace about a third of the times a frame was ready (GTA's 89, 50, 39 of 295; the replay at 1.5 fps), and the
+      flip returned before the latch: the next frame's clear and triangles went into the buffer on screen, the random
+      black and half-drawn flashes. DOS-GL's DJGPP clock (uclock, microseconds) never had it; VFLIP's real time-outs
+      were the trapped port's missed pulses. Loop A had shown it once (Glide's t22, `flip_timeouts=1` of 4 frames,
+      0e86d15). The retrace wait's limit now needs the clock and 2^18 reads of the status both, so a coarse clock
+      can't end it early. VFLIP gains phase 4 (cyan): the swaps' flip, then at once a 2D clear and 400 3D triangles
+      and the swap's engine sync, no hold: steady unless a flip shows the buffer before the engine has finished.
   - **Not run: the games' timings** (dropped from VR3 by the owner, 2026-12-15: "not sure there is any point
     running Fifth Wheel on the ViRGE DX ... We just need to make sure our drivers are correct and then move on"; V4 on
     the 486 is about correctness). Both had met the 486's memory under GLOS (32 MB): GLQuake's 486 build

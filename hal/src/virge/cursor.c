@@ -130,63 +130,6 @@ MGA_COLD int virge_set_start(uint32_t byte_off)
     return 0;
 }
 
-/* The vertical sync, by the subsystem status's VSY bit (8504h bit 0, through new MMIO): the chip sets it at each
- * vertical sync and holds it until it is written back, so no poll misses it. Input status 1's retrace (3DAh bit 3,
- * read at 83DAh) lasts two lines (64 us at 640x480): on bench C's 486 in a GLOS machine, the port and the clock (the
- * PIT) trapped, 66-70 of VFLIP's ~180 waits a phase ran out their 50 ms reading both each poll, 13 with the clock every
- * 64th port read, 1 in 420 at 83DAh; Glide's GTA replay 89, then 50 of 295 swaps, flashing as it went (2026-12-15).
- * Clearing VSY writes the interrupts' enables as well, 0 here: nothing takes the chip's interrupt (DOS-GL and Glide
- * poll; GLOS and the BIOS leave it alone). vsy: 0 not seen yet, 1 seen, -1 never set within a wait (a chip or a model
- * without it): 83DAh's retrace from then on. */
-static int vsy;
-
-VGA_INLINE void vsy_clear(void)
-{
-    *(volatile uint32_t *)(virge.mmio + VIRGE_SUBSYS_STAT) = VIRGE_STAT_VSY;
-}
-
-/* (83DAh's next retrace start) */
-MGA_COLD static int retrace_wait(uint32_t timeout_us)
-{
-    uint32_t t0 = sys_time_us();
-    unsigned n = 0;
-    while (vga_in(0x3DA) & 0x08)                /* out of any retrace in progress */
-        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us)
-            return -1;
-    while (!(vga_in(0x3DA) & 0x08))             /* to the next one's start */
-        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us)
-            return -1;
-    return 0;
-}
-
-/* The first vertical sync since VSY was cleared (or, without it, the next retrace) */
-MGA_COLD static int wait_since_clear(uint32_t timeout_us)
-{
-    uint32_t t0;
-    unsigned n = 0;
-    if (!virge.mmio || vsy < 0)
-        return retrace_wait(timeout_us);
-    t0 = sys_time_us();
-    while (!(*(volatile uint32_t *)(virge.mmio + VIRGE_SUBSYS_STAT) & VIRGE_STAT_VSY))
-        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us) {
-            if (vsy)
-                return -1;
-            vsy = -1;                           /* (never set: the retrace instead, now and from now on) */
-            return retrace_wait(timeout_us);
-        }
-    vsy = 1;
-    return 0;
-}
-
-MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
-{
-    if (virge.mmio && vsy >= 0)
-        vsy_clear();
-    return wait_since_clear(timeout_us);
-}
-
-MGA_COLD int virge_vsync_by(void) { return vsy; }
-
 /* A flip: the start written, then retraces waits (at least one, whatever the caller's interval), always in that order.
  * The wait is the start's latch: until the next retrace begins the chip still shows the old front, and drawing into it
  * then shows (a swap that returned at once, as Glide's interval 0 did, drew the next frame on screen: VFLIP's red
@@ -196,19 +139,15 @@ MGA_COLD int virge_vsync_by(void) { return vsy; }
  * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
  * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
  * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
- * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write but
- * the vertical sync's status cleared (above). */
+ * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
 MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
 {
-    if (virge.mmio && vsy >= 0)
-        vsy_clear();
     if (virge_set_start(byte_off) != 0)
         return -1;
-    if (wait_since_clear(50000) != 0)
-        return -1;
-    while (--retraces > 0)
+    do
         if (virge_vsync_wait(50000) != 0)
             return -1;
+    while (--retraces > 0);
     return 0;
 }
 #if defined(__DJGPP__) && defined(__GNUC__)
@@ -217,3 +156,26 @@ MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
 __asm__(".text\n\t.skip 560, 0xCC\n\t.text");
 #endif
 
+/* The next vertical retrace's start, by input status 1 (3DAh bit 3) read through new MMIO (83DAh). The retrace lasts
+ * two lines (64 us at 640x480), so it is read back to back and the clock only every 1024th read. On bench C's 486 in
+ * a GLOS machine the port and the clock (the PIT) are trapped: with both read each poll 66-70 of VFLIP's ~180 waits a
+ * phase ran out their 50 ms, with the clock every 64th port read 13, at 83DAh 1 in 420.
+ *
+ * The limit is only for a retrace that never comes (a status that doesn't change), so it takes both the clock and
+ * 2^18 reads (tens of milliseconds at any bus's read time) before it gives up. With the clock alone it ended waits
+ * early where the clock is coarse: the Open Watcom build's (Glide's OVL) is the BIOS tick, 54.9 ms steps, so a 50 ms
+ * limit came at the next tick, 0-55 ms after the start was written and often before the retrace; the flip returned
+ * before the start's latch and the next frame was drawn into the buffer on screen. That was Glide's GTA replay on
+ * bench C: flip_timeouts 89, 50, 39 of 295 swaps, its random black and half-drawn flashes (2026-12-15). */
+MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
+{
+    uint32_t t0 = sys_time_us();
+    uint32_t n = 0;
+    while (vga_in(0x3DA) & 0x08)                /* out of any retrace in progress */
+        if (!(++n & 1023) && n >= (1u << 18) && sys_time_us() - t0 >= timeout_us)
+            return -1;
+    while (!(vga_in(0x3DA) & 0x08))             /* to the next one's start */
+        if (!(++n & 1023) && n >= (1u << 18) && sys_time_us() - t0 >= timeout_us)
+            return -1;
+    return 0;
+}
