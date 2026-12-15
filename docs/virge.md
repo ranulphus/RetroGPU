@@ -334,6 +334,8 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
       status. On bench C: VFLIP's four phases with no time-out (blue 446 frames, green 442, red 598, cyan 40 at
       200 ms: VFLIP's phase 4, a 2D clear and 400 3D triangles at once after each flip and the swap's engine sync),
       GTA's replay `flip_timeouts=0` of 295 twice; the owner watching GTA: "No flashes this time, looks fixed".
+      Then VFLIP watched (w-vflip7, b59293a, no retrace time-out in any phase): cyan steady, so the engine has
+      finished before each flip (the engine-sync theory ruled out).
     - The flip path is MGA_COLD (after all code under DJGPP) with cursor.c's and the device's .text kept by padding,
       so DOS-GL's other code keeps its addresses; Glide's `MGL-WINCLOSE` says `flip_timeouts`.
   - **Not run: the games' timings** (dropped from VR3 by the owner, 2026-12-15: "not sure there is any point
