@@ -56,6 +56,9 @@ MACHINE = None                                      # --machine: Loop A's board 
 MEM = None                                          # --mem: its memory in MB (None: run.py's default)
 # (a board's time-outs against the P2 board's: the emulated 486s run the tests several times slower)
 SLOW = {"486dx2": 6, "486dx4": 4}
+# (a bench PC's against the others: bench C's 486DX4-100 uploads each test over its ISA NE2000 and fetches its frames
+# back, besides drawing them a CPU's time slower)
+BENCH_SLOW = {"486": 4, "bench-486": 4}
 
 
 def label(card):
@@ -109,8 +112,9 @@ def run_soft(test, out):
 def run_bench(test, pc, out):
     """The test as one job on bench PC `pc`; its directory's frames and logs copied to `out`."""
     exe = os.path.join(ROOT, "build", "exe", "conform", test.upper() + ".EXE")
+    k = BENCH_SLOW.get(pc, 1)
     cmd = [sys.executable, os.path.join(MGA, "tools", "bench", "run.py"), "--pc", pc, "--name", "conform-" + test,
-           "--file", exe, "--timeout", "240", "--idle", "90"] + (["--sysvm"] if SYSVM else [])
+           "--file", exe, "--timeout", str(240 * k), "--idle", str(90 * k)] + (["--sysvm"] if SYSVM else [])
     for line in PRE + MANIFEST.get(test, {}).get("pre", []) + [os.path.basename(exe)]:
         cmd += ["--cmd", line]
     log = subprocess.run(cmd, cwd=MGA, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
