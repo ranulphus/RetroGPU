@@ -225,6 +225,10 @@ DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
 DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
 DJ_SRC_PM2FILL := tests/pm2/pm2fill.c build/djgpp/libpm2.a
+# PM2STALL: the engine stalled on purpose for GLOS's settle (hal/src/rg/settle.c) to take its RESET path at a kill:
+# an input DMA transfer held at SuspendUntilFrameBlank with the timing generator off (text mode, or 640x480 with
+# VideoControl's enable cleared), DMACount left not 0; GLOS's system VM, then glos kill.
+DJ_SRC_PM2STALL := tests/pm2/pm2stall.c build/djgpp/libpm2.a
 # The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
 DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
@@ -260,8 +264,8 @@ DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # tests/rg/rgdev.c). `make glw-check` builds them and checks each carries it (the string, its NUL and version 1: the
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
-            PM2TRI.EXE PM2FILL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE SISMMIO.EXE \
-            SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
+            PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
+            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -392,6 +396,7 @@ build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c tests/pm2/pm2util.h build/djgpp/lib
 build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
                          build/djgpp/libpm2.a
 build/djgpp/PM2FILL.EXE: tests/pm2/pm2fill.c tests/pm2/pm2util.h build/djgpp/libpm2.a
+build/djgpp/PM2STALL.EXE: tests/pm2/pm2stall.c tests/pm2/pm2util.h build/djgpp/libpm2.a
 build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
                         build/djgpp/libpm2.a
 build/djgpp/SISPROBE.EXE: tests/sis6326/sisprobe.c
