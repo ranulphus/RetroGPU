@@ -97,21 +97,15 @@ int virge_set_start(uint32_t byte_off)
     return 0;
 }
 
-/* A flip: the start written, then retraces waits (0: none). The chip takes the start at the vertical blank's start
- * (bench A's Trio3D, 2026-12-03: written after the retrace began, each frame showed a refresh late, black flicker;
- * written first, as here, right but for a flicker low on the screen a few times a run): a start written in the
- * blank's lines before the retrace is taken only a frame later, though the retrace wait then returns at once, so
- * there the retrace is waited for first. Input status 1 (0x3DA): bit 0 blanking, bit 3 the vertical retrace; a blank
- * longer than 20 us isn't a line's. */
+/* A flip: the start written, then retraces waits (0: none), always in that order. The chip takes the start at the
+ * vertical blank: one written after the retrace wait is shown a frame late while the next frame is drawn into the
+ * buffer on screen (bench A's Trio3D 2026-12-03: black flicker every frame; bench C's ViRGE/DX 2026-12-15, VFLIP
+ * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
+ * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
+ * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
+ * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
 int virge_flip(uint32_t byte_off, int retraces)
 {
-    uint32_t t0 = sys_time_us();
-    while ((sys_inb(0x3DA) & 0x09) == 0x01)
-        if (sys_time_us() - t0 > 20u) {         /* (the vertical blank, before its retrace) */
-            while (!(sys_inb(0x3DA) & 0x08) && sys_time_us() - t0 < 5000u)
-                ;
-            break;
-        }
     if (virge_set_start(byte_off) != 0)
         return -1;
     while (retraces-- > 0)
@@ -119,6 +113,11 @@ int virge_flip(uint32_t byte_off, int retraces)
             return -1;
     return 0;
 }
+#if defined(__DJGPP__) && defined(__GNUC__)
+/* (The guard's 80 bytes kept as padding, never run: DOS-GL's code after this file keeps its addresses, so the other
+   cards' hot paths don't move with the ViRGE's flip.) */
+__asm__(".text\n\t.skip 80, 0xCC\n\t.text");
+#endif
 
 int virge_vsync_wait(uint32_t timeout_us)
 {

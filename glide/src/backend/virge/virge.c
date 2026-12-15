@@ -181,8 +181,9 @@ static void clear(int x0, int y0, int x1, int y1, GrColor_t color, FxU16 depth)
 static void swap(int swap_interval)
 {
     sync_said();
-    /* The start first, then the retrace: the chip takes it at the blank (bench A's Trio3D: the retrace first showed
-     * every frame a refresh late); virge_flip keeps the write out of the blank's lines before the retrace. */
+    /* The start first, then the retrace (virge_flip): the chip takes it at the blank (bench A's Trio3D: the retrace
+     * first showed every frame a refresh late; bench C's ViRGE/DX, VFLIP watched: the retrace first flashed, the
+     * start first steady; GTA's replay flashed while virge_flip waited for the retrace first in the blank's lines). */
     PROF_BACK(PROF_G_VSYNC);
     virge_flip(mg.buf_off[mg.back], swap_interval);
     PROF_BACK(PROF_G_SWAP);

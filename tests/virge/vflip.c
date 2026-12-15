@@ -6,8 +6,9 @@
  *
  *   VFLIP [secs=N]           each phase N seconds (8)
  *
- * Phase 1, blue: the device's order today (the retrace wait, then the start written).
- * Phase 2, green: the start written, then the retrace wait (the order the TNT2 needed, docs/tnt2.md).
+ * Phase 1, blue: the retrace wait, then the start written (the Matrox order).
+ * Phase 2, green: the start written, then the retrace wait (the TNT2's order, docs/tnt2.md; virge_flip's).
+ * Bench C's ViRGE/DX, watched by the owner 2026-12-15: blue flashed, green steady (docs/virge.md).
  * Lines: VFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds). */
 #include "hx.h"
 #include "virge/virge.h"

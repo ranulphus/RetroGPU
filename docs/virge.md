@@ -301,6 +301,29 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   The 486dx4 at 32 MB measured every frame as bf6 did, to four decimals. Owed: VTRI and Glide's ViRGE conformance
   (the layer's change), VR0's Matrox REGCRC, t27 again after main's merge (its tiles), then bench C (VR3) and the
   Trio3D (VR4).
+- **Bench C (VR3, 2026-12-15; the 486DX4-100, 32 MB, the ViRGE/DX; native GLOS main fb5814ae; virge4 061eaaa):**
+  - **DOS-GL's conformance, in machines:** of the 53 tests run, 52 pass and t76 passes with its excuse (below); 32
+    skip by capability or the manifest; all as in Loop A. Every approximated frame within 0.002 of Loop A's fraction (t09 0.5360 against 0.5356, t20 0.1963,
+    t22 0.4713, t24 0.4519, t25 0.4350, t30 0.1078, t85 0.0763). t76: its frame 5.67% (Loop A 5.57%), its alpha0
+    check failed as in Loop A, pixel for pixel (51,321 of 257,224, worst by 17): the chip dithers (above), now an
+    excused approximation everywhere. t70 froze the whole PC (black screen, no network) at the 67th session since the
+    boot, before its first line after HX-START; after a restart it ran (SKIPPED: no depth textures) with the rest.
+    Not explained: a soak of short sessions is to see whether it comes back near the 67th.
+  - **Glide's conformance (V5's owed):** 26 of 26 gating pass; t22 (gamma, not gating) has no frames to judge there
+    (no capture on bench C).
+  - **The replays against the emulated Voodoo's frames:** GTA (60-295) at most 0.02% of pixels out, 1.6 fps;
+    Screamer Rally (60-240) at most 0.23%, 0.2 fps.
+  - **Flips, the owner watching:** VFLIP's blue phase (the retrace wait, then the start) flashed black, its green
+    (the start, then the retrace wait) was steady: the ViRGE/DX takes the start at the blank as the Trio3D does. GTA's
+    replay through Glide showed "random flashes, sometimes black, sometimes a flash of a messed-up GTA screen, every
+    few frames or fine for 10-15 frames". `virge_flip` wrote the start first, but in the blank's lines before the
+    retrace it waited for the retrace and wrote the start right after its start: the retrace-first order (and if
+    reading the clock between two polls of 3DAh took over 20 us, as it may on the 486 in a machine, a horizontal blank
+    passed for those lines too). Since then `virge_flip` writes the start with nothing before it, then waits (the TNT2's order,
+    VFLIP's green), for Glide's swap and the device's alike, on both chips. To be watched again on bench C.
+  - **GLQuake** (the 486 build, MAX_LIGHTMAPS 64): faulted at start-up, the build's memory fit, not the back end.
+    **Fifth Wheel FW1 at LOW:** SDL3's CPUID faulted at video init (bench C's 486 has none: every SDL3 program's
+    SIGILL); SDL patch 0021 (branch sdl-cpuid, proven on Loop A's 486dx2) guards it, cherry-picked onto virge4.
 
 ## The owner's answers (2026-11-12)
 
@@ -346,10 +369,12 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
 - **Flips** (the owner watching GTA's replay, 2026-12-03 evening): the Trio3D takes the display start at the
   vertical blank. The retrace waited for first and the start written after it showed every frame a refresh late
   (black flicker every frame); the start first, then the retrace (Glide's order), is right. `virge_flip` (cursor.c)
-  now does both for Glide's swap and the device's (the device waited first: it would have flickered so), and keeps the
-  write out of the blank's lines before the retrace (a start written there is taken a frame later while the retrace
-  wait returns at once). **Open:** a flicker low on the screen 4-5 times in a 25-second GTA replay, before and after
-  that guard; the swap waits for the engine idle with its FIFO empty first (X.Org's way). Not explained yet.
+  now does both for Glide's swap and the device's (the device waited first: it would have flickered so). It also
+  kept the write out of the blank's lines before the retrace, by waiting for the retrace first there (a start written
+  in those lines was thought taken a frame later); that guard is gone since bench C (2026-12-15, below): it wrote the
+  start right at the retrace's start. **Open:** a flicker low on the screen 4-5 times in a 25-second GTA replay, seen
+  before and after that guard; the swap waits for the engine idle with its FIFO empty first (X.Org's way). Not
+  explained yet; the Trio3D's run (VR4) watches GTA again without the guard.
 - **Write-combining** (GLOS main a9596acf: `glos mtrr lfb on`, 16 MB at f4000000, registers outside): GTA's replay
   23.09-23.11 s off (23.56 the first, warming up), 23.07-23.10 on: no gain, though the profile above gives the
   write-back 22%. Either the runtime's mapping of the frame buffer doesn't get it (GLOS's DPMI mapping attributes)
