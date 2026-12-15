@@ -4,13 +4,15 @@
  * so its last frame must equal TEXCUBE's, and plays a 440 Hz tone
  * throughout. Key and joystick events go to COM1 (HX-SDLKEY, HX-SDLJOY).
  *
- *   SDLGL [--frames N] [--mode WxH] [--slow MS]
+ *   SDLGL [--frames N] [--mode WxH] [--slow MS] [--mouse]
  *   SDLGL --modes        every 16-bit mode SDL lists: window, context, a few
  *                        frames, snapshot, context and window destroyed
  *
  * --mode picks the window size (any of DOS-GL's, including the scaled and
  * zoomed ones); --slow MS makes every frame take MS more milliseconds of
- * CPU work, pumping SDL's events every 10 ms as a game's loop would. */
+ * CPU work, pumping SDL's events every 10 ms as a game's loop would; --mouse
+ * warps the mouse across the window once the context is made and reads it
+ * back (a mouse driver needed: run.py --mouse ps2). */
 #include "hx.h"
 #include <math.h>
 #include <stdio.h>
@@ -53,6 +55,32 @@ static void log_display(const char *when)
            d && d->fit ? d->fit : "-");
 }
 
+/* SDL's warps (INT 33h 04h) read back through SDL at the next pump (03h) and from the driver itself: the driver's
+   range must be the window's, set after DOS-GL's mode set (patch 0020). A driver that sees a mode set gives the new
+   mode its own range (CuteMouse 640x200 for a VESA mode), so a warp below it came back clamped. The last warp is
+   past the corner: kept at the window's. */
+static void mouse_check(SDL_Window *win, int w, int h)
+{
+    const int at[3][4] = { { w / 2, h * 5 / 6, w / 2, h * 5 / 6 }, { w - 1, h - 1, w - 1, h - 1 },
+                           { w + 50, h + 50, w - 1, h - 1 } };
+    int i, good = 0;
+    for (i = 0; i < 3; i++) {
+        __dpmi_regs r;
+        float x = -1, y = -1;
+        SDL_WarpMouseInWindow(win, (float)at[i][0], (float)at[i][1]);
+        SDL_PumpEvents();
+        SDL_GetMouseState(&x, &y);
+        memset(&r, 0, sizeof r);
+        r.x.ax = 0x3;
+        __dpmi_int(0x33, &r);
+        hx_log("HX-SDLMOUSE warp %d,%d: SDL %d,%d, INT 33h %d,%d", at[i][0], at[i][1], (int)x, (int)y,
+               (short)r.x.cx, (short)r.x.dx);
+        if ((int)x == at[i][2] && (int)y == at[i][3] && (short)r.x.cx == at[i][2] && (short)r.x.dx == at[i][3])
+            good++;
+    }
+    hx_test("mouse", good == 3, "%d of 3 warps read back in the %dx%d window", good, w, h);
+}
+
 static void log_events(void)
 {
     SDL_Event e;
@@ -75,7 +103,7 @@ int main(int argc, char **argv)
     SDL_Window *win;
     SDL_GLContext ctx;
     double phase = 0;
-    int w = 640, h = 480, slow = 0, f, i, n = 0, pw = 0, ph = 0, all_modes = 0;
+    int w = 640, h = 480, slow = 0, f, i, n = 0, pw = 0, ph = 0, all_modes = 0, mouse = 0;
 
     for (i = 1; i < argc; i++) {
         int used = 0;
@@ -85,6 +113,8 @@ int main(int argc, char **argv)
             slow = atoi(argv[i + 1]), used = 2;
         else if (!strcmp(argv[i], "--modes"))
             all_modes = 1, used = 1;
+        else if (!strcmp(argv[i], "--mouse"))
+            mouse = 1, used = 1;
         if (used) {
             memmove(&argv[i], &argv[i + used], (size_t)(argc - i - used + 1) * sizeof *argv);
             argc -= used;
@@ -147,6 +177,8 @@ int main(int argc, char **argv)
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
     hx_test("size", pw == w && ph == h, "asked %dx%d, drawing %dx%d", w, h, pw, ph);
     hx_test("proc", SDL_GL_GetProcAddress("glDrawElements") != NULL, "SDL_GL_GetProcAddress finds GL 1.1");
+    if (mouse)
+        mouse_check(win, pw, ph);
 
     audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     hx_log("audio %s", audio ? SDL_GetCurrentAudioDriver() : SDL_GetError());

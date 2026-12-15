@@ -1,0 +1,157 @@
+DOS mouse: the INT 33h range set after DOS-GL's mode set, in one helper
+
+An OpenGL window set the mouse's range (INT 33h 07h, 08h) when it was
+created, before DOS-GL set the mode at context creation (dglInit). INT 33h
+drivers that see a mode set give the new mode their own range: CuteMouse's
+INT 10h hook resets it on 00h and on VESA's 4F02h, and GLOS's INT 33h does on
+a new BIOS mode byte, 640x200 for a mode they don't know. So a warp below
+y=199 (SDL_WarpMouseInWindow, INT 33h 04h) came back clamped at the next
+poll (03h): NFS II SE's menus could not get below "player one" with a mouse
+(DOS-Ports, 2026-12-14). The range is now set after dglInit, at the window's
+size, through DOSVESA_SetMouseRange, which SDL's own mode sets (mode 13h and
+VESA) now share. As there, the cursor is left to the driver, which keeps it
+inside the new range. A GL window's mode changes only with a new context
+(SetWindowSize and SetDisplayMode leave it alone), which sets the range again.
+
+diff --git a/src/video/dos/SDL_dosmodes.c b/src/video/dos/SDL_dosmodes.c
+index 69faa3d..9a40e43 100644
+--- a/src/video/dos/SDL_dosmodes.c
++++ b/src/video/dos/SDL_dosmodes.c
+@@ -30,6 +30,7 @@
+ 
+ // DOS declarations
+ #include "SDL_dosmodes.h"
++#include "SDL_dosmouse.h"
+ #include "SDL_dosvideo.h"
+ #include "SDL_dosopengl.h"
+ #include <sys/movedata.h> // for dosmemput (banked framebuffer access)
+@@ -547,17 +548,7 @@ bool DOSVESA_SetDisplayMode(SDL_VideoDevice *device, SDL_VideoDisplay *sdl_displ
+             }
+         }
+ 
+-        if (SDL_GetMouse()->internal != NULL) {
+-            regs.x.ax = 0x7;
+-            regs.x.cx = 0;
+-            regs.x.dx = (Uint16)(mode->w - 1);
+-            __dpmi_int(0x33, &regs);
+-
+-            regs.x.ax = 0x8;
+-            regs.x.cx = 0;
+-            regs.x.dx = (Uint16)(mode->h - 1);
+-            __dpmi_int(0x33, &regs);
+-        }
++        DOSVESA_SetMouseRange(mode->w, mode->h);
+ 
+         return true;
+     }
+@@ -681,17 +672,7 @@ bool DOSVESA_SetDisplayMode(SDL_VideoDevice *device, SDL_VideoDisplay *sdl_displ
+         data->page_offset[1] = 0;
+     }
+ 
+-    if (SDL_GetMouse()->internal != NULL) { // internal != NULL) == int 33h services available.
+-        regs.x.ax = 0x7;                    // set mouse min/max horizontal position.
+-        regs.x.cx = 0;
+-        regs.x.dx = (Uint16)(mode->w - 1);
+-        __dpmi_int(0x33, &regs);
+-
+-        regs.x.ax = 0x8; // set mouse min/max vertical position.
+-        regs.x.cx = 0;
+-        regs.x.dx = (Uint16)(mode->h - 1);
+-        __dpmi_int(0x33, &regs);
+-    }
++    DOSVESA_SetMouseRange(mode->w, mode->h);
+ 
+     return true;
+ }
+diff --git a/src/video/dos/SDL_dosmouse.c b/src/video/dos/SDL_dosmouse.c
+index a77ea1e..90a964a 100644
+--- a/src/video/dos/SDL_dosmouse.c
++++ b/src/video/dos/SDL_dosmouse.c
+@@ -129,6 +129,29 @@ static bool DOSVESA_MoveCursor(SDL_Cursor *cursor)
+     return true; // we handle this elsewhere.
+ }
+ 
++// Keep the INT 33h pointer on a w x h screen. Called after each mode set:
++// drivers that watch the BIOS's mode sets give a new mode their own default
++// range (640x200 for one they don't know), which clamps warps and motion.
++void DOSVESA_SetMouseRange(int w, int h)
++{
++    if (SDL_GetMouse()->internal == NULL) { // internal == NULL: no int 33h services.
++        return;
++    }
++
++    __dpmi_regs regs;
++    SDL_zero(regs);
++    regs.x.ax = 0x7; // set mouse min/max horizontal position.
++    regs.x.cx = 0;
++    regs.x.dx = (Uint16)(w - 1);
++    __dpmi_int(0x33, &regs);
++
++    SDL_zero(regs);
++    regs.x.ax = 0x8; // set mouse min/max vertical position.
++    regs.x.cx = 0;
++    regs.x.dx = (Uint16)(h - 1);
++    __dpmi_int(0x33, &regs);
++}
++
+ void DOSVESA_InitMouse(SDL_VideoDevice *_this)
+ {
+     SDL_Mouse *mouse = SDL_GetMouse();
+diff --git a/src/video/dos/SDL_dosmouse.h b/src/video/dos/SDL_dosmouse.h
+index 86bc084..f98344b 100644
+--- a/src/video/dos/SDL_dosmouse.h
++++ b/src/video/dos/SDL_dosmouse.h
+@@ -35,5 +35,6 @@ struct SDL_CursorData
+ 
+ extern void DOSVESA_InitMouse(SDL_VideoDevice *_this);
+ extern void DOSVESA_QuitMouse(SDL_VideoDevice *_this);
++extern void DOSVESA_SetMouseRange(int w, int h);
+ 
+ #endif // SDL_dosmouse_h_
+diff --git a/src/video/dos/SDL_dosopengl.c b/src/video/dos/SDL_dosopengl.c
+index 064f3d4..2038f41 100644
+--- a/src/video/dos/SDL_dosopengl.c
++++ b/src/video/dos/SDL_dosopengl.c
+@@ -23,8 +23,8 @@
+ 
+ #if defined(SDL_VIDEO_DRIVER_DOSVESA) && defined(SDL_VIDEO_OPENGL_DOSGL)
+ 
+-#include "../../events/SDL_mouse_c.h"
+ #include "../../core/dos/SDL_dos_scheduler.h"
++#include "SDL_dosmouse.h"
+ #include "SDL_dosvideo.h"
+ #include "SDL_dosopengl.h"
+ 
+@@ -213,18 +213,7 @@ bool DOSVESA_GL_CreateWindow(SDL_VideoDevice *device, SDL_Window *window)
+     SDL_copyp(&window->requested_fullscreen_mode, mode);
+     window->floating.w = window->windowed.w = window->w = mode->w;
+     window->floating.h = window->windowed.h = window->h = mode->h;
+-
+-    if (SDL_GetMouse()->internal != NULL) { // INT 33h services available: keep the pointer in the window
+-        __dpmi_regs regs;
+-        SDL_zero(regs);
+-        regs.x.ax = 0x7;
+-        regs.x.dx = (Uint16)(mode->w - 1);
+-        __dpmi_int(0x33, &regs);
+-        SDL_zero(regs);
+-        regs.x.ax = 0x8;
+-        regs.x.dx = (Uint16)(mode->h - 1);
+-        __dpmi_int(0x33, &regs);
+-    }
++    // (The mouse's range follows the mode set, at context creation.)
+     return true;
+ }
+ 
+@@ -316,6 +305,12 @@ SDL_GLContext DOSVESA_GL_CreateContext(SDL_VideoDevice *device, SDL_Window *wind
+ #if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x0103
+     dglSetWaitHook(DOSVESA_GL_WaitHook, NULL);
+ #endif
++    // The pointer kept in the window, as DOSVESA_SetDisplayMode does for SDL's
++    // own modes, and likewise after the mode set: INT 33h drivers that see
++    // dglInit's (CuteMouse hooks INT 10h, 4F02h too; GLOS's reads the BIOS's
++    // mode byte) give the new mode their own range, 640x200 for one they don't
++    // know, and a warp below that came back clamped at the next poll.
++    DOSVESA_SetMouseRange(window->w, window->h);
+     return (SDL_GLContext)data; // the one context; any non-NULL handle
+ }
+ 
