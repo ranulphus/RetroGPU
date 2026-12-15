@@ -54,7 +54,7 @@ plugs into B1 once it lands.
 | **V1** | The register layer: the MMIO window, the engine's FIFO and idle wait, mode set by the BIOS plus the linear window, display start (for page flips), the 2D engine (fill, screen-to-screen blit, image upload, colour expansion, lines, the cursor). A 2D test (`VTWOD`) against the software 2D reference the Matrox `twodtest` uses (`tests/hal/sw2d.c`); bench C's own BIOS listed | V0 | `VTWOD` pixel-exact in Loop A on the 486DX4 and Pentium II profiles; bench C: `VPROBE` and `VTWOD` pass |
 | **V2** | The 3D triangle: host set-up into the chip's triangle registers (edges, colour, Z, perspective texture coordinates), texture upload in its formats, Z clear. A test (`VTRI`) drawing the conformance scenes' triangles straight through it, compared with OSMesa at the tolerances of DOS-GL's conformance (D16) | V1 | `VTRI` within tolerance in Loop A; bench C agrees with 86Box, or each difference is written down (as `docs/emulated-g200.md` does for the Matrox model) |
 | **V3** | The ViRGE device on B1's interface: probe, modes, surfaces (front, back, Z in the 4 MB), present (flip or copy), memory, 2D, cursor | B1 | `DGL_DEVICE=virge` opens, clears and presents; GLOS's desktop on it through the device (with GLOS's session) |
-| **V4** | GL's ViRGE back end: state validation, textures (GL's formats converted to the chip's), triangles; what the chip cannot do (blends other than source alpha, fog with blending, stencil) goes to the software renderer once B2 exists, approximated until then and listed | V3; B2 for the fallback | DOS-GL's conformance on the ViRGE/DX against OSMesa with its tolerances, each approximation listed; GLOS's screensavers; Fifth Wheel on bench C |
+| **V4** | GL's ViRGE back end: state validation, textures (GL's formats converted to the chip's), triangles; what the chip cannot do (blends other than source alpha, fog with blending, stencil) approximated and listed (the owner, 2026-12-14: no software fallback; "V4 so far") | V3; B2 for the fallback | DOS-GL's conformance on the ViRGE/DX against OSMesa with its tolerances, each approximation listed; GLOS's screensavers; Fifth Wheel on bench C |
 | **V5** | Glide's ViRGE back end: Glide's state on the chip, its combines and blends approximated where the chip cannot, listed per game (as the G100's were) | V3; Glide's drawing seam (B0's second level for Glide) | The Glide conformance suite with the approximations listed; GTA and Screamer Rally replays with stated tolerances |
 | **V6** | Docs and the PRDs: DOS-GL's other-vendor non-goal, the Glide runtime's Matrox-only scope, a decision for the ViRGE's place | V4, V5 | The owner's review |
 
@@ -244,6 +244,51 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   - **The replays in Loop A:** GTA (frames 60-295) at most 0.012% out, Screamer Rally (60-240) at most 0.23%.
   - **Owed:** bench C (VFLIP watched, conformance, the replays, the live games); the Matrox REGCRC check of
     W2 (running).
+
+## V4 so far (DOS-GL on the ViRGE/DX and the Trio3D: the plan of 2026-12-14, branch `virge4`)
+
+- **The owner's answers (2026-12-14):** draws the chip can't do are approximated and listed, with no per-draw
+  software fallback (November's "to the software renderer once B2 exists" withdrawn: on a 486 it reads video memory
+  back at 6-8 MB/s); windowed GL on a ViRGE desktop is out of V4 (full screen only; it goes with the windowed-GL
+  plan's W6); the Trio3D's run (VR4) waits for bench A's onboard chip.
+- **Colour (VR0):** the 3D draws 16-bit pixels only as RGB555, so the context fits the colour, not the device (whose
+  565 modes RGDEV and GLOS's desktop use): a back end's `draws_555` makes `fit_colour` open a 15-bit mode where a
+  program asks for 16 bits (a DGL-INFO line), or 24 (packed, not drawn in V4); `exact` refuses them.
+- **The back end (VR1, `gl/src/backend/virge/backend.c`):** its own copy of the CPU front half. The engine takes
+  unsigned window coordinates and clips only to the whole target, so every primitive is clipped in clip space to the
+  near and far planes and a guard band, then cut exactly in window space to the rectangle the viewport, the scissor
+  and the window share (texture coordinates perspective-correct; lines and points widened to quads first).
+  `test_virgebe` (gl's host tests) runs it on the real clipper and checks every vertex given `virge_tri` lies in the
+  target, and every pixel against the primitive's own. Coverage is tri.c's own top-left rule (no 64th-pixel shift:
+  that was the Voodoo's in Glide's back end). Textures in square slots of at least 8 x 8, ARGB1555 or ARGB4444, the
+  device's memory after the buffers; clears by the 2D engine; `read_depth` from Z16.
+- **The approximations (VR2, VR2b),** each said once (`DGL-WARN virge: ...`):
+  - the alpha test by a keyed copy of the texture (failing texels' alpha 0, drawn with the texel's alpha blend; the
+    engine still writes their depth); on the vertices' alpha, each piece cut exactly where it crosses the reference;
+  - the lightmap pairs ((ZERO, SRC_COLOR), (DST_COLOR, ZERO), (ZERO, ONE_MINUS_SRC_COLOR)) by a black copy whose
+    alpha is 1 - L (or L), with the texel's alpha blend: exact for grey textures (GLQuake's), the luminance for
+    coloured ones (the chip has no write masks for a pass a channel);
+  - (SRC_ALPHA, ONE) by the alpha blend (alpha 0 exact); other pairs a 50% blend (`DGL_VIRGE_BLEND=skip`: not drawn);
+  - fog on untextured triangles through a white texel; none under the vertex's alpha blend or a lightmap pair;
+  - environments: GL_ADD as the engine's REFLECTION; GL_BLEND by an inverted copy (exact with a black environment
+    colour); GL_DECAL of an RGBA texture in two passes (the vertices' colour, then the texel by its alpha at the same
+    depths) where nothing else needs the alpha, else the texel; MODULATE's alpha the texel's alone;
+  - clamped textures cut where the coordinate leaves the texture, the pieces outside held at the edge texel (Glide's
+    clamp cuts; GL_CLAMP as GL_CLAMP_TO_EDGE);
+  - levels: the chip's own at each pixel by default; `DGL_VIRGE_LOD=host` chooses GL's level and filter a piece at a
+    time (the Permedia 2's); no trilinear filter;
+  - `GL_MAX_TEXTURE_SIZE` 512 (the chip's; conformance t27 skips its 1024 frame by capability).
+- **The layer (VR2):** `virge_find` takes the chip only as the primary VGA card (its PCI I/O decode on; behind a
+  bridge, the bridge's VGA Enable): the layer drives its CRTC through the VGA's ports, and a second ViRGE would
+  otherwise outrank the other cards in DOS-GL's choice.
+- **Loop A (86Box's ViRGE/DX, provisional until bench C):** the conformance runner's `--machine` and `--mem` (VR0)
+  run the 486dx4 with bench C's 32 MB as well as bf6, results apart. bf6 at 46bc38f (VR2): 40 of the 53 tests run
+  pass (32 skip by capability). Of the 13 failures, these led to changes since (b47d201, ebbb1fe; their reruns owed):
+  t06's clamped quad (the clamp cuts), t27's 1024 texture (its frame apart, skipped below 1024), t76's additive clouds
+  (by the alpha blend), t83's negative fog coordinates (signed), t21's DECAL (two passes). The rest are the luminance
+  and 50% approximations above (t09, t20, t21's panel C, t22, t24, t25, t28, t30, t85_1), as designed; their
+  manifest entries wait for the coordinator's look. Owed: the 486dx4 run, VTRI and Glide's ViRGE conformance (the
+  layer's change), VR0's Matrox REGCRC, then bench C (VR3) and the Trio3D (VR4).
 
 ## The owner's answers (2026-11-12)
 
