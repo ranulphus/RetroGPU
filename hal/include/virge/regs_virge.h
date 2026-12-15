@@ -16,6 +16,8 @@
 #define   VIRGE_STAT_FIFO_SHIFT 8       /* bits 12-8: S3d FIFO slots free, 0-16 */
 #define   VIRGE_STAT_FIFO_MASK  0x1Fu
 #define   VIRGE_STAT_IDLE       (1u << 13) /* 1: the S3d engine is idle */
+#define   VIRGE_STAT_VSY        (1u << 0)  /* the vertical sync, held until written back here (bits 6-0 written: those
+                                              cleared; 15-8: the interrupts' enables) */
 #define VIRGE_FIFO_SLOTS    16
 #define VIRGE_ADVFUNC_CNTL  0x850Cu
 

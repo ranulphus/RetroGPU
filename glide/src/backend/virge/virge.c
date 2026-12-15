@@ -145,7 +145,8 @@ static void win_close(void)
     mg.screen555 = 0;
     sys_unhook_faults();
     sys_unhook_exit();
-    mg_line("MGL-WINCLOSE frames=%u sync_timeouts=%u flip_timeouts=%u", mg.frame, sync_timeouts, flip_timeouts);
+    mg_line("MGL-WINCLOSE frames=%u sync_timeouts=%u flip_timeouts=%u vsync=%s", mg.frame, sync_timeouts, flip_timeouts,
+            virge_vsync_by() > 0 ? "vsy" : virge_vsync_by() < 0 ? "3da" : "none");
 }
 
 static void fault(void) { rg_virge_device.close(); }

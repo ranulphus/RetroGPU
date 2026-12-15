@@ -130,38 +130,23 @@ MGA_COLD int virge_set_start(uint32_t byte_off)
     return 0;
 }
 
-/* A flip: the start written, then retraces waits (at least one, whatever the caller's interval), always in that order.
- * The wait is the start's latch: until the next retrace begins the chip still shows the old front, and drawing into it
- * then shows (a swap that returned at once, as Glide's interval 0 did, drew the next frame on screen: VFLIP's red
- * phase). The chip takes the start at the
- * vertical blank: one written after the retrace wait is shown a frame late while the next frame is drawn into the
- * buffer on screen (bench A's Trio3D 2026-12-03: black flicker every frame; bench C's ViRGE/DX 2026-12-15, VFLIP
- * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
- * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
- * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
- * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
-MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
-{
-    if (virge_set_start(byte_off) != 0)
-        return -1;
-    do
-        if (virge_vsync_wait(50000) != 0)
-            return -1;
-    while (--retraces > 0);
-    return 0;
-}
-#if defined(__DJGPP__) && defined(__GNUC__)
-/* (Padding, never run: the 560 bytes the start, the flip and the retrace wait had here before they went cold, so
-   DOS-GL's code after this file keeps its addresses and the other cards' hot paths don't move with the ViRGE's.) */
-__asm__(".text\n\t.skip 560, 0xCC\n\t.text");
-#endif
+/* The vertical sync, by the subsystem status's VSY bit (8504h bit 0, through new MMIO): the chip sets it at each
+ * vertical sync and holds it until it is written back, so no poll misses it. Input status 1's retrace (3DAh bit 3,
+ * read at 83DAh) lasts two lines (64 us at 640x480): on bench C's 486 in a GLOS machine, the port and the clock (the
+ * PIT) trapped, 66-70 of VFLIP's ~180 waits a phase ran out their 50 ms reading both each poll, 13 with the clock every
+ * 64th port read, 1 in 420 at 83DAh; Glide's GTA replay 89, then 50 of 295 swaps, flashing as it went (2026-12-15).
+ * Clearing VSY writes the interrupts' enables as well, 0 here: nothing takes the chip's interrupt (DOS-GL and Glide
+ * poll; GLOS and the BIOS leave it alone). vsy: 0 not seen yet, 1 seen, -1 never set within a wait (a chip or a model
+ * without it): 83DAh's retrace from then on. */
+static int vsy;
 
-/* The next vertical retrace's start, by input status 1 (3DAh bit 3) read through new MMIO (83DAh). The retrace lasts
- * two lines (64 us at 640x480), so it is read back to back and the clock only every 1024th read. On bench C's 486 in
- * a GLOS machine the port and the clock (the PIT) are trapped: with both read each poll 66-70 of VFLIP's ~180 waits a
- * phase ran out their 50 ms, with the clock every 64th port read still 13, and Glide's GTA replay 89 of 295 swaps,
- * flashing as it went (2026-12-15). */
-MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
+VGA_INLINE void vsy_clear(void)
+{
+    *(volatile uint32_t *)(virge.mmio + VIRGE_SUBSYS_STAT) = VIRGE_STAT_VSY;
+}
+
+/* (83DAh's next retrace start) */
+MGA_COLD static int retrace_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();
     unsigned n = 0;
@@ -173,3 +158,62 @@ MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
             return -1;
     return 0;
 }
+
+/* The first vertical sync since VSY was cleared (or, without it, the next retrace) */
+MGA_COLD static int wait_since_clear(uint32_t timeout_us)
+{
+    uint32_t t0;
+    unsigned n = 0;
+    if (!virge.mmio || vsy < 0)
+        return retrace_wait(timeout_us);
+    t0 = sys_time_us();
+    while (!(*(volatile uint32_t *)(virge.mmio + VIRGE_SUBSYS_STAT) & VIRGE_STAT_VSY))
+        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us) {
+            if (vsy)
+                return -1;
+            vsy = -1;                           /* (never set: the retrace instead, now and from now on) */
+            return retrace_wait(timeout_us);
+        }
+    vsy = 1;
+    return 0;
+}
+
+MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
+{
+    if (virge.mmio && vsy >= 0)
+        vsy_clear();
+    return wait_since_clear(timeout_us);
+}
+
+MGA_COLD int virge_vsync_by(void) { return vsy; }
+
+/* A flip: the start written, then retraces waits (at least one, whatever the caller's interval), always in that order.
+ * The wait is the start's latch: until the next retrace begins the chip still shows the old front, and drawing into it
+ * then shows (a swap that returned at once, as Glide's interval 0 did, drew the next frame on screen: VFLIP's red
+ * phase). The chip takes the start at the
+ * vertical blank: one written after the retrace wait is shown a frame late while the next frame is drawn into the
+ * buffer on screen (bench A's Trio3D 2026-12-03: black flicker every frame; bench C's ViRGE/DX 2026-12-15, VFLIP
+ * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
+ * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
+ * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
+ * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write but
+ * the vertical sync's status cleared (above). */
+MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
+{
+    if (virge.mmio && vsy >= 0)
+        vsy_clear();
+    if (virge_set_start(byte_off) != 0)
+        return -1;
+    if (wait_since_clear(50000) != 0)
+        return -1;
+    while (--retraces > 0)
+        if (virge_vsync_wait(50000) != 0)
+            return -1;
+    return 0;
+}
+#if defined(__DJGPP__) && defined(__GNUC__)
+/* (Padding, never run: the 560 bytes the start, the flip and the retrace wait had here before they went cold, so
+   DOS-GL's code after this file keeps its addresses and the other cards' hot paths don't move with the ViRGE's.) */
+__asm__(".text\n\t.skip 560, 0xCC\n\t.text");
+#endif
+

@@ -339,13 +339,25 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
       the 486, so back-to-back reads still missed the two-line pulse. Since then the flip's registers go through new
       MMIO, which GLOS doesn't trap: the ViRGE answers the VGA's ports 3B0h-3DFh at MMIO 83B0h-83DFh (X.Org's
       s3virge reaches the VGA that way; 86Box models it), so the start's CRTC writes and the retrace polls are MMIO
-      (the clock every 1024th poll; the 50 ms limit kept, and Glide's `flip_timeouts`). The subsystem status's
-      sticky vertical sync bit (8504h bit 0) would be unmissable, but clearing it writes the interrupt enables too,
-      and the status read doesn't give them back: not used. The flip path is MGA_COLD (after all code under DJGPP)
-      with cursor.c's .text kept by padding, so DOS-GL's other code keeps its addresses.
-  - **GLQuake** (the 486 build, MAX_LIGHTMAPS 64): faulted at start-up, the build's memory fit, not the back end.
-    **Fifth Wheel FW1 at LOW:** SDL3's CPUID faulted at video init (bench C's 486 has none: every SDL3 program's
-    SIGILL); SDL patch 0021 (branch sdl-cpuid, proven on Loop A's 486dx2) guards it, cherry-picked onto virge4.
+      (the clock every 1024th poll; the 50 ms limit kept, and Glide's `flip_timeouts`). The flip path is MGA_COLD
+      (after all code under DJGPP) with cursor.c's .text kept by padding, so DOS-GL's other code keeps its addresses.
+    - **Watched again (0e86d15):** VFLIP's blue and green 1 time-out each in 420 frames (19 ms), red none; GTA's
+      `flip_timeouts=50` of 295: better, but with GLOS busy elsewhere (`vif-stuck`, GLPLAY's learned `direct`) the
+      two-line pulse still slips by about one swap in six. So the waits now take the subsystem status's vertical sync
+      bit (VSY, 8504h bit 0, read through MMIO), which the chip sets at each vertical sync and holds until written
+      back: the flip clears it, writes the start, and waits for it (the start latched by then). Clearing it writes
+      the interrupts' enables too, 0: nothing takes the chip's interrupt (DOS-GL and Glide poll; GLOS's display code
+      and the BIOS don't touch it). A chip or model whose VSY never sets within a wait falls back to 83DAh's retrace
+      for good (`virge_vsync_by`; Glide's `MGL-WINCLOSE ... vsync=vsy|3da`, VFLIP's lines too). VFLIP's green phase is
+      the swaps' own `virge_flip` now.
+  - **Not run: the games' timings** (dropped from VR3 by the owner, 2026-12-15: "not sure there is any point
+    running Fifth Wheel on the ViRGE DX ... We just need to make sure our drivers are correct and then move on"; V4 on
+    the 486 is about correctness). Both had met the 486's memory under GLOS (32 MB): GLQuake's 486 build
+    (MAX_LIGHTMAPS 64, MAX_MOD_KNOWN 512) faulted at start-up; Fifth Wheel's FW1 at LOW, once SDL patch 0021
+    (cherry-picked onto virge4 from sdl-cpuid: bench C's 486 has no CPUID, every SDL3 program's SIGILL at video init)
+    got it past SDL, ran out of memory (`GLOS-WARN dpmi-no-memory ... free_kb=256 held_kb=26020`, then a page
+    fault; in Loop A's plain DOS at 32 MB it ran with 5.5 MB free). DOS-GL's clock there: `DGL-CLOCK uclock (no
+    TSC)`.
 
 ## The owner's answers (2026-11-12)
 

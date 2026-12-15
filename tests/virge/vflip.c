@@ -7,11 +7,12 @@
  *   VFLIP [secs=N]           each phase N seconds (8)
  *
  * Phase 1, blue: the retrace wait, then the start written (the Matrox order).
- * Phase 2, green: the start written, then the retrace wait (the TNT2's order, docs/tnt2.md; virge_flip's).
+ * Phase 2, green: virge_flip, the swaps' own: the start written, then its latch waited for (the TNT2's order).
  * Phase 3, red: the start written and no wait at all, the hidden buffer cleared at once (a swap that returns before
  *   the start's latch, as Glide's interval 0 did: the next frame drawn into the buffer still on screen).
  * Bench C's ViRGE/DX, watched by the owner 2026-12-15: blue flashed black (more blue than black), green steady.
- * Lines: VFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds). */
+ * Lines: VFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds, and how the waits
+ * see the vertical sync: vsy, the subsystem status's sticky bit; 3da, input status 1's retrace). */
 #include "hx.h"
 #include "virge/virge.h"
 #include "mga/sys.h"
@@ -34,9 +35,8 @@ static void phase(const char *name, int order, uint16_t colour, uint32_t off[2],
         virge_sync(500000);
         if (order == 2)                         /* (no wait: the latch comes while the buffer is cleared) */
             virge_set_start(off[!shown]);
-        else if (order == 1) {
-            virge_set_start(off[!shown]);
-            if (virge_vsync_wait(50000) != 0)
+        else if (order == 1) {                  /* (the swaps' own flip: the start, then its latch) */
+            if (virge_flip(off[!shown], 1) != 0)
                 fails++;
         } else {
             if (virge_vsync_wait(50000) != 0)
@@ -56,9 +56,10 @@ static void phase(const char *name, int order, uint16_t colour, uint32_t off[2],
         virge_fill(0, 0, W, H, colour);
         frames++;
     }
-    hx_log("VFLIP-PHASE %s order=%s frames=%u retrace_timeouts=%u frame_us=%lu", name,
+    hx_log("VFLIP-PHASE %s order=%s frames=%u retrace_timeouts=%u frame_us=%lu vsync=%s", name,
            order == 2 ? "start-no-wait" : order == 1 ? "start-then-retrace" : "retrace-then-start", frames, fails,
-           frames ? (unsigned long)((sys_time_us() - t0) / frames) : 0ul);
+           frames ? (unsigned long)((sys_time_us() - t0) / frames) : 0ul,
+           virge_vsync_by() > 0 ? "vsy" : virge_vsync_by() < 0 ? "3da" : "none");
 }
 
 int main(int argc, char **argv)
