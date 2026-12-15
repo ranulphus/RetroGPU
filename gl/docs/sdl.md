@@ -191,6 +191,7 @@ chains to SDL's.
 | `0017-dos-timer-dos-gl-clock-and-idle-sleeps` | the timer reads DOS-GL's clock (`dglTimeNS`: the TSC, no PIT reads) when built with DOS-GL 1.11 or later, uclock() otherwise; `SDL_Delay` sleeps only when every other thread waits too (the scheduler's `DOS_YieldIdle`, which the audio drivers' waits for room use), through GLOS's `SLEEP` for a GLOS app (above) | performance + DOS-GL backend |
 | `0018-dos-glos-dgl-fullscreen-is-a-session` | `DGL_FULLSCREEN=1` keeps the `glos` drivers off (`GLOS_WindowsFromGlos`): the program takes the screen as a session through `vesa`, its sound in GLOS's mixer as a session's (0010), as DOS-GL's own `dgl_glos_want` and GLOS's docs have it; made an app first, it had DOS-GL refuse the desktop's screen and end | bug fix |
 | `0020-dos-mouse-range-after-dos-gl-mode-set` | an OpenGL window's mouse range (INT 33h 07h, 08h) set after DOS-GL's mode set (`dglInit`), not at window creation: drivers that see the mode set (CuteMouse's INT 10h hook, 00h and 4F02h; GLOS's INT 33h) gave it 640x200, and warps below y=199 came back clamped (NFS II SE's menus); one helper, `DOSVESA_SetMouseRange`, for SDL's own mode sets too | bug fix |
+| `0021-cpuinfo-no-cpuid-on-a-486` | `CPU_haveCPUID`'s ID-bit test wrote its answer through an `"=m"` output, so GCC dropped the `has_CPUID = 0` before it: on a CPU without CPUID (a 486) it returned stack garbage and SDL ran CPUID, a SIGILL at video init (`SDL_GetSIMDAlignment` from `SDL_CreateCursor`; bench C's ST 486DX4); now `"+m"`, and on DOS the first CPUID is tried with SIGILL and SIGSEGV caught. No CPUID: no extensions | bug fix |
 | `0007-dos-audio-give-up-a-silent-card` | with BLASTER naming the wrong IRQ the card never asks for audio, the ring stays full and the program hung closing the device; once a full ring has not drained for a second, the driver logs why (an error: is the card on IRQ n?) and gives the device up, and the program carries on silent | bug fix |
 
 `tools/sdl/build.sh` applies them to a copy of the pinned source; the
@@ -199,11 +200,12 @@ rebuild, run `make loopa-sdl` on g200, g400 and g450.
 
 ## Tests
 
-`tools/sdl/loopa.sh CARD [CHECK...]` (all by default):
+`tools/sdl/loopa.sh CARD [CHECK...]` (all by default; `SDL_MACHINE=486dx2`
+runs them on run.py's i486DX2-66, which has no CPUID, with `CARD` vbe or g450pci):
 
 | Check | What passes |
 |---|---|
-| `info` | SDL starts with video, audio and joystick; modes listed |
+| `info` | SDL starts with video, audio and joystick; modes listed; the CPU features SDL found logged (none on a 486) |
 | `keys` | keys typed in 86Box arrive through SDL; afterwards KEYWAIT reads one through the BIOS and VECCHK finds the interrupt vectors unchanged |
 | `beep` | a tone through SDL's SB16 driver is in the recording (`--wav`); no chunk underran |
 | `busy` | the same with the main thread yielding once every 37 ms (`SDLBEEP --busy 37`): no chunk underran (a WAV gap cannot show it: 86Box does not keep pace with the recorder) |

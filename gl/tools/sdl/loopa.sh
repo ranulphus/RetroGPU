@@ -2,18 +2,19 @@
 # SDL3 on DOS-GL in Loop A on one card (default g450): each check's outcome on
 # one line, exit status 0 when all pass (docs/sdl.md, "Tests").
 #   tools/sdl/loopa.sh [CARD] [CHECK...]     checks: info keys beep busy badirq gl modes mouse crash exit joy
+# SDL_MACHINE=486dx2 (run.py's --machine; default bf6) runs them on a 486: no CPUID there (card vbe or g450pci).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 card=${1:-g450}; shift || true
 checks=${*:-info keys beep busy badirq gl modes mouse crash exit joy}
 harness=$(cd "$root/.." && pwd)   # RetroGPU, this tree's parent
-out=$root/out/sdl-$card
+out=$root/out/sdl-$card${SDL_MACHINE:+-$SDL_MACHINE}
 mkdir -p "$out"
 blaster='SET BLASTER=A220 I5 D1 H5 T6'
 fail=0
 # run NAME [run.py options...]: the run's status (PASS, FAIL, TIMEOUT, ...)
 run() { local name=$1; shift
-  "$harness/tools/dev" python3 "$harness/tools/loopa/run.py" --name "$name" --card "$card" \
+  "$harness/tools/dev" python3 "$harness/tools/loopa/run.py" --name "$name" --card "$card" --machine "${SDL_MACHINE:-bf6}" \
     --out "$out/$name" --idle 90 --timeout 600 "$@" > /dev/null 2>&1
   cat "$out/$name/status" 2>/dev/null || echo NO-STATUS; }
 log() { cat "$out/$1/serial.log" 2>/dev/null; }
@@ -28,7 +29,7 @@ after_why() { log "$1" | grep -h "HX-SBCHK\|HX-VECCHK changed\|HX-KEY " | tr '\n
 for c in $checks; do case $c in
 info)
   st=$(run info --exe "$root/build/exe/SDLINFO.EXE" --sound sb16 --pre "$blaster")
-  if [ "$st" = PASS ]; then say info "PASS ($(log info | grep -o 'drivers.*' | head -1))"
+  if [ "$st" = PASS ]; then say info "PASS ($(log info | grep -o 'drivers.*' | head -1); $(log info | grep -o 'cpu mmx.*' | head -1))"
   else bad info "$st" "$(log info | grep 'FAIL' | head -2 | tr '\n' ' ')"; fi;;
 keys)
   st=$(run keys --exe "$root/build/exe/SDLKEYS.EXE" --cmd "SERSAY HX-START keys" --cmd "VECCHK save" \

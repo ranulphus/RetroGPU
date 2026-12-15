@@ -1,0 +1,107 @@
+cpuinfo: no CPUID on a CPU without it (a 486), on DOS its first one guarded
+
+CPU_haveCPUID's EFLAGS.ID test wrote its answer through an "=m" output, and
+only when the bit toggled. As an output alone, GCC took the `has_CPUID = 0`
+before it for a dead store and dropped it (DJGPP's GCC 12.2 at -O2; GCC 13
+-m32 on Linux too). On a CPU whose ID bit does not toggle, the function
+returned whatever was on the stack and CPU_calcCPUIDFeatures ran CPUID on it:
+every SDL3 program died at video init on bench C's ST 486DX4-100 under GLOS
+(Fifth Wheel, 2026-12-15: SIGILL at CPU_calcCPUIDFeatures+0x44, the CPUID,
+from SDL_GetSIMDAlignment <- SDL_CreateSurfaceInternal <- SDL_CreateCursor
+<- DOSVESA_InitMouse). Machines with CPUID never noticed: the bit toggles
+there and the asm writes 1. "+m" keeps the 0.
+
+On DOS, where 386s, 486s and their clones (Cyrix, ST, IBM and TI parts, with
+CPUID missing or switched off) are the machines, the ID bit's word is not
+taken alone either: the first CPUID is tried with SIGILL and SIGSEGV caught
+(signal and setjmp/longjmp, as DOS-GL's clock tries RDTSC), and a fault means
+no CPUID. No CPUID: no extensions (MMX, SSE and the rest false, SIMD
+alignment sizeof(void *)), the cache line SDL_CACHELINE_SIZE.
+
+diff --git a/src/cpuinfo/SDL_cpuinfo.c b/src/cpuinfo/SDL_cpuinfo.c
+--- a/src/cpuinfo/SDL_cpuinfo.c
++++ b/src/cpuinfo/SDL_cpuinfo.c
+@@ -52,6 +52,10 @@
+ #include <signal.h>
+ #include <setjmp.h>
+ #endif
++#ifdef SDL_PLATFORM_DOS
++#include <signal.h> // CPU_CPUIDWorks
++#include <setjmp.h>
++#endif
+ 
+ #if (defined(SDL_PLATFORM_LINUX) || defined(SDL_PLATFORM_ANDROID)) && defined(__arm__)
+ #include <unistd.h>
+@@ -154,7 +158,10 @@
+ "        jz      1f                  # Processor=80486                 \n"
+ "        movl    $1,%0               # We have CPUID support           \n"
+ "1:                                                                    \n"
+-    : "=m" (has_CPUID)
++    // "+m", not "=m": the asm writes has_CPUID only when the ID bit toggles.
++    // As an output alone, GCC took its 0 above for a dead store and dropped
++    // it: a CPU without CPUID (a 486) then read stack garbage as "yes".
++    : "+m" (has_CPUID)
+     :
+     : "%eax", "%ecx"
+     );
+@@ -174,7 +181,7 @@
+ "        jz      1f                  # Processor=80486                 \n"
+ "        movl    $1,%0               # We have CPUID support           \n"
+ "1:                                                                    \n"
+-    : "=m" (has_CPUID)
++    : "+m" (has_CPUID) // (as above)
+     :
+     : "%rax", "%rcx"
+     );
+@@ -284,6 +291,42 @@
+     } while (0)
+ #endif
+ 
++#if defined(SDL_PLATFORM_DOS) && (defined(__GNUC__) || defined(__llvm__)) && defined(__i386__)
++/* DOS runs on 386s, 486s and their clones, some with CPUID missing or
++   switched off: the ID bit's word for it is not taken alone. The first CPUID
++   is tried with SIGILL caught (and SIGSEGV: a DPMI host's #GP); a fault means
++   no CPUID, so no extensions. DJGPP's signals for CPU exceptions may be left
++   by longjmp. The program's own handlers are put back after. */
++static jmp_buf cpuid_jmpbuf;
++static void cpuid_faulted(int sig)
++{
++    (void)sig;
++    longjmp(cpuid_jmpbuf, 1);
++}
++
++static int CPU_CPUIDWorks(void)
++{
++    void (*old_ill)(int) = signal(SIGILL, cpuid_faulted);
++    void (*old_segv)(int) = signal(SIGSEGV, cpuid_faulted);
++    volatile int works = 0;
++
++    if (setjmp(cpuid_jmpbuf) == 0) {
++        int a, b, c, d;
++        cpuid(0, a, b, c, d);
++        (void)a;
++        (void)b;
++        (void)c;
++        (void)d;
++        works = 1;
++    }
++    signal(SIGILL, old_ill);
++    signal(SIGSEGV, old_segv);
++    return works;
++}
++#else
++#define CPU_CPUIDWorks() 1
++#endif
++
+ static int CPU_CPUIDFeatures[4];
+ static int CPU_CPUIDMaxFunction = 0;
+ static bool CPU_OSSavesYMM = false;
+@@ -294,7 +337,7 @@
+     static bool checked = false;
+     if (!checked) {
+         checked = true;
+-        if (CPU_haveCPUID()) {
++        if (CPU_haveCPUID() && CPU_CPUIDWorks()) {
+             int a, b, c, d;
+             cpuid(0, a, b, c, d);
+             CPU_CPUIDMaxFunction = a;
