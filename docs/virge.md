@@ -193,13 +193,13 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   defaults pass in Loop A with it on both boards, as on the card; with the old constants (`pshift=11 zfrac=16`)
   the patched model fails the same four cases as the card did, by nearly the same counts (`tex-persp` 41,478
   pixels off in both, from the same first pixel; `tex-8888` 42,547 against 42,546).
-- **86Box's dither (an 86Box-only gap, found by V4's t76):** 86Box dithers every 3D pixel by a device setting (its
-  ViRGE's "dithering", on by default in Loop A), not by a register: the engine's 3D command has no dither bit (its
-  32 bits are all its other fields, as `regs_virge.h` and the model decode them), so neither GL_DITHER nor anything
-  else turns it off. A blended pixel under an alpha-0 texel is therefore re-quantised in Loop A (t76's own check:
-  51,321 pixels changed, worst by 17), where GL leaves it. Whether the card dithers is bench C's to see (VTRI can't
-  tell); Loop A's harness keeps its default (the coordinator, 2026-12-15), and the GL manifest excuses t76's check
-  in Loop A only (`excuse_loopa`).
+- **The chip's dither (found by V4's t76; the card's as well as 86Box's):** every 3D pixel is dithered, with no
+  control: the engine's 3D command has no dither bit (its 32 bits are all its other fields, as `regs_virge.h` and the
+  model decode them), so neither GL_DITHER nor anything else turns it off. 86Box does the same by a device setting
+  (its ViRGE's "dithering", on by default; Loop A's harness keeps it). A blended pixel under an alpha-0 texel is
+  therefore re-quantised where GL leaves it: t76's own check, 51,321 of 257,224 pixels changed, worst by 17, in Loop
+  A and on bench C's ViRGE/DX alike (VR3, 2026-12-15). A listed approximation of the back end's: the GL manifest
+  excuses t76's alpha0 for the `virge` class everywhere (`excuse`; `excuse_loopa` is for an emulator's own gaps).
 
 ## V5 so far (Glide on the ViRGE/DX: the plan of 2026-11-20)
 
@@ -297,7 +297,7 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   the luminance and 50% approximations above (t09, t20, t21's panel C, t22, t24, t25, t28, t30, t85_1), as designed.
   Reruns at ebbb1fe: t06, t07, t27 (t27_1 skipped at 512), t77 and t83 pass; t21 0.11 (panel C alone). The
   manifest's `virge` class gives each approximated frame its measured fraction and a little more, each with its
-  `_why`, all provisional until bench C; t76's own alpha-0 check is excused in Loop A only (86Box's dither, below).
+  `_why`, all provisional until bench C; t76's own alpha-0 check excused (the chip's dither, below).
   The 486dx4 at 32 MB measured every frame as bf6 did, to four decimals. Owed: VTRI and Glide's ViRGE conformance
   (the layer's change), VR0's Matrox REGCRC, t27 again after main's merge (its tiles), then bench C (VR3) and the
   Trio3D (VR4).

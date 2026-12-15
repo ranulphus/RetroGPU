@@ -76,7 +76,7 @@
   "_why": "Every pixel compared, edges too: lines and points are all edge; positions on a 1/16 grid both renderers share."
  },
  "_default_virge": {
-  "_why": "The S3 ViRGE/DX's and Trio3D's back end (docs/virge.md V4): 15-bit colour (RGB555), Z16, its approximations listed in gl/src/backend/virge/backend.c. Entries only where measured, each with its own _why; Loop A's (86Box's ViRGE/DX) stay provisional until bench C's card, and no tolerance is loosened for 86Box's known gaps (the Trio3D's DECAL, textures of 2 texels or fewer, dithering, alpha-0 texels' depth writes)."
+  "_why": "The S3 ViRGE/DX's and Trio3D's back end (docs/virge.md V4): 15-bit colour (RGB555), Z16, its approximations listed in gl/src/backend/virge/backend.c. Entries only where measured, each with its own _why, from Loop A (86Box's ViRGE/DX); bench C's ViRGE/DX (VR3, 2026-12-15) within 0.002 of them on every frame (the Trio3D's, VR4, to come). No tolerance is loosened for 86Box's known gaps (the Trio3D's DECAL, textures of 2 texels or fewer, alpha-0 texels' depth writes); its dither is the chip's (t76)."
  },
  "_default_soft8": {
   "box": true,
@@ -253,11 +253,11 @@
   "_why": "Non-finite vertices (gl/docs/backend-interface.md): NaN (sign clear, and 0xFFFFFFFF), +Inf and -Inf in x, y, z and w, through immediate mode, arrays, elements, buffer objects and display lists, in every primitive mode; each frame drawn with them and without the primitives that use them, compared in the test (HX-TEST nonfinite-N), and the frame without them compared with Mesa's."
  },
  "t76": {
-  "virge": {"excuse_loopa": ["alpha0"], "_why": "HX-TEST alpha0 in Loop A only (tools/conform/run.py's excuse_loopa): 86Box's ViRGE dithers every 3D pixel by a device setting (its \"dithering\", on by default), not a register: the engine's 3D command has no dither bit (its 32 bits are all its other fields), and the chip has no alpha test to discard alpha-0 fragments, so a blended pixel under an alpha-0 texel is re-quantised (51,321 of 257,224 changed, worst by 17: the quads' faint rectangles) where GL leaves it. Provisional: bench C's card re-judges it (VR3), where the excuse doesn't apply."},
+  "virge": {"excuse": ["alpha0"], "_why": "HX-TEST alpha0, a listed approximation (tools/conform/run.py's excuse: in Loop A and on the card): the ViRGE dithers every 3D pixel, with no control (the engine's 3D command has no dither bit: its 32 bits are all its other fields), and has no alpha test to discard alpha-0 fragments, so a blended pixel under an alpha-0 texel is re-quantised (the quads' faint rectangles) where GL leaves it. Bench C's ViRGE/DX (VR3, 2026-12-15) as 86Box's (its \"dithering\" device setting, on by default): 51,321 of 257,224 changed, worst by 17, on both."},
   "_why": "Alpha-0 fragments under GL_SRC_ALPHA blending (gl/docs/backend-interface.md): soft clouds whose texels are alpha 0 near their edges, over a sky read back first; every pixel under alpha-0 texels must be the sky's, bit for bit (HX-TEST alpha0: a 16-bit Matrox card's dither shifted them before DOS-GL discarded such fragments), alpha-0 fragments still writing depth with the mask on (HX-TEST zwrite), and an occlusion query's counts the same blended or not (HX-TEST query, where offered)."
  },
  "t76_0": {
-  "virge": {"frac": 0.062, "_why": "The additive clouds (SRC_ALPHA, ONE) by the ViRGE's alpha blend (alpha 0 exact; elsewhere what is under them dims by 1 - alpha where GL keeps it: listed in gl/src/backend/virge/backend.c). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 5.57% of pixels past the tolerance, worst 66 levels; provisional until bench C's card (VR3)."},
+  "virge": {"frac": 0.062, "_why": "The additive clouds (SRC_ALPHA, ONE) by the ViRGE's alpha blend (alpha 0 exact; elsewhere what is under them dims by 1 - alpha where GL keeps it: listed in gl/src/backend/virge/backend.c). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 5.57% of pixels past the tolerance, worst 66 levels; on bench C's card (VR3, 2026-12-15) 5.67%, worst 66."},
   "soft8": {
    "frac": 0.01,
    "_why": "8 bits: the additive clouds' saturating rims, blended into a dithered 3-3-2 buffer, as t09_0 (0.57% of pixels, worst 37 levels, before and after the alpha-0 discard: its pixels under alpha-0 texels are the sky's exactly either way)."

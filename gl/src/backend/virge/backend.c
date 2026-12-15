@@ -40,7 +40,9 @@
  * product); GL_DECAL of an RGBA texture blended, fogged or alpha-tested (the texel; else two passes, exact);
  * (GL_SRC_ALPHA, GL_ONE) by the alpha blend; GL_BLEND's environment colour; fog with the vertex's alpha blend or the
  * lightmap pairs (none); the keyed texels' depth (written); no trilinear filter; GL_CLAMP (as GL_CLAMP_TO_EDGE); a
- * partial colour mask (all or nothing); no stencil. */
+ * partial colour mask (all or nothing); no stencil. And, with no control to say it: every 3D pixel dithered (the
+ * chip's own: its 3D command has no dither bit), so a blended pixel under an alpha-0 texel is re-quantised where GL
+ * leaves it (t76's alpha0; bench C's card and 86Box alike). */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"

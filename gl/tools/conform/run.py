@@ -204,10 +204,12 @@ def check(test, card, pc=None):
         res = run_dos(test, card, out)
     report = {"test": test, "card": res.get("card", card) if pc else label(card), "run": res["status"], "frames": {}}
     ok = res["status"] == "PASS"
-    # A renderer's class may excuse some of the test's own checks in Loop A only (the manifest's "excuse_loopa" under
-    # the test's name: an emulator's gap, each with its _why, re-judged on the card): the run passes when those were
-    # its only failures.
-    excuse = MANIFEST.get(test, {}).get(rend, {}).get("excuse_loopa", []) if not pc else []
+    # A renderer's class may excuse some of the test's own checks (the manifest's entry under the test's name, each
+    # with its _why): "excuse" everywhere (an approximation of the chip's, listed: the ViRGE's dither on t76's alpha0,
+    # the same on bench C's card as in 86Box), "excuse_loopa" in Loop A only (an emulator's gap, re-judged on the
+    # card). The run passes when those were its only failures.
+    entry = MANIFEST.get(test, {}).get(rend, {})
+    excuse = entry.get("excuse", []) + (entry.get("excuse_loopa", []) if not pc else [])
     if not ok and excuse and res["status"] == "FAIL":
         failed, only = failed_checks(out)
         if failed and only and all(n in excuse for n in failed):
