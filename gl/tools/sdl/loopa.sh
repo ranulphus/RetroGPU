@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SDL3 on DOS-GL in Loop A on one card (default g450): each check's outcome on
 # one line, exit status 0 when all pass (docs/sdl.md, "Tests").
-#   tools/sdl/loopa.sh [CARD] [CHECK...]     checks: info keys beep busy badirq gl modes crash exit joy
+#   tools/sdl/loopa.sh [CARD] [CHECK...]     checks: info keys beep busy badirq gl modes mouse crash exit joy
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 card=${1:-g450}; shift || true
-checks=${*:-info keys beep busy badirq gl modes crash exit joy}
+checks=${*:-info keys beep busy badirq gl modes mouse crash exit joy}
 harness=$(cd "$root/.." && pwd)   # RetroGPU, this tree's parent
 out=$root/out/sdl-$card
 mkdir -p "$out"
@@ -74,6 +74,14 @@ modes)
   m=$(log modes | grep -o 'HX-TEST modes [A-Z]* .*')
   if [ "$st" = PASS ] && [[ $m == *PASS* ]]; then say modes "PASS ($(echo "$m" | cut -d' ' -f4-))"
   else bad modes "$st" "$m"; fi;;
+mouse)
+  # SDL's warps in a 640x480 OpenGL window, read back under CuteMouse (patch 0020): the range is the window's,
+  # set after DOS-GL's mode set (CuteMouse gives a VESA mode set 640x200).
+  st=$(run mouse --exe "$root/build/exe/SDLGL.EXE" --args="--mouse --frames 5" --mouse ps2 \
+         --pre "SET SDL_AUDIO_DRIVER=dummy")
+  m=$(log mouse | grep -o 'HX-TEST mouse [A-Z]* .*')
+  if [ "$st" = PASS ] && [[ $m == *PASS* ]]; then say mouse "PASS ($(echo "$m" | cut -d' ' -f4-))"
+  else bad mouse "$st" "$m $(log mouse | grep -o 'HX-SDLMOUSE.*' | tr '\n' ' ')"; fi;;
 crash)
   # A #UD with SDL's keyboard hooked, its Sound Blaster playing and DOS-GL on screen.
   st=$(run crash --exe "$root/build/exe/SDLCRASH.EXE" --sound sb16 --cmd "$blaster" --cmd "SERSAY HX-START crash" \

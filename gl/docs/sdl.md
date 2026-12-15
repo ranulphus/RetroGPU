@@ -190,6 +190,7 @@ chains to SDL's.
 | `0011-dos-glos-fullscreen-apps` | a fullscreen OpenGL window under the `glos` video driver asks DOS-GL for a full-screen GLOS app (`DGL_GLOS_FULL`, DOS-GL API 1.8): no frame, the desktop alive behind it, Alt+Tab | backend change |
 | `0017-dos-timer-dos-gl-clock-and-idle-sleeps` | the timer reads DOS-GL's clock (`dglTimeNS`: the TSC, no PIT reads) when built with DOS-GL 1.11 or later, uclock() otherwise; `SDL_Delay` sleeps only when every other thread waits too (the scheduler's `DOS_YieldIdle`, which the audio drivers' waits for room use), through GLOS's `SLEEP` for a GLOS app (above) | performance + DOS-GL backend |
 | `0018-dos-glos-dgl-fullscreen-is-a-session` | `DGL_FULLSCREEN=1` keeps the `glos` drivers off (`GLOS_WindowsFromGlos`): the program takes the screen as a session through `vesa`, its sound in GLOS's mixer as a session's (0010), as DOS-GL's own `dgl_glos_want` and GLOS's docs have it; made an app first, it had DOS-GL refuse the desktop's screen and end | bug fix |
+| `0020-dos-mouse-range-after-dos-gl-mode-set` | an OpenGL window's mouse range (INT 33h 07h, 08h) set after DOS-GL's mode set (`dglInit`), not at window creation: drivers that see the mode set (CuteMouse's INT 10h hook, 00h and 4F02h; GLOS's INT 33h) gave it 640x200, and warps below y=199 came back clamped (NFS II SE's menus); one helper, `DOSVESA_SetMouseRange`, for SDL's own mode sets too | bug fix |
 | `0007-dos-audio-give-up-a-silent-card` | with BLASTER naming the wrong IRQ the card never asks for audio, the ring stays full and the program hung closing the device; once a full ring has not drained for a second, the driver logs why (an error: is the card on IRQ n?) and gives the device up, and the program carries on silent | bug fix |
 
 `tools/sdl/build.sh` applies them to a copy of the pinned source; the
@@ -209,6 +210,7 @@ rebuild, run `make loopa-sdl` on g200, g400 and g450.
 | `badirq` | `SDLBEEP` with BLASTER naming IRQ 7 for the SB16 on 5: the driver gives the device up and the program ends |
 | `gl` | SDLGL's last frame equals TEXCUBE's (the same scene, DOS-GL directly), with SDL audio playing; the wait hook ran |
 | `modes` | an OpenGL window, context, frames and snapshot in every mode SDL lists, destroyed and recreated in one run |
+| `mouse` | under CuteMouse (`--mouse ps2`), SDLGL's warps in its 640x480 OpenGL window read back through SDL and INT 33h: to y=400, to the corner, and past it (kept at the corner) |
 | `crash` | after a #UD with SDL's keyboard hooked and its SB playing: text mode, SBCHK finds the DMA stopped, VECCHK and KEYWAIT pass |
 | `exit` | the same after DOS-GL's `DGL_EXIT_AFTER` calls `exit()` inside a swap |
 | `joy` | the virtual joystick (86Box local patch 0105): four axes reach both ends, buttons go down and up |
