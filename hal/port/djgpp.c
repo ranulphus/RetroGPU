@@ -490,7 +490,6 @@ static CLK_COLD void clk_start(void)
     tsc_clock *c = &clk.c;
     c->watch = !(e && !strcmp(e, clk_env[1]));
     c->force = e && !strcmp(e, clk_env[3]) ? TSC_ROUTE_TICKS : TSC_ROUTE_PIT;
-    c->fast_left = 3;
     if (!(e && !strcmp(e, clk_env[2])) && (c->machine = glos_machine()) != 0)
         c->force = TSC_ROUTE_TICKS;     /* (a GLOS machine: its virtual PIT jitters, the quick route would only fail) */
     if (e && !strcmp(e, clk_env[2]))

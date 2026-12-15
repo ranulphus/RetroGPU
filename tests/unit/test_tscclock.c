@@ -475,7 +475,9 @@ static struct {
     long double ns, tsc, hz;
     unsigned idle_slow;
     int64_t lost;
-    int stopped, stop_at_pit, said, busy, ints_off, measured_off;
+    int stopped, stop_at_pit, said, busy, ints_off, measured_off, mr_on;
+    long double pace, pace_v0, pace_t0;                 /* (0x46C at `pace` times its rate from pace_t0, pace_v0 then) */
+    long double mr_rate, mr_len, mr_v0, mr_t0, mr_end;  /* (and at mr_rate for mr_len once a measure begins) */
     uint32_t stop_value;
     long double resume_ns, stop_len;
     uint64_t uc_last;
@@ -486,6 +488,24 @@ static uint32_t pc_real_tick(void)
     return (uint32_t)((int64_t)(pc.ns / TSC_TICK_NS) - pc.lost);
 }
 
+/* 0x46C's position in ticks (its fraction the PIT's count): paced, inside a measure's own pace, or the real tick. */
+static long double pc_pos(void)
+{
+    if (pc.mr_on)
+        return pc.mr_v0 + (pc.ns - pc.mr_t0) * pc.mr_rate / TSC_TICK_NS;
+    if (pc.pace > 0)
+        return pc.pace_v0 + (pc.ns - pc.pace_t0) * pc.pace / TSC_TICK_NS;
+    return pc.ns / TSC_TICK_NS - (long double)pc.lost;
+}
+
+static void pc_set_pace(long double pace)
+{
+    long double v = pc_pos();
+    pc.pace = pace, pc.pace_v0 = v, pc.pace_t0 = pc.ns;
+    if (pace <= 0)
+        pc.lost = (int64_t)(pc.ns / TSC_TICK_NS) - (int64_t)v;
+}
+
 static void pc_go(long double ns, int idle)
 {
     if (pc.ints_off && !pc.stopped) {                   /* (0x46C stands still while the program's IF is clear) */
@@ -493,6 +513,14 @@ static void pc_go(long double ns, int idle)
     }
     pc.ns += ns;
     pc.tsc += ns * pc.hz / 1e9L * (idle ? (100u - pc.idle_slow) / 100.0L : 1.0L);
+    if (pc.mr_on && pc.ns >= pc.mr_end) {               /* (the measure's pace over: on from there) */
+        long double v = pc_pos();
+        pc.mr_on = 0;
+        if (pc.pace > 0)
+            pc.pace_v0 = v, pc.pace_t0 = pc.ns;
+        else
+            pc.lost = (int64_t)(pc.ns / TSC_TICK_NS) - (int64_t)v;
+    }
     if (pc.stopped && pc.resume_ns > 0 && pc.ns >= pc.resume_ns)
         pc.stopped = 0;                                 /* (and caught up: 0x46C the real tick again) */
 }
@@ -505,7 +533,9 @@ static uint64_t pc_tsc(void)
 
 static uint32_t pc_tick_now(void)
 {
-    return pc.stopped ? pc.stop_value : pc_real_tick();
+    if (pc.stopped)
+        return pc.stop_value;
+    return pc.mr_on || pc.pace > 0 ? (uint32_t)pc_pos() : pc_real_tick();
 }
 
 static uint32_t pc_tick(void)
@@ -524,6 +554,10 @@ static uint64_t pc_uclock(void)
         pc.stop_value = pc_real_tick();
         pc.resume_ns = pc.stop_len > 0 ? pc.ns + pc.stop_len : 0;
     }
+    if (!pc.stopped && (pc.mr_on || pc.pace > 0)) {    /* (uclock() as 0x46C and the PIT's count go together) */
+        long double p = pc_pos();
+        return (uint64_t)p << 16 | (uint32_t)((p - (long double)(uint64_t)p) * 65536.0L);
+    }
     in = pc.ns - (long double)(uint64_t)(pc.ns / TSC_TICK_NS) * TSC_TICK_NS;
     return (uint64_t)pc_tick_now() << 16 | (uint32_t)(in * 65536.0L / TSC_TICK_NS);
 }
@@ -531,6 +565,10 @@ static uint64_t pc_uclock(void)
 static uint64_t pc_pit(void)                            /* (the measure's: never with interrupts off) */
 {
     pc.measured_off += pc.ints_off;
+    if (pc.mr_rate > 0 && !pc.mr_on && !pc.stopped) {  /* (a measure begun: 0x46C at its own pace a while) */
+        long double v = pc_pos();
+        pc.mr_v0 = v, pc.mr_t0 = pc.ns, pc.mr_end = pc.ns + pc.mr_len, pc.mr_on = 1;
+    }
     return pc_uclock();
 }
 
@@ -577,7 +615,6 @@ static void pc_start(tsc_clock *c, int force)
     memset(c, 0, sizeof *c);
     c->watch = 1;
     c->force = force;
-    c->fast_left = 3;
     (void)tsc_clk_us(c, &pc_reads);
     pc_go(30000000.0L, 0);
     (void)tsc_clk_us(c, &pc_reads);
@@ -656,7 +693,7 @@ static void test_clock(void)
         CHECK(k.read_max < 0.01e9L);
         CHECK(labs(pc_off_ppt(&k)) <= 1);
         /* the same with its ticks lost (a GLOS machine not run: 46 ticks), then 0x46C set 3.5 s ahead, then 10 s back:
-           nothing measured (at most the quick route's three for ticks lost), never back */
+           nothing measured, never back */
         pc_frames(&c, &k, 5, 20);
         pc_go(3.5e9L, 0);
         pc.lost += 46;
@@ -809,7 +846,7 @@ static void test_clock(void)
     }
     /* 7 s with interrupts off, the clock read all the while (a handler or a CLI'd wait spinning; EV11 b's 6.4-6.8 s
        hold-up at frame 67 with the default clock, 2026-12-15): no look, no measure, the counter on; after, its ticks
-       lost: fast verdicts, measured again (the quick route alone, outside) at most three times, the counter kept */
+       lost: fast verdicts, never measured again, the counter kept */
     for (force = TSC_ROUTE_PIT; force <= TSC_ROUTE_TICKS; force++) {
         long double end;
         int i;
@@ -832,9 +869,50 @@ static void test_clock(void)
         CHECK_EQ(c.kept, 0);
         CHECK_EQ(k.backs, 0);
         CHECK(k.still_max < 0.05e9L);
-        CHECK(k.read_max < 0.6e9L);                     /* (a quick measure, if any: under 0.5 s) */
+        CHECK(k.read_max < 0.01e9L);                    /* (no measure) */
         CHECK(labs(pc_off_ppt(&k)) <= 1);
     }
+
+    /* EV11 b on main's EXE (2026-12-15): 0x46C lagging the counter while the game runs (the VM taking 60% of its IRQ
+       0s), and slower still while a measure spins on it (a quarter): fast verdicts, and the quick route's measure
+       found the counter four times faster, which a fast drift took: the clock ran four times slow and SDL_Delay's
+       loop crawled. Now a fast drift never measures: the counter keeps the time */
+    for (force = TSC_ROUTE_PIT; force <= TSC_ROUTE_TICKS; force++) {
+        pc_new(349993000u, 0);
+        pc_start(&c, force);
+        memset(&k, 0, sizeof k);
+        pc_set_pace(0.6L);
+        pc.mr_rate = 0.25L, pc.mr_len = 4e9L;
+        pc_frames(&c, &k, 120, 20);
+        CHECK_EQ(c.mode, TSC_CLK_TSC);
+        CHECK_EQ(c.again + c.kept + pc.said, 0);
+        CHECK(within_ppm(c.hz, 349993000u, 20));
+        CHECK(labs(pc_off_ppt(&k)) <= 1);
+        CHECK(k.read_max < 0.01e9L);
+        CHECK_EQ(k.backs, 0);
+    }
+    /* a counter slow in halts (10% in all) whose measure sees 0x46C race (twice its rate: a burst of owed ticks): the
+       rate it finds (half) isn't the drift's (nine tenths): refused, the counter kept, never taken (the clock would
+       have run twice as fast) */
+    for (force = TSC_ROUTE_PIT; force <= TSC_ROUTE_TICKS; force++) {
+        pc_new(349993000u, 20u);
+        pc_start(&c, force);
+        memset(&k, 0, sizeof k);
+        pc.mr_rate = 2.0L, pc.mr_len = 4e9L;
+        pc_frames(&c, &k, 60, 20);
+        CHECK_EQ(c.mode, TSC_CLK_TSC);
+        CHECK_EQ(c.again, 0);
+        CHECK(c.kept & TSC_KEPT_REFUSED);
+        CHECK(within_ppm(c.hz, 349993000u, 20));
+        CHECK_EQ(k.backs, 0);
+        CHECK(k.still_max < 0.05e9L);
+    }
+    /* the rate the drift says, checked: a P-state's half (the window's counter at half the ticks' microseconds)
+       fits a measured half to 1/8, not a quarter or a whole */
+    CHECK(tsc_rate_fits(2000000000u, 1000000000u, 5000000u, 182u));
+    CHECK(!tsc_rate_fits(2000000000u, 500000000u, 5000000u, 182u));
+    CHECK(!tsc_rate_fits(2000000000u, 2000000000u, 5000000u, 182u));
+    CHECK(!tsc_rate_fits(2000000000u, 1000000000u, 0, 182u));
 
     /* busy (GLOS's GPU lock in use) through a slow counter's windows: no look, no measure, nothing told; the window
        judged at the first reading outside */
@@ -855,7 +933,7 @@ static void test_clock(void)
     /* DGL_CLOCK=tsc (not watched): never a look's measure, held up or not */
     pc_new(349993000u, 20u);
     memset(&c, 0, sizeof c);
-    c.watch = 0, c.fast_left = 3;
+    c.watch = 0;
     CHECK_EQ(tsc_clk_to_tsc(&c, &pc_reads), 0);
     memset(&k, 0, sizeof k);
     pc_frames(&c, &k, 60, 20);

@@ -266,7 +266,7 @@ MGA_INLINE int tsc_drifted(uint64_t tsc_us, uint32_t ticks)
 #define TSC_WATCH_KEEP    0         /* nothing: the window goes on */
 #define TSC_WATCH_RESTART 1         /* a drift seen once: a new window */
 #define TSC_WATCH_SLOW    2         /* the counter slow twice running: measure again (else it slows in halts) */
-#define TSC_WATCH_FAST    3         /* fast twice running: BIOS ticks lost, or the counter's rate rose */
+#define TSC_WATCH_FAST    3         /* fast twice running: BIOS ticks lost (the counter goes on) */
 MGA_INLINE int tsc_watch_step(int drift, int *seen)
 {
     if (!drift) {
@@ -303,6 +303,20 @@ MGA_INLINE int tsc_rate_changed(uint64_t old_hz, uint64_t new_hz, int drift)
     return new_hz > old_hz + old_hz / 64u;
 }
 
+/* A rate measured again after a slow drift is taken only where it agrees, to 1/8, with the rate the drift itself says
+ * (old_hz times the window's counter microseconds over its ticks' microseconds, tsc_window's judged_): a measure on
+ * a BIOS tick that comes irregularly (under GLOS 0x46C moves when the system VM takes IRQ 0, which a program spinning
+ * on it may hold off) gives a rate that fits neither. */
+MGA_INLINE int tsc_rate_fits(uint64_t old_hz, uint64_t new_hz, uint64_t us, uint32_t ticks)
+{
+    uint64_t tick_us = (uint64_t)ticks * TSC_TICK_NS / 1000u, want, d;
+    if (!tick_us || !us)
+        return 0;
+    want = old_hz / 1024u * us / tick_us * 1024u;   /* (old_hz / 1024 times a window's microseconds: under 2^64) */
+    d = new_hz > want ? new_hz - want : want - new_hz;
+    return d <= want / 8u;
+}
+
 /* ---- The watch's window: the counter and the BIOS tick from its start, look by look, judged (tsc_watch_look) less
  * the intervals between looks that were far out (more than TSC_FAR_US and a quarter of their own length), while those
  * are fewer than half its intervals. A program held up a while, a BIOS tick that jumped (DOS's set time) or ticks a
@@ -318,6 +332,8 @@ typedef struct {
     uint64_t us, far_us;            /* the counter's microseconds the same */
     uint32_t n, n_far;              /* its intervals, and those far out */
     int seen;                       /* the last window's drift (tsc_watch_step) */
+    uint64_t judged_us;             /* what its last look judged: the counter's microseconds and the ticks */
+    uint32_t judged_ticks;
 } tsc_window;
 
 #define TSC_WINDOW_MAX 4096u        /* ticks (3.75 min) in agreement: a new window */
@@ -346,9 +362,10 @@ MGA_INLINE int tsc_window_look(tsc_window *w, uint64_t tsc, uint32_t tick, uint3
         w->far_us += ius, w->far_ticks += it, w->n_far++;
     w->last_tsc = tsc, w->last_tick = tick;
     if (2u * w->n_far < w->n)
-        step = tsc_watch_look(w->us - w->far_us, w->ticks - w->far_ticks, &w->seen);
+        w->judged_us = w->us - w->far_us, w->judged_ticks = w->ticks - w->far_ticks;
     else
-        step = tsc_watch_look(w->us, w->ticks, &w->seen);
+        w->judged_us = w->us, w->judged_ticks = w->ticks;
+    step = tsc_watch_look(w->judged_us, w->judged_ticks, &w->seen);
     if (step == TSC_WATCH_RESTART || (step == TSC_WATCH_KEEP && w->ticks >= TSC_WINDOW_MAX))
         tsc_window_begin(w, tsc, tick);
     return step;
@@ -365,8 +382,11 @@ MGA_INLINE int tsc_window_look(tsc_window *w, uint64_t tsc, uint32_t tick, uint3
  * held Echoes' game 6.4 s at TSC_WAIT_MAX, 2026-12-14). A new rate that way is taken (a K8's counter runs at its
  * P-state's clock); the same rate means the counter slows in the CPU's halts (a K8's in C1E, GLOS idle): uclock()'s
  * clock from then on; a measure refused (the tick didn't come, or its windows disagreed) keeps the counter at its rate,
- * never uclock() on a word it couldn't check. Fast twice: BIOS ticks lost, or a rate that rose: measured again by the
- * quick route at most three times a run, never by the tick route (whose ticks are the ones lost); the counter goes on.
+ * never uclock() on a word it couldn't check; a new rate is taken only where it agrees with the drift's own
+ * (tsc_rate_fits). Fast twice: BIOS ticks lost; the counter goes on, never measured again. (It was, by the quick
+ * route: under GLOS, whose 0x46C moves only when the system VM takes IRQ 0, the measure's spin on it saw the same lost
+ * ticks, found the counter many times faster and took it: the clock ran that many times slow, SDL_Delay's loop never
+ * reached its end. EV11 b, main's EXE, 2026-12-15: hung at frame 11 after 5.2 s, 0x46C moving.)
  *
  * uclock()'s clock after the counter's: uclock() is the BIOS tick << 16 and the PIT's count, so where 0x46C stops
  * (IRQ 0 not counted) it wraps inside one tick and the port's hold (never behind its last reading) stands it still.
@@ -393,7 +413,6 @@ typedef struct {
     uint64_t base_ns;
     uint64_t hz;                    /* the counter's measured rate (0: never measured) */
     int watch;                      /* 0 with DGL_CLOCK=tsc */
-    int fast_left;                  /* quick measures left for fast drifts */
     int force;                      /* TSC_ROUTE_TICKS with DGL_CLOCK=ticks, or in a GLOS machine */
     int route;                      /* the route that measured the rate: TSC_ROUTE_ */
     int again;                      /* the rate measured again by the watch */
@@ -478,29 +497,23 @@ MGA_INLINE void tsc_clk_to_uclock(tsc_clock *c, const tsc_reads *r, int name)
     c->name = name;
 }
 
-/* The rate measured again after a drift, a tick waited for 1/TSC_AGAIN_WAIT s at most and the whole over within
- * TSC_AGAIN_MAX s (a BIOS tick that comes late every time: each wait under the limit): slow, by `force`'s route; fast,
- * by the quick route alone (the tick route's ticks are the ones lost). 1 taken (it changed that way), 0 the rate as
- * before, -1 refused. */
-MGA_INLINE int tsc_clk_again(tsc_clock *c, const tsc_reads *r, int drift, int force)
+/* The rate measured again after a slow drift by `force`'s route, a tick waited for 1/TSC_AGAIN_WAIT s at most and the
+ * whole over within TSC_AGAIN_MAX s: 1 taken (lower, and as the drift says: tsc_rate_fits), 0 the rate as before (the
+ * counter slows in the CPU's halts), -1 refused (no rate, or one that fits neither). */
+MGA_INLINE int tsc_clk_again(tsc_clock *c, const tsc_reads *r, int force)
 {
     tsc_reads q = *r;
     uint64_t t, pit, d, hz;
-    int route = TSC_ROUTE_PIT;
+    int route;
     q.wait = c->hz / TSC_AGAIN_WAIT;
     q.until = r->tsc() + TSC_AGAIN_MAX * c->hz;
-    if (drift < 0) {
-        (void)q.pit();
-        hz = tsc_measure_pit(&q, &t, &pit);
-        if (hz == TSC_STOPPED)
-            hz = 0;
-    } else {
-        hz = tsc_clk_measure(&q, force, &t, &pit, &route);
-    }
+    hz = tsc_clk_measure(&q, force, &t, &pit, &route);
     if (!hz)
         return -1;
-    if (!tsc_rate_changed(c->hz, hz, drift))
-        return 0;
+    if (!tsc_rate_changed(c->hz, hz, 1))
+        return hz <= c->hz + c->hz / 64u ? 0 : -1;  /* (as before; or higher: a slow drift's measure can't say so) */
+    if (!tsc_rate_fits(c->hz, hz, c->w.judged_us, c->w.judged_ticks))
+        return -1;
     t = r->tsc();
     d = t - c->base_tsc;
     tsc_clk_tsc(c, r, hz, t, c->base_us + (uint32_t)tsc_to_us(d, c->mult_us), c->base_ns + tsc_to_ns(d, c->mult_ns));
@@ -524,7 +537,7 @@ MGA_INLINE void tsc_clk_look(tsc_clock *c, const tsc_reads *r)
         return;                     /* (busy: the window goes on, judged at a look outside the lock) */
     step = tsc_window_look(&c->w, t, r->tick(), c->mult_us);
     if (step == TSC_WATCH_SLOW) {
-        got = tsc_clk_again(c, r, 1, c->route);
+        got = tsc_clk_again(c, r, c->route);
         if (got > 0) {
             c->tell = 1;
             return;
@@ -537,12 +550,6 @@ MGA_INLINE void tsc_clk_look(tsc_clock *c, const tsc_reads *r)
         if (got < 0 && !(c->kept & TSC_KEPT_REFUSED)) {
             c->kept |= TSC_KEPT_REFUSED;                /* (the counter kept at its rate) */
             c->tell = 1;
-        }
-    } else if (step == TSC_WATCH_FAST && c->route == TSC_ROUTE_PIT && c->fast_left > 0) {
-        c->fast_left--;
-        if (tsc_clk_again(c, r, -1, TSC_ROUTE_PIT) > 0) {
-            c->tell = 1;
-            return;
         }
     }
     if (step == TSC_WATCH_SLOW || step == TSC_WATCH_FAST)

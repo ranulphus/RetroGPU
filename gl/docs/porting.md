@@ -162,8 +162,9 @@ dglShutdown();
   IOPL 0): under GLOS 0x46C stands still then (the system VM takes no IRQ 0 while it is clear). uclock()
   after the counter's never stands still for good: where the BIOS tick stops (uclock() then wraps inside one tick) the
   counter takes over again within a quarter second, for the rest of the run (`(kept: uclock stopped)`; Echoes' clock
-  froze there under GLOS, 2026-12-14). A counter that ran fast saw ticks lost and carries on (measured again at most
-  three times a run, never by the tick route). A change mid-run logs the `DGL-CLOCK` line again, with or without
+  froze there under GLOS, 2026-12-14). A new rate is taken only where it agrees with the one the drift says. A
+  counter that ran fast saw ticks lost and carries on, never measured again: under GLOS a measure spinning on 0x46C
+  saw the same lost ticks and took the counter for four times faster (EV11 b's hang, 2026-12-15). A change mid-run logs the `DGL-CLOCK` line again, with or without
   `DGL_STATS`. `DGL_CLOCK=uclock` keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch;
   `DGL_CLOCK=ticks` measures by the BIOS tick alone. `dglClockSource` says which (`tsc`, `tsc (ticks)`,
   `tsc (ticks, machine N)`, or `uclock` and why).
