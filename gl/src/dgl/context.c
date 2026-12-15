@@ -175,6 +175,8 @@ static const dgl_backend *backend_for(const rg_device *d)
         return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
     if (d == dgl_savage_backend.dev)            /* (the S3 Savage4's: RetroGPU's docs/savage.md, S4-5) */
         return &dgl_savage_backend;
+    if (d == dgl_sis6326_backend.dev)           /* (the SiS 6326's: RetroGPU's docs/sis6326.md, SI4) */
+        return &dgl_sis6326_backend;
     if (d == dgl_pm2_backend.dev)               /* (the 3Dlabs Permedia 2's: RetroGPU's docs/permedia2.md, PM4) */
         return &dgl_pm2_backend;
     return NULL;

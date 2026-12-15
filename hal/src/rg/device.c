@@ -10,8 +10,9 @@
 #include <string.h>
 
 
-/* (the Permedia 2's after the Savage4's; the SiS 6326's, on its own branch, goes between them at the merge) */
-static const rg_device *const devices[] = { &rg_mga_device, &rg_virge_device, &rg_savage_device, &rg_pm2_device,
+/* (the SiS 6326's and the Permedia 2's after the Savage4's) */
+static const rg_device *const devices[] = { &rg_mga_device, &rg_virge_device, &rg_savage_device, &rg_sis6326_device,
+                                            &rg_pm2_device,
                                             &rg_tnt2_device, &rg_r128_device, &rg_radeon_device, &rg_vbe_device,
                                             &rg_mem_device };   /* (DGL_DEVICE unset: in this order) */
 #define NDEV ((int)(sizeof devices / sizeof devices[0]))

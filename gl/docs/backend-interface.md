@@ -364,19 +364,20 @@ edges; and the fixed function ignored a size-4 coordinate array's q altogether.
   take the divided coordinates: `DGL_VTX_EXTRA()`). A q the same at every vertex of a primitive changes nothing (the
   divided coordinates are exact then), so such draws keep their old paths; so do units with texture generation.
 - **Back ends with `proj_tex`** (soft, NV30/NV40, the X700 and X1650 Pro) divide at each pixel, as for D10's units.
-- **Back ends with `q_rhw`** (the Matrox, TNT2, NV1x, Rage 128, Radeon R100/R200, Savage4, Permedia 2): their units share the
-  vertex's 1/w, which the chip interpolates the textures by (Direct3D's RHW, the Matrox setup's q and the WARP's rhw,
-  the NV1x's clip w). `dgl_texq_fold` divides each unit's coordinates by its own q at the vertex and gives the weight
-  the back end multiplies that 1/w by: |q| of the unit drawn, unit 0's when both are. Per pixel that is
-  (sum s/w) / (sum q/w), GL's. Exact for one unit, and for two given the same q; with two whose q differ, unit 1's
-  coordinates are divided at the vertices and interpolated by unit 0's weights (said once, DGL-WARN; t85_1's panels 2
-  and 3, left out on those cards). A q of 0 or not finite divides nothing and weighs 1.
+- **Back ends with `q_rhw`** (the Matrox, TNT2, NV1x, Rage 128, Radeon R100/R200, Savage4, Permedia 2, SiS 6326):
+  their units share the vertex's 1/w, which the chip interpolates the textures by (Direct3D's RHW, the Matrox setup's
+  q and the WARP's rhw, the NV1x's clip w). `dgl_texq_fold` divides each unit's coordinates by its own q at the vertex
+  and gives the weight the back end multiplies that 1/w by: |q| of the unit drawn, unit 0's when both are. Per pixel
+  that is (sum s/w) / (sum q/w), GL's. Exact for one unit, and for two given the same q; with two whose q differ, unit
+  1's coordinates are divided at the vertices and interpolated by unit 0's weights (said once, DGL-WARN; t85_1's
+  panels 2 and 3, left out on those cards). A q of 0 or not finite divides nothing and weighs 1.
   - The Matrox (tested in Loop A): `project_q` makes the setup's s, t, q (and map 1's) again; such triangles reach the
     WARP through `draw_projected`'s `to_wvtx` (which divides by that q), not the per-vertex WARP forms. The chip
     iterates colour, fog and depth linearly on the screen from the vertex's own values: nothing else moves.
-  - TNT2, Rage 128, Radeon, Savage4, Permedia 2 (`project_q`; the Delta's q) and NV1x (`vert_q`: the clip position over the weight, the same
-    point with its 1/w times q): by review. These chips may interpolate the colour and the fog factor by the same
-    1/w; then those are weighted by q too (in NFSIISE's draws w is 1, so GL's are linear on the screen).
+  - TNT2, Rage 128, Radeon, Savage4, Permedia 2 (`project_q`; the Delta's q), SiS 6326 (`project_q`; the chip's w) and
+    NV1x (`vert_q`: the clip position over the weight, the same point with its 1/w times q): by review. These chips
+    may interpolate the colour and the fog factor by the same 1/w; then those are weighted by q too (in NFSIISE's
+    draws w is 1, so GL's are linear on the screen).
 - **Without either** (the X550 and the FX 5200 with `DGL_NV30_D10B=0`, whose `proj_tex` waits for silicon): q is
   divided at the vertices, as before.
 - Programs read the q given as before (D10b's `cur_tq` and snapshots); `progdraw.c`'s fixed-function draws (the R300

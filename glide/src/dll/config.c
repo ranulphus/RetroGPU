@@ -64,6 +64,13 @@ static void set_opt(const char *key, const char *val)
         mg_config.pm2_bias[1] = *xp ? to_int(xp + 1) : 0;
         mg_config.pm2_bias_set = 1;
     }
+    else if (!strcmp(key, "sis_bias")) {
+        const char *xp = val;
+        mg_config.sis_bias[0] = to_int(val);
+        while (*xp && *xp != ',') xp++;
+        mg_config.sis_bias[1] = *xp ? to_int(xp + 1) : 0;
+        mg_config.sis_bias_set = 1;
+    }
     else if (!strcmp(key, "radeon_bias")) {
         const char *xp = val;
         mg_config.radeon_bias[0] = to_int(val);

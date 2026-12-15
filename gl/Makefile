@@ -66,6 +66,8 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/savage/tex.c src/rg/savage.c \
               src/pm2/chip.c src/pm2/wait.c src/pm2/fifo.c src/pm2/mode.c src/pm2/engine2d.c src/pm2/cursor.c \
               src/pm2/tri.c src/pm2/tex.c src/pm2/mclk.c src/pm2/dma.c src/mode/timing.c src/rg/pm2.c \
+              src/sis6326/chip.c src/sis6326/queue.c src/sis6326/engine2d.c src/sis6326/cursor.c src/sis6326/tri.c \
+              src/sis6326/tex.c src/sis6326/recover.c src/rg/sis6326.c \
               src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_tnt2.c \
               src/rg/win_radeon.c src/rg/win_r128.c src/rg/win_savage.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/x87math.c)
@@ -79,7 +81,8 @@ DGL_LAST := src/dgl/clock.c
 DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
             $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
-            $(wildcard src/backend/savage/*.c) $(wildcard src/backend/pm2/*.c)
+            $(wildcard src/backend/savage/*.c) $(wildcard src/backend/pm2/*.c) \
+            $(wildcard src/backend/sis6326/*.c)
 LIB := build/lib/libGL.a
 
 .PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help

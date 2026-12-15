@@ -4,6 +4,7 @@
 #include "../../src/gl/gl_tex.h"
 #include "../../src/backend/mga/vram.h"
 #include <stdlib.h>
+#include <string.h>
 
 void unit_run(void)
 {
@@ -73,4 +74,48 @@ void unit_run(void)
         if (live[i])
             dgl_vram_free(offs[i]);
     CHECK(dgl_vram_blocks() == 1 && dgl_vram_used() == 0);
+    /* Two regions (the SiS 6326's low 4 MB's rest below its upper 4 MB): nothing in the gap, ever; the regions'
+     * free space never merged across it; churn in both never overlaps, never leaks. */
+    {
+        const uint32_t lo = 0x1C2000u, lo_end = 0x3E0000u, hi = 0x400000u, hi_end = 0x800000u;
+        uint32_t x, y;
+        dgl_vram_init2(lo, lo_end, hi, hi_end);
+        CHECK(dgl_vram_blocks() == 3 && dgl_vram_used() == 0);
+        CHECK(dgl_vram_largest_free() == hi_end - hi);
+        CHECK(dgl_vram_alloc(lo_end - lo, &x) == 0 && x == lo);             /* the low region whole */
+        CHECK(dgl_vram_alloc(hi_end - hi, &y) == 0 && y == hi);             /* the upper whole */
+        CHECK(dgl_vram_alloc(32, &a) == -1);                                 /* the gap is no one's */
+        dgl_vram_free(x);
+        dgl_vram_free(y);
+        CHECK(dgl_vram_blocks() == 3 && dgl_vram_used() == 0);              /* not merged across the gap */
+        CHECK(dgl_vram_alloc((lo_end - lo) + 32u, &x) == 0 && x == hi);     /* too big for the low one */
+        dgl_vram_free(x);
+        dgl_vram_init2(lo, hi, hi, hi_end);                                  /* (touching: one block) */
+        CHECK(dgl_vram_blocks() == 2 && dgl_vram_alloc(hi_end - lo, &x) == -1);
+        dgl_vram_init2(lo, lo, hi, hi_end);                                  /* (an empty first region) */
+        CHECK(dgl_vram_blocks() == 1 && dgl_vram_alloc(hi_end - hi, &x) == 0 && x == hi);
+        srand(11);
+        memset(live, 0, sizeof live);
+        dgl_vram_init2(lo, lo_end, hi, hi_end);
+        for (k = 0; k < 20000; k++) {
+            i = rand() % 400;
+            if (live[i]) {
+                dgl_vram_free(offs[i]);
+                live[i] = 0;
+            } else {
+                sizes[i] = 32 + (uint32_t)(rand() % 65536);
+                if (dgl_vram_alloc(sizes[i], &offs[i]) == 0) {
+                    live[i] = 1;
+                    CHECK((offs[i] >= lo && offs[i] + sizes[i] <= lo_end) || (offs[i] >= hi && offs[i] + sizes[i] <= hi_end));
+                    for (j = 0; j < 400; j++)
+                        if (j != i && live[j])
+                            CHECK(offs[i] + sizes[i] <= offs[j] || offs[j] + sizes[j] <= offs[i]);
+                }
+            }
+        }
+        for (i = 0; i < 400; i++)
+            if (live[i])
+                dgl_vram_free(offs[i]);
+        CHECK(dgl_vram_blocks() == 3 && dgl_vram_used() == 0);
+    }
 }

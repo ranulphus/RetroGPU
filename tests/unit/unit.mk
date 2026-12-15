@@ -52,6 +52,14 @@ build/host/tests/test_pm2_tri: hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2
                                hal/src/pm2/tex.c hal/include/pm2/pm2.h hal/include/pm2/regs_pm2.h hal/include/pm2/tri.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
+# (the SiS 6326 layer's 2D and cursor image against a model of its engine: the layer's registers go to the test)
+UNIT_test_sis6326 := hal/src/sis6326/engine2d.c hal/src/sis6326/queue.c hal/src/sis6326/cursor.c tests/hal/sw2d.c
+UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
+# (its 3D set-up: the vertex slots, the sort and the direction bit, the queue's room, the state and texture layout)
+UNIT_test_sis6326tri := hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/queue.c hal/src/sis6326/recover.c
+UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
+# (the 3D probes' OpenGL reference itself: coverage once, texels, wraps, Z, blending, fog)
+UNIT_test_sisref := tests/sis6326/sisref.c
 # (GLOS's kernel's part of the windowed-GL plan: the reserved ranges, the measure (the Matrox's probe: chip.c), the
 # settle; the HAL's state and the port the test's own)
 UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/chip.c
