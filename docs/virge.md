@@ -364,6 +364,16 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
     got it past SDL, ran out of memory (`GLOS-WARN dpmi-no-memory ... free_kb=256 held_kb=26020`, then a page
     fault; in Loop A's plain DOS at 32 MB it ran with 5.5 MB free). DOS-GL's clock there: `DGL-CLOCK uclock (no
     TSC)`.
+- **Open after V4:**
+  - **A fine clock for the Open Watcom port (its own branch, after V4; the coordinator, 2026-12-15).**
+    `hal/port/ow_dos4g.c`'s `sys_time_us` is the BIOS tick (54.9 ms steps), so every deadline wait in Glide's OVL is
+    off by up to a tick on every card: the FIFO waits (200 ms), the engine syncs (500 ms), the Permedia 2's clock
+    measurement (already made to work on tick edges), the Matrox's waits. GTA's flashes on the ViRGE were one
+    (above); V4 fixed only the retrace wait's limit, by a floor of reads. The port wants the TSC where there is one
+    (RDTSC, calibrated against the tick once, as DJGPP's port does), the PIT where there isn't (the 486s), or the tick
+    with a floor of reads as here.
+  - **The Trio3D (VR4):** the fleet session's, on bench A, later: its flips take the same path (MMIO 83DAh, the
+    limit's floor), so its rare flicker low on the screen is to be watched again there.
 
 ## The owner's answers (2026-11-12)
 
