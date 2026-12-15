@@ -124,4 +124,6 @@ conform-ci: runtime dostests
 conform-s3: runtime dostests
 	MGA_CARD=virge $(PYTHON) glide/tools/conform/run.py check --machine bf6
 	MGA_CARD=virge $(PYTHON) glide/tools/conform/run.py check --machine 486dx4
-.PHONY: conform-s3
+# (conform-virge: its name before the families' rename, docs/families.md)
+conform-virge: conform-s3
+.PHONY: conform-s3 conform-virge

@@ -14,9 +14,9 @@
  * Rage 128: hal/src/rg/rage.c, docs/rage128.md R3), "vbe" (any VBE card's
  * linear window, drawn by the CPU: hal/src/rg/vbe_soft.c) and "mem" (buffers
  * in system memory, shown nowhere: the software renderer's tests,
- * hal/src/rg/mem.c). rg_choose picks one by DGL_DEVICE,
- * or the first whose probe succeeds, in that order, of those not chosen
- * only by name. */
+ * hal/src/rg/mem.c). rg_choose picks one by DGL_DEVICE (the old names too:
+ * virge, sis6326, pm2, tnt2, r128; docs/families.md), or the first whose probe
+ * succeeds, in that order, of those not chosen only by name. */
 #ifndef RG_DEVICE_H
 #define RG_DEVICE_H
 #include <stdarg.h>
@@ -283,6 +283,8 @@ typedef struct rg_device {
 
 /* device.c: the devices built in, and the choice. */
 const rg_device *rg_choose(const char *want);       /* want: DGL_DEVICE (NULL or "": the first that probes) */
+const char *rg_device_alias(const char *name);      /* a device's name now for its old one (virge: s3), else name */
+const char *rg_device_env(const char *var);         /* getenv(var) through rg_device_alias (var: DGL_DEVICE) */
 const rg_device *rg_choose_from(const rg_device *const *list, int n, const char *want);   /* (tests) */
 const rg_device *rg_window_device(void);            /* the device GLOS can give a window to, or NULL */
 const char *rg_error(void);                         /* why the last open, or the choice, failed */

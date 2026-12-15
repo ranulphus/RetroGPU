@@ -123,6 +123,25 @@ int unit_main(void)
     CHECK(rg_choose("vbe") == &rg_vbe_device);
     mga_ok = 1;
 
+    /* The devices' old names (before the families' rename, docs/families.md): DGL_DEVICE takes them still */
+    CHECK_STR(rg_device_alias("virge"), "s3");
+    CHECK_STR(rg_device_alias("sis6326"), "sis");
+    CHECK_STR(rg_device_alias("pm2"), "3dlabs");
+    CHECK_STR(rg_device_alias("tnt2"), "nvidia");
+    CHECK_STR(rg_device_alias("r128"), "rage");
+    CHECK_STR(rg_device_alias("mga"), "mga");
+    CHECK(rg_device_alias(NULL) == NULL);
+    virge_ok = 1, sis_ok = 1, pm2_ok = 1, tnt2_ok = 1, r128_ok = 1;
+    CHECK(rg_choose("virge") == &rg_virge_device);
+    CHECK(rg_choose("sis6326") == &rg_sis6326_device);
+    CHECK(rg_choose("pm2") == &rg_pm2_device);
+    CHECK(rg_choose("tnt2") == &rg_tnt2_device);
+    CHECK(rg_choose("r128") == &rg_r128_device);
+    virge_ok = 0, sis_ok = 0, pm2_ok = 0, tnt2_ok = 0, r128_ok = 0;
+    CHECK(rg_choose("tnt2") == NULL);            /* (named, but it doesn't probe) */
+    CHECK(rg_choose("virge9") == NULL);
+    CHECK_STR(rg_error(), "DGL-DEVICE virge9: not built");
+
     /* A longer list: by name, or the first that probes, in order. */
     mga_ok = 0, soft_ok = 1;
     CHECK(rg_choose_from(two, 2, NULL) == &soft);

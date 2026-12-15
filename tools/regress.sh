@@ -12,7 +12,9 @@
 #                             before a merge to main; run it alone on the host
 #
 # ONLY="PATTERN ..." runs only the steps whose names match (shell patterns:
-# ONLY="replay-*" after a replay failed), with the tier's other steps skipped.
+# ONLY="replay-*" after a replay failed), with the tier's other steps skipped;
+# a ViRGE step's name before the families' rename (virge-*, rgdev-virge*,
+# glide-conform-virge: docs/families.md) matches too.
 #
 # Each step's log is out/regress/TIER-STAMP/STEP.log; the summary, with each
 # step's time, is printed and kept there as summary.txt. Exit status 0 when
@@ -45,8 +47,10 @@ echo "regress $tier: $(git log -1 --format='%h %s' | cut -c1-70)$(git diff --qui
 step() {
     local name=$1; shift
     if [ -n "${ONLY:-}" ]; then
-        local p hit=
-        for p in $ONLY; do case $name in $p) hit=1;; esac; done
+        local p hit= old
+        old=$(echo "$name" | sed -e 's/^s3-/virge-/' -e 's/^rgdev-s3-15/rgdev-virge15/' -e 's/^rgdev-s3/rgdev-virge/' \
+              -e 's/^glide-conform-s3$/glide-conform-virge/')
+        for p in $ONLY; do case $name in $p) hit=1;; esac; case $old in $p) hit=1;; esac; done
         [ -n "$hit" ] || return 0
     fi
     local s=$SECONDS rc

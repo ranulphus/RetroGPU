@@ -278,7 +278,10 @@ def main():
             if os.path.exists(local):
                 for pc, v in tomllib.load(open(local, "rb")).get("pc", {}).items():
                     cfg["pc"].setdefault(pc, {}).update(v)
-            a.card = cfg["pc"].get(a.bench, {}).get("card", a.card)
+            a.card = families.renamed(cfg["pc"].get(a.bench, {}).get("card", a.card),
+                                      "bench.local.toml's card for " + a.bench)
+    elif a.bench:                               # (an old class name: its name now, as Loop A's cards keep theirs)
+        a.card = families.renamed(a.card, "--card")
     if a.card in SOFT_DOS and a.bpp != 16 and not a.soft:
         global SOFT_BPP
         SOFT_BPP = a.bpp

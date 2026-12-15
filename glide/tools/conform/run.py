@@ -49,7 +49,7 @@ if "--bench" in sys.argv:
     if os.path.exists(_local):                  # (tools/bench/run.py's load_config: the PC's card)
         for _pc, _v in tomllib.load(open(_local, "rb")).get("pc", {}).items():
             _cfg["pc"].setdefault(_pc, {}).update(_v)
-    CARD = _cfg["pc"][BENCH].get("card", BENCH)
+    CARD = families.renamed(_cfg["pc"][BENCH].get("card", BENCH), "bench.local.toml's card for " + BENCH)
 CHIP = CARD[:-3] if CARD.endswith("pci") else CARD     # (a PCI card draws as its AGP twin: 86Box patch 0116)
 # Manifest entries keyed by card: the G400 family draws with the G200's
 # combine and blend capabilities, so it shares the G200's expectations; other
