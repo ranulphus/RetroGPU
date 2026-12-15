@@ -13,7 +13,7 @@
  * - swizzle selectors 0 and 1 (SWZ) and per-component negation go through a register and literal constants.
  * Constants from the program's table are left zero with a record (k_off, k_idx): tnt2_nvfp_fill writes them, per
  * draw, into the words the chip is given. */
-#include "tnt2/nvfp.h"
+#include "nvidia/nvfp.h"
 #include <string.h>
 
 enum {

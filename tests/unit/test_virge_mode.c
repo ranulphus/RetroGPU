@@ -1,10 +1,10 @@
-/* The ViRGE mode setter's register values (hal/src/virge/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz
+/* The ViRGE mode setter's register values (hal/src/s3/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz
  * against VGA's own registers for it (mode 12h's CR0 5Fh, CR7 3Eh, CR9 40h, CR10 EAh), the same at 16 bits (the
  * CRTC's two clocks a pixel: the horizontal counts twice, the DCLK the pixel clock), 1280x1024's quarter (half the clock across, double
  * scan, the monitor's line rate), the limits; the DCLK PLL against 86Box's decoding of SR12/SR13; the writes to a
  * card of registers. */
 #include "unit.h"
-#include "virge/mode.h"
+#include "s3/mode.h"
 #include "mga/sys.h"
 
 /* A card of VGA ports alone: the CRTC's and the sequencer's indexed registers, MISC. */

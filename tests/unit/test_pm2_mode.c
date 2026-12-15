@@ -1,4 +1,4 @@
-/* The Permedia 2's mode setter (hal/src/pm2/mode.c; docs/permedia2.md, PM1): TI's table of widths; the pixel PLL
+/* The Permedia 2's mode setter (hal/src/3dlabs/mode.c; docs/permedia2.md, PM1): TI's table of widths; the pixel PLL
  * (X.Org's search: 25.175 MHz to M 197 N 14 P 3, the nearest of every M, N and P in its ranges, the refusals); DMT's
  * 640x480, 800x600 and 1024x768 at 60 Hz in X.Org's units at 8, 16 and 32 bits; TI's worked 640x480x16 and
  * 800x600x32 75 Hz values (the vertical ones and the strides, the units' choice being X's); the limits; and the
@@ -14,7 +14,7 @@
 #include <stdlib.h>
 
 #define PM2_IO
-#include "pm2/pm2.h"
+#include "3dlabs/pm2.h"
 #include "mga/sys.h"
 
 /* ---- A card of registers: region 0 as words, the RAMDAC's indexed registers and palette, the VGA's SR and GR */
@@ -160,7 +160,7 @@ void pm2_dma_stop(void) {}
 void pm2_dma_reset(void) {}
 uint32_t pm2_bios_mem_config, pm2_bios_boot;
 int pm2_bios_mem_known;
-#include "../../hal/src/pm2/mode.c"
+#include "../../hal/src/3dlabs/mode.c"
 
 static int pos(uint32_t v)                      /* the first place v was written, or -1 */
 {

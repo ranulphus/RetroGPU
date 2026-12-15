@@ -5,7 +5,7 @@
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
 #include "../../src/gl/gl_tex.h"
-#include "tnt2/nvfp.h"
+#include "nvidia/nvfp.h"
 #include "radeon/r300fp.h"
 #include <stdlib.h>
 #include <string.h>

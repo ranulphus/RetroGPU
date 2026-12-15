@@ -2,7 +2,7 @@
  * GL's drawing on the Radeon device (hal/src/rg/radeon.c) through the R300 layer (hal/src/radeon/r300tri.c), the
  * command processor fed from a ring (RX4; register writes where it didn't start).
  *
- * The work is GL's, as on the Rage 128 (gl/src/backend/r128, from which it is made): clip-space vertices clipped
+ * The work is GL's, as on the Rage 128 (gl/src/backend/rage, from which it is made): clip-space vertices clipped
  * (the shared clipper, a guard band), projected, culled and offset by the CPU, then sent as window-space vertices
  * (x, y, z in [0, 1], each times w with w, for perspective-correct varyings; the colour, each unit's s and t, the fog
  * factor) in 3D_DRAW_IMMD_2 packets, batched until the state changes or the drawing ends. GL's state becomes the chip's: a

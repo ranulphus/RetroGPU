@@ -10,8 +10,8 @@
  * last 16 KB of a 4 MB card with pattern 0, X.Org at the last KB with pattern 15: both are the pattern's KB in the
  * last 16 KB of the 256 KB SR38 names, so the layer takes off's bits 13:10 as the pattern and needs bits 17:14 set.
  * Position, presets and colours as X.Org's SiSSetCursorPosition/SiSSetCursorColors (6 bits a gun, at any depth). */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 
 int sis_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512])

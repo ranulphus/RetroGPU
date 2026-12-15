@@ -1,11 +1,11 @@
-/* test_nv40ctx.c - the NV40 context tables (hal/src/tnt2/ctxnv40.c) against nouveau's generator itself
+/* test_nv40ctx.c - the NV40 context tables (hal/src/nvidia/ctxnv40.c) against nouveau's generator itself
  * (tools/nv40ctx/ctxnv40.c, unmodified): for each chipset in the tables, the context program word for word, and the
  * image expanded from its runs word for word against the one nv40_grctx_fill writes. A table edited by hand, or a
  * generator changed without `make nv40ctx`, fails here. */
 #include "unit.h"
 #include "core/gpuobj.h"
 #include "nv40.h"
-#include "tnt2/ctxnv40.h"
+#include "nvidia/ctxnv40.h"
 #include <string.h>
 
 static u32 prog[1024];

@@ -1,5 +1,5 @@
 /* engine2d.c - the SiS 6326's 2D engine (docs/sis6326.md, SI1), with the ViRGE layer's calls' meaning
- * (virge/virge.h's engine2d part) so the device and the tests treat both alike: a target in the low 4 MB, a clip
+ * (s3/virge.h's engine2d part) so the device and the tests treat both alike: a target in the low 4 MB, a clip
  * (inclusive-exclusive) applied here exactly before anything is sent (the engine's own clip needs SR27's logical
  * width, and its inside/outside bit is read two ways by the sources), fills, copies (overlapping, in all four
  * directions), copies from another surface, images and colour expansion.
@@ -14,8 +14,8 @@
  *     (sis_mono_row_bytes: X.Org's dword padding misdraws on the P3's card);
  *   - images: the CPU writes the rows into the layer's staging area, then a blit from there.
  * The CPU-driven source (command 0 source 11) is not used: its data port is not documented. */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <string.h>
 

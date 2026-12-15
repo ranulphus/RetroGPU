@@ -1,6 +1,6 @@
 /* radeon.c - the ATI Radeon's Glide back end (RD6 of docs/radeon.md): Glide 2 through the Radeon device
  * (hal/src/rg/radeon.c: the mode, the buffers, the command processor) and its layer (hal/src/radeon: 2D, the 3D
- * state, primitives). Made from the Rage 128's back end (backend/r128).
+ * state, primitives). Made from the Rage 128's back end (backend/rage).
  *
  * - The window: the BIOS's 16-bit mode at a 1024-pixel pitch (the Voodoo's 2048-byte stride Glide games assume),
  *   double buffered, a Z16 aux buffer at the same pitch.

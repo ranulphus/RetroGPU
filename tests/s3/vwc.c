@@ -11,7 +11,7 @@
  * copied by the 2D engine right after the same (the engine must see the CPU's last bytes).
  * Lines: VWC-TIME (megabytes a second for each; the frame's milliseconds); HX-TEST readback, engine-sees. */
 #include "hx.h"
-#include "virge/virge.h"
+#include "s3/virge.h"
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>

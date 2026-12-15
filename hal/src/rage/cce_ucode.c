@@ -1,7 +1,7 @@
 /* cce_ucode.c - the Rage 128's CCE microcode (docs/rage128.md, R2): 256 instructions as (DATAH, DATAL) pairs, for
  * PM4_MICROCODE_DATAH and DATAL in turn. From linux-firmware's r128/r128_cce.bin,
  * sha256 13a9e203bd49387926088448d2dc45d1e442bfc0646bf2255da5c17c959e3f63,
- * earlier in decimal form in Linux's drivers/gpu/drm/r128/r128_cce.c. linux-firmware's WHENCE gives it as:
+ * earlier in decimal form in Linux's drivers/gpu/drm/rage/r128_cce.c. linux-firmware's WHENCE gives it as:
  *
  *   Licence: MIT
  *   SPDX-License-Identifier: MIT
@@ -24,7 +24,7 @@
  *   IN THE SOFTWARE.
  *
  * An r128_cce.bin of the same 2048 bytes given to r128_cce_init replaces it (the owner's choice, 2026-11-21). */
-#include "r128/r128.h"
+#include "rage/r128.h"
 
 const uint32_t r128_cce_microcode[512] = {
     0x00000000u, 0x10803800u, 0x00000000u, 0x10003800u, 0x00000002u, 0x0000008eu,

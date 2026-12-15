@@ -1,9 +1,9 @@
-/* win_tnt2.c - the TNT2 device's hooks (NV4 to NV4x) for a GLOS window the program presents itself (rg/device.h's
+/* win_nvidia.c - the TNT2 device's hooks (NV4 to NV4x) for a GLOS window the program presents itself (rg/device.h's
  * rg_win_hooks; the windowed DOS-GL plan, W0: written, not yet called on a card; W3 on p4cuda's 7600 GT and bench G's
- * FX 5200). A file of its own (rg/tnt2.c's functions keep their order); cold, after all other code. */
+ * FX 5200). A file of its own (rg/nvidia.c's functions keep their order); cold, after all other code. */
 #include "rg/device.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
 
 #define st rg_tnt2
 

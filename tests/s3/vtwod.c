@@ -13,7 +13,7 @@
  * image-BPP, mixed-BPP, cursor, cursor-edge, start, start-high. */
 #include "hx.h"
 #include "sw2d.h"
-#include "virge/virge.h"
+#include "s3/virge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

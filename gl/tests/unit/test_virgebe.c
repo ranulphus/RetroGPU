@@ -1,4 +1,4 @@
-/* test_virgebe.c - the ViRGE back end's cut to the screen (src/backend/virge/backend.c, V4): the engine takes
+/* test_virgebe.c - the ViRGE back end's cut to the screen (src/backend/s3/backend.c, V4): the engine takes
  * unsigned window coordinates and clips only to the whole target, so the back end cuts every primitive on the CPU to
  * the rectangle the viewport, the scissor and the window share. Here the back end runs on the real clipper
  * (src/gl/clip.c) and heap (vram.c) against a model of the ViRGE layer's calls, and every vertex it gives virge_tri is
@@ -10,7 +10,7 @@
  * the triangle), the keyed and lightmap copies' texels, and fog's white texel; clamped textures' cuts (their pieces
  * tile the triangle, every coordinate sent on the texture). */
 #include "unit.h"
-#include "../../src/backend/virge/backend.c"
+#include "../../src/backend/s3/backend.c"
 #include <stdarg.h>
 
 /* ---- What the back end calls: DOS-GL's front end, the device, the layer ----------------------------------------- */
@@ -32,7 +32,7 @@ static int surface(int which, rg_surface *s)
     s->pitch_bytes = W * 2, s->bpp = 15, s->width = W, s->height = H;
     return 0;
 }
-const rg_device rg_virge_device = { .name = "virge", .surface = surface };
+const rg_device rg_virge_device = { .name = "s3", .surface = surface };
 
 int rg_virge_layout(uint32_t *front, uint32_t *back, uint32_t *z, int *z_pitch, int *pitch_bytes, int *bpp)
 {

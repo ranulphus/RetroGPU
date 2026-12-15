@@ -1,5 +1,5 @@
 /* radeon.c - the ATI Radeon device (rg/device.h; docs/radeon.md RD4): the Radeon layer (hal/src/radeon: the R100
- * family) behind the device table, as the Rage 128's (rg/r128.c), from which it is made.
+ * family) behind the device table, as the Rage 128's (rg/rage.c), from which it is made.
  *
  * Modes are the BIOS's (VBE, with the linear window) in 16 (R5G6B5) and 32 bits a pixel: what the 3D engine draws.
  * A pitch other than the mode's (Glide's 1024 pixels) is set in the CRTC and taken by every surface. VRAM layout:

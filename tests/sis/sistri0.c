@@ -34,7 +34,7 @@
 #include "hx.h"
 #include "sisrun.h"
 #include "sisref.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <stdio.h>
 #include <stdlib.h>

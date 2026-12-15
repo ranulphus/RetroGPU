@@ -3,8 +3,8 @@
  * (docs/sis6326.md, SI1). Facts from xf86-video-sis 0.12.0 (sis_vga.c's SISInit for the old series: SR0B, SR20/21,
  * SR27; sis_setup.c's memory size; sis_driver.c's AdjustFrame and the lock's restore), MIT; register meanings from
  * SiS's data sheet (a private reference); see ~/bench-archive/sis6326-src/notes/sis6326.md §2, §3 and §11. */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <stdarg.h>
 #include <string.h>

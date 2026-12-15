@@ -1,4 +1,4 @@
-/* test_sis6326tri.c - the SiS 6326 layer's 3D set-up (hal/src/sis6326/tri.c, tex.c) against a model of the chip's
+/* test_sis6326tri.c - the SiS 6326 layer's 3D set-up (hal/src/sis/tri.c, tex.c) against a model of the chip's
  * register interface as the sources describe it (docs/sis6326.md, SI2): the three vertex slots, TPRIMSET's top,
  * middle and bottom slots and its direction bit, the fire on vertex c's ARGB, TEND after each triangle, and the 3D
  * queue's room (TSTATUS D[27:16]). Checked for every triangle:
@@ -13,8 +13,8 @@
  * codes) as the calls set them. Then the texture layout against Utah-GLX's pitch formulas and its 32-byte level
  * alignment. This checks the layer against the sources' reading of the chip, not the chip: SISTRI0 and SISTRI do. */
 #include "unit.h"
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <math.h>
 #include <stdint.h>

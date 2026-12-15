@@ -24,7 +24,12 @@ check-header:
 build/gen/stubs.c build/gen/api_names.c build/gen/api_ids.h build/gen/api_names.h build/gen/thunks.c build/gen/replay_gen.c build/gen/proxy_thunks.c build/gen/glapi_names.c build/gen/glapi_static.c: build/gen/stamp
 
 # ---- Runtime DLL ---------------------------------------------------------
-RT_SRCS := $(wildcard $(addprefix glide/src/,rt/*.c dll/*.c glide/*.c lfb/*.c tex/*.c combine/*.c backend/*.c backend/*/*.c trace/*.c))
+# (the back ends' directories in the order the link has had them, by name until the families' rename of 2026-12-15:
+# the OVL's layout as it was; a new one after them)
+RT_BACKENDS := mga nv30 3dlabs rage r300 radeon savage sis riva s3
+RT_BACKENDS += $(filter-out $(RT_BACKENDS),$(notdir $(patsubst %/,%,$(wildcard glide/src/backend/*/))))
+RT_SRCS := $(wildcard $(addprefix glide/src/,rt/*.c dll/*.c glide/*.c lfb/*.c tex/*.c combine/*.c backend/*.c \
+             $(RT_BACKENDS:%=backend/%/*.c) trace/*.c))
 RT_OBJS := $(RT_SRCS:%.c=build/ow/%.obj) build/ow/gen/stubs.obj build/ow/gen/api_names.obj build/ow/gen/thunks.obj
 
 build/ow/glide2x.lnk: glide/glide2x.lnk.in glide/glide.mk
@@ -91,8 +96,8 @@ check-clib: build/ow/GLIDE2X.OVL
 # ---- Host trace replay (glide/tools/hreplay) --------------------------------------
 # (the devices' window hooks with them: Glide's Open Watcom build leaves them out, this host build of the same files
 # has them, rg/device.h's rg_win_hooks)
-HR_SRCS := $(RT_SRCS) $(HAL_HOST) $(HAL_OW_RG) hal/src/rg/glos.c hal/src/rg/rgpresent.c hal/src/rg/win_tnt2.c \
-           hal/src/rg/win_r128.c hal/src/rg/win_radeon.c hal/src/rg/win_savage.c tests/unit/refrast.c \
+HR_SRCS := $(RT_SRCS) $(HAL_HOST) $(HAL_OW_RG) hal/src/rg/glos.c hal/src/rg/rgpresent.c hal/src/rg/win_nvidia.c \
+           hal/src/rg/win_rage.c hal/src/rg/win_radeon.c hal/src/rg/win_savage.c tests/unit/refrast.c \
            glide/tools/hreplay/hreplay.c
 HR_GEN  := build/gen/thunks.c build/gen/stubs.c build/gen/api_names.c build/gen/replay_gen.c build/gen/glapi_static.c
 build/host32/hreplay: $(HR_SRCS) $(HR_GEN) $(wildcard glide/src/*/*.h hal/include/mga/*.h tests/unit/*.h tests/shim/*.h)
@@ -116,7 +121,7 @@ conform-ci: runtime dostests
 	MGA_CARD=g400 $(PYTHON) glide/tools/conform/run.py check
 	MGA_CARD=g450 $(PYTHON) glide/tools/conform/run.py check
 # Glide on the ViRGE/DX (V5 of docs/virge.md): the suite on the emulated card, on both of its boards.
-conform-virge: runtime dostests
+conform-s3: runtime dostests
 	MGA_CARD=virge $(PYTHON) glide/tools/conform/run.py check --machine bf6
 	MGA_CARD=virge $(PYTHON) glide/tools/conform/run.py check --machine 486dx4
-.PHONY: conform-virge
+.PHONY: conform-s3

@@ -1,5 +1,5 @@
 /* rtri.c - RTRI: the Rage 128's 3D triangles (docs/rage128.md, R2) against OpenGL's rules, worked out here: NTRI's
- * scenes and reference (tests/tnt2/ntri.c, from which it is made; VTRI's before it) through the Rage 128's CCE.
+ * scenes and reference (tests/nvidia/ntri.c, from which it is made; VTRI's before it) through the Rage 128's CCE.
  * A pixel is drawn when its centre
  * is inside the triangle (on an edge: the top-left rule), with each attribute the plane through the vertices at that
  * centre (texture coordinates perspective-correct when asked), textures sampled as OpenGL samples them (NEAREST,
@@ -15,8 +15,8 @@
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

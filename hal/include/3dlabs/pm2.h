@@ -13,8 +13,8 @@
 #define PM2_PM2_H
 #include <stdint.h>
 #include "mode/timing.h"
-#include "pm2/regs_pm2.h"
-#include "pm2/tri.h"
+#include "3dlabs/regs_pm2.h"
+#include "3dlabs/tri.h"
 
 typedef struct {
     int bus, dev;
@@ -379,7 +379,7 @@ struct pm2_lines {
 };
 void pm2_line_sample(uint32_t us, struct pm2_lines *out);
 
-/* ---- engine2d.c: 2D through the rectangle primitive, with the ViRGE layer's meaning (virge/virge.h): a target in
+/* ---- engine2d.c: 2D through the rectangle primitive, with the ViRGE layer's meaning (s3/virge.h): a target in
    video memory, a clip (inclusive-exclusive) trimming everything drawn (here, before anything is sent: the chip
    gets no negative coordinates), colours pixel values of the target's format; mono rows stride bytes apart, the
    leftmost pixel in bit 7 of a row's first byte. Every buffer's width is one of TI's table's (pm2_width_pp). */

@@ -1,9 +1,9 @@
 /* backend.c - DOS-GL's drawing back end on the S3 ViRGE/DX and the Trio3D (backend.h; RetroGPU's docs/virge.md, V4,
- * the plan of 2026-12-14 as revised): GL's drawing on the ViRGE device (hal/src/rg/virge.c) through the ViRGE layer's
- * 3D triangle (hal/src/virge/tri.c: the host's set-up of each triangle into the engine's registers). The Trio3D has
+ * the plan of 2026-12-14 as revised): GL's drawing on the ViRGE device (hal/src/rg/s3.c) through the ViRGE layer's
+ * 3D triangle (hal/src/s3/tri.c: the host's set-up of each triangle into the engine's registers). The Trio3D has
  * the same engine and takes the same calls.
  *
- * Glide's ViRGE back end (glide/src/backend/virge/virge.c, V5) is the model for what the chip can't do; the shape is
+ * Glide's ViRGE back end (glide/src/backend/s3/virge.c, V5) is the model for what the chip can't do; the shape is
  * the Savage4's and the Permedia 2's, with a CPU front half of its own (clip, project, cull, offset):
  *   - 16-bit pixels as RGB555 only: a 15-bit mode (context.c's fit_colour, by this table's draws_555), Z16;
  *   - the engine takes unsigned window coordinates and has no 3D scissor (tri.c clips to the whole target), so every
@@ -47,8 +47,8 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/virge_dev.h"
-#include "virge/virge.h"
+#include "rg/s3_dev.h"
+#include "s3/virge.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "mga/x87math.h"
@@ -1605,7 +1605,7 @@ static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
 }
 
 const dgl_backend dgl_virge_backend = {
-    .name = "virge",
+    .name = "s3",
     .dev = &rg_virge_device,
     .caps = caps,
     .install = install,

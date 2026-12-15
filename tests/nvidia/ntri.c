@@ -1,5 +1,5 @@
 /* ntri.c - NTRI: the Riva TNT2's 3D triangles (docs/tnt2.md, T2) against OpenGL's rules, worked out here: VTRI's
- * scenes and reference (tests/virge/vtri.c) on the TNT2's textured-triangle object. A pixel is drawn when its centre
+ * scenes and reference (tests/s3/vtri.c) on the TNT2's textured-triangle object. A pixel is drawn when its centre
  * is inside the triangle (on an edge: the top-left rule), with each attribute the plane through the vertices at that
  * centre (texture coordinates perspective-correct when asked), textures sampled as OpenGL samples them (NEAREST,
  * LINEAR, the mipmap level from the footprint), and kept when its Z passes. At 640x480 in R5G6B5 with a 16-bit Z
@@ -14,7 +14,7 @@
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

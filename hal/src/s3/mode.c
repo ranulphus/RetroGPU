@@ -1,9 +1,9 @@
-/* S3 ViRGE modes GLOS sets itself (virge/mode.h; GLOS's docs/v1/display-modes.md, M8). VGA's CRTC registers as the
+/* S3 ViRGE modes GLOS sets itself (s3/mode.h; GLOS's docs/v1/display-modes.md, M8). VGA's CRTC registers as the
  * standard has them; S3's overflows and clock as X.Org's MIT-licensed s3virge driver and 86Box's ViRGE/DX model
  * read them (behaviour reference: the code here is this file's own). */
 #include <string.h>
 
-#include "virge/mode.h"
+#include "s3/mode.h"
 #include "mga/sys.h"
 
 int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, unsigned zoom,

@@ -125,9 +125,9 @@ if [ "$tier" = smoke ]; then
     step loopa-hello       loopa_pass smoke-hello --exe build/ow/dos/HELLO.EXE --idle 25 --boot-grace 20
     step glide-conform-g400 env MGA_CARD=g400 tools/dev python3 glide/tools/conform/run.py check t01 t13 t27
     step gl-conform-g400   make -s -C gl conform CARD=g400 TESTS="t01 t16 t32"
-    step virge-vtwod       loopa_pass smoke-vtwod --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
-    step virge-vtri        loopa_pass smoke-vtri --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
-    step rgdev-virge       loopa_pass smoke-rgdev --machine bf6 --card virge --exe build/djgpp/RGDEV.EXE --idle 200 --timeout 900
+    step s3-vtwod          loopa_pass smoke-vtwod --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
+    step s3-vtri           loopa_pass smoke-vtri --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
+    step rgdev-s3          loopa_pass smoke-rgdev --machine bf6 --card virge --exe build/djgpp/RGDEV.EXE --idle 200 --timeout 900
 fi
 
 # ---- merge: everything ------------------------------------------------------
@@ -144,17 +144,17 @@ if [ "$tier" = merge ]; then
     pstep loopa-selftest-ext tools/dev make -s loopa-selftest-ext
     pstep loopa-twodtest     tools/dev make -s loopa-twodtest
     # The S3 ViRGE/DX's layer (docs/virge.md): its probe, and its 2D, cursor and display start on both boards.
-    pstep virge-vprobe       loopa_pass regress-vprobe --machine 486dx4 --card virge --exe build/djgpp/VPROBE.EXE --idle 90 --timeout 400
-    pstep virge-vtwod-486    loopa_pass regress-vtwod-486 --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
-    pstep virge-vtwod-p2     loopa_pass regress-vtwod-p2 --machine bf6 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
-    pstep virge-vtri-486     loopa_pass regress-vtri-486 --machine 486dx4 --card virge --exe build/djgpp/VTRI.EXE --idle 400 --timeout 1500
-    pstep virge-vtri-p2      loopa_pass regress-vtri-p2 --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
-    pstep rgdev-virge-486    loopa_pass regress-rgdev-486 --machine 486dx4 --card virge --exe build/djgpp/RGDEV.EXE --idle 300 --timeout 1200
-    pstep rgdev-virge15-p2   loopa_pass regress-rgdev15-p2 --machine bf6 --card virge --exe build/djgpp/RGDEV.EXE --args bpp=15 --idle 200 --timeout 900
+    pstep s3-vprobe          loopa_pass regress-vprobe --machine 486dx4 --card virge --exe build/djgpp/VPROBE.EXE --idle 90 --timeout 400
+    pstep s3-vtwod-486       loopa_pass regress-vtwod-486 --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
+    pstep s3-vtwod-p2        loopa_pass regress-vtwod-p2 --machine bf6 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
+    pstep s3-vtri-486        loopa_pass regress-vtri-486 --machine 486dx4 --card virge --exe build/djgpp/VTRI.EXE --idle 400 --timeout 1500
+    pstep s3-vtri-p2         loopa_pass regress-vtri-p2 --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
+    pstep rgdev-s3-486       loopa_pass regress-rgdev-486 --machine 486dx4 --card virge --exe build/djgpp/RGDEV.EXE --idle 300 --timeout 1200
+    pstep rgdev-s3-15-p2     loopa_pass regress-rgdev15-p2 --machine bf6 --card virge --exe build/djgpp/RGDEV.EXE --args bpp=15 --idle 200 --timeout 900
     pstep rgdev-g400         loopa_pass regress-rgdev-g400 --card g400 --exe build/djgpp/RGDEV.EXE --idle 200 --timeout 900
     pstep rgdev-g200         loopa_pass regress-rgdev-g200 --card g200 --exe build/djgpp/RGDEV.EXE --idle 200 --timeout 900
     pstep hreplay-check      tools/dev make -s hreplay-check
-    glide_conform() { step glide-conform-ci tools/dev make -s conform-ci; step glide-conform-virge tools/dev make -s conform-virge; }
+    glide_conform() { step glide-conform-ci tools/dev make -s conform-ci; step glide-conform-s3 tools/dev make -s conform-s3; }
     plane glide_conform
     # The acceptance games' traces through Glide, three cards at once. Screamer
     # Rally's 389 frames stop at 240 (the owner's choice, 2026-11-09): loading

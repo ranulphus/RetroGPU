@@ -27,7 +27,7 @@
  * Output: HX lines on COM1 and in <HX_OUT or C:\OUT>\SIS8MB.TXT; SIS8MB-STEP lines before each step. */
 #include "hx.h"
 #include "sisrun.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <dpmi.h>
 #include <stdio.h>

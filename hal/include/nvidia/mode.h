@@ -1,4 +1,4 @@
-/* NVIDIA modes GLOS sets itself (hal/src/tnt2/mode.c; GLOS's docs/v1/display-modes.md, M8): the TNT and TNT2 (arch
+/* NVIDIA modes GLOS sets itself (hal/src/nvidia/mode.c; GLOS's docs/v1/display-modes.md, M8): the TNT and TNT2 (arch
  * 4) and the GeForce FX 5200 (NV34, arch 30). The CRTC's timing (VGA's registers and NV's extended ones: CR19, CR1A,
  * CR25, CR2D, CR41), the pixel clock's VPLL (PRAMDAC 0x680508) and the display FIFO's arbitration (CR1B, CR20,
  * CR47), worked out apart from the card (host-tested), then written over a BIOS mode of the depth, which has set the

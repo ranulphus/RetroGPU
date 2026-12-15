@@ -1,5 +1,5 @@
 /* rules.c - the Permedia 2 Glide back end's rules that need no card (rules.h) */
-#include "backend/pm2/rules.h"
+#include "backend/3dlabs/rules.h"
 #include "mga/fp.h"
 
 int pm2g_recipe(GrAlphaBlendFnc_t s, GrAlphaBlendFnc_t d)

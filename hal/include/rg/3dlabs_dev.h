@@ -1,5 +1,5 @@
-/* pm2_dev.h - the Permedia 2 device's open context (hal/src/rg/pm2.c), for drawing back ends on the Permedia 2 layer
- * (DOS-GL's gl/src/backend/pm2, PM4; Glide's, PM5), as rg/sis6326_dev.h is the SiS 6326 one's. */
+/* 3dlabs_dev.h - the Permedia 2 device's open context (hal/src/rg/3dlabs.c), for drawing back ends on the Permedia 2 layer
+ * (DOS-GL's gl/src/backend/3dlabs, PM4; Glide's, PM5), as rg/sis_dev.h is the SiS 6326 one's. */
 #ifndef RG_PM2_DEV_H
 #define RG_PM2_DEV_H
 #include <stdint.h>

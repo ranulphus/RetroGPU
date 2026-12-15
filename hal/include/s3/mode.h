@@ -1,4 +1,4 @@
-/* S3 ViRGE modes GLOS sets itself (hal/src/virge/mode.c; GLOS's docs/v1/display-modes.md, M8): the CRTC's timing
+/* S3 ViRGE modes GLOS sets itself (hal/src/s3/mode.c; GLOS's docs/v1/display-modes.md, M8): the CRTC's timing
  * (VGA's registers, S3's overflows CR5D and CR5E, the row's CR13 and CR51) and the DCLK PLL (SR12, SR13), worked
  * out apart from the card (host-tested), then written over a BIOS mode of the depth, which has set the rest (the
  * pixel format, the memory, the RAMDAC's path). Behaviour reference: X.Org's MIT-licensed s3virge driver, and

@@ -8,8 +8,8 @@
  *
  * Lines: RPIO-CASE name dwords cycles cycles/dword waits. */
 #include "hx.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include <string.h>
 

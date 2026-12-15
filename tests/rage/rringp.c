@@ -11,8 +11,8 @@
  *
  * Lines: RRINGP-REG (the bus and aperture registers), RRINGP-TRY (each try's readings). */
 #include "hx.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include <stdio.h>
 #include <string.h>

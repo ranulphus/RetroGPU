@@ -1,11 +1,11 @@
-/* NVIDIA modes GLOS sets itself (tnt2/mode.h; GLOS's docs/v1/display-modes.md, M8). VGA's CRTC registers as the
+/* NVIDIA modes GLOS sets itself (nvidia/mode.h; GLOS's docs/v1/display-modes.md, M8). VGA's CRTC registers as the
  * standard has them, with NV's conventions (the blank's end one character and line early; the horizontal sync a
  * character late, as NV's own BIOS sets it); NV's
  * extended registers, the VPLL and the FIFO's arbitration as X.Org's MIT-licensed nv driver 2.1.23 has them, the
  * PLL's select as nouveau keeps it (behaviour references: the code here is this file's own). */
 #include <string.h>
 
-#include "tnt2/mode.h"
+#include "nvidia/mode.h"
 
 /* Characters of 8 pixels, a boundary rounded to the nearest. */
 static unsigned chars(unsigned px)

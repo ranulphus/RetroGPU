@@ -7,8 +7,8 @@
  *
  * HX-TEST lines: map, mode, cce, tri, coverage, colours, zbuf, zbits, blend. */
 #include "hx.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include <stdio.h>
 #include <string.h>
 

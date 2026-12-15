@@ -1,6 +1,6 @@
 /* nv40vp.c - a pir vertex program as NV40 vertex program words (nv40vp.h). Field positions from Mesa 20.3.5's
  * nv40_vertprog.h; the order of operations and the operands each opcode takes from its nvfx_vertprog.c (MIT). */
-#include "tnt2/nv40vp.h"
+#include "nvidia/nv40vp.h"
 #include <string.h>
 
 /* (word 0: the condition TR with an identity swizzle, as Mesa's arith(); a source no opcode reads: an input with an

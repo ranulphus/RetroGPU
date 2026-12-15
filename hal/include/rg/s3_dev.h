@@ -1,5 +1,5 @@
-/* virge_dev.h - the ViRGE/DX device's open context (hal/src/rg/virge.c), for drawing back ends on the ViRGE layer
- * (Glide's glide/src/backend/virge), as rg/tnt2_dev.h is the TNT2 one's. */
+/* s3_dev.h - the ViRGE/DX device's open context (hal/src/rg/s3.c), for drawing back ends on the ViRGE layer
+ * (Glide's glide/src/backend/s3), as rg/nvidia_dev.h is the TNT2 one's. */
 #ifndef RG_VIRGE_DEV_H
 #define RG_VIRGE_DEV_H
 #include <stdint.h>

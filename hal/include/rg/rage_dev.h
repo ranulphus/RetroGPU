@@ -1,5 +1,5 @@
-/* r128_dev.h - the Rage 128 device's open context (hal/src/rg/r128.c), for the drawing back ends (DOS-GL's
- * gl/src/backend/r128, Glide's glide/src/backend/r128), as rg/tnt2_dev.h is the TNT2's. */
+/* rage_dev.h - the Rage 128 device's open context (hal/src/rg/rage.c), for the drawing back ends (DOS-GL's
+ * gl/src/backend/rage, Glide's glide/src/backend/rage), as rg/nvidia_dev.h is the TNT2's. */
 #ifndef RG_R128_DEV_H
 #define RG_R128_DEV_H
 #include <stdint.h>

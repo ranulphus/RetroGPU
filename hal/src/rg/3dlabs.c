@@ -1,5 +1,5 @@
-/* pm2.c - the 3Dlabs Permedia 2 device (rg/device.h; docs/permedia2.md PM3): the Permedia 2 layer (hal/src/pm2,
- * libpm2's calls) behind the device table, on the SiS 6326 device's model (hal/src/rg/sis6326.c on its branch): a
+/* 3dlabs.c - the 3Dlabs Permedia 2 device (rg/device.h; docs/permedia2.md PM3): the Permedia 2 layer (hal/src/3dlabs,
+ * lib3dlabs's calls) behind the device table, on the SiS 6326 device's model (hal/src/rg/sis.c on its branch): a
  * PCI card, flips by the display start.
  *
  * Modes are the layer's own (its VGA BIOS has only 8-bit banked modes: PM0): the timing generator, the pixel PLL and
@@ -29,9 +29,9 @@
  * not at the caller's offset). No GLOS window yet (window_ok 0: the windowed-GL plan after G7). The close checks
  * the engine (pm2_close) and puts everything back as the probes do (pm2_text_mode), saying what didn't come back. */
 #include "rg/device.h"
-#include "rg/pm2_dev.h"
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "rg/3dlabs_dev.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #if !defined(__WATCOMC__)
 #include <stdio.h>
@@ -634,7 +634,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
             e = mhz_word;
         }
         host_flip = sw && !strcmp(sw, "host");
-        /* DGL_PM2_REUSE=0: every slot of every vertex sent each triangle, as before (pm2/tri.h: the stores reused) */
+        /* DGL_PM2_REUSE=0: every slot of every vertex sent each triangle, as before (3dlabs/tri.h: the stores reused) */
         pm2_3d_reuse = !(ru && *ru == '0');
 #if !defined(__WATCOMC__)
         if (dma && (*dma == '1' || !strcmp(dma, "force"))) {
@@ -932,8 +932,12 @@ static void crash_lines(void)
     }
 }
 
+/* (the device's name in the cold data, mga/types.h: "3dlabs" in .text, longer than the name it had, would have
+ * moved the code after it) */
+static const char labs3d_name[] MGA_COLD_DATA = "3dlabs";
+
 const rg_device rg_pm2_device = {
-    .name = "pm2",
+    .name = labs3d_name,
     .probe = probe,
     .caps = caps,
     .modes = list_modes,

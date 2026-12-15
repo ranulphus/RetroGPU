@@ -16,7 +16,7 @@
  * Bench C's ViRGE/DX, watched by the owner 2026-12-15: blue flashed black (more blue than black), green steady.
  * Lines: VFLIP-PHASE (frames, retrace waits that timed out, the average frame in microseconds). */
 #include "hx.h"
-#include "virge/virge.h"
+#include "s3/virge.h"
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>

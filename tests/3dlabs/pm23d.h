@@ -5,7 +5,7 @@
 #ifndef PM2_PM23D_H
 #define PM2_PM23D_H
 #include "pm2util.h"
-#include "pm2/tri.h"
+#include "3dlabs/tri.h"
 #include "pm2ref.h"
 #include <math.h>
 #include <stdlib.h>

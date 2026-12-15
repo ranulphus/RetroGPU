@@ -3,8 +3,8 @@
  * with no linear framebuffer: the mode is set by the BIOS, then the chip's
  * linear address window (CR58) and new MMIO (CR53) are opened here, at the
  * PCI BAR (data book sections 15.1.2 and 15.2.2). */
-#include "virge/virge.h"
-#include "virge/regs_virge.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 #include "mga/sys.h"
 #include <string.h>
 

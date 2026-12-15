@@ -3,8 +3,8 @@
  * (r128_exa.c's R128PrepareSolid/R128Solid and R128DoPrepareCopy/R128Copy; r128_accel.c's R128EngineReset,
  * R128WaitForFifo and R128WaitForIdle; MIT). Every operation is trimmed to the clip here, in software, as the ViRGE
  * layer's are, so the engine's scissors stay at their widest. */
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include <string.h>
 

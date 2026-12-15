@@ -1,4 +1,4 @@
-/* The Rage 128 mode setter (hal/src/r128/mode.c; GLOS's display modes M8): CRTC 1 for DMT's 640x480 at 8 and 32
+/* The Rage 128 mode setter (hal/src/rage/mode.c; GLOS's display modes M8): CRTC 1 for DMT's 640x480 at 8 and 32
  * bits (the sync fudge by depth), a quarter, the limits; the PPLL against a search of its seven post dividers; the
  * RAM table by MEM_CNTL and chip; the DDA against a port of R128InitDDARegisters (scratch Python: 640x480 to
  * 2048x1536-class clocks, one beyond the memory); the writes to a card whose PLL sits behind its index. */
@@ -53,7 +53,7 @@ static void wr8(volatile uint8_t *r, uint32_t off, uint8_t v)
 static uint32_t waited;
 static void delay(uint32_t us) { waited += us; }
 
-#include "../../hal/src/r128/mode.c"
+#include "../../hal/src/rage/mode.c"
 
 static struct hal_timing T(uint32_t khz, int ha, int hf, int hs, int hb, int va, int vf, int vs, int vb, int fl)
 {

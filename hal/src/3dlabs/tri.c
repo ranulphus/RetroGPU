@@ -1,4 +1,4 @@
-/* tri.c - the Permedia 2's 3D by register writes (pm2/tri.h; docs/permedia2.md, PM2). Every register and bit here is
+/* tri.c - the Permedia 2's 3D by register writes (3dlabs/tri.h; docs/permedia2.md, PM2). Every register and bit here is
  * from TI's TVP4020 Programmer's Reference (private: facts only; its section beside each), GLINT's encodings in
  * Mesa's gamma driver (MIT) for the blend factors, and X.Org's xf86-video-glint 1.2.9 (MIT/X11) for the colour
  * formats' words (its Xv DitherMode and AlphaBlendMode for 5:6:5). No open driver drives this chip's 3D.
@@ -9,9 +9,9 @@
  * start and gradients, then sends Render and ContinueNewSub itself (TI 5.2.1). RasterizerMode's BiasCoordinates
  * stay 0 with the Delta (TI 5.2.5). The state is kept here and sent whole at pm2_3d_begin (2D shares the units and
  * sets its own), and each setter sends what it changes while 3D is on. */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
-#include "pm2/tri.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
+#include "3dlabs/tri.h"
 #include "mga/sys.h"
 #include <string.h>
 

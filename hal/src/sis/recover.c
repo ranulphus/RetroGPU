@@ -22,8 +22,8 @@
  *   8 the sequencer's synchronous reset (SR00 D1 low a moment), as found after.
  * The layer's own registers are left as each step found them; sis_unmap puts back the rest as the program found
  * it. */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 
 int sis_auto_recover = 1;

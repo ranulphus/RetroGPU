@@ -1,7 +1,7 @@
 /* pir.h - the program IR (docs: gl/docs/dx9.md, D2): vertex and fragment programs as an instruction list in the
  * shape of GL_ARB_vertex_program and GL_ARB_fragment_program, made by DOS-GL's fixed-function generators and (D7, D8)
  * its ARB parsers, run by the interpreter here (the soft renderer's path and the tests' reference) and compiled for a
- * card by its layer (hal/src/radeon/r500vs.c, hal/src/tnt2/nv40vp.c, ...). Pure C: no GL state, no registers.
+ * card by its layer (hal/src/radeon/r500vs.c, hal/src/nvidia/nv40vp.c, ...). Pure C: no GL state, no registers.
  *
  * An instruction: an opcode, a destination (a file, an index, a write mask, saturate) and up to three sources (a
  * file, an index, a swizzle of x, y, z, w, 0 or 1, a negation per component; constants addressed relative to the

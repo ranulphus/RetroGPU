@@ -1,5 +1,5 @@
 /* r128.c - the ATI Rage 128's Glide back end (R5 of docs/rage128.md; the plan of 2026-11-21): Glide 2 through the
- * Rage 128 device (hal/src/rg/r128.c: the mode, the buffers, the CCE) and its layer (hal/src/r128: 2D, the 3D
+ * Rage 128 device (hal/src/rg/rage.c: the mode, the buffers, the CCE) and its layer (hal/src/rage: 2D, the 3D
  * context and 3D_RNDR_GEN_PRIM's triangles).
  *
  * - The window: the BIOS's 16-bit mode at a 1024-pixel pitch (the Voodoo's 2048-byte stride Glide games assume),
@@ -20,9 +20,9 @@
 #include "tex/texmgr.h"
 #include "tex/texconv.h"
 #include "rg/device.h"
-#include "rg/r128_dev.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rg/rage_dev.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>
@@ -676,6 +676,6 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 }
 
 const mg_backend mg_r128_backend = {
-    "r128", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
+    "rage", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
     clear, swap, present_front, r128_be_tri, tex_write, 32, 0, 0, 1, 0, NULL, NULL
 };

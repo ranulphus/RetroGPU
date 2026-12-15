@@ -1,6 +1,6 @@
 /* backend.c - DOS-GL's drawing back end on the 3Dlabs Permedia 2 (backend.h; RetroGPU's docs/permedia2.md, PM4, the
- * SiS 6326 and Permedia 2 plan's Design 4): GL's drawing on the Permedia 2 device (hal/src/rg/pm2.c) through the
- * layer's Delta unit (hal/src/pm2/tri.c: three float vertex stores and DrawTriangle).
+ * SiS 6326 and Permedia 2 plan's Design 4): GL's drawing on the Permedia 2 device (hal/src/rg/3dlabs.c) through the
+ * layer's Delta unit (hal/src/3dlabs/tri.c: three float vertex stores and DrawTriangle).
  *
  * The SiS 6326 back end's shape (and the Savage4's before it): clip-space vertices clipped (the shared clipper, a
  * guard band), projected, culled and offset here, then sent as window-space floats. What PM2's runs measured on the
@@ -36,9 +36,9 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/pm2_dev.h"
-#include "pm2/pm2.h"
-#include "pm2/tri.h"
+#include "rg/3dlabs_dev.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/tri.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "mga/x87math.h"
@@ -2377,8 +2377,12 @@ static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
     }
 }
 
+/* (the back end's name in the cold data, mga/types.h: "3dlabs" in .text, longer than the name it had, would have
+ * moved the code after it) */
+static const char labs3d_name[] MGA_COLD_DATA = "3dlabs";
+
 const dgl_backend dgl_pm2_backend = {
-    .name = "pm2",
+    .name = labs3d_name,
     .dev = &rg_pm2_device,
     .caps = caps,
     .install = install,

@@ -6,8 +6,8 @@
  * Here it runs in the XGA mode, which is the ViRGE and Savage layers' AND/XOR image: plane 1 the AND mask, plane 0
  * the XOR (00 colour 0, 01 colour 1, 10 the screen, 11 the screen inverted). The colours through the cursor colour
  * port in TI's order, red, green, blue (X.Org writes the low byte first: PM2CURS's colours tell which is right). */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 
 void pm2_cursor_load(const uint8_t and_mask[512], const uint8_t xor_mask[512])
 {

@@ -1,4 +1,4 @@
-/* The Permedia 2 layer's 2D (hal/src/pm2/engine2d.c; docs/permedia2.md, PM1) against tests/hal/sw2d.c, on a model of
+/* The Permedia 2 layer's 2D (hal/src/3dlabs/engine2d.c; docs/permedia2.md, PM1) against tests/hal/sw2d.c, on a model of
  * the rectangle primitive as the layer reads TI's and X.Org's descriptions: FBWindowBase + y x W + x in pixels (W
  * from FBReadMode's PP fields), FBSourceOffset the source's distance, a packed copy's rectangle in 32-bit words
  * clipped by PackedDataLimits to pixels, its source the destination's pixel + FBSourceOffset - the relative offset,
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 
 #define PM2_IO
-#include "pm2/pm2.h"
+#include "3dlabs/pm2.h"
 #include "mga/sys.h"
 #include "sw2d.h"
 
@@ -208,8 +208,8 @@ void pm2_dma_stop(void) {}
 void pm2_dma_reset(void) {}
 uint32_t pm2_bios_mem_config, pm2_bios_boot;
 int pm2_bios_mem_known;
-#include "../../hal/src/pm2/mode.c"
-#include "../../hal/src/pm2/engine2d.c"
+#include "../../hal/src/3dlabs/mode.c"
+#include "../../hal/src/3dlabs/engine2d.c"
 
 /* ---- PM2TWOD's cases on the model */
 typedef struct {

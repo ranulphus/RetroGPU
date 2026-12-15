@@ -9,7 +9,7 @@
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include <stdio.h>
 
 static const uint32_t ranges[][2] = {

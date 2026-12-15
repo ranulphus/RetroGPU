@@ -1,9 +1,9 @@
 /* backend.c - DOS-GL's drawing back end on the ATI Rage 128 (backend.h; RetroGPU's docs/rage128.md, R4): GL's
- * drawing on the Rage 128 device (hal/src/rg/r128.c) through the layer's 3D context and 3D_RNDR_GEN_PRIM packets
- * (hal/src/r128/tri.c), the CCE fed by the CPU in PIO mode.
+ * drawing on the Rage 128 device (hal/src/rg/rage.c) through the layer's 3D context and 3D_RNDR_GEN_PRIM packets
+ * (hal/src/rage/tri.c), the CCE fed by the CPU in PIO mode.
  *
  * The chip sets triangles up itself from window-space vertices (x, y, z in [0, 1], 1/w, colours, a fog factor in
- * the specular's alpha, s and t), so the work here is GL's, as on the TNT2 (gl/src/backend/tnt2): clip-space vertices
+ * the specular's alpha, s and t), so the work here is GL's, as on the TNT2 (gl/src/backend/riva): clip-space vertices
  * clipped (the shared clipper, a guard band), projected, culled and offset, then sent; GL's state turned into the
  * context's words (the texture environments after Mesa's r128 driver's r128UpdateTextureEnv, blending, the alpha,
  * depth and stencil tests, fog, the colour mask, the scissor); textures converted to the chip's formats and written
@@ -19,9 +19,9 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/r128_dev.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rg/rage_dev.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "mga/x87math.h"
@@ -1096,7 +1096,7 @@ static void stats(dgl_be_stats *s)
 }
 
 const dgl_backend dgl_r128_backend = {
-    .name = "r128",
+    .name = "rage",
     .dev = &rg_r128_device,
     .caps = caps,
     .install = install,

@@ -4,8 +4,8 @@
  * r128_cce_load_microcode, r128_do_cce_start, r128_do_cce_stop, r128_do_cce_idle; the 2000 DRM's
  * r128_submit_packets_pio for the pairs; MIT). With the CCE running the chip takes no MMIO writes to its drawing
  * registers (0x1400-0x1FFF): the 2D engine's go as type-0 packets (engine2d.c). */
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
 

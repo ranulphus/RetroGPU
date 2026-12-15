@@ -1,5 +1,5 @@
 /* sistri.c - SISTRI: the SiS 6326's 3D engine against OpenGL's rules (docs/sis6326.md, SI2; VTRI's scenes,
- * tests/virge/vtri.c, with its reference carried to the 6326 in sisref.c). At 640x480 in 16-bit colour (565; 555
+ * tests/s3/vtri.c, with its reference carried to the 6326 in sisref.c). At 640x480 in 16-bit colour (565; 555
  * with "15"), into the screen, with the Z buffer at 5 MB and the textures at 6 MB (the upper 4 MB, through the 8 MB
  * window: whether the 3D engine reaches it is the open question; "low" puts them at 1 MB and 2 MB). Each case:
  * triangles drawn by the chip and by the reference, the screen compared pixel by pixel (coverage, and the colour
@@ -72,7 +72,7 @@
 #include "hx.h"
 #include "sisrun.h"
 #include "sisref.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <math.h>
 #include <stdio.h>

@@ -34,7 +34,7 @@
  * "map", "restore". */
 #include "hx.h"
 #include "sisrun.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <dpmi.h>
 #include <stdio.h>

@@ -1,5 +1,5 @@
 /* sisref.h - the SiS 6326 3D probes' reference (SISTRI0, SISTRI; docs/sis6326.md SI2): VTRI's OpenGL rules
- * (tests/virge/vtri.c) carried to the 6326's pipeline. A pixel is drawn when its centre is inside the triangle (on
+ * (tests/s3/vtri.c) carried to the 6326's pipeline. A pixel is drawn when its centre is inside the triangle (on
  * an edge: the top-left rule); each attribute is the plane through the vertices at that centre (texture coordinates
  * perspective-correct when asked); textures sampled as OpenGL samples them (NEAREST, LINEAR, the level from the
  * footprint, wrap, mirror or clamp to the edge); then the environment, fog by the vertices' factors, the alpha

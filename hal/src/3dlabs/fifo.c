@@ -6,8 +6,8 @@
  * tag comes back, every read only when OutFIFOWords says a word is there (a read of the empty output FIFO is the
  * hazard PM0 kept away from). Every wait bounded (wait.c's clock: polls first, the clock seldom, both must say
  * the time is over); one that runs out marks the engine dead. */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #if defined(MGA_OW)

@@ -1,6 +1,6 @@
 /* sis6326.c - the SiS 6326's Glide back end (SI5 of docs/sis6326.md; the plan of 2026-12-11, Design 5): Glide 2
- * through the SiS 6326 device (hal/src/rg/sis6326.c: the mode, the buffers in the low 4 MB, the texture heap above)
- * and its layer (hal/src/sis6326: 2D, the display start, the 3D engine's triangles with the host's sort).
+ * through the SiS 6326 device (hal/src/rg/sis.c: the mode, the buffers in the low 4 MB, the texture heap above)
+ * and its layer (hal/src/sis: 2D, the display start, the 3D engine's triangles with the host's sort).
  *
  * - The window: the BIOS's 16-bit (565) mode at the Voodoo's 2048-byte pitch where it fits, so LFB locks go
  *   straight into video memory; else the mode's own pitch with every lock through the core's shadow. Double
@@ -26,8 +26,8 @@
 #include "tex/texconv.h"
 #include "dll/config.h"
 #include "rg/device.h"
-#include "rg/sis6326_dev.h"
-#include "sis6326/sis6326.h"
+#include "rg/sis_dev.h"
+#include "sis/sis6326.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>
@@ -878,6 +878,6 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 }
 
 const mg_backend mg_sis6326_backend = {
-    "sis6326", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
+    "sis", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
     clear, swap, present_front, sis6326_be_tri, tex_write, 64, 0, 0, 1, 0, lfb_access, lfb_done
 };

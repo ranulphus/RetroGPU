@@ -10,8 +10,8 @@
  * The context image (0x46DC bytes) at instance 0x20000 and the table of the 32 channels' images at 0x1F000: clear of
  * the VBIOS's image under 0x10000, the layer's tables from 0x10000 (RAMHT, RAMFC, RAMRO, the objects from 0x12010, the
  * NV4 cursor at 0x17800), and the top of the 512 KB. */
-#include "tnt2/tnt2.h"
-#include "tnt2/ctxnv40.h"
+#include "nvidia/tnt2.h"
+#include "nvidia/ctxnv40.h"
 #include "mga/sys.h"
 #include <string.h>
 

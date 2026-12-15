@@ -1,12 +1,12 @@
-/* test_pm2be.c - the Permedia 2 back end (src/backend/pm2/backend.c, PM4) against a model of the chip at the layer's
- * interface (pm2/tri.h): triangles with flat alpha (the top vertex's), Gouraud colour, NEAREST texels (CI8 through
+/* test_pm2be.c - the Permedia 2 back end (src/backend/3dlabs/backend.c, PM4) against a model of the chip at the layer's
+ * interface (3dlabs/tri.h): triangles with flat alpha (the top vertex's), Gouraud colour, NEAREST texels (CI8 through
  * the LUT, 8888, 565, 4444, 1555), MODULATE / DECAL / COPY, the chip's three blends (84, 81, 16) and the write masks.
  * Each case draws one window-space triangle over a known background through the back end's own validation and
  * compares every covered pixel with GL's result: flat alpha's slices, the colour recipes channel by channel (ZERO,
  * SRC_COLOR and the like), SRC_ALPHA, ONE from the premultiplied copy, the last pass alone writing depth, and that no
  * pass covers a pixel twice. The layer's own registers are test_pm2_tri's; what the chip does with them, PM2TRI's. */
 #include "unit.h"
-#include "../../src/backend/pm2/backend.c"
+#include "../../src/backend/3dlabs/backend.c"
 #include <stdarg.h>
 
 /* ---- What the back end calls: DOS-GL's front end, the device, the layer ----------------------------------------- */

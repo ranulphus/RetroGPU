@@ -14,8 +14,8 @@
  * clock and the BIOS's timings back (pm2_mclk_restore: the clock first, then the timings) - which is why it refuses
  * unless the clock found is the power-on default: a value it can put back exactly. A clock found raised by a program
  * that never put it back is put back first where the board is known (pm2_mclk_power_on). */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include <string.h>
 

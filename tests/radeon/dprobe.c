@@ -1,7 +1,7 @@
 /* dprobe.c - the ATI Radeon 7000 / VE's first step (RD0, docs/radeon.md): find the chip on PCI, read its windows
  * and its AGP capability, its configuration, memory, CRTC, engine and command processor registers through the
  * register window (BAR2, 64 KB), a few PLLs through the clock index, the video BIOS's signature and name, and list
- * every VBE mode its BIOS offers (DPROBE-MODE lines, unfiltered). RPROBE (tests/r128/rprobe.c), from which it is
+ * every VBE mode its BIOS offers (DPROBE-MODE lines, unfiltered). RPROBE (tests/rage/rprobe.c), from which it is
  * made.
  *
  *   DPROBE [nopll | pll]

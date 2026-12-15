@@ -216,7 +216,7 @@ extern unsigned sis_2d_quirks;
 #define SIS_Q_QUEUED      8u        /* no idle wait before each command (with the Turbo Queue on only) */
 #define SIS_WAIT_US       500000u   /* each wait's bound */
 
-/* engine2d.c: 2D drawing with the ViRGE layer's calls' meaning (virge/virge.h): a target in the low 4 MB (off and
+/* engine2d.c: 2D drawing with the ViRGE layer's calls' meaning (s3/virge.h): a target in the low 4 MB (off and
  * pitch_bytes multiples of 8, the pitch under 4096; bpp 8, 15 or 16: the engine takes the depth from the mode, so
  * the target's depth is the mode's), a clip (inclusive-exclusive) trimming everything; colours are pixel values of
  * the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first byte. Images and

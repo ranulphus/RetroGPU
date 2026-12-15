@@ -1,5 +1,5 @@
-/* tnt2_dev.h - the TNT2 device's open context (hal/src/rg/tnt2.c), for DOS-GL's TNT2 drawing back end
- * (gl/src/backend/tnt2), as rg/mga_dev.h is the Matrox one's. */
+/* nvidia_dev.h - the TNT2 device's open context (hal/src/rg/nvidia.c), for DOS-GL's TNT2 drawing back end
+ * (gl/src/backend/riva), as rg/mga_dev.h is the Matrox one's. */
 #ifndef RG_TNT2_DEV_H
 #define RG_TNT2_DEV_H
 #include <stdint.h>

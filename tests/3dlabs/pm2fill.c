@@ -1,4 +1,4 @@
-/* pm2fill.c - PM2FILL: where the Permedia 2's time goes. The layer's 3D (pm2/tri.h) timed case by case at 640x480x16:
+/* pm2fill.c - PM2FILL: where the Permedia 2's time goes. The layer's 3D (3dlabs/tri.h) timed case by case at 640x480x16:
  * big triangles (two a 512 x 384 quad, drawn 16 times) flat, Gouraud, with depth (plain and patched), textured
  * (NEAREST and LINEAR, 1:1, minified 4:1, in perspective; RGB565, ARGB8888, CI8 through the LUT; minified with
  * TextureMapFormat's subpatch mode as well, its picture wrong, its time right), blended, fogged, all of it; tiny
@@ -20,9 +20,9 @@
  * Cases: flat gouraud z z-patch tex-near tex-lin tex-lin-min4 tex-lin-min4-sp tex-lin-persp tex-8888 tex-ci8 tex-z
  * tex-z-patch blend fog all all-zpatch all-backoff all-burst tiny tiny-tex-z host
  *
- * Writes: the layer's (pm2.h, pm2/tri.h); the screen, the localbuffer and a texture at 2 MB. Put back at the end. */
+ * Writes: the layer's (pm2.h, 3dlabs/tri.h); the screen, the localbuffer and a texture at 2 MB. Put back at the end. */
 #include "pm2util.h"
-#include "pm2/tri.h"
+#include "3dlabs/tri.h"
 #include <stdlib.h>
 
 #define W 640

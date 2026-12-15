@@ -3,7 +3,7 @@
  * (hal/src/savage/tri.c: the state registers and DRAW_PRIM through the BCI).
  *
  * The chip sets triangles up itself from window-space vertices (Direct3D's TLVERTEX, the TNT2's), so this is the
- * TNT2 back end's shape (gl/src/backend/tnt2/backend.c): clip-space vertices clipped (the shared clipper, a guard
+ * TNT2 back end's shape (gl/src/backend/riva/backend.c): clip-space vertices clipped (the shared clipper, a guard
  * band), projected, culled and offset here, then sent with their colours, 1/w, two units' coordinates and a fog
  * factor. What S4-3 and S4-4 measured decides the rest:
  *   - the chip samples at whole-pixel centres with Direct3D's top-left rule: vertices go half a pixel up and left;

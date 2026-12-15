@@ -1,19 +1,19 @@
-/* win_r128.c - the Rage 128 device's hooks for a GLOS window the program presents itself (rg/device.h's
+/* win_rage.c - the Rage 128 device's hooks for a GLOS window the program presents itself (rg/device.h's
  * rg_win_hooks; the windowed DOS-GL plan, W0: written, not yet called on a card; W6 when one is in a bench). A file of
- * its own (rg/r128.c's functions keep their order); cold, after all other code. */
+ * its own (rg/rage.c's functions keep their order); cold, after all other code. */
 #include "rg/device.h"
-#include "rg/r128_dev.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rg/rage_dev.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 
 #define st rg_r128
 
 /* The engine as the open set it up, without the mode set: the CCE stopped (r128_cce_stop: bounded, a ring's engine
  * reset and its DOS memory given back), the 2D engine set up again (r128_engine_setup: r128_set_mode's second half),
  * the CCE started again as the open started it (from a bus-master ring if it had one, else in PIO; PIO's bursts not
- * asked for again), the flips' sequence register given back the last flip the chip had shown (rg/r128.c's swap counts
+ * asked for again), the flips' sequence register given back the last flip the chip had shown (rg/rage.c's swap counts
  * on it); the 3D state sent again at the next triangle (r128_3d_stale). The layer's embedded microcode: a file's
- * (R128_CCE.BIN) is rg/r128.c's to pass again (W6). Unproven on silicon (W6). */
+ * (R128_CCE.BIN) is rg/rage.c's to pass again (W6). Unproven on silicon (W6). */
 static RG_COLD void win_resync(void)
 {
     const int ring = r128_cce_ring();

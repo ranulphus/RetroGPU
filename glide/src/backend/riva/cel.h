@@ -5,7 +5,7 @@
 #define GLIDE_BACKEND_TNT2_CEL_H
 
 #include "glide/mg.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 
 /* From tnt2.c. */
 int  tnt2be_uses_texture(void);

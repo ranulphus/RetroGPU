@@ -1,4 +1,4 @@
-/* test_nvfp.c - hal/src/tnt2/nvfp.c's NV30 and NV40 fragment programs, run by an interpreter of the chip's encoding
+/* test_nvfp.c - hal/src/nvidia/nvfp.c's NV30 and NV40 fragment programs, run by an interpreter of the chip's encoding
  * (Mesa's nvfx_shader.h, as rkfprog.c and test_rkfprog.c read it) that refuses what the chip refuses: two inputs or
  * two constants in an instruction, a register past the declared count, the condition swizzle not xyzw, opcodes the
  * NV40 lacks (LRP, RSQ, LIT, POW) or the NV30 lacks (LITEX2), H0 other than R0's, a missing END. Random fragment
@@ -7,7 +7,7 @@
  * fragment: colours, depth and whether the fragment was killed. The chip's fragment.fogcoord.w (0) is given to the
  * interpreter so the compiler's fix is tested too (fragment.position's origin is COORD_CONVENTIONS', the back end's). */
 #include "unit.h"
-#include "tnt2/nvfp.h"
+#include "nvidia/nvfp.h"
 #include <math.h>
 #include <string.h>
 

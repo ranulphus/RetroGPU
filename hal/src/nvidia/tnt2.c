@@ -28,7 +28,7 @@
  * TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
 #include <stdlib.h>

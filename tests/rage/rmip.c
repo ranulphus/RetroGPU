@@ -8,8 +8,8 @@
  *
  * Lines: RMIP-QUAD k=TEXELS_A_PIXEL got=LEVEL (or the raw pixel). */
 #include "hx.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

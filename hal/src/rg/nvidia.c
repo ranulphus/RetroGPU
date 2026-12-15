@@ -1,5 +1,5 @@
-/* tnt2.c - the Riva TNT2 device (rg/device.h; docs/tnt2.md T3): the TNT2 layer (hal/src/tnt2, libtnt2's calls)
- * behind the device table, as the ViRGE/DX's (rg/virge.c).
+/* nvidia.c - the Riva TNT2 device (rg/device.h; docs/tnt2.md T3): the TNT2 layer (hal/src/nvidia, libnvidia's calls)
+ * behind the device table, as the ViRGE/DX's (rg/s3.c).
  *
  * Modes are the BIOS's (VBE, with a linear framebuffer) in 16 and 32 bits a pixel: the 3D engine draws R5G6B5 and
  * X8R8G8B8 (8-bit modes are left to the 2D desktop, not offered here). VRAM layout: colour buffer A at 0, colour
@@ -10,8 +10,8 @@
  * vsync is on. No GLOS window (B3's software path shows a window's pixels for cards other than Matrox ones). */
 #include "rg/device.h"
 #include "rg/tribuf.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
 #include <stdlib.h>
@@ -21,7 +21,7 @@
 #define MAX_MODES 32
 #define TEXTURE_RESERVE (1024u * 1024u)  /* kept for textures when judging fit */
 
-rg_tnt2_ctx rg_tnt2;                    /* (the open context: rg/tnt2_dev.h, for the drawing back end) */
+rg_tnt2_ctx rg_tnt2;                    /* (the open context: rg/nvidia_dev.h, for the drawing back end) */
 #define st rg_tnt2
 static mga_vbe_mode st_mode;
 static rg_open st_hooks;
@@ -410,8 +410,12 @@ static void get_stats(rg_stats *s)
 
 static void crash_lines(void) { }
 
+/* (the device's name in the cold data, mga/types.h: "nvidia" in .text, longer than the name it had, would have
+ * moved the code after it) */
+static const char nvidia_name[] MGA_COLD_DATA = "nvidia";
+
 const rg_device rg_tnt2_device = {
-    .name = "tnt2",
+    .name = nvidia_name,
     .probe = probe,
     .caps = caps,
     .modes = list_modes,

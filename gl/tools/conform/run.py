@@ -39,6 +39,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 MGAHAL = os.path.dirname(ROOT)     # RetroGPU, this tree's parent: the harness and image tools
 sys.path.insert(0, os.path.join(MGAHAL, "tools"))
 sys.path.insert(0, os.path.join(MGAHAL, "tools", "loopa"))
+import families  # noqa: E402
 import imgcmp  # noqa: E402
 import png  # noqa: E402
 
@@ -70,7 +71,7 @@ def run_dos(test, card, out):
     exe = os.path.join(ROOT, "build", "exe", "conform", test.upper() + ".EXE")
     k = SLOW.get(MACHINE, 1)
     cmd = [sys.executable, os.path.join(MGAHAL, "tools", "loopa", "run.py"), "--name", "%s-%s" % (label(card), test),
-           "--exe", exe, "--card", card, "--out", out, "--timeout", str(240 * k), "--idle", str(90 * k)]
+           "--exe", exe, "--card", families.loopa_card(card), "--out", out, "--timeout", str(240 * k), "--idle", str(90 * k)]
     if MACHINE:
         cmd += ["--machine", MACHINE]
     if MEM:
@@ -185,11 +186,12 @@ def check(test, card, pc=None):
     out = os.path.join(ROOT, "out", "conform", pc or label(card), test)
     ref = os.path.join(ROOT, "out", "conform", "ref", test)
     only = MANIFEST.get(test, {}).get("only")
-    rend = card                                 # (whose tolerances: the software renderer's on SOFT_DOS cards,
+    cls = families.card_class(card)             # (the manifest's class: Loop A's ViRGE/DX, "virge", is "s3")
+    rend = cls                                  # (whose tolerances: the software renderer's on SOFT_DOS cards,
     if card in SOFT_DOS:                        # in Loop A and on a bench PC: CARD=vbe for the P3's TNT2)
         rend = "soft" if SOFT_BPP == 16 else "soft%d" % SOFT_BPP
-    who = "soft" if card.startswith("soft") or card in SOFT_DOS else (pc or card)  # (soft8, soft32 too)
-    if only and who not in only and card not in only:   # (a test for some renderers only: t33's stencil; a bench
+    who = "soft" if card.startswith("soft") or card in SOFT_DOS else (pc or cls)  # (soft8, soft32 too)
+    if only and who not in only and cls not in only:    # (a test for some renderers only: t33's stencil; a bench
                                                         # PC by its name or its card's, --card)
         return {"test": test, "card": pc or card, "run": "SKIPPED", "frames": {}, "ok": True}
     if card.startswith("soft") and not pc:

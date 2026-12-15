@@ -9,8 +9,8 @@
  * screen to the GP's timing generator as well. Both are done, SR05 first (the VGA's ports work only while it is on),
  * and both put back. Everything a mode set changes is read first and written back at pm2_text_mode, with all of
  * video memory (the SVGA keeps its text and fonts there), then the BIOS's own mode number | 80h (memory kept). */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include <string.h>
 

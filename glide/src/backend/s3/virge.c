@@ -1,5 +1,5 @@
 /* virge.c - the S3 ViRGE/DX's Glide back end (V5 of docs/virge.md; the plan of 2026-11-20): Glide 2 through the
- * ViRGE device (hal/src/rg/virge.c: the mode, the buffers) and its layer (hal/src/virge: 2D, the display start, the
+ * ViRGE device (hal/src/rg/s3.c: the mode, the buffers) and its layer (hal/src/s3: 2D, the display start, the
  * 3D triangle with the host's set-up).
  *
  * - The window: the BIOS's 15-bit mode at its own pitch (the 3D engine draws 16 bits only as RGB555), double
@@ -21,8 +21,8 @@
 #include "tex/texfmt.h"
 #include "dll/config.h"
 #include "rg/device.h"
-#include "rg/virge_dev.h"
-#include "virge/virge.h"
+#include "rg/s3_dev.h"
+#include "s3/virge.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>
@@ -685,6 +685,6 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 }
 
 const mg_backend mg_virge_backend = {
-    "virge", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
+    "s3", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
     clear, swap, present_front, virge_be_tri, tex_write, 8, 1, 1, 0, 0, NULL, NULL
 };

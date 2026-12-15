@@ -2,8 +2,8 @@
  * indexed registers and palette, the VGA's extended registers (docs/permedia2.md, PM1). Facts from X.Org's
  * xf86-video-glint 1.2.9 (glint_driver.c: the memory size, the frame buffer on region 2; pm2ramdac.c: the RAMDAC's
  * access), MIT/X11, and NetBSD's pm2fb (BSD); TI's TVP4020 references for the bits. Mapping reads only. */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include <string.h>
 

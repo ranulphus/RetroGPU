@@ -23,8 +23,8 @@
  * With perspective, U and V are the texel position times W, W being 1/w
  * scaled, and the texel position the engine works out is U/W; D, the mipmap
  * level (its integer part: 0 the largest), is a plane too. */
-#include "virge/virge.h"
-#include "virge/regs_virge.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #if defined(__WATCOMC__)

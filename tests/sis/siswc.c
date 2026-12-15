@@ -20,7 +20,7 @@
  * 4 MB from 6 MB to 7 MB, the screen; everything put back at the end (test "restore"). */
 #include "hx.h"
 #include "sisrun.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include "mga/mtrr.h"
 #include <stdlib.h>

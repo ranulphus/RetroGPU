@@ -1,5 +1,5 @@
 /* backend.c - DOS-GL's drawing back end on the Riva TNT2 (backend.h; RetroGPU's docs/tnt2.md, T4): GL's drawing
- * on the TNT2 device (hal/src/rg/tnt2.c) through the TNT2 layer's textured-triangle object (class 0x54).
+ * on the TNT2 device (hal/src/rg/nvidia.c) through the TNT2 layer's textured-triangle object (class 0x54).
  *
  * The chip sets triangles up itself from window-space vertices (Direct3D's TLVERTEX), so the work here is GL's:
  * clip-space vertices clipped (the shared clipper, a guard band), projected to window space, culled and offset as
@@ -16,8 +16,8 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "mga/x87math.h"
@@ -1148,7 +1148,7 @@ static void stats(dgl_be_stats *s)
 int dgl_tnt2_drawn(void) { return tnt2.arch < 30; }      /* (the NV34 and NV43: no TNT classes) */
 
 const dgl_backend dgl_tnt2_backend = {
-    .name = "tnt2",
+    .name = "riva",
     .dev = &rg_tnt2_device,
     .caps = caps,
     .install = install,

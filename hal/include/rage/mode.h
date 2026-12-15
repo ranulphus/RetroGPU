@@ -1,4 +1,4 @@
-/* ATI Rage 128 modes GLOS sets itself (hal/src/r128/mode.c; GLOS's docs/v1/display-modes.md, M8): CRTC 1's timing
+/* ATI Rage 128 modes GLOS sets itself (hal/src/rage/mode.c; GLOS's docs/v1/display-modes.md, M8): CRTC 1's timing
  * (the Radeon's register layout, with the Rage 128's sync fudge by depth), the PPLL (the Radeon's, without its gain
  * and errata) and the display FIFO's DDA (DDA_CONFIG, DDA_ON_OFF from the memory's timings), worked out apart from
  * the card (host-tested), then written over a BIOS mode of the depth. The BIOS's PLL table is the Radeon's layout

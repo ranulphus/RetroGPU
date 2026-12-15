@@ -1,6 +1,6 @@
 /* engine2d.c - the Permedia 2's 2D drawing (docs/permedia2.md, PM1): no 2D engine of its own, so every operation is
  * a rectangle through the one pipeline (TI's Programmer's Reference: the rectangle primitive, IncreaseX/IncreaseY
- * for overlapping copies), with the ViRGE layer's meaning (virge/virge.h) so the device and the tests treat the
+ * for overlapping copies), with the ViRGE layer's meaning (s3/virge.h) so the device and the tests treat the
  * cards alike. Sequences from X.Org's xf86-video-glint 1.2.9 (pm2_accel.c: Permedia2InitializeEngine, the block
  * fill, the packed copy with PackedDataLimits and its relative offset, the bitmap's two passes with InvertBitMask
  * and a new mask each scanline; MIT/X11) and NetBSD's pm2fb (BSD), with TI's two cautions kept: FBBlockColor not
@@ -12,8 +12,8 @@
  * base FBWindowBase; a copy's source FBSourceOffset pixels away (source - destination, 24 bits, X.Org's Permedia 1
  * and GLINT TX/MX paths). A source of another width goes a row at a time (TI: such bitmaps copy as scanlines). The
  * clip trims everything on the host: the chip gets no negative coordinates and no scissor. */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include <string.h>
 

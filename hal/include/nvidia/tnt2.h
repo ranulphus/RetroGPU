@@ -1,6 +1,6 @@
 /* tnt2.h - the Riva TNT2's register layer (docs/tnt2.md, T1): the NV4 family (the TNT and TNT2) found on PCI and
  * mapped, its graphics engine fed by a command ring in video memory, and its 2D operations. Calls mirror the
- * ViRGE/DX layer's (virge/virge.h) and the Matrox HAL's engine_* where they can. */
+ * ViRGE/DX layer's (s3/virge.h) and the Matrox HAL's engine_* where they can. */
 #ifndef TNT2_TNT2_H
 #define TNT2_TNT2_H
 
@@ -153,7 +153,7 @@ void tnt2_2d_rebind(void);                      /* (subchannels 0-6 bound again,
  * object on subchannel 7 with every DMA handle on video memory and Mesa's NV3x set-up; 0, or -1 (*why set). */
 int  tnt2_rankine_init(const char **why);
 uint32_t tnt2_rankine_ctx_status(uint32_t *ctx_user);  /* (PGRAPH's CTX_CONTROL after the load; CTX_USER) */
-/* The NV40 family's PGRAPH context (rankine.c, docs/nv40.md C3): the program and image of tnt2/ctxnv40.h, loaded by
+/* The NV40 family's PGRAPH context (rankine.c, docs/nv40.md C3): the program and image of nvidia/ctxnv40.h, loaded by
  * the next methods; after tnt2_accel_init. 0, or -1 with the reason. The registers after it: 0x40032C (current),
  * 0x400330 (next), 0x400100 (interrupts), 0x400300 (the program's state), 0x400308, PFIFO 0x32E0. */
 int  tnt2_curie_ctx(const char **why);

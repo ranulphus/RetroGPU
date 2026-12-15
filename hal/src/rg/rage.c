@@ -1,5 +1,5 @@
-/* r128.c - the ATI Rage 128 device (rg/device.h; docs/rage128.md R3): the Rage 128 layer (hal/src/r128) behind the
- * device table, as the TNT2's (rg/tnt2.c).
+/* rage.c - the ATI Rage 128 device (rg/device.h; docs/rage128.md R3): the Rage 128 layer (hal/src/rage) behind the
+ * device table, as the TNT2's (rg/nvidia.c).
  *
  * Modes are the BIOS's (VBE, with the linear window) in 16 (R5G6B5) and 32 bits a pixel: what the 3D engine draws
  * (8- and 15-bit modes are left to the 2D desktop). A pitch other than the mode's (Glide's 1024 pixels) is set in
@@ -12,9 +12,9 @@
  * TNT2's order: the start a frame late otherwise, if the chip takes it at the retrace's start; RFLIP watches it). No
  * GLOS window (B3's software path shows a window's pixels for cards other than Matrox ones). */
 #include "rg/device.h"
-#include "rg/r128_dev.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rg/rage_dev.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "mga/sys.h"
 #include <string.h>
 #if !defined(__WATCOMC__)
@@ -26,7 +26,7 @@
 #define MAX_MODES 32
 #define TEXTURE_RESERVE (1024u * 1024u)  /* kept for textures when judging fit */
 
-rg_r128_ctx rg_r128;                    /* (the open context: rg/r128_dev.h, for the drawing back ends) */
+rg_r128_ctx rg_r128;                    /* (the open context: rg/rage_dev.h, for the drawing back ends) */
 #define st rg_r128
 static r128_mode st_mode;
 static rg_open st_hooks;
@@ -488,7 +488,7 @@ static void crash_lines(void)
 }
 
 const rg_device rg_r128_device = {
-    .name = "r128",
+    .name = "rage",
     .probe = probe,
     .caps = caps,
     .modes = list_modes,

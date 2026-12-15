@@ -9,8 +9,8 @@
  * next triangle whenever they changed. Every register write is counted against the 3D queue's room, read from
  * TSTATUS (D[27:16], 8-byte entries; one entry a write assumed, which is the safe reading); each wait is bounded and
  * one that runs out stops the engine (sis_dead). */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #include <string.h>

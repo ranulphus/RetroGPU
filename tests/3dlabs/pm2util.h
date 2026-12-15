@@ -5,7 +5,7 @@
 #ifndef PM2_PM2UTIL_H
 #define PM2_PM2UTIL_H
 #include "hx.h"
-#include "pm2/pm2.h"
+#include "3dlabs/pm2.h"
 #include "mga/sys.h"
 #include <stdarg.h>
 #include <stdio.h>

@@ -1,10 +1,10 @@
-/* tex.c - the Permedia 2's texture maps in video memory (pm2/tri.h; docs/permedia2.md, PM2). TI's Programmer's
+/* tex.c - the Permedia 2's texture maps in video memory (3dlabs/tri.h; docs/permedia2.md, PM2). TI's Programmer's
  * Reference 4.5: a map is addressed as TextureBaseAddress + T x W + S in texels, W from TextureMapFormat's partial
  * products (TI's table of widths: 32 at least), the texel 4, 8, 16, 24 or 32 bits. Written here by the CPU through
  * the aperture (the bypass, TI 4.5.1), linear: TextureMapFormat's SubPatch stays off, so no patched layout is
  * needed. A Sync first, so no triangle still reading the old texels is overtaken. */
-#include "pm2/pm2.h"
-#include "pm2/tri.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/tri.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #include <string.h>

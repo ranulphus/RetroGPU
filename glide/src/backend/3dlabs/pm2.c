@@ -1,7 +1,7 @@
 /* pm2.c - the 3Dlabs Permedia 2's Glide back end (PM5 of docs/permedia2.md; the SiS 6326 and Permedia 2 plan's
- * Design 5): Glide 2 through the Permedia 2 device (hal/src/rg/pm2.c: the mode, the buffers, the memory clock) and
- * its layer (hal/src/pm2: the Delta's float vertex stores, the 3D state, the display start). DOS-GL's back end on the
- * same chip (gl/src/backend/pm2) measured what this one relies on.
+ * Design 5): Glide 2 through the Permedia 2 device (hal/src/rg/3dlabs.c: the mode, the buffers, the memory clock) and
+ * its layer (hal/src/3dlabs: the Delta's float vertex stores, the 3D state, the display start). DOS-GL's back end on the
+ * same chip (gl/src/backend/3dlabs) measured what this one relies on.
  *
  * - The window: the layer's own 16-bit (565) mode, double buffered, a Z16 aux buffer holding the Voodoo's 16-bit
  *   depth as it is. Without an aux buffer at the Voodoo's stride (1024 is one of TI's widths, as are 640 and 800):
@@ -39,15 +39,15 @@
 #include "glide/mg.h"
 #include "backend/backend.h"
 #include "backend/share.h"
-#include "backend/pm2/rules.h"
+#include "backend/3dlabs/rules.h"
 #include "combine/eval.h"
 #include "tex/texmgr.h"
 #include "tex/texconv.h"
 #include "dll/config.h"
 #include "rg/device.h"
-#include "rg/pm2_dev.h"
-#include "pm2/pm2.h"
-#include "pm2/tri.h"
+#include "rg/3dlabs_dev.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/tri.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>
@@ -856,6 +856,6 @@ static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 }
 
 const mg_backend mg_pm2_backend = {
-    "pm2", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
+    "3dlabs", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
     clear, swap, present_front, pm2_be_tri, tex_write, 64, 0, 0, 0, 32, NULL, NULL
 };

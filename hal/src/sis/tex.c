@@ -3,8 +3,8 @@
  * aligned), its pitch control codes (sis6326state.c: "discovered ... by trial and error": for 16-bit texels
  * 128 x (log2 w - 1), for 8-bit 128 x (log2 w - 2), which are log2 of the row's dwords in bits 10:7), and the texels
  * written by the CPU. Rows narrower than a dword are padded to one (Utah-GLX's formula went negative there). */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <string.h>
 

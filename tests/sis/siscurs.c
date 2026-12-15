@@ -14,7 +14,7 @@
  * Lines: SISCURS-LOAD (where the image went), SISCURS-WATCH (what to look for), HX-TEST shown. */
 #include "hx.h"
 #include "sisrun.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <math.h>
 #include <stdio.h>

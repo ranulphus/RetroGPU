@@ -1,5 +1,5 @@
-/* sis6326.c - the SiS 6326 device (rg/device.h; docs/sis6326.md SI3): the SiS layer (hal/src/sis6326, libsis6326's
- * calls) behind the device table, on the ViRGE/DX device's model (hal/src/rg/virge.c): a PCI card, modes by the
+/* sis.c - the SiS 6326 device (rg/device.h; docs/sis6326.md SI3): the SiS layer (hal/src/sis, libsis's
+ * calls) behind the device table, on the ViRGE/DX device's model (hal/src/rg/s3.c): a PCI card, modes by the
  * BIOS, flips by the display start.
  *
  * Modes are the BIOS's (VBE with the linear window; the layer opens its windows again after each set) at 8, 15 and
@@ -21,10 +21,10 @@
  * The hardware cursor's image sits at the layer's own place (SIS_CURSOR_OFF: the chip takes it nowhere else), not
  * at the caller's offset. No GLOS window yet (window_ok 0: the windowed-GL plan after G7). */
 #include "rg/device.h"
-#include "rg/sis6326_dev.h"
+#include "rg/sis_dev.h"
 #include "rg/tribuf.h"
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 #include <string.h>
@@ -548,7 +548,7 @@ static void crash_lines(void)
 }
 
 const rg_device rg_sis6326_device = {
-    .name = "sis6326",
+    .name = "sis",
     .probe = probe,
     .caps = caps,
     .modes = list_modes,

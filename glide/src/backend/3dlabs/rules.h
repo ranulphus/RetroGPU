@@ -1,4 +1,4 @@
-/* rules.h - the Permedia 2 Glide back end's rules that need no card (glide/src/backend/pm2/rules.c; host-tested:
+/* rules.h - the Permedia 2 Glide back end's rules that need no card (glide/src/backend/3dlabs/rules.c; host-tested:
  * tests/unit/test_pm2glide.c): Glide's blend pair as one of the chip's blends or a recipe on them, and an alpha test
  * or the chroma key as the chroma test's bounds on the texel's alpha. */
 #ifndef BACKEND_PM2_RULES_H

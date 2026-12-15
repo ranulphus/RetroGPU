@@ -8,8 +8,8 @@
  * so a write never waits on a full queue. SIS_Q_QUEUED (the Turbo Queue on) leaves out the wait before each command
  * and lets the queue take them, for SISTWOD's "queued" run. Facts from xf86-video-sis 0.12.0 (sis_accel.h's
  * sisBLTSync and sisSETCMD, sis_vga.c's Turbo Queue set-up), MIT. */
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include "mga/prof.h"
 

@@ -1,7 +1,7 @@
 /* sisrun.c - what the SiS 6326 probes share (sisrun.h). */
 #include "hx.h"
 #include "sisrun.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/regs_sis6326.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

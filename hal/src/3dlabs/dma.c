@@ -18,8 +18,8 @@
  * Where VDS is present (EMM386, a GLOS native machine) the buffer's frames can be lent and taken back: refused there
  * unless forced, until GLOS's guard can stop a killed program's transfers (the coordinator's "DMA in the system VM
  * only"). A transfer only reads the PC's memory. */
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
 #include "mga/prof.h"

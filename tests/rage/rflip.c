@@ -1,5 +1,5 @@
 /* rflip.c - when the Rage 128 takes a new display start (docs/rage128.md, R1), for someone watching the screen: VFLIP
- * (tests/virge/vflip.c), from which it is made. Two 640x480 16-bit buffers are flipped every frame; after each flip
+ * (tests/s3/vflip.c), from which it is made. Two 640x480 16-bit buffers are flipped every frame; after each flip
  * the buffer just hidden is cleared to black, left so for 8 ms, then filled with the phase's colour. If the chip shows a start from the next frame on, the
  * screen shows only finished frames: one steady colour. If it takes the start a frame late, the cleared buffer is
  * still on screen while it is black: black flashes.
@@ -18,7 +18,7 @@
  * never seen, flips seen within 300 us of queuing, flips seen in the retrace, the delay's minimum, average and
  * maximum in microseconds). */
 #include "hx.h"
-#include "r128/r128.h"
+#include "rage/r128.h"
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>

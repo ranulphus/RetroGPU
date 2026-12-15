@@ -68,7 +68,7 @@ int  savage_set_start_ps(uint32_t byte_off, int pitch_bytes);
  * idle; the timeout registers kept; 0, or -1 (savage_dead) */
 int  savage_engine_reset(void);
 
-/* engine2d.c: 2D drawing through the BCI, with the ViRGE layer's meaning (virge/virge.h): a target in VRAM (off and
+/* engine2d.c: 2D drawing through the BCI, with the ViRGE layer's meaning (s3/virge.h): a target in VRAM (off and
  * pitch_bytes multiples of 8, bpp 8/16/32), a clip (inclusive-exclusive) trimming everything; colours are pixel
  * values of the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first byte */
 int  savage_sync(uint32_t timeout_us);

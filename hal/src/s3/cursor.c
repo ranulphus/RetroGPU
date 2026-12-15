@@ -5,8 +5,8 @@
  * sense (CR55 bit 4 clear); its two colours are pixel values of the mode, so
  * they are converted from 0xRRGGBB here. The display start counts 4-byte
  * units, 20 bits of them (CR0D, CR0C, CR69). */
-#include "virge/virge.h"
-#include "virge/regs_virge.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 #include "mga/sys.h"
 
 int virge_mode_bpp;                 /* 8, 15, 16, 24 or 32: set by virge_set_mode */

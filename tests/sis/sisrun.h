@@ -3,7 +3,7 @@
  * checked. */
 #ifndef SISRUN_H
 #define SISRUN_H
-#include "sis6326/sis6326.h"
+#include "sis/sis6326.h"
 
 /* HX_LOGFILE = <HX_OUT or C:\OUT>\<file> unless the caller set one; then hx_init (the probe's own arguments only) */
 void sisrun_init(char **argv, const char *prog, const char *file);

@@ -1,6 +1,6 @@
 /* backend.c - DOS-GL's drawing back end on the SiS 6326 (backend.h; RetroGPU's docs/sis6326.md, the SiS 6326 and
- * Permedia 2 plan's SI4): GL's drawing on the SiS 6326 device (hal/src/rg/sis6326.c) through the SiS layer's 3D
- * engine (hal/src/sis6326/tri.c: float vertices into the chip's three slots, the engine's FIFO polled).
+ * Permedia 2 plan's SI4): GL's drawing on the SiS 6326 device (hal/src/rg/sis.c) through the SiS layer's 3D
+ * engine (hal/src/sis/tri.c: float vertices into the chip's three slots, the engine's FIFO polled).
  *
  * The chip sets triangles up from window-space vertices, so this is the Savage4 back end's shape
  * (gl/src/backend/savage/backend.c): clip-space vertices clipped (the shared clipper, a guard band), projected,
@@ -32,9 +32,9 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/sis6326_dev.h"
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "rg/sis_dev.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/prof.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
@@ -602,7 +602,7 @@ static float fog_factor(float d)
 /* (texq.c, main's ab51a70) A vertex whose unit carries q (dgl_gl.tex_proj: glTexCoord4's own): its coordinates
  * divided by it and the 1/w the chip interpolates the texture by multiplied by it (dgl_texq_fold), as the Savage4's
  * and the TNT2's do. With perspective on (always here) the chip steps u w, v w and w alone and takes the colour and
- * the fog linear on the screen (hal/src/sis6326/tri.c), so nothing else moves; send_poly's scale of the 1/w to at
+ * the fog linear on the screen (hal/src/sis/tri.c), so nothing else moves; send_poly's scale of the 1/w to at
  * most 1 keeps the divide. By review, as the others; t85 on the card. */
 static DGL_COLD void project_q(const dgl_cvtx *c, sis_vertex *v, float iw)
 {
@@ -1156,7 +1156,7 @@ static void stats(dgl_be_stats *s)
 }
 
 const dgl_backend dgl_sis6326_backend = {
-    .name = "sis6326",
+    .name = "sis",
     .dev = &rg_sis6326_device,
     .caps = caps,
     .install = install,

@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 typedef struct mg_backend {
-    const char *name;                   /* "mga", "tnt2" */
+    const char *name;                   /* "mga", "riva" */
 
     /* The card: found and mapped (0), or -1 with the reason logged. Called by grGlideInit and the board queries,
      * so more than once. */
@@ -67,14 +67,14 @@ extern const mg_backend *mg_be;         /* the back end of the card found (sst.c
 extern volatile uint8_t *mg_vram;       /* its video memory mapped (texture records, the LFB): set after probe */
 
 extern const mg_backend mg_mga_backend; /* the Matrox cards (backend/mga) */
-extern const mg_backend mg_tnt2_backend; /* the Riva TNT and TNT2 (backend/tnt2) */
-extern const mg_backend mg_virge_backend; /* the S3 ViRGE/DX and /GX (backend/virge) */
-extern const mg_backend mg_r128_backend; /* the ATI Rage 128 (backend/r128) */
+extern const mg_backend mg_tnt2_backend; /* the Riva TNT and TNT2 (backend/riva) */
+extern const mg_backend mg_virge_backend; /* the S3 ViRGE/DX and /GX (backend/s3) */
+extern const mg_backend mg_r128_backend; /* the ATI Rage 128 (backend/rage) */
 extern const mg_backend mg_radeon_backend; /* the ATI Radeon, R100 family (backend/radeon) */
 extern const mg_backend mg_r300_backend; /* the ATI Radeon, R300 family (backend/r300) */
 extern const mg_backend mg_nv30_backend; /* the NVIDIA NV30 family, Rankine (backend/nv30) */
 extern const mg_backend mg_savage_backend; /* the S3 Savage4 (backend/savage) */
-extern const mg_backend mg_pm2_backend; /* the 3Dlabs Permedia 2 (backend/pm2) */
-extern const mg_backend mg_sis6326_backend; /* the SiS 6326 (backend/sis6326) */
+extern const mg_backend mg_pm2_backend; /* the 3Dlabs Permedia 2 (backend/3dlabs) */
+extern const mg_backend mg_sis6326_backend; /* the SiS 6326 (backend/sis) */
 
 #endif

@@ -1,5 +1,5 @@
 /* pm2tri.c - PM2TRI: the Permedia 2's 3D against OpenGL's rules (docs/permedia2.md, PM2; VTRI's scenes,
- * tests/virge/vtri.c, with SISTRI's way: tests/sis6326/sistri.c). At 640x480x16 (RGB565) into the screen, Z16 at
+ * tests/s3/vtri.c, with SISTRI's way: tests/sis/sistri.c). At 640x480x16 (RGB565) into the screen, Z16 at
  * 1 MB, maps at 2 MB, through the Delta's float vertex stores; each case drawn by the card and by the reference
  * (pm2ref.c), the screen compared pixel by pixel: coverage, and the colour within tol steps of 5 bits, passing when
  * no more than a fraction of the drawn pixels is off. Before the cases: uvscale (pm23d.h: what s and t are in; the
@@ -28,7 +28,7 @@
  *   texel: keyed texels kept, dropped, or drawn untextured); chroma-alpha, chroma-alpha-lin, chroma-alpha-mod (PM4's
  *   alpha test: bounds on the texel's alpha alone, NEAREST, LINEAR, under MODULATE).
  *
- * Writes: the layer's (pm2.h, pm2/tri.h); the CPU clears the screen and the localbuffer and writes the maps.
+ * Writes: the layer's (pm2.h, 3dlabs/tri.h); the CPU clears the screen and the localbuffer and writes the maps.
  * Everything put back at the end (test "restore"). Lines on COM1 and in <out>\PM2TRI.TXT. */
 #include "pm23d.h"
 

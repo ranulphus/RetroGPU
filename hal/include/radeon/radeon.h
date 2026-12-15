@@ -1,6 +1,6 @@
 /* radeon.h - RetroGPU's ATI Radeon (R100 family) register layer (docs/radeon.md, step RD1): finding and mapping the
  * chip, modes through its VBE 2.0 BIOS with the linear window, the display start and pitch, the cursor, and the 2D
- * engine by register writes. The Rage 128's layer (r128/r128.h), from which it is made: the same calls, so the
+ * engine by register writes. The Rage 128's layer (rage/r128.h), from which it is made: the same calls, so the
  * device level (rg_device) puts either behind one interface. Port-neutral: only mga/sys.h's platform calls. */
 #ifndef RADEON_RADEON_H
 #define RADEON_RADEON_H

@@ -3,8 +3,8 @@
  * r128_emit_setup, r128_emit_masks, r128_emit_window: one type-0 packet each), then triangles as 3D_RNDR_GEN_PRIM
  * packets with the vertices inline (X.org's r128_exa_render.c's R128CCEComposite; MIT). The depth buffer is linear
  * (no Z_TILE), so the CPU can read it as Glide's LFB does. */
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include <string.h>
 
 r128_ctx3d r128_3d;

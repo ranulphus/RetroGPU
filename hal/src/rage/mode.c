@@ -1,9 +1,9 @@
-/* ATI Rage 128 modes GLOS sets itself (r128/mode.h; GLOS's docs/v1/display-modes.md, M8). CRTC 1, the PPLL and
+/* ATI Rage 128 modes GLOS sets itself (rage/mode.h; GLOS's docs/v1/display-modes.md, M8). CRTC 1, the PPLL and
  * the DDA as xf86-video-ati's r128 driver (xf86-video-r128 6.12.1, MIT-licensed) programs them; the code here is
  * this file's own. */
 #include <string.h>
 
-#include "r128/mode.h"
+#include "rage/mode.h"
 
 static uint32_t div_round(uint32_t n, uint32_t d) { return d ? (n + d / 2) / d : 0; }
 

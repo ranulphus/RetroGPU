@@ -1,5 +1,5 @@
-/* virge.c - the S3 ViRGE/DX device (rg/device.h; docs/virge.md V3): the
- * ViRGE layer (hal/src/virge, libvirge's calls) behind the device table, the
+/* s3.c - the S3 ViRGE/DX device (rg/device.h; docs/virge.md V3): the
+ * ViRGE layer (hal/src/s3, libs3's calls) behind the device table, the
  * second card behind it after the Matrox one.
  *
  * Modes are the BIOS's (VBE; the window to the framebuffer opened by the
@@ -12,8 +12,8 @@
  * vertical blank when vsync is on. No GLOS window yet (B3's software path
  * shows a window's pixels for cards other than Matrox ones). */
 #include "rg/device.h"
-#include "rg/virge_dev.h"
-#include "virge/virge.h"
+#include "rg/s3_dev.h"
+#include "s3/virge.h"
 #include "mga/sys.h"
 #include <stdlib.h>
 #include <string.h>
@@ -368,7 +368,7 @@ static void get_stats(rg_stats *s)
 static void crash_lines(void) { }
 
 const rg_device rg_virge_device = {
-    .name = "virge",
+    .name = "s3",
     .probe = probe,
     .caps = caps,
     .modes = list_modes,

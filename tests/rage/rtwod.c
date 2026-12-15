@@ -1,5 +1,5 @@
 /* rtwod.c - RTWOD: the Rage 128 layer's 2D drawing (docs/rage128.md, R1), as VTWOD checks the ViRGE's
- * (tests/virge/vtwod.c, from which it is made) and TWODTEST the Matrox HAL's: at each depth (8, 16 and 32 bits) it
+ * (tests/s3/vtwod.c, from which it is made) and TWODTEST the Matrox HAL's: at each depth (8, 16 and 32 bits) it
  * draws with each primitive on the screen and on two surfaces off it, of
  * other pitches, draws the same with the software model (tests/hal/sw2d.c)
  * in a copy of VRAM, and compares the two byte for byte.
@@ -13,7 +13,7 @@
  * image-BPP, mixed-BPP, cursor, cursor-edge, start, start-high. */
 #include "hx.h"
 #include "sw2d.h"
-#include "r128/r128.h"
+#include "rage/r128.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,7 +1,7 @@
 /* rkfprog.c - GL's texture environments as an NV30 fragment program (FX4; RetroGPU's docs/nv30.md): the words only, no
  * chip (rankine.c writes them to video memory and makes them the active program; tests/host's test_rkfprog runs them
  * through an interpreter against GL's formulas). */
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include <string.h>
 
 static uint32_t f2u(float f) { union { float f; uint32_t u; } c; c.f = f; return c.u; }

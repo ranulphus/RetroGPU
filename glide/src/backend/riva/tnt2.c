@@ -1,5 +1,5 @@
 /* tnt2.c - the Riva TNT2's Glide back end (T5 of docs/tnt2.md; the plan of 2026-11-19): Glide 2 on the NV5 through
- * the TNT2 device (hal/src/rg/tnt2.c: the mode, the buffers) and its layer (hal/src/tnt2: the command ring, 2D,
+ * the TNT2 device (hal/src/rg/nvidia.c: the mode, the buffers) and its layer (hal/src/nvidia: the command ring, 2D,
  * the textured triangle object 0x54).
  *
  * - The window: the BIOS's mode at a 1024-pixel pitch, the Voodoo's 2048-byte stride that Glide games assume
@@ -15,9 +15,9 @@
 #include "tex/texmgr.h"
 #include "tex/texconv.h"
 #include "rg/device.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
-#include "tnt2/words.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
+#include "nvidia/words.h"
 #include "cel.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
@@ -811,6 +811,6 @@ int tnt2be_uses_texture(void) { return uses_texture(); }
 void tnt2be_st_of(const GrVertex *v, double *s, double *t) { st_of(v, s, t); }
 
 const mg_backend mg_tnt2_backend = {
-    "tnt2", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
+    "riva", probe, win_open, win_close, fault, exit_restore, sync, busy, in_vblank, vcount, set_ramp, validate,
     clear, swap, present_front, tnt2_be_tri, tex_write, 128, 0, 0, 0, 0, NULL, NULL
 };

@@ -18,7 +18,7 @@
  * Each compares the pixels: coverage (drawn or not) and colour within a
  * step or two of 5 bits. */
 #include "hx.h"
-#include "virge/virge.h"
+#include "s3/virge.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

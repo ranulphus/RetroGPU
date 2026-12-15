@@ -1,6 +1,6 @@
 /* backend.c - DOS-GL's drawing back end on the NV30 family (backend.h; RetroGPU's docs/nv30.md, the FX plan's FX4): GL's
- * drawing on the TNT2 device (hal/src/rg/tnt2.c, arch 30: bench G's GeForce FX 5200, NV34) through Rankine, its 3D
- * class (hal/src/tnt2/rankine.c), from the ring the TNT2 layer feeds. Made from the R300's back end (backend/r300),
+ * drawing on the TNT2 device (hal/src/rg/nvidia.c, arch 30: bench G's GeForce FX 5200, NV34) through Rankine, its 3D
+ * class (hal/src/nvidia/rankine.c), from the ring the TNT2 layer feeds. Made from the R300's back end (backend/r300),
  * as Rankine is fragment programs like the R300: the same description of GL's texture environments
  * (tnt2_rankine_fprog_gl turns it into an NV30 program).
  *
@@ -22,10 +22,10 @@
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
 #include "../mga/kcache.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
-#include "tnt2/nv40vp.h"
-#include "tnt2/nvfp.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
+#include "nvidia/nv40vp.h"
+#include "nvidia/nvfp.h"
 #include "../../gl/gl_prog.h"
 #include "../../gl/progparse.h"
 #include "mga/prof.h"

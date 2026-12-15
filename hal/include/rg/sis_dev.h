@@ -1,5 +1,5 @@
-/* sis6326_dev.h - the SiS 6326 device's open context (hal/src/rg/sis6326.c), for drawing back ends on the SiS
- * layer (DOS-GL's gl/src/backend/sis6326, SI4; Glide's, SI5), as rg/tnt2_dev.h is the TNT2 one's. */
+/* sis_dev.h - the SiS 6326 device's open context (hal/src/rg/sis.c), for drawing back ends on the SiS
+ * layer (DOS-GL's gl/src/backend/sis, SI4; Glide's, SI5), as rg/nvidia_dev.h is the TNT2 one's. */
 #ifndef RG_SIS6326_DEV_H
 #define RG_SIS6326_DEV_H
 #include <stdint.h>

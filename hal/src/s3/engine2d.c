@@ -4,8 +4,8 @@
  * 19.3). Its coordinates are 11-bit and unsigned, so every operation is
  * trimmed to the clip here, in software, and the engine's own clipping is
  * left off; CPU data for a trimmed image is repacked to fit. */
-#include "virge/virge.h"
-#include "virge/regs_virge.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 #include "mga/sys.h"
 #include <string.h>
 

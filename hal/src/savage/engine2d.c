@@ -1,5 +1,5 @@
 /* engine2d.c - the S3 Savage4's 2D drawing through the BCI (the Savage4 plan's S4-2), with the ViRGE layer's calls'
- * meaning (virge/virge.h's engine2d part) so the device and the tests treat both alike: a target in VRAM, a clip
+ * meaning (s3/virge.h's engine2d part) so the device and the tests treat both alike: a target in VRAM, a clip
  * (inclusive-exclusive) trimming everything drawn, fills, copies (overlapping), copies from another surface,
  * colour expansion from the CPU and images from the CPU. Each is a RECT command with bitmap descriptors (X's EXA
  * and XAA forms, savage_exa.c and savage_xaa.c, MIT): the destination's descriptor after the command (DEST_PBD_NEW),

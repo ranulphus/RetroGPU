@@ -4,7 +4,7 @@
  * leaps (the timer ticks GLOS held back while a BIOS call kept interrupts off arrive at once). So: 256 polls before
  * the clock is read at all, then a read every 64 polls; over only when the clock says so AND min_polls polls have
  * run. */
-#include "pm2/pm2.h"
+#include "3dlabs/pm2.h"
 #include "mga/sys.h"
 
 #define FREE_POLLS      256u
