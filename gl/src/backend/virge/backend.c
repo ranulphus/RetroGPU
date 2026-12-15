@@ -16,19 +16,30 @@
  *     was the Voodoo's edge rule);
  *   - textures in square slots of at least 8 x 8 (a non-square one repeated to fill its slot, s and t scaled to it),
  *     ARGB1555 (opaque, or one-bit alpha) or ARGB4444 (graded alpha), their mipmaps packed after the base level, in
- *     the device's memory after the buffers (vram.h's heap), evicted oldest first. The engine always wraps. Every
- *     upload waits for the engine first (virge_tex_load), so a freed block is reused at once;
- *   - the chip's own level at each pixel (tri.c's D, a plane through the vertices' levels), one filter a triangle
- *     (GL's choice at its centre where the two filters differ);
- *   - environments: GL_REPLACE and GL_DECAL as the engine's DECAL (the texel), GL_MODULATE as its MODULATE; the
- *     texel blended by the vertex's alpha as MODULATE by a white vertex (the Trio3D's DECAL mixes the vertex's colour
- *     in then: docs/virge.md, Glide's case);
+ *     the device's memory after the buffers (vram.h's heap), evicted oldest first, the approximations' copies before
+ *     any texture's own. The engine always wraps. Every upload waits for the engine first (virge_tex_load), so a
+ *     freed block is reused at once;
+ *   - levels: the chip's own at each pixel by default (tri.c's D, a plane through the vertices' levels), one filter a
+ *     triangle (GL's choice at its centre where the two filters differ); DGL_VIRGE_LOD=host: GL's level and filter
+ *     chosen on the host a piece at a time, pieces cut where they change (the Permedia 2's);
+ *   - environments: GL_REPLACE and GL_DECAL as the engine's DECAL (the texel), GL_MODULATE as its MODULATE, GL_ADD as
+ *     its REFLECTION (the sum), GL_REPLACE of an alpha texture as MODULATE by its white texel; the texel blended by the
+ *     vertex's alpha as MODULATE by a white vertex (the Trio3D's DECAL mixes the vertex's colour in then:
+ *     docs/virge.md, Glide's case); GL_BLEND as MODULATE by an inverted copy (exact with a black environment colour);
  *   - blending: SRC_ALPHA, ONE_MINUS_SRC_ALPHA by the texel's alpha or the vertex's; ZERO, ONE (and a colour mask
- *     that writes nothing) as a depth-only draw, by the vertex's alpha 0;
- *   - fog per vertex on textured triangles (the engine's: the fog factor in the vertex's alpha), triangles split in
- *     clip space where the factor changes fast;
+ *     that writes nothing) as a depth-only draw, by the vertex's alpha 0; the lightmap pairs (ZERO, SRC_COLOR;
+ *     DST_COLOR, ZERO; ZERO, ONE_MINUS_SRC_COLOR) by a black copy whose alpha is 1 - L or L, with the texel's alpha
+ *     blend (exact for grey; the luminance for colours), untextured by the vertices' luminance;
+ *   - the alpha test: a keyed copy for the texel's alpha (its failing texels alpha 0, drawn with the texel's alpha
+ *     blend); for the vertex's, each piece cut exactly where its alpha crosses the reference;
+ *   - fog per vertex (the engine's: the fog factor in the vertex's alpha), untextured triangles through a white texel,
+ *     triangles split in clip space where the factor changes fast;
  *   - clears by the 2D engine on the colour buffer and Z, the engine idle before and after; swaps the device's.
- * What the chip can't do is drawn the nearest way it can and said once (DGL-WARN virge: ...). */
+ * Approximated, each said once (DGL-WARN virge: ...): other blends at 50% (DGL_VIRGE_BLEND=skip: not drawn); a
+ * coloured texture's lightmap pair (its luminance); MODULATE's alpha (the texel's or the vertex's, not their
+ * product); GL_DECAL of an RGBA texture (the texel); GL_BLEND's environment colour; fog with the vertex's alpha blend
+ * or the lightmap pairs (none); the keyed texels' depth (written); no trilinear filter; clamped textures (they wrap);
+ * a partial colour mask (all or nothing); no stencil. */
 #include "../backend.h"
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
@@ -46,31 +57,48 @@
 #define MAX_LOG2 9                      /* the engine's largest texture: 512 x 512 */
 #define MIN_LOG2 3                      /* slots at least 8 x 8 (a flat texture's rows 8 bytes at least: tri.c; textures
                                            of 2 texels or fewer are untested on the card) */
-#define POLY_MAX 16                     /* a polygon after both cuts: 9 from the clipper, 4 more at most */
+#define MAX_LEVELS (MAX_LOG2 + 1)
+#define POLY_MAX 16                     /* a polygon after the cuts: 9 from the clipper, 4 for the rectangle, 1 alpha */
 #define SPAN_MAX 14.0f                  /* textures repeated across a triangle without perspective: U's 31 bits hold
                                            16 (tri.c, 2^(27 - s) to a texel); more go through the perspective path */
 
-/* A texture's copy in VRAM: a square slot, GL's levels 0 to levels - 1 in it at the engine's mipmap places */
+/* A texture's copies in VRAM, each a square slot holding GL's levels 0 to levels - 1 at the engine's mipmap places:
+ * the texture as it is (K_PLAIN), and the copies the approximations draw instead: K_KEYED, the alpha test's (the
+ * texels that fail it with alpha 0, drawn with the texel's alpha blend); K_LUM and K_LUMINV, the lightmap blends'
+ * (black, alpha 1 - L or L: L the texel's luminance, its grey where R, G and B are equal); K_INV, GL_BLEND's (the
+ * colour inverted, modulated by the vertex's: Cf (1 - Ct)) */
+enum { K_PLAIN, K_KEYED, K_LUM, K_LUMINV, K_INV, NKINDS };
+
 typedef struct {
     uint32_t block;                     /* the heap's block: the base level's first texel */
     int      fmt;                       /* VIRGE_TEX_ARGB1555 or VIRGE_TEX_ARGB4444 */
+    int      made;
+    unsigned key;                       /* K_KEYED: the test it was made for (key_of) */
+    unsigned stamp;
+} vcopy;
+
+typedef struct {
+    vcopy    c[NKINDS];
     int      log2;                      /* the slot: 2^log2 texels a side */
     int      levels;                    /* GL's levels in it */
     float    ks, kt;                    /* GL's s and t to the slot's: its width and height over the slot's side */
     int      lw, lh;                    /* GL's base level: 2^lw x 2^lh */
     int      keeps_alpha;               /* GL's format has alpha (RGBA, alpha, luminance-alpha, intensity) */
     int      has_alpha;                 /* ... and some texel's is below 1 */
-    unsigned stamp;
+    int      graded;                    /* ... and some between 0 and 1 */
+    int      grey;                      /* every texel's R, G and B equal: the lightmap copies exact */
+    int      alpha_only;                /* GL_ALPHA (its copy's colour white) */
     unsigned palgen;
     const dgl_palette *pal;
 } vtex;
 
 static unsigned stamp;
-static uint32_t tris, lines_, points_, uploads_, evicts_, dropped_nf;
-static int warned[32];
+static uint32_t tris, pieces_, lines_, points_, uploads_, evicts_, dropped_nf;
+static int warned[40];
 
-enum { W_SIZE, W_MEM, W_ENV, W_DECAL_RGBA, W_BLEND, W_ALPHA_TEST, W_FOG_UNTEX, W_FOG_SOURCE, W_MASK, W_BPP, W_MODALPHA,
-       W_CLAMP, W_STENCIL };
+enum { W_SIZE, W_MEM, W_ENV, W_DECAL_RGBA, W_BLEND_HALF, W_BLEND_SKIP, W_LUM_COLOUR, W_LUM_VERTEX, W_FOG_SOURCE,
+       W_FOG_BLEND, W_MASK, W_BPP, W_MODALPHA, W_CLAMP, W_STENCIL, W_KEYED_DEPTH, W_KEY_HALF, W_KEY_KIND, W_ENVCOLOR,
+       W_TRILINEAR, W_HOST_SMALL, W_AT_EQUAL, W_AT_LUM, W_LUM_MOD };
 
 static void warn_once(int k, const char *what)
 {
@@ -80,11 +108,15 @@ static void warn_once(int k, const char *what)
     }
 }
 
+/* Switches (install): DGL_VIRGE_BLEND=skip, DGL_VIRGE_LOD=host */
+static int blend_skip, lod_host;
+
 /* ---- Textures ------------------------------------------------------------- */
 
 static int log2_of(int v) { int l = 0; while ((1 << l) < v) l++; return l; }
 static int mipmapped(GLenum f) { return f != GL_NEAREST && f != GL_LINEAR; }
 static int min_linear(GLenum f) { return f == GL_LINEAR || f == GL_LINEAR_MIPMAP_NEAREST || f == GL_LINEAR_MIPMAP_LINEAR; }
+static unsigned lum_of(unsigned r, unsigned g, unsigned b) { return (r * 77u + g * 151u + b * 28u + 128u) >> 8; }
 
 static uint8_t q4[256];
 
@@ -107,29 +139,45 @@ static int tex_store(int ifc, GLint ifmt)
     return DGL_ST_RGB565T;
 }
 
+static void copy_drop(vcopy *c)
+{
+    if (c->made) {
+        dgl_vram_free(c->block);        /* (no wait: the next upload into it waits for the engine first) */
+        c->made = 0;
+    }
+}
+
 static void tex_drop(dgl_texture *t)
 {
     vtex *x = (vtex *)t->be;
+    int k;
     if (x) {
-        dgl_vram_free(x->block);        /* (no wait: the next upload into it waits for the engine first) */
+        for (k = 0; k < NKINDS; k++)
+            copy_drop(&x->c[k]);
         free(x);
         t->be = NULL;
     }
 }
 
-/* Room for size bytes, the oldest textures evicted for it (keep's not) */
-static int room(uint32_t size, uint32_t *block, const dgl_texture *keep)
+/* Room for size bytes: the oldest copies evicted for it, the approximations' before any texture's own (keep's
+ * copy of that kind not) */
+static int room(uint32_t size, uint32_t *block, const dgl_texture *keep, int keep_kind)
 {
     while (dgl_vram_alloc(size, block) != 0) {
-        dgl_texture *old = NULL, *u;
-        int i, n = dgl_texture_count();
-        for (i = 0; i < n; i++)
-            if ((u = dgl_texture_nth(i)) && u->be && u != keep &&
-                (!old || ((vtex *)u->be)->stamp < ((vtex *)old->be)->stamp))
-                old = u;
+        vcopy *old = NULL;
+        int i, k, n = dgl_texture_count(), pass;
+        dgl_texture *u;
+        for (pass = 0; pass < 2 && !old; pass++)
+            for (i = 0; i < n; i++)
+                if ((u = dgl_texture_nth(i)) && u->be)
+                    for (k = pass ? K_PLAIN : K_KEYED; k < (pass ? K_KEYED : NKINDS); k++) {
+                        vcopy *c = &((vtex *)u->be)->c[k];
+                        if (c->made && !(u == keep && k == keep_kind) && (!old || c->stamp < old->stamp))
+                            old = c;
+                    }
         if (!old)
             return -1;
-        tex_drop(old);
+        copy_drop(old);
         dgl_texc.evictions++, evicts_++;
     }
     return 0;
@@ -150,9 +198,60 @@ static const uint8_t *level_src(dgl_texture *t, int i, const dgl_palette *pal, u
     return dgl_level_rgba(l, i);
 }
 
-/* GL's level (w x h texels, RGBA8) into the slot's level of the same number, repeated to fill it, in the chip's
- * format: ARGB1555 by truncation (the 555 of GL's RGB565T copies), ARGB4444 rounded */
-static void put_level(const vtex *x, int level, const uint8_t *s, int w, int h)
+/* The alpha test a keyed copy is made for: GL's function, the reference in 8 bits (a texel passes as GL's alpha
+ * a / 255 would), and whether the passing texels keep their alpha (blended by it) or become opaque */
+static unsigned key_of(GLenum func, GLfloat ref, int keep_alpha)
+{
+    const float r = ref < 0 ? 0 : ref > 1 ? 255.0f : ref * 255.0f;
+    return (unsigned)(func - GL_NEVER) | (unsigned)(r * 16.0f + 0.5f) << 3 | (keep_alpha ? 1u << 16 : 0u);
+}
+
+static int key_pass(unsigned key, unsigned a8)
+{
+    const unsigned r16 = (key >> 3) & 0x1FFFu, a16 = a8 * 16u;
+    switch (key & 7u) {
+    case 0: return 0;                   /* GL_NEVER */
+    case 1: return a16 < r16;           /* GL_LESS */
+    case 2: return a16 == r16;          /* GL_EQUAL */
+    case 3: return a16 <= r16;          /* GL_LEQUAL */
+    case 4: return a16 > r16;           /* GL_GREATER */
+    case 5: return a16 != r16;          /* GL_NOTEQUAL */
+    case 6: return a16 >= r16;          /* GL_GEQUAL */
+    default: return 1;
+    }
+}
+
+/* One texel of a copy of kind k, in the copy's format */
+static uint16_t texel_of(const vtex *x, int k, int fmt, unsigned key, const uint8_t *p)
+{
+    unsigned r = p[0], g = p[1], b = p[2], a = p[3];
+    switch (k) {
+    case K_KEYED:
+        if (!key_pass(key, a))
+            a = 0;
+        else if (!(key >> 16))
+            a = 255;
+        break;
+    case K_LUM: case K_LUMINV: {
+        const unsigned l = x->grey || (r == g && r == b) ? r : lum_of(r, g, b);
+        a = k == K_LUM ? 255u - l : l;
+        r = g = b = 0;
+        break;
+    }
+    case K_INV:
+        r = 255u - r, g = 255u - g, b = 255u - b;
+        break;
+    default:
+        break;
+    }
+    if (fmt == VIRGE_TEX_ARGB1555)
+        return (uint16_t)((a >= 128 ? 0x8000u : 0u) | (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3));
+    return (uint16_t)((unsigned)q4[a] << 12 | (unsigned)q4[r] << 8 | (unsigned)q4[g] << 4 | q4[b]);
+}
+
+/* GL's level (w x h texels, RGBA8) into copy c's level of the same number, repeated to fill it: ARGB1555 by
+ * truncation (the 555 of GL's RGB565T copies), ARGB4444 rounded */
+static void put_level(const vtex *x, const vcopy *c, int k, int level, const uint8_t *s, int w, int h)
 {
     static uint16_t *tmp;
     static size_t tmp_n;
@@ -170,37 +269,32 @@ static void put_level(const vtex *x, int level, const uint8_t *s, int w, int h)
     for (j = 0; j < n; j++) {
         const uint8_t *row = s + (size_t)(j % h) * (size_t)w * 4;
         uint16_t *d = tmp + (size_t)j * n;
-        if (x->fmt == VIRGE_TEX_ARGB1555)
+        if (k == K_PLAIN && c->fmt == VIRGE_TEX_ARGB1555)
             for (i = 0; i < n; i++) {
                 const uint8_t *p = row + (size_t)(i % w) * 4;
                 d[i] = (uint16_t)((p[3] >= 128 ? 0x8000u : 0u) | (unsigned)(p[0] >> 3) << 10 | (unsigned)(p[1] >> 3) << 5 |
                                   (unsigned)(p[2] >> 3));
             }
         else
-            for (i = 0; i < n; i++) {
-                const uint8_t *p = row + (size_t)(i % w) * 4;
-                d[i] = (uint16_t)((unsigned)q4[p[3]] << 12 | (unsigned)q4[p[0]] << 8 | (unsigned)q4[p[1]] << 4 |
-                                  q4[p[2]]);
-            }
+            for (i = 0; i < n; i++)
+                d[i] = texel_of(x, k, c->fmt, c->key, row + (size_t)(i % w) * 4);
     }
     memset(&vt, 0, sizeof vt);
-    vt.offset = x->block, vt.fmt = x->fmt, vt.log2size = x->log2, vt.levels = 1;
+    vt.offset = c->block, vt.fmt = c->fmt, vt.log2size = x->log2, vt.levels = 1;
     virge_tex_load(&vt, level, tmp);
 }
 
-/* The texture's copy, made or made again when its levels changed. NULL: draw untextured. */
+/* The texture's description (its slot, levels and texels' kinds), made again when its levels changed (every copy
+ * dropped then). NULL: draw untextured. */
 static vtex *prepare(dgl_texture *t)
 {
-    PROF_SCOPE(PROF_D_TEX);
     vtex *x = (vtex *)t->be;
     const dgl_level *l0 = &t->level[0];
     const dgl_palette *pal = l0->idx ? dgl_palette_for(t) : NULL;
-    int lw, lh, L, n, i, cls = DGL_ALPHA_OPAQUE, fmt;
-    uint32_t size;
-    if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen))) {
-        x->stamp = ++stamp;
+    int lw, lh, L, n, i, cls = DGL_ALPHA_OPAQUE, grey = 1;
+    if (x && !t->dirty && (!pal || (x->pal == pal && x->palgen == pal->gen)))
         return x;
-    }
+    tex_drop(t);
     if (!DGL_LEVEL_DEFINED(l0))
         return NULL;
     lw = log2_of(l0->w), lh = log2_of(l0->h);
@@ -221,46 +315,99 @@ static vtex *prepare(dgl_texture *t)
             break;
         }
     }
-    if (pal || (l0->ifc != DGL_IF_RGB && l0->ifc != DGL_IF_LUMINANCE))
-        for (i = 0; i < n && cls != DGL_ALPHA_GRADIENT; i++) {
-            const dgl_level *l = &t->level[i];
-            unsigned char *exp;
-            const uint8_t *src = level_src(t, i, pal, &exp);
-            const int c = src ? dgl_alpha_class(src, (long)l->w * l->h) : DGL_ALPHA_GRADIENT;
-            free(exp);
-            if (c > cls)
-                cls = c;
-        }
-    fmt = cls == DGL_ALPHA_GRADIENT ? VIRGE_TEX_ARGB4444 : VIRGE_TEX_ARGB1555;
-    size = virge_tex_bytes(fmt, L, n);
-    tex_drop(t);
-    if (!(x = (vtex *)calloc(1, sizeof *x)) || room(size, &x->block, t) != 0) {
-        free(x);
-        dgl_level_rgba_done();
-        warn_once(W_MEM, "out of texture memory: a texture drawn untextured");
-        return NULL;
-    }
-    x->fmt = fmt, x->log2 = L, x->levels = n, x->lw = lw, x->lh = lh;
-    x->ks = (float)l0->w / (float)(1 << L), x->kt = (float)l0->h / (float)(1 << L);
-    x->keeps_alpha = pal || (l0->ifc != DGL_IF_RGB && l0->ifc != DGL_IF_LUMINANCE);
-    x->has_alpha = cls != DGL_ALPHA_OPAQUE;
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n && (grey || cls != DGL_ALPHA_GRADIENT); i++) {
         const dgl_level *l = &t->level[i];
         unsigned char *exp;
         const uint8_t *src = level_src(t, i, pal, &exp);
-        if (src)
-            put_level(x, i, src, l->w, l->h);
+        const long m = (long)l->w * l->h;
+        long j;
+        if (!src) {
+            cls = DGL_ALPHA_GRADIENT, grey = 0;
+        } else {
+            const int c = dgl_alpha_class(src, m);
+            if (c > cls)
+                cls = c;
+            for (j = 0; j < m && grey; j++)
+                grey = src[4 * j] == src[4 * j + 1] && src[4 * j] == src[4 * j + 2];
+        }
         free(exp);
     }
     dgl_level_rgba_done();
-    x->stamp = ++stamp;
+    if (!(x = (vtex *)calloc(1, sizeof *x)))
+        return NULL;
+    x->log2 = L, x->levels = n, x->lw = lw, x->lh = lh;
+    x->ks = (float)l0->w / (float)(1 << L), x->kt = (float)l0->h / (float)(1 << L);
+    x->keeps_alpha = pal || (l0->ifc != DGL_IF_RGB && l0->ifc != DGL_IF_LUMINANCE);
+    x->has_alpha = cls != DGL_ALPHA_OPAQUE;
+    x->graded = cls == DGL_ALPHA_GRADIENT;
+    x->grey = grey;
+    x->alpha_only = !pal && l0->ifc == DGL_IF_ALPHA;
     x->pal = pal;
     x->palgen = pal ? pal->gen : 0;
     t->be = x;
     t->dirty = 0;
+    return x;
+}
+
+/* Copy k of the texture (made for key: K_KEYED's test), made when missing or made for another key. NULL: none (no
+ * room). */
+static vcopy *copy_of(dgl_texture *t, vtex *x, int k, unsigned key)
+{
+    PROF_SCOPE(PROF_D_TEX);
+    vcopy *c = &x->c[k];
+    const dgl_palette *pal = x->pal;
+    uint32_t size;
+    int i;
+    if (c->made && (k != K_KEYED || c->key == key)) {
+        c->stamp = ++stamp;
+        return c;
+    }
+    copy_drop(c);
+    switch (k) {
+    case K_KEYED: c->fmt = (key >> 16) && x->graded ? VIRGE_TEX_ARGB4444 : VIRGE_TEX_ARGB1555; break;
+    case K_LUM: case K_LUMINV: c->fmt = VIRGE_TEX_ARGB4444; break;
+    default: c->fmt = x->graded ? VIRGE_TEX_ARGB4444 : VIRGE_TEX_ARGB1555; break;
+    }
+    c->key = key;
+    size = virge_tex_bytes(c->fmt, x->log2, x->levels);
+    if (room(size, &c->block, t, k) != 0) {
+        warn_once(W_MEM, "out of texture memory: a texture drawn untextured");
+        return NULL;
+    }
+    c->made = 1;
+    for (i = 0; i < x->levels; i++) {
+        const dgl_level *l = &t->level[i];
+        unsigned char *exp;
+        const uint8_t *src = level_src(t, i, pal, &exp);
+        if (src)
+            put_level(x, c, k, i, src, l->w, l->h);
+        free(exp);
+    }
+    dgl_level_rgba_done();
+    c->stamp = ++stamp;
     dgl_texc.uploads++, uploads_++;
     dgl_texc.upload_bytes += size;
-    return x;
+    return c;
+}
+
+/* A white texel's texture (8 x 8, ARGB1555) for fog on untextured triangles: the engine fogs textured ones only
+ * (Glide's tex_white). Made at each context's heap, at its start. */
+static uint32_t white_block;
+static int white_ok;
+
+static void white_make(void)
+{
+    static uint16_t px[64];
+    virge_texture vt;
+    int i;
+    white_ok = dgl_vram_alloc(virge_tex_bytes(VIRGE_TEX_ARGB1555, MIN_LOG2, 1), &white_block) == 0;
+    if (!white_ok)
+        return;
+    for (i = 0; i < 64; i++)
+        px[i] = 0xFFFFu;
+    memset(&vt, 0, sizeof vt);
+    vt.offset = white_block, vt.fmt = VIRGE_TEX_ARGB1555, vt.log2size = MIN_LOG2, vt.levels = 1;
+    virge_tex_load(&vt, 0, px);
 }
 
 /* ---- State ------------------------------------------------------------------ */
@@ -276,14 +423,23 @@ static int valid_ok, skip_all, fogging;
 static const dgl_texture *valid_tex;
 static float vx_s, vx_o, vy_s, vy_o, vz_s, vz_o;
 static int rect[4];                     /* the viewport, the scissor and the window's rectangle: x0, y0, x1, y1 */
-static vtex *cur_x;                     /* the texture drawn (NULL: none) */
+static vtex *cur_x;                     /* the texture drawn (NULL: none, or the white texel) */
+static vcopy *cur_c;                    /* ... the copy of it */
+static int textured;                    /* the engine draws a texture (cur_c's, or the white texel's) */
 static virge_texture vt;                /* ... its engine words as last sent */
+static int vt_levels;                   /* ... its levels for the chip's own level (1 without mipmaps) */
 static GLenum cur_min, cur_mag;
 static int lin_split;                   /* the filters differ in kind: one a triangle, GL's at its centre */
 static float lod_bias;
-static int col_white;                   /* the vertices' colour white (the engine's DECAL lit; MODULATE by white) */
-enum { A_GL, A_ZERO, A_FOG };
-static int alpha_as;                    /* what the vertices' alpha carries: GL's, 0 (a depth-only draw), the fog */
+static int host_lod;                    /* the host's level a piece (DGL_VIRGE_LOD=host, a mipmapped minification) */
+static int col_as;                      /* the vertices' colour: GL's, white, black */
+enum { C_GL, C_WHITE, C_BLACK };
+static int alpha_as;                    /* what the vertices' alpha carries */
+enum { A_GL, A_ZERO, A_FOG, A_HALF, A_LUM, A_LUMINV, A_ONE };
+static int at_cut;                      /* the alpha test on the vertices' alpha, cut exactly: GL's function */
+static float at_ref;
+static int mod_alpha;                   /* MODULATE by the texel's alpha: the vertices' alpha is left out (said once) */
+static int lum_tex;                     /* a lightmap pair through a texture's copy: its vertices' colour left out */
 
 /* GL's comparison (GL_NEVER .. GL_ALWAYS) as the engine's (0 never, 1 >, 2 =, 3 >=, 4 <, 5 !=, 6 <=, 7 always: the new
  * value against the stored, as VTRI found it) */
@@ -333,12 +489,59 @@ static void target(void)
     virge_3d_target(tg.colour_off, tg.pitch, tg.bpp == 24 ? 24 : 16, tg.w, tg.h, tg.z_off, tg.z_pitch);
 }
 
+/* GL's alpha test passed by alpha a (the whole draw's, where its alpha is one value) */
+static int at_pass(GLenum f, float a, float ref)
+{
+    switch (f) {
+    case GL_NEVER: return 0;
+    case GL_LESS: return a < ref;
+    case GL_EQUAL: return a == ref;
+    case GL_LEQUAL: return a <= ref;
+    case GL_GREATER: return a > ref;
+    case GL_NOTEQUAL: return a != ref;
+    case GL_GEQUAL: return a >= ref;
+    default: return 1;
+    }
+}
+
+/* The blending GL asks for, as the engine draws it */
+enum { B_NONE, B_ALPHA, B_DEPTH, B_LUM, B_LUMINV, B_HALF, B_SKIP };
+
+static int blend_kind(void)
+{
+    const GLenum s = dgl_gl.blend_src, d = dgl_gl.blend_dst;
+    if (!dgl_gl.color_mask[0] && !dgl_gl.color_mask[1] && !dgl_gl.color_mask[2])
+        return B_DEPTH;
+    if (!dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2])
+        warn_once(W_MASK, "a partial colour mask writes every channel (the engine writes all or none)");
+    if (!dgl_gl.blend || (s == GL_ONE && d == GL_ZERO))
+        return B_NONE;
+    if (s == GL_SRC_ALPHA && d == GL_ONE_MINUS_SRC_ALPHA)
+        return B_ALPHA;
+    if (s == GL_ZERO && d == GL_ONE)
+        return B_DEPTH;
+    if ((s == GL_ZERO && d == GL_SRC_COLOR) || (s == GL_DST_COLOR && d == GL_ZERO))
+        return B_LUM;
+    if (s == GL_ZERO && d == GL_ONE_MINUS_SRC_COLOR)
+        return B_LUMINV;
+    if (blend_skip) {
+        warn_once(W_BLEND_SKIP, "a blend the engine has not: not drawn (DGL_VIRGE_BLEND=skip)");
+        return B_SKIP;
+    }
+    warn_once(W_BLEND_HALF, "a blend the engine has not (additive and others): drawn as a 50% blend");
+    return B_HALF;
+}
+
 static void validate(void)
 {
     dgl_texture *t0 = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
     const dgl_texenv *e = dgl_tex_env(0);
-    int env = VIRGE_TEXENV_MODULATE, blend = VIRGE_BLEND_NONE, depth_only = 0, fog;
-    char asrc = 'v';                    /* the source alpha blending reads: the vertex's, the texel's, one */
+    int env = VIRGE_TEXENV_MODULATE, blend = VIRGE_BLEND_NONE, bk, kind = K_PLAIN, fog, at;
+    unsigned key = 0;
+    char asrc = 'v';                    /* the fragment's alpha (GL's, after the environment): the vertex's, the
+                                           texel's, one */
+    GLenum at_func;
+    GLfloat at_r;
     if (valid_ok && t0 == valid_tex && !(t0 && (t0->dirty || t0->level[0].idx)) &&
         !(dgl_gl.dirty & (DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP)))
         return;
@@ -359,93 +562,174 @@ static void validate(void)
         virge_3d_state(zfunc_of[(dgl_gl.depth_func - GL_NEVER) & 7u], dgl_gl.depth_mask);
     else
         virge_3d_state(-1, 0);
-    /* Writes: none of the colour's (a colour mask of nothing, or ZERO, ONE) is a depth-only draw */
-    if (!dgl_gl.color_mask[0] && !dgl_gl.color_mask[1] && !dgl_gl.color_mask[2])
-        depth_only = 1;
-    else if (!dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2])
-        warn_once(W_MASK, "a partial colour mask writes every channel (the engine writes all or none)");
-    if (dgl_gl.blend && dgl_gl.blend_src == GL_ZERO && dgl_gl.blend_dst == GL_ONE)
-        depth_only = 1;
-    if (depth_only && !(dgl_gl.depth_test && dgl_gl.depth_mask && tg.z_pitch))
+    if (dgl_gl.stencil_test && dgl_ctx.stencil_bits)
+        warn_once(W_STENCIL, "no stencil");
+    bk = blend_kind();
+    if (bk == B_SKIP || (bk == B_DEPTH && !(dgl_gl.depth_test && dgl_gl.depth_mask && tg.z_pitch)))
         skip_all = 1;                   /* (nothing written at all) */
-    /* The texture and its environment */
-    cur_x = NULL;
-    col_white = 0;
-    if (t0 && !depth_only)
+
+    /* The texture and its environment: the engine's environment, the vertices' colour and the fragment's alpha */
+    cur_x = NULL, cur_c = NULL, textured = 0;
+    col_as = C_GL, alpha_as = A_GL, at_cut = 0, mod_alpha = 0, lum_tex = 0;
+    if (t0 && bk != B_DEPTH)
         cur_x = prepare(t0);
     if (cur_x) {
         cur_min = t0->min_filter, cur_mag = t0->mag_filter;
         lin_split = min_linear(cur_min) != (cur_mag == GL_LINEAR);
         lod_bias = dgl_tex_lod_bias_on(0) ? dgl_tex_lod_bias(0) : 0.0f;
         switch (e->mode) {
-        case GL_REPLACE:                /* C = Ct, A = At (Af for RGB and luminance) */
-            env = VIRGE_TEXENV_DECAL;
-            asrc = !cur_x->keeps_alpha ? 'v' : cur_x->has_alpha ? 't' : '1';
+        case GL_REPLACE:                /* C = Ct (Cf for alpha), A = At (Af for RGB and luminance) */
+            if (cur_x->alpha_only)      /* (MODULATE by its white texels: the vertex's colour) */
+                env = VIRGE_TEXENV_MODULATE, asrc = 't';
+            else
+                env = VIRGE_TEXENV_DECAL, asrc = !cur_x->keeps_alpha ? 'v' : cur_x->has_alpha ? 't' : '1';
             break;
         case GL_DECAL:                  /* C = Ct for RGB (Cf (1 - At) + Ct At for RGBA), A = Af */
             env = VIRGE_TEXENV_DECAL;
             if (cur_x->has_alpha)
                 warn_once(W_DECAL_RGBA, "GL_DECAL with an RGBA texture drawn as the texel (its alpha not mixed)");
             break;
+        case GL_BLEND:                  /* C = Cf (1 - Ct) + Cc Ct, A = Af At: Cf times the inverted copy */
+            kind = K_INV;
+            if (e->color[0] != 0 || e->color[1] != 0 || e->color[2] != 0)
+                warn_once(W_ENVCOLOR, "GL_BLEND drawn as with a black environment colour");
+            /* fall through */
         case GL_MODULATE:               /* C = Cf Ct, A = Af At */
-            env = VIRGE_TEXENV_MODULATE;
-            asrc = cur_x->has_alpha ? 't' : 'v';
+        case GL_ADD:                    /* C = Cf + Ct, A = Af At */
+            env = e->mode == GL_ADD ? VIRGE_TEXENV_REFLECTION : VIRGE_TEXENV_MODULATE;
+            asrc = cur_x->keeps_alpha && cur_x->has_alpha ? 't' : 'v';
+            mod_alpha = asrc == 't';    /* (where the texel's alpha is blended by or tested: below) */
             break;
         default:
-            warn_once(W_ENV, "GL_ADD, GL_BLEND and GL_COMBINE_ARB drawn as GL_MODULATE");
+            warn_once(W_ENV, "GL_COMBINE_ARB drawn as GL_MODULATE");
             env = VIRGE_TEXENV_MODULATE;
+            asrc = cur_x->keeps_alpha && cur_x->has_alpha ? 't' : 'v';
             break;
         }
+        if (env == VIRGE_TEXENV_DECAL)
+            col_as = C_WHITE;           /* (the lit DECAL, for fog: the texel as it is) */
         if (t0->wrap_s != GL_REPEAT || t0->wrap_t != GL_REPEAT)
             warn_once(W_CLAMP, "clamped textures wrap (the engine always does)");
     }
-    /* Blending (with the source alpha the environment leaves) */
-    if (depth_only)
-        blend = VIRGE_BLEND_SOURCE;
-    else if (!dgl_gl.blend || (dgl_gl.blend_src == GL_ONE && dgl_gl.blend_dst == GL_ZERO))
-        blend = VIRGE_BLEND_NONE;
-    else if (dgl_gl.blend_src == GL_SRC_ALPHA && dgl_gl.blend_dst == GL_ONE_MINUS_SRC_ALPHA)
+
+    /* Blending */
+    switch (bk) {
+    case B_ALPHA:
         blend = asrc == 't' ? VIRGE_BLEND_TEXTURE : asrc == 'v' ? VIRGE_BLEND_SOURCE : VIRGE_BLEND_NONE;
-    else {
-        warn_once(W_BLEND, "a blend the engine has not: drawn unblended");
-        blend = VIRGE_BLEND_NONE;
+        break;
+    case B_DEPTH:                       /* (the vertex's alpha 0: the colour as it was, depth written) */
+        cur_x = NULL, blend = VIRGE_BLEND_SOURCE, alpha_as = A_ZERO;
+        break;
+    case B_LUM: case B_LUMINV:
+        /* dst times the source's colour (or 1 - it): a black source blended by 1 - L (or L). The texel's colour when
+         * the environment's colour is the texel's alone; else the vertices' (GL_ALPHA's, GL_BLEND's...) */
+        if (cur_x && !cur_x->alpha_only && kind == K_PLAIN && env != VIRGE_TEXENV_REFLECTION) {
+            kind = bk == B_LUM ? K_LUM : K_LUMINV;
+            env = VIRGE_TEXENV_DECAL, col_as = C_WHITE, blend = VIRGE_BLEND_TEXTURE;
+            lum_tex = e->mode == GL_MODULATE;
+            if (!cur_x->grey)
+                warn_once(W_LUM_COLOUR, "a coloured texture's lightmap blend by its luminance");
+        } else {
+            if (cur_x)
+                warn_once(W_LUM_VERTEX, "a lightmap blend of a texture drawn by its vertices' colour alone");
+            cur_x = NULL, col_as = C_BLACK, blend = VIRGE_BLEND_SOURCE;
+            alpha_as = bk == B_LUM ? A_LUM : A_LUMINV;
+        }
+        asrc = '-';
+        break;
+    case B_HALF:
+        blend = VIRGE_BLEND_SOURCE, alpha_as = A_HALF;
+        break;
+    default:
+        break;
     }
-    if (cur_x && env == VIRGE_TEXENV_DECAL) {
-        col_white = 1;                  /* (the lit DECAL, for fog: the texel as it is) */
-        if (blend == VIRGE_BLEND_SOURCE)
-            env = VIRGE_TEXENV_MODULATE;    /* (the texel by the vertex's alpha: MODULATE by white on both chips) */
-    }
-    if (dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS)
-        warn_once(W_ALPHA_TEST, "the alpha test not drawn (the engine has none)");
-    if (dgl_gl.stencil_test && dgl_ctx.stencil_bits)
-        warn_once(W_STENCIL, "no stencil");
-    /* Fog: the engine's on textured triangles, its factor in the vertex's alpha (so not under the vertex's alpha's
-     * blend) */
-    fog = dgl_gl.fog && !depth_only;
-    if (fog && !cur_x) {
-        warn_once(W_FOG_UNTEX, "fog on untextured triangles not drawn");
+    if (cur_x && env == VIRGE_TEXENV_DECAL && blend == VIRGE_BLEND_SOURCE)
+        env = VIRGE_TEXENV_MODULATE;    /* (the texel by the vertex's alpha: MODULATE by white on both chips) */
+
+    /* The alpha test: the application's (the alpha-0 one dgl_alpha_test_eff adds under blending needs nothing: those
+     * fragments' blend leaves the colour as it was, and it is asked only where depth isn't written) */
+    at = dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS && bk != B_DEPTH && !skip_all;
+    at_func = dgl_gl.alpha_func, at_r = dgl_gl.alpha_ref;
+    if (at && asrc == 't' && cur_x) {
+        /* a copy with the failing texels' alpha 0, drawn with the texel's alpha blend (they leave the colour as it was;
+         * the engine still writes their depth) */
+        if (kind != K_PLAIN)
+            warn_once(W_KEY_KIND, "the alpha test with GL_BLEND's environment: not drawn");
+        else if (blend == VIRGE_BLEND_SOURCE)
+            warn_once(W_KEY_HALF, "the alpha test under the vertex's alpha blend: not drawn");
+        else {
+            key = key_of(at_func, at_r, blend == VIRGE_BLEND_TEXTURE);
+            kind = K_KEYED, blend = VIRGE_BLEND_TEXTURE;
+            if (dgl_gl.depth_test && dgl_gl.depth_mask)
+                warn_once(W_KEYED_DEPTH, "the alpha test's failing texels write depth (a blend, not a test)");
+        }
+    } else if (at && asrc == 'v') {
+        at_cut = at_func, at_ref = at_r;    /* (cut where the vertices' alpha crosses the reference: draw_poly) */
+        if (at_func == GL_EQUAL || at_func == GL_NOTEQUAL)
+            warn_once(W_AT_EQUAL, "the alpha test GL_EQUAL or GL_NOTEQUAL on the vertices' alpha: a piece whole");
+    } else if (at && asrc == '1') {
+        if (!at_pass(at_func, 1.0f, at_r))
+            skip_all = 1;
+    } else if (at && asrc == '-')
+        warn_once(W_AT_LUM, "the alpha test under a lightmap blend not drawn");
+
+    /* Fog: the engine's on textured triangles (the white texel's for untextured ones), its factor in the vertex's
+     * alpha, so not under the vertex's alpha blend */
+    fog = dgl_gl.fog && bk != B_DEPTH;
+    if (fog && (bk == B_LUM || bk == B_LUMINV)) {
+        warn_once(W_FOG_BLEND, "fog under a lightmap blend not drawn");
         fog = 0;
     }
     if (fog && blend == VIRGE_BLEND_SOURCE) {
-        warn_once(W_FOG_SOURCE, "fog under the vertex's alpha blend not drawn");
+        warn_once(W_FOG_SOURCE, "fog under the vertex's alpha blend (and the 50% blend) not drawn");
         fog = 0;
     }
     fogging = fog;
-    alpha_as = depth_only ? A_ZERO : fog ? A_FOG : A_GL;
+    if (fog)
+        alpha_as = A_FOG;
     virge_3d_fog(fog, ub(dgl_gl.fog_color[0]) << 16 | ub(dgl_gl.fog_color[1]) << 8 | ub(dgl_gl.fog_color[2]));
+
+    /* The texture's words */
+    memset(&vt, 0, sizeof vt);
+    host_lod = 0;
+    if (cur_x && !skip_all && (cur_c = copy_of(t0, cur_x, kind, key)) == NULL) {
+        cur_x = NULL;                   /* (no room: untextured, said; a lightmap pair by its vertices) */
+        if (kind == K_LUM || kind == K_LUMINV)
+            col_as = C_BLACK, alpha_as = kind == K_LUM ? A_LUM : A_LUMINV, blend = VIRGE_BLEND_SOURCE;
+        else {
+            if (col_as == C_WHITE)
+                col_as = C_GL;
+            if (blend == VIRGE_BLEND_TEXTURE)
+                blend = VIRGE_BLEND_NONE;
+        }
+    }
+    mod_alpha &= cur_x && blend == VIRGE_BLEND_TEXTURE;
     virge_3d_blend(blend);
-    if (cur_x) {
-        memset(&vt, 0, sizeof vt);
-        vt.offset = cur_x->block;
-        vt.fmt = cur_x->fmt;
+    if (cur_x && cur_c) {
+        vt.offset = cur_c->block;
+        vt.fmt = cur_c->fmt;
         vt.log2size = cur_x->log2;
-        vt.levels = mipmapped(cur_min) ? cur_x->levels : 1;
+        vt_levels = mipmapped(cur_min) ? cur_x->levels : 1;
+        vt.levels = vt_levels;
         vt.linear = cur_mag == GL_LINEAR;
-        vt.persp = 0;
         vt.env = env;
+        host_lod = lod_host && mipmapped(cur_min) && cur_x->levels > 1;
+        if (cur_min == GL_NEAREST_MIPMAP_LINEAR || cur_min == GL_LINEAR_MIPMAP_LINEAR)
+            warn_once(W_TRILINEAR, "no trilinear filter: GL's *_MIPMAP_LINEAR draw the nearer level");
+        textured = 1;
         virge_3d_texture(&vt);
-    } else
+    } else if (fog && white_ok && !skip_all) {
+        vt.offset = white_block, vt.fmt = VIRGE_TEX_ARGB1555, vt.log2size = MIN_LOG2, vt.levels = vt_levels = 1;
+        vt.env = VIRGE_TEXENV_MODULATE;
+        textured = 1;
+        virge_3d_texture(&vt);
+    } else {
+        if (fog) {
+            fogging = 0, alpha_as = A_GL;
+            virge_3d_fog(0, 0);
+        }
         virge_3d_texture(NULL);
+    }
     dgl_gl.dirty &= ~(DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP);
     valid_ok = 1;
     valid_tex = t0;
@@ -479,6 +763,17 @@ static float fog_factor(float d)
     return f < 0 ? 0 : f > 1 ? 1 : f;
 }
 
+/* (texq.c) A vertex whose unit carries q (dgl_gl.tex_proj: glTexCoord4's own): its coordinates divided by it and the
+ * 1/w the engine interpolates the texture by multiplied by it (dgl_texq_fold), as the Permedia 2's and the Savage4's
+ * do. The engine takes the colour and the fog linear on the screen: nothing else moves. Perspective goes on wherever
+ * that 1/w differs at the vertices (emit), as it does where w does. */
+static DGL_COLD void project_q(const dgl_cvtx *c, wv *v, float iw)
+{
+    dgl_cvtx d = *c;
+    v->q = iw * dgl_texq_fold(&d);
+    v->u = d.s, v->v = d.t;
+}
+
 static void project(const dgl_cvtx *c, wv *v, const dgl_cvtx *colour)
 {
     float iw = 1.0f / c->w;
@@ -489,47 +784,95 @@ static void project(const dgl_cvtx *c, wv *v, const dgl_cvtx *colour)
     v->u = c->s, v->v = c->t;
     v->f = fogging ? fog_factor(c->eye_d) : 1.0f;
     v->r = clamp01(colour->r), v->g = clamp01(colour->g), v->b = clamp01(colour->b), v->a = clamp01(colour->a);
+    if (__builtin_expect(dgl_gl.tex_proj, 0))
+        project_q(c, v, iw);
 }
 
-/* GL's lambda at the triangle's centre (its level of detail, from the texture coordinates' gradients in level 0's
- * texels: GL's rho, the longer of the x and y steps), for the one filter a triangle */
-static double lambda_centre(const wv *a, const wv *b, const wv *c)
+/* GL's level of detail at a point of a triangle: lambda from the texture coordinates' gradients (GL's rho: the longer
+ * of the x and y steps, in level 0's texels), with the planes of s/w, t/w and 1/w over the screen */
+typedef struct { double s0, sx, sy, t0, tx, ty, q0, qx, qy, x0, y0; int ok; } planes;
+
+static void planes_of(planes *P, const wv *a, const wv *b, const wv *c)
 {
     const wv *v[3];
-    double x[3], y[3], S[3], T[3], Q[3], area, sx, sy, tx, ty, qx, qy, px, py, s0, t0, q0, u, w, gx, gy, g;
+    double x[3], y[3], S[3], T[3], Q[3], area;
     const double W = (double)(1 << cur_x->lw), H = (double)(1 << cur_x->lh);
     int i;
     v[0] = a, v[1] = b, v[2] = c;
     for (i = 0; i < 3; i++)
         x[i] = v[i]->x, y[i] = v[i]->y, Q[i] = v[i]->q, S[i] = v[i]->u * v[i]->q * W, T[i] = v[i]->v * v[i]->q * H;
     area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
-    if (area == 0)
-        return -100;
-#define PL(A, gx_, gy_) do { \
-        gx_ = ((A[1] - A[0]) * (y[2] - y[0]) - (A[2] - A[0]) * (y[1] - y[0])) / area; \
-        gy_ = ((x[1] - x[0]) * (A[2] - A[0]) - (x[2] - x[0]) * (A[1] - A[0])) / area; } while (0)
-    PL(S, sx, sy); PL(T, tx, ty); PL(Q, qx, qy);
+    P->ok = area != 0;
+    if (!P->ok)
+        return;
+#define PL(A, o) do { \
+        P->o##x = ((A[1] - A[0]) * (y[2] - y[0]) - (A[2] - A[0]) * (y[1] - y[0])) / area; \
+        P->o##y = ((x[1] - x[0]) * (A[2] - A[0]) - (x[2] - x[0]) * (A[1] - A[0])) / area; \
+        P->o##0 = A[0]; } while (0)
+    PL(S, s); PL(T, t); PL(Q, q);
 #undef PL
-    px = (x[0] + x[1] + x[2]) / 3.0 - x[0], py = (y[0] + y[1] + y[2]) / 3.0 - y[0];
-    s0 = S[0] + sx * px + sy * py, t0 = T[0] + tx * px + ty * py, q0 = Q[0] + qx * px + qy * py;
-    if (q0 <= 1e-12)
-        return -100;
-    u = s0 / q0, w = t0 / q0;
-    gx = (sx - u * qx) * (sx - u * qx) + (tx - w * qx) * (tx - w * qx);
-    gy = (sy - u * qy) * (sy - u * qy) + (ty - w * qy) * (ty - w * qy);
-    g = (gx > gy ? gx : gy) / (q0 * q0);
+    P->x0 = x[0], P->y0 = y[0];
+}
+
+/* GL's rho squared at (px, py), in level 0's texels (0: no gradient) */
+static double rho2_at(const planes *P, double px, double py)
+{
+    double dx = px - P->x0, dy = py - P->y0, S, T, Q, u, v, gx, gy;
+    if (!P->ok)
+        return 0;
+    S = P->s0 + P->sx * dx + P->sy * dy, T = P->t0 + P->tx * dx + P->ty * dy, Q = P->q0 + P->qx * dx + P->qy * dy;
+    if (Q <= 1e-12)
+        return 0;
+    u = S / Q, v = T / Q;
+    gx = (P->sx - u * P->qx) * (P->sx - u * P->qx) + (P->tx - v * P->qx) * (P->tx - v * P->qx);
+    gy = (P->sy - u * P->qy) * (P->sy - u * P->qy) + (P->ty - v * P->qy) * (P->ty - v * P->qy);
+    return (gx > gy ? gx : gy) / (Q * Q);
+}
+
+/* GL's lambda at (px, py) (-100: no gradient, as magnified as can be) */
+static double lambda_at(const planes *P, double px, double py)
+{
+    const double g = rho2_at(P, px, py);
     return g > 0 ? 0.5 * mga_log(g) / 0.69314718055994531 + lod_bias : -100;
 }
 
-/* One triangle inside the target to the engine */
-static void emit(const wv *a, const wv *b, const wv *c)
+/* (GL's c: 0.5 between a LINEAR magnification and a NEAREST_MIPMAP minification, else 0) */
+static double mag_c(void)
+{
+    return cur_mag == GL_LINEAR && (cur_min == GL_NEAREST_MIPMAP_NEAREST || cur_min == GL_NEAREST_MIPMAP_LINEAR)
+           ? 0.5 : 0.0;
+}
+
+/* The class for lambda (DGL_VIRGE_LOD=host): level << 1 | linear; GL's *_MIPMAP_LINEAR as the nearer level */
+static int class_of(double lambda)
+{
+    int level = 0, linear;
+    GLenum f;
+    if (lambda <= mag_c())
+        return cur_mag == GL_LINEAR;
+    f = cur_min;
+    linear = min_linear(f);
+    if (f == GL_NEAREST_MIPMAP_NEAREST || f == GL_LINEAR_MIPMAP_NEAREST)
+        level = lambda <= 0.5 ? 0 : -mga_ifloor(-(lambda + 0.5)) - 1;     /* (ceil(lambda + 1/2) - 1) */
+    else if (f == GL_NEAREST_MIPMAP_LINEAR || f == GL_LINEAR_MIPMAP_LINEAR)
+        level = mga_ifloor(lambda + 0.5);
+    if (level < 0) level = 0;
+    if (level >= cur_x->levels) level = cur_x->levels - 1;
+    return level << 1 | linear;
+}
+
+/* One triangle inside the target to the engine: cls -1 at the chip's own level (D, a plane), else the host's
+ * (DGL_VIRGE_LOD=host: level << 1 | linear) */
+static void emit(const wv *a, const wv *b, const wv *c, int cls)
 {
     const wv *w[3];
     virge_vertex v[3];
     int i;
     w[0] = a, w[1] = b, w[2] = c;
     if (cur_x) {
-        int persp = !(a->q == b->q && a->q == c->q), linear = cur_mag == GL_LINEAR;
+        int persp = !(a->q == b->q && a->q == c->q), linear = cur_mag == GL_LINEAR, log2 = cur_x->log2;
+        int levels = vt_levels;
+        uint32_t off = cur_c->block;
         if (!persp) {
             /* (more repeats than U holds without perspective: through the perspective path, its W all the same) */
             float s0 = a->u, s1 = a->u, t0 = a->v, t1 = a->v;
@@ -541,29 +884,50 @@ static void emit(const wv *a, const wv *b, const wv *c)
             }
             persp = (s1 - s0) * cur_x->ks > SPAN_MAX || (t1 - t0) * cur_x->kt > SPAN_MAX;
         }
-        if (lin_split) {
-            /* (GL's c: 0.5 between a LINEAR magnification and a NEAREST_MIPMAP minification, else 0) */
-            const double cm = cur_mag == GL_LINEAR && (cur_min == GL_NEAREST_MIPMAP_NEAREST ||
-                                                       cur_min == GL_NEAREST_MIPMAP_LINEAR) ? 0.5 : 0.0;
-            linear = lambda_centre(a, b, c) > cm ? min_linear(cur_min) : cur_mag == GL_LINEAR;
+        if (cls >= 0) {
+            int lev = cls >> 1;
+            if (log2 - lev < 2) {       /* (a flat texture's rows 8 bytes at least: tri.c) */
+                warn_once(W_HOST_SMALL, "DGL_VIRGE_LOD=host: levels under 4 x 4 drawn as the 4 x 4 one");
+                lev = log2 - 2;
+            }
+            off += virge_tex_level_offset(cur_c->fmt, log2, lev);
+            log2 -= lev, levels = 1, linear = cls & 1;
+        } else if (lin_split) {
+            planes P;
+            planes_of(&P, a, b, c);
+            linear = lambda_at(&P, (a->x + b->x + c->x) / 3.0, (a->y + b->y + c->y) / 3.0) > mag_c()
+                     ? min_linear(cur_min) : cur_mag == GL_LINEAR;
         }
-        if (persp != vt.persp || linear != vt.linear) {
-            vt.persp = persp, vt.linear = linear;
+        if (persp != vt.persp || linear != vt.linear || off != vt.offset || log2 != vt.log2size ||
+            levels != vt.levels) {
+            vt.persp = persp, vt.linear = linear, vt.offset = off, vt.log2size = log2, vt.levels = levels;
             virge_3d_texture(&vt);
         }
+        if (mod_alpha && (a->a < 1 || b->a < 1 || c->a < 1))
+            warn_once(W_MODALPHA, "MODULATE's alpha (the texel's times the vertex's): the texel's alone");
+        if (lum_tex && (a->r < 1 || a->g < 1 || a->b < 1 || b->r < 1 || b->g < 1 || b->b < 1 || c->r < 1 ||
+                        c->g < 1 || c->b < 1))
+            warn_once(W_LUM_MOD, "a lightmap blend of a modulated texture: the vertices' colour left out");
     }
     for (i = 0; i < 3; i++) {
         const wv *p = w[i];
         v[i].x = p->x, v[i].y = p->y, v[i].z = p->z * 65535.0f;
-        if (col_white)
-            v[i].r = v[i].g = v[i].b = 255.0f;
-        else
+        if (col_as == C_GL)
             v[i].r = p->r * 255.0f, v[i].g = p->g * 255.0f, v[i].b = p->b * 255.0f;
-        v[i].a = alpha_as == A_GL ? p->a * 255.0f : alpha_as == A_FOG ? p->f * 255.0f : 0.0f;
+        else
+            v[i].r = v[i].g = v[i].b = col_as == C_WHITE ? 255.0f : 0.0f;
+        switch (alpha_as) {
+        case A_GL: v[i].a = p->a * 255.0f; break;
+        case A_FOG: v[i].a = p->f * 255.0f; break;
+        case A_HALF: v[i].a = 128.0f; break;
+        case A_LUM: v[i].a = 255.0f - (p->r * 77.0f + p->g * 151.0f + p->b * 28.0f) * (255.0f / 256.0f); break;
+        case A_LUMINV: v[i].a = (p->r * 77.0f + p->g * 151.0f + p->b * 28.0f) * (255.0f / 256.0f); break;
+        default: v[i].a = 0; break;
+        }
         if (cur_x)
             v[i].s = p->u * cur_x->ks, v[i].t = p->v * cur_x->kt;
         else
-            v[i].s = v[i].t = 0;
+            v[i].s = v[i].t = 0.5f;     /* (the white texel's, for fog) */
         v[i].oow = p->q;
     }
     virge_tri(&v[0], &v[1], &v[2]);
@@ -583,24 +947,112 @@ static void wlerp(wv *o, const wv *p, const wv *q, float s)
     o->v = qs != 0 ? (p->v * qp + q->v * qq) / qs : p->v + (q->v - p->v) * s;
 }
 
-/* The part of a convex polygon where x (axis 0) or y (1) is at least (keep_greater) or at most bound; the new vertices
- * on the bound exactly. Each crossing edge is cut from its end with the lesser x (then y), so a neighbour sharing the
- * edge cuts it at the same bits. */
-static int cut_axis(wv *out, const wv *in, int n, int axis, float bound, int keep_greater)
+/* Where along p to q GL's lambda is L (DGL_VIRGE_LOD=host): rho squared against 4^(L - bias) by bisection (lambda
+ * along an edge is far from linear under perspective; the Permedia 2's) */
+static float lod_cross(const planes *P, const wv *p, const wv *q, double L)
+{
+    const double target = mga_exp(2.0 * (L - lod_bias) * 0.69314718055994531);
+    const int up = rho2_at(P, q->x, q->y) > rho2_at(P, p->x, p->y);
+    double lo = 0, hi = 1;
+    int i;
+    for (i = 0; i < 16; i++) {
+        const double m = 0.5 * (lo + hi);
+        const double g = rho2_at(P, p->x + (q->x - p->x) * m, p->y + (q->y - p->y) * m);
+        if ((g < target) == up)
+            lo = m;
+        else
+            hi = m;
+    }
+    return (float)(0.5 * (lo + hi));
+}
+
+/* A triangle a class (level, filter) at a time (DGL_VIRGE_LOD=host): cut where GL's lambda crosses a class's bound,
+ * found along each edge and joined straight across, each slice drawn with its middle's class (the Permedia 2's
+ * piece). Edges cut from their end with the lesser x (then y), so a neighbour cuts a shared edge at the same bits. */
+static void piece(const wv *a, const wv *b, const wv *c)
+{
+    const wv *t[3];
+    planes P;
+    double lam[3], lo, hi, cuts[MAX_LEVELS + 2];
+    int ncut = 0, k, e, cl[3];
+    planes_of(&P, a, b, c);
+    t[0] = a, t[1] = b, t[2] = c;
+    for (k = 0; k < 3; k++) {
+        lam[k] = lambda_at(&P, t[k]->x, t[k]->y);
+        if (lam[k] < -2) lam[k] = -2;
+        if (lam[k] > MAX_LEVELS + 1) lam[k] = MAX_LEVELS + 1;
+        cl[k] = class_of(lam[k]);
+    }
+    if (cl[0] == cl[1] && cl[0] == cl[2]) {
+        emit(a, b, c, cl[0]);
+        return;
+    }
+    lo = lam[0] < lam[1] ? lam[0] : lam[1], lo = lam[2] < lo ? lam[2] : lo;
+    hi = lam[0] > lam[1] ? lam[0] : lam[1], hi = lam[2] > hi ? lam[2] : hi;
+    {   /* (where the class can change: the switch from magnification, and each level's bound) */
+        const double cm = mag_c();
+        if (cm > lo && cm < hi)
+            cuts[ncut++] = cm;
+        for (k = 0; k + 1 < cur_x->levels && ncut < MAX_LEVELS + 1; k++) {
+            const double bnd = k + 0.5;
+            if (bnd > lo && bnd < hi && bnd > cm && (ncut == 0 || bnd > cuts[ncut - 1]))
+                cuts[ncut++] = bnd;
+        }
+    }
+    for (k = 0; k <= ncut; k++) {
+        const double l0 = k ? cuts[k - 1] : lo, l1 = k < ncut ? cuts[k] : hi;
+        wv poly[9];
+        int m = 0, i;
+        for (e = 0; e < 3; e++) {
+            const int f = e == 2 ? 0 : e + 1;
+            const double ka = lam[e], kb = lam[f];
+            const int first = t[e]->x < t[f]->x || (t[e]->x == t[f]->x && t[e]->y < t[f]->y);
+            const int pa = first ? e : f, pb = first ? f : e;
+            double ends[2];
+            int ne = 0, z;
+            if (ka >= l0 && ka <= l1)
+                poly[m++] = *t[e];
+            if (ka < kb) {
+                if (l0 > ka && l0 < kb) ends[ne++] = l0;
+                if (l1 > ka && l1 < kb) ends[ne++] = l1;
+            } else if (ka > kb) {
+                if (l1 < ka && l1 > kb) ends[ne++] = l1;
+                if (l0 < ka && l0 > kb) ends[ne++] = l0;
+            }
+            for (z = 0; z < ne; z++)
+                wlerp(&poly[m++], t[pa], t[pb], lod_cross(&P, t[pa], t[pb], ends[z]));
+        }
+        if (m < 3)
+            continue;
+        {
+            const int cls = class_of(0.5 * (l0 + l1));
+            for (i = 1; i + 1 < m; i++)
+                emit(&poly[0], &poly[i], &poly[i + 1], cls), pieces_++;
+        }
+    }
+}
+
+/* The part of a convex polygon where x (axis 0), y (1) or GL's alpha (2) is at least (keep_greater) or at most bound,
+ * strictly where strict; the new vertices on the bound exactly. Each crossing edge is cut from its end with the lesser
+ * x (then y), so a neighbour sharing the edge cuts it at the same bits. */
+static int cut_on(wv *out, const wv *in, int n, int axis, float bound, int keep_greater, int strict)
 {
     int i, m = 0;
     for (i = 0; i < n; i++) {
         const wv *a = &in[i], *b = &in[i + 1 == n ? 0 : i + 1];
-        const float va = axis ? a->y : a->x, vb = axis ? b->y : b->x;
-        const int ina = keep_greater ? va >= bound : va <= bound, inb = keep_greater ? vb >= bound : vb <= bound;
+        const float va = axis == 2 ? a->a : axis ? a->y : a->x, vb = axis == 2 ? b->a : axis ? b->y : b->x;
+        const int ina = keep_greater ? (strict ? va > bound : va >= bound) : (strict ? va < bound : va <= bound);
+        const int inb = keep_greater ? (strict ? vb > bound : vb >= bound) : (strict ? vb < bound : vb <= bound);
         if (ina)
             out[m++] = *a;
-        if (ina != inb) {
+        if (ina != inb && va != vb) {
             const int ab = a->x < b->x || (a->x == b->x && a->y < b->y);
             const wv *p = ab ? a : b, *q = ab ? b : a;
-            const float vp = axis ? p->y : p->x, vq = axis ? q->y : q->x;
+            const float vp = axis == 2 ? p->a : axis ? p->y : p->x, vq = axis == 2 ? q->a : axis ? q->y : q->x;
             wlerp(&out[m], p, q, (bound - vp) / (vq - vp));
-            if (axis)
+            if (axis == 2)
+                out[m].a = bound;
+            else if (axis)
                 out[m].y = bound;
             else
                 out[m].x = bound;
@@ -610,8 +1062,9 @@ static int cut_axis(wv *out, const wv *in, int n, int axis, float bound, int kee
     return m;
 }
 
-/* A projected convex polygon (n vertices, n <= 12) cut to the rectangle and sent as a fan: the engine's coordinates
- * are unsigned and it clips only to the whole target, so nothing reaches it outside the rectangle */
+/* A projected convex polygon (n vertices, n <= 12) cut to the rectangle (the engine's coordinates are unsigned and it
+ * clips only to the whole target: nothing reaches it outside), then where the alpha test on the vertices' alpha
+ * passes, and sent as a fan */
 static void draw_poly(const wv *v, int n)
 {
     wv a[POLY_MAX], b[POLY_MAX];
@@ -626,10 +1079,10 @@ static void draw_poly(const wv *v, int n)
                 dropped_nf++;           /* (the clipper drops non-finite vertices: a w of 0 at the eye) */
                 return;
             }
-        n = cut_axis(a, v, n, 0, x0, 1);
-        n = cut_axis(b, a, n, 0, x1, 0);
-        n = cut_axis(a, b, n, 1, y0, 1);
-        n = cut_axis(b, a, n, 1, y1, 0);
+        n = cut_on(a, v, n, 0, x0, 1, 0);
+        n = cut_on(b, a, n, 0, x1, 0, 0);
+        n = cut_on(a, b, n, 1, y0, 1, 0);
+        n = cut_on(b, a, n, 1, y1, 0, 0);
         if (n < 3)
             return;
         for (i = 0; i < n; i++) {       /* (a cut's sums rounded a hair outside) */
@@ -638,8 +1091,33 @@ static void draw_poly(const wv *v, int n)
         }
         v = b;
     }
+    if (at_cut) {
+        /* (the alpha test on the vertices' alpha, which the engine steps linearly on the screen: GL_EQUAL and
+         * GL_NOTEQUAL by the piece's mean alpha, the rest cut exactly where it crosses the reference) */
+        float mean = 0;
+        int keep_greater = at_cut == GL_GREATER || at_cut == GL_GEQUAL;
+        switch (at_cut) {
+        case GL_NEVER:
+            return;
+        case GL_EQUAL: case GL_NOTEQUAL:
+            for (i = 0; i < n; i++)
+                mean += v[i].a;
+            if (!at_pass(at_cut, mean / (float)n, at_ref))
+                return;
+            break;
+        default:
+            n = cut_on(a, v, n, 2, at_ref, keep_greater, at_cut == GL_GREATER || at_cut == GL_LESS);
+            if (n < 3)
+                return;
+            v = a;
+            break;
+        }
+    }
     for (i = 1; i + 1 < n; i++)
-        emit(&v[0], &v[i], &v[i + 1]);
+        if (host_lod)
+            piece(&v[0], &v[i], &v[i + 1]);
+        else
+            emit(&v[0], &v[i], &v[i + 1], -1);
 }
 
 static double offset_for(const wv *p0, const wv *p1, const wv *p2)
@@ -880,6 +1358,9 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 static void install(void)
 {
+    const char *b = getenv("DGL_VIRGE_BLEND"), *l = getenv("DGL_VIRGE_LOD");
+    blend_skip = b && !strcmp(b, "skip");
+    lod_host = l && !strcmp(l, "host");
     valid_ok = 0;
     tg.ok = 0;
     dgl_sink.begin = tb_begin;
@@ -934,6 +1415,8 @@ static void caps(dgl_caps *c)
     c->texture_units = 1;
     c->sub_narrow = 0;
     c->max_texture_size = 1 << MAX_LOG2;
+    c->fog_coord = 1;                           /* (GL_EXT_fog_coord: a factor a vertex from eye_d) */
+    c->q_rhw = 1;                               /* (texq.c: q in the 1/w the engine interpolates by, project_q) */
 }
 
 static void synced(void) { dgl_vram_sync_done(); }
@@ -951,7 +1434,7 @@ static int tex_info(const dgl_texture *t, int rgba[4])
     const vtex *x = (const vtex *)t->be;
     if (!x)
         return 0;
-    if (x->fmt == VIRGE_TEX_ARGB4444)
+    if (x->c[K_PLAIN].made ? x->c[K_PLAIN].fmt == VIRGE_TEX_ARGB4444 : x->graded)
         rgba[0] = rgba[1] = rgba[2] = rgba[3] = 4;
     else
         rgba[0] = rgba[1] = rgba[2] = 5, rgba[3] = 1;
@@ -969,6 +1452,7 @@ static void tex_reset(uint32_t start, uint32_t end)
             t->be = NULL;
         }
     dgl_vram_init(start, end);
+    white_make();
 }
 
 static void stats(dgl_be_stats *s)
@@ -976,7 +1460,7 @@ static void stats(dgl_be_stats *s)
     memset(s, 0, sizeof *s);
     s->tris = tris;
     s->mem_used = dgl_vram_used();
-    (void)lines_, (void)points_, (void)uploads_, (void)evicts_, (void)dropped_nf;
+    (void)lines_, (void)points_, (void)uploads_, (void)evicts_, (void)dropped_nf, (void)pieces_;
 }
 
 /* (D10) The window's depths, GL's rows up (glReadPixels of GL_DEPTH_COMPONENT, depth copies: conform t80): Z16 at the

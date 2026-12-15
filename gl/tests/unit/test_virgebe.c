@@ -5,7 +5,9 @@
  * checked to lie in [0, w] x [0, h] of the target, finite, its depth, colour and 1/w in range. Cases: random
  * triangles and polygons under random, off-centre and oversized viewports and scissors (whose pixels are also
  * compared with the triangle's own, cut to the rectangle, by the top-left rule: none twice, none missing, none
- * outside), textured ones, wide lines, big points, non-finite vertices, and clears. */
+ * outside), textured ones, wide lines, big points, non-finite vertices, and clears. VR2's: the alpha test's exact cut
+ * on the vertices' alpha (the pixels against GL's test at their centres), the host's level a piece (its pieces tile
+ * the triangle), the keyed and lightmap copies' texels, and fog's white texel. */
 #include "unit.h"
 #include "../../src/backend/virge/backend.c"
 #include <stdarg.h>
@@ -62,9 +64,11 @@ int dgl_poly_general(const GLint *ids, int n, GLint provoking) { (void)ids, (voi
 int dgl_sync(void) { return 0; }
 void dgl_yield_maybe(int engine) { (void)engine; }
 GLfloat dgl_tex_lod_bias(int unit) { (void)unit; return 0; }
+float dgl_texq_fold(dgl_cvtx *c) { (void)c; return 1.0f; }
 
 /* The layer: the target, the state, the triangles */
 static int tw, th, tex_on, sent, bad;
+static virge_texture last_tex;
 static int cov[H][W];
 
 void virge_3d_target(uint32_t dest_off, int dest_stride, int bpp, int w, int h, uint32_t zbuf_off, int zbuf_stride)
@@ -73,7 +77,12 @@ void virge_3d_target(uint32_t dest_off, int dest_stride, int bpp, int w, int h, 
     tw = w, th = h;
 }
 void virge_3d_state(int zfunc, int zwrite) { (void)zfunc, (void)zwrite; }
-void virge_3d_texture(const virge_texture *t) { tex_on = t != NULL; }
+void virge_3d_texture(const virge_texture *t)
+{
+    tex_on = t != NULL;
+    if (t)
+        last_tex = *t;
+}
 void virge_3d_blend(int mode) { (void)mode; }
 void virge_3d_fog(int on, uint32_t rgb888) { (void)on, (void)rgb888; }
 uint32_t virge_tex_level_offset(int fmt, int log2size, int level)
@@ -238,6 +247,8 @@ static void random_vertex(dgl_cvtx *c, double reach)
 }
 
 static int covered_ok, covered_twice, covered_missing, covered_outside;
+static int ref_at;                      /* compare_cover: GL's alpha test too (its function; 0 none), at ref_at_ref */
+static double ref_at_ref;
 
 /* The pixels drawn against polygon v's own (fan from v[0]), cut to the rectangle; centres within a hair of the
  * polygon's own edges either way (the cuts' new vertices are rounded) */
@@ -270,6 +281,23 @@ static void compare_cover(const dgl_cvtx *v, int n)
                     tx[0] = x[0], ty[0] = y[0], tx[1] = x[k], ty[1] = y[k], tx[2] = x[k + 1], ty[2] = y[k + 1];
                     want = inside(tx, ty, cx, cy);
                 }
+            if (want && ref_at) {
+                /* (the vertices' alpha, linear on the screen: its value at the centre; a hair from the reference either
+                 * way) */
+                double ax[3], ay[3], area, wgt[3], al = 0;
+                int j;
+                for (j = 0; j < 3; j++)
+                    ax[j] = x[j], ay[j] = y[j];
+                area = (ax[1] - ax[0]) * (ay[2] - ay[0]) - (ax[2] - ax[0]) * (ay[1] - ay[0]);
+                for (j = 0; j < 3; j++) {
+                    const int a1 = (j + 1) % 3, a2 = (j + 2) % 3;
+                    wgt[j] = ((ax[a2] - ax[a1]) * (cy - ay[a1]) - (ay[a2] - ay[a1]) * (cx - ax[a1])) / area;
+                    al += wgt[j] * v[j].a;
+                }
+                if (fabs(al - ref_at_ref) < 2e-3)
+                    continue;
+                want = at_pass((GLenum)ref_at, (float)al, (float)ref_at_ref);
+            }
             if (want && !cov[py][px])
                 covered_missing++;
             else if (!want && cov[py][px])
@@ -388,6 +416,132 @@ static void non_finite(void)
     }
 }
 
+/* The alpha test on untextured triangles: cut where the vertices' alpha crosses the reference (w 1: the clipper and
+ * the screen interpolate alike) */
+static void alpha_cut(void)
+{
+    static const GLenum funcs[4] = { GL_GREATER, GL_GEQUAL, GL_LESS, GL_LEQUAL };
+    int k, i;
+    for (k = 0; k < 300; k++) {
+        dgl_cvtx v[3];
+        defaults();
+        random_view();
+        dgl_gl.alpha_test = 1, dgl_gl.alpha_func = funcs[k & 3], dgl_gl.alpha_ref = (GLfloat)between(0.05, 0.95);
+        memset(cov, 0, sizeof cov);
+        for (i = 0; i < 3; i++) {
+            random_vertex(&v[i], 1.2);
+            v[i].x /= v[i].w, v[i].y /= v[i].w, v[i].z /= v[i].w, v[i].w = 1;
+        }
+        if (!tb_begin())
+            continue;
+        CHECK(at_cut == (int)dgl_gl.alpha_func);
+        tb_triangle(&v[0], &v[1], &v[2], &v[2]);
+        ref_at = (int)dgl_gl.alpha_func, ref_at_ref = dgl_gl.alpha_ref;
+        compare_cover(v, 3);
+        ref_at = 0;
+    }
+}
+
+/* DGL_VIRGE_LOD=host: a mipmapped texture's triangles a level at a time, pieces cut where GL's level changes */
+static void host_levels(void)
+{
+    static unsigned char lv[8][32 * 32 * 4];
+    static dgl_texture tex;
+    int k, i, n;
+    memset(&tex, 0, sizeof tex);
+    for (n = 0; n < 6; n++) {
+        const int s = 32 >> n;
+        memset(lv[n], 40 * n, sizeof lv[n]);
+        tex.level[n].w = tex.level[n].h = s, tex.level[n].ifc = DGL_IF_RGB, tex.level[n].ifmt = GL_RGB;
+        tex.level[n].rgba = lv[n];
+    }
+    tex.max_level = 1000;
+    tex.min_filter = GL_LINEAR_MIPMAP_NEAREST, tex.mag_filter = GL_LINEAR, tex.wrap_s = tex.wrap_t = GL_REPEAT;
+    tex.dirty = 1;
+    lod_host = 1;
+    pieces_ = 0;
+    for (k = 0; k < 300; k++) {
+        dgl_cvtx v[3];
+        defaults();
+        random_view();
+        bound = &tex, all[0] = &tex, nall = 1;
+        dgl_gl.texture_2d = 1;
+        memset(cov, 0, sizeof cov);
+        for (i = 0; i < 3; i++) {
+            random_vertex(&v[i], 1.5);
+            v[i].s *= 8, v[i].t *= 8;
+        }
+        if (!tb_begin())
+            continue;
+        CHECK(host_lod == 1);
+        tb_triangle(&v[0], &v[1], &v[2], &v[2]);
+        compare_cover(v, 3);
+    }
+    lod_host = 0;
+    printf("virgebe: the host's levels: %lu pieces\n", (unsigned long)pieces_);
+    CHECK(pieces_ > 100);
+}
+
+/* The copies' texels: the alpha test's keyed one, the lightmap blends', GL_BLEND's; fog's white texel */
+static void copies(void)
+{
+    static unsigned char texels[8 * 8 * 4];
+    static dgl_texture tex;
+    const uint16_t *p;
+    dgl_cvtx v[3];
+    int i;
+    for (i = 0; i < 64; i++)
+        texels[4 * i] = texels[4 * i + 1] = texels[4 * i + 2] = texels[4 * i + 3] = (unsigned char)(i * 4);
+    memset(&tex, 0, sizeof tex);
+    tex.level[0].w = tex.level[0].h = 8, tex.level[0].ifc = DGL_IF_RGBA, tex.level[0].ifmt = GL_RGBA;
+    tex.level[0].rgba = texels;
+    tex.min_filter = tex.mag_filter = GL_NEAREST, tex.wrap_s = tex.wrap_t = GL_REPEAT;
+    tex.dirty = 1;
+    for (i = 0; i < 3; i++)
+        random_vertex(&v[i], 0.5);
+    /* the alpha test, GL_GREATER 0.5, unblended: a one-bit copy, opaque where the texel passes */
+    defaults();
+    bound = &tex, all[0] = &tex, nall = 1;
+    dgl_gl.texture_2d = 1, env.mode = GL_REPLACE;
+    dgl_gl.alpha_test = 1, dgl_gl.alpha_func = GL_GREATER, dgl_gl.alpha_ref = 0.5f;
+    CHECK(tb_begin());
+    CHECK(cur_c == &cur_x->c[K_KEYED] && cur_c->fmt == VIRGE_TEX_ARGB1555 && last_tex.offset == cur_c->block);
+    p = (const uint16_t *)(vram + cur_c->block);
+    CHECK((p[10] & 0x8000u) == 0 && (p[40] & 0x8000u) != 0);     /* (alphas 40 and 160 of 255) */
+    /* the lightmap blend (ZERO, SRC_COLOR): black, alpha 1 - L, by the texel's alpha */
+    defaults();
+    bound = &tex, all[0] = &tex, nall = 1;
+    dgl_gl.texture_2d = 1, env.mode = GL_REPLACE;
+    dgl_gl.blend = 1, dgl_gl.blend_src = GL_ZERO, dgl_gl.blend_dst = GL_SRC_COLOR;
+    CHECK(tb_begin());
+    CHECK(cur_c == &cur_x->c[K_LUM] && cur_c->fmt == VIRGE_TEX_ARGB4444);
+    p = (const uint16_t *)(vram + cur_c->block);
+    CHECK((p[0] >> 12) == 15 && (p[63] >> 12) == q4[255 - 252] && (p[63] & 0xFFFu) == 0);
+    /* (ZERO, ONE_MINUS_SRC_COLOR): alpha L */
+    dgl_gl.blend_dst = GL_ONE_MINUS_SRC_COLOR, dgl_gl.dirty = ~0u;
+    CHECK(tb_begin());
+    p = (const uint16_t *)(vram + cur_c->block);
+    CHECK(cur_c == &cur_x->c[K_LUMINV] && (p[63] >> 12) == q4[252] && (p[0] >> 12) == 0);
+    /* GL_BLEND: the colour inverted */
+    defaults();
+    bound = &tex, all[0] = &tex, nall = 1;
+    dgl_gl.texture_2d = 1, env.mode = GL_BLEND;
+    CHECK(tb_begin());
+    p = (const uint16_t *)(vram + cur_c->block);
+    CHECK(cur_c == &cur_x->c[K_INV] && ((p[0] >> 8) & 15u) == 15);
+    /* fog on untextured triangles: the white texel, MODULATE */
+    defaults();
+    dgl_gl.fog = 1;
+    CHECK(tb_begin());
+    CHECK(textured && !cur_x && last_tex.offset == white_block && last_tex.env == VIRGE_TEXENV_MODULATE);
+    p = (const uint16_t *)(vram + white_block);
+    CHECK(p[0] == 0xFFFFu && p[63] == 0xFFFFu);
+    tb_triangle(&v[0], &v[1], &v[2], &v[2]);
+    /* a context's heap again: every copy gone, the white texel made anew */
+    tex_reset(0x30000u, sizeof vram);
+    CHECK(tex.be == NULL && white_ok);
+}
+
 static void clears(void)
 {
     int k;
@@ -408,6 +562,9 @@ void unit_run(void)
     polygons();
     lines_points();
     non_finite();
+    alpha_cut();
+    host_levels();
+    copies();
     clears();
     printf("virgebe: %d triangles sent, %d outside the target; pixels %d right, %d twice, %d missing, %d outside the "
            "rectangle; %d clears\n", sent, bad, covered_ok, covered_twice, covered_missing, covered_outside, fills);

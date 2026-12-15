@@ -63,6 +63,31 @@ static int vbe_info(void)
     return 0;
 }
 
+/* 0 when the chip found (virge.bus, virge.dev) is the primary VGA card, else -1 (DOS-GL's V4, the plan's review): the
+ * layer reaches the chip's CRTC by the VGA's ports (3D4h, 3D5h), so a ViRGE or Trio3D beside a card the BIOS made the
+ * display can't be driven, and DOS-GL would choose it before that card. Such a chip has its I/O decode off (it has no
+ * I/O BARs: on, it would answer the VGA's ports beside the display), or sits behind a bridge on bus 0 that doesn't
+ * forward the VGA's ranges (its bridge control's VGA Enable, bit 3). PCI configuration only: in a GLOS machine the
+ * VGA's ports reach the card only once its memory is mapped (virge_map). Out of line and after the other code
+ * (MGA_COLD): the code after this file keeps its places. */
+static MGA_COLD int primary_check(void)
+{
+    int b;
+    if (!(pci_read32(virge.bus, virge.dev, 0x04) & 1u))
+        return -1;
+    if (virge.bus == 0)
+        return 0;
+    for (b = 0; b < 32; b++) {
+        if ((pci_read32(0, b, 0) & 0xFFFF) == 0xFFFF)
+            continue;
+        if (((pci_read32(0, b, 0x0C) >> 16) & 0x7F) != 1)      /* (header type 1: a bridge) */
+            continue;
+        if (((pci_read32(0, b, 0x18) >> 8) & 0xFF) == (uint32_t)virge.bus)
+            return (pci_read32(0, b, 0x3C) >> 16) & 0x08 ? 0 : -1;
+    }
+    return -1;
+}
+
 int virge_find(void)
 {
     int bus, dev;
@@ -79,7 +104,7 @@ int virge_find(void)
                 virge.vram_bytes = vbe_info() == 0 ? (uint32_t)(vbuf[0x12] | (vbuf[0x13] << 8)) << 16 : 0;
                 if (!virge.vram_bytes)
                     virge.vram_bytes = 2u << 20;
-                return 0;
+                return primary_check();     /* (only the primary VGA card) */
             }
         }
     return -1;

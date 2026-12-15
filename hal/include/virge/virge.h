@@ -27,7 +27,9 @@ typedef struct {
 extern virge_chip virge;            /* the one ViRGE this layer drives */
 
 /* chip.c */
-int  virge_find(void);              /* 0: a ViRGE/DX, /GX or Trio3D on PCI (bus 0-1); fills virge's PCI fields */
+int  virge_find(void);              /* 0: a ViRGE/DX, /GX or Trio3D on PCI (bus 0-1), the first found, and it is the
+                                       primary VGA card (not one beside a card the BIOS made the display); fills
+                                       virge's PCI fields. -1: none, or not the display */
 int  virge_map(void);               /* 0: framebuffer and MMIO mapped, new MMIO and the window on */
 void virge_unmap(void);
 uint8_t virge_cr_read(uint8_t index);
