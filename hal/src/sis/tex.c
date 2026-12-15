@@ -1,4 +1,4 @@
-/* tex.c - the SiS 6326's textures in video memory (docs/sis6326.md, SI2): Utah-GLX's layout (sis6326tex.c's
+/* tex.c - the SiS 6326's textures in video memory (docs/sis.md, SI2): Utah-GLX's layout (sis6326tex.c's
  * sis6326CreateTexObj: each level linear, levels one after another at 32-byte alignment, the block 64-byte
  * aligned), its pitch control codes (sis6326state.c: "discovered ... by trial and error": for 16-bit texels
  * 128 x (log2 w - 1), for 8-bit 128 x (log2 w - 2), which are log2 of the row's dwords in bits 10:7), and the texels

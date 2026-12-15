@@ -1,4 +1,4 @@
-/* sis6326.c - the SiS 6326's Glide back end (SI5 of docs/sis6326.md; the plan of 2026-12-11, Design 5): Glide 2
+/* sis6326.c - the SiS 6326's Glide back end (SI5 of docs/sis.md; the plan of 2026-12-11, Design 5): Glide 2
  * through the SiS 6326 device (hal/src/rg/sis.c: the mode, the buffers in the low 4 MB, the texture heap above)
  * and its layer (hal/src/sis: 2D, the display start, the 3D engine's triangles with the host's sort).
  *

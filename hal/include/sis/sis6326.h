@@ -1,4 +1,4 @@
-/* sis6326.h - RetroGPU's SiS 6326 register layer (docs/sis6326.md, the SiS 6326 and Permedia 2 plan's SI1): finding
+/* sis6326.h - RetroGPU's SiS 6326 register layer (docs/sis.md, the SiS 6326 and Permedia 2 plan's SI1): finding
  * and mapping the chip (BAR0 the frame buffer, BAR1 the registers), the extension registers opened for the session,
  * the MMIO window and the linear window (8 MB by SR21 D7, as X.Org writes it), modes through the BIOS's VBE, the
  * display start and pitch, the Turbo Queue at 4 MB - 64 KB, bounded idle waits with a stop on a stuck engine, 2D
@@ -344,7 +344,7 @@ extern int sis_3d_blend_raw;
 /* What the last sis_tri sent (for the host tests and the probes' logs) */
 extern uint32_t sis_3d_last_primset;
 extern uint32_t sis_3d_triangles, sis_3d_queue_waits;
-/* The 3D queue. The P3 (d8c5618's qdiag, docs/sis6326.md "The queue"): with the Turbo Queue on, every discipline
+/* The 3D queue. The P3 (d8c5618's qdiag, docs/sis.md "The queue"): with the Turbo Queue on, every discipline
  * that let more than about 64 units into it lost whole triangles, textured or not (X.Org found the same of the
  * 6326's 2D queue). So sis_3d_begin turns the Turbo Queue off while 3D is on (sis_3d_tq 0, the default; 1 keeps
  * it) and the layer polls the engine's own FIFO (32 units): right every time, and the fastest right way (40 ms a

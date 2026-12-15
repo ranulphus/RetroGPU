@@ -1,5 +1,5 @@
 /* chip.c - the 3Dlabs Permedia 2: finding it on PCI, mapping region 0 and the frame buffer aperture, the RAMDAC's
- * indexed registers and palette, the VGA's extended registers (docs/permedia2.md, PM1). Facts from X.Org's
+ * indexed registers and palette, the VGA's extended registers (docs/3dlabs.md, PM1). Facts from X.Org's
  * xf86-video-glint 1.2.9 (glint_driver.c: the memory size, the frame buffer on region 2; pm2ramdac.c: the RAMDAC's
  * access), MIT/X11, and NetBSD's pm2fb (BSD); TI's TVP4020 references for the bits. Mapping reads only. */
 #include "3dlabs/pm2.h"

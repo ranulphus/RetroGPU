@@ -1,4 +1,4 @@
-/* rage.c - the ATI Rage 128 device (rg/device.h; docs/rage128.md R3): the Rage 128 layer (hal/src/rage) behind the
+/* rage.c - the ATI Rage 128 device (rg/device.h; docs/rage.md R3): the Rage 128 layer (hal/src/rage) behind the
  * device table, as the TNT2's (rg/nvidia.c).
  *
  * Modes are the BIOS's (VBE, with the linear window) in 16 (R5G6B5) and 32 bits a pixel: what the 3D engine draws

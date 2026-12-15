@@ -1,5 +1,5 @@
 /* vwc.c - VWC: what the CPU's writes to the ViRGE's (or Trio3D's) frame buffer cost, for GLOS's write-combining
- * setting (docs/virge.md), as DWC does for the Radeon: run once as GLOS has the range (uncached) and once after
+ * setting (docs/s3.md), as DWC does for the Radeon: run once as GLOS has the range (uncached) and once after
  * `glos mtrr lfb on`.
  *
  *   VWC [base=MB]

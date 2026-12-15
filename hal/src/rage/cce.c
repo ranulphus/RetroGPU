@@ -1,4 +1,4 @@
-/* cce.c - the Rage 128's Concurrent Command Engine in PIO mode (docs/rage128.md, R2): the microcode loaded, the
+/* cce.c - the Rage 128's Concurrent Command Engine in PIO mode (docs/rage.md, R2): the microcode loaded, the
  * engine started in 192PIO (the CPU writes packet dwords to PM4_FIFO_DATA_EVEN and ODD in pairs: no ring, no
  * GART), packets out, the idle wait, and the stop. The sequences are Linux's DRM r128 driver's (r128_cce.c:
  * r128_cce_load_microcode, r128_do_cce_start, r128_do_cce_stop, r128_do_cce_idle; the 2000 DRM's

@@ -1,5 +1,5 @@
 /* words.h - the NV4/NV5 textured triangle's state words (classes 0x54 and 0x55), as Mesa's classic nouveau driver
- * and DOS-GL's TNT2 back end use them (docs/tnt2.md; nv04_3d.xml.h). For drawing back ends on the TNT2 layer. */
+ * and DOS-GL's TNT2 back end use them (docs/nvidia.md; nv04_3d.xml.h). For drawing back ends on the TNT2 layer. */
 #ifndef TNT2_WORDS_H
 #define TNT2_WORDS_H
 

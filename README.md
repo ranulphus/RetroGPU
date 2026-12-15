@@ -18,7 +18,7 @@ Platform   86Box with local patches, Loop A, the bench, the dev container, toolc
 
 | Path | What | Read first |
 |---|---|---|
-| `hal/` | The hardware layer: chip set-up, the 3D engine, WARP and DMA, 2D, video modes | `hal/include/mga/hal.h` |
+| `hal/` | The hardware layer: chip set-up, the 3D engine, WARP and DMA, 2D, video modes (Matrox); every other family's layer in a directory of its own (`s3`, `savage`, `sis`, `3dlabs`, `nvidia`, `rage`, `radeon`) | `hal/include/mga/hal.h`, `docs/families.md` |
 | `gl/` | DOS-GL: `libGL.a` for DJGPP programs, its SDL 3 bridge, the game ports' builds | `gl/README.md`, `gl/PRD.md` |
 | `glide/` | MGA-Glide: a drop-in `GLIDE2X.OVL` for DOS games written for 3dfx boards | `glide/README.md`, `glide/PRD.md` |
 | `tools/`, `tests/`, `mk/`, `docs/` | The platform: 86Box and its patch series, Loop A (`tools/loopa`), the bench (`tools/bench`), the dev container (`tools/dev`), toolchains (`tools/setup`), the DOS helpers and test programs, the HAL's tests | `docs/loops.md`, `docs/toolchain.md`, `docs/bench.md` |

@@ -1,4 +1,4 @@
-/* rtri0.c - RTRI0: the Rage 128's first triangles (docs/rage128.md, R2's bring-up), as NTRI0 was the TNT2's: a
+/* rtri0.c - RTRI0: the Rage 128's first triangles (docs/rage.md, R2's bring-up), as NTRI0 was the TNT2's: a
  * 640x480 16-bit mode, the CCE started, colour and a linear Z16 buffer cleared by the 2D engine, the 3D context
  * sent, three overlapping Gouraud triangles at depths 0.5, 0.25 and 0.75 (LESS, written), then the frame read back
  * and compared with a reference that rasterises the same: coverage (pixel centres at half pixels, and at whole

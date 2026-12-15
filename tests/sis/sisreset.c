@@ -1,5 +1,5 @@
 /* sisreset.c - SISRESET: the SiS 6326's 2D engine found stuck, brought back without a power cycle if any of the
- * layer's steps can (docs/sis6326.md, "The stuck engine"; hal/src/sis/recover.c). The P3 (df75fa1) found 8284
+ * layer's steps can (docs/sis.md, "The stuck engine"; hal/src/sis/recover.c). The P3 (df75fa1) found 8284
  * D31 ("Enhanced Color Expansion Busy") set in every program straight after its mode set, before any command of
  * its own, the other busy bits clear.
  *

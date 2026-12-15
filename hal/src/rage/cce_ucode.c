@@ -1,4 +1,4 @@
-/* cce_ucode.c - the Rage 128's CCE microcode (docs/rage128.md, R2): 256 instructions as (DATAH, DATAL) pairs, for
+/* cce_ucode.c - the Rage 128's CCE microcode (docs/rage.md, R2): 256 instructions as (DATAH, DATAL) pairs, for
  * PM4_MICROCODE_DATAH and DATAL in turn. From linux-firmware's r128/r128_cce.bin,
  * sha256 13a9e203bd49387926088448d2dc45d1e442bfc0646bf2255da5c17c959e3f63,
  * earlier in decimal form in Linux's drivers/gpu/drm/rage/r128_cce.c. linux-firmware's WHENCE gives it as:

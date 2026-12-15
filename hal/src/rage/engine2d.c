@@ -1,4 +1,4 @@
-/* engine2d.c - the Rage 128's 2D engine by MMIO, the CCE off (docs/rage128.md, R1): fills, copies within and between
+/* engine2d.c - the Rage 128's 2D engine by MMIO, the CCE off (docs/rage.md, R1): fills, copies within and between
  * surfaces, colour expansion from the CPU, images from the CPU. The sequences are X.org's xf86-video-r128's
  * (r128_exa.c's R128PrepareSolid/R128Solid and R128DoPrepareCopy/R128Copy; r128_accel.c's R128EngineReset,
  * R128WaitForFifo and R128WaitForIdle; MIT). Every operation is trimmed to the clip here, in software, as the ViRGE

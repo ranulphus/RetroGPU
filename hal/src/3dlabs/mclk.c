@@ -1,5 +1,5 @@
 /* mclk.c - the Permedia 2's system clock (MClk: the graphics core's and the SGRAM's), measured and set (docs/
- * permedia2.md, "The clock"). TI's HRM: MClk from the RAMDAC's memory clock PLL (indices 30h M, 31h N, 32h P, write
+ * 3dlabs.md, "The clock"). TI's HRM: MClk from the RAMDAC's memory clock PLL (indices 30h M, 31h N, 32h P, write
  * only; 33h bit 4 locked: 3.6.28-31), MClk = 14.31818 MHz x M / N / 2^P (5.9.2), its power-on default 50.11 MHz
  * (1Ch, 02h, 02h); MClk's cycle 12 ns at least: 83 MHz the chip's most (8.3.1). Count (region 0 1180h) runs on MClk
  * (3.3.7). The SGRAM's timings are MemConfig's (3.3.4; written, the memory reboots with BootAddress as its mode

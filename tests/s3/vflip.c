@@ -1,4 +1,4 @@
-/* vflip.c - when the ViRGE/DX takes a new display start (docs/virge.md, V5's W1), for someone watching the screen.
+/* vflip.c - when the ViRGE/DX takes a new display start (docs/s3.md, V5's W1), for someone watching the screen.
  * Two 640x480 15-bit buffers are flipped every frame; after each flip the buffer just hidden is cleared to black,
  * left so for 8 ms, then filled with the phase's colour. If the chip shows a start from the next frame on, the
  * screen shows only finished frames: one steady colour. If it takes the start a frame late, the cleared buffer is

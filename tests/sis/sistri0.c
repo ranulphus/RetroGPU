@@ -1,4 +1,4 @@
-/* sistri0.c - SISTRI0: the SiS 6326's first triangles by register writes (docs/sis6326.md, SI2; STRI0's way,
+/* sistri0.c - SISTRI0: the SiS 6326's first triangles by register writes (docs/sis.md, SI2; STRI0's way,
  * tests/savage/stri0.c, whose name is the Savage4's). In a 640x480x16 mode with the 3D engine on (SR39 D2, the Turbo
  * Queue split for 3D), each step named before it runs:
  *

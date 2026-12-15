@@ -1,4 +1,4 @@
-/* rprobe.c - the ATI Rage 128 Pro's first step (R0, docs/rage128.md): find the chip on PCI, read its windows and its
+/* rprobe.c - the ATI Rage 128 Pro's first step (R0, docs/rage.md): find the chip on PCI, read its windows and its
  * AGP capability, its configuration, memory, CRTC and engine registers through the register window (BAR2), its
  * PLLs through the clock index, the video BIOS's signature and PLL table, and list every VBE mode its BIOS offers
  * (RPROBE-MODE lines, unfiltered).

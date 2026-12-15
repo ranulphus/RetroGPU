@@ -1,4 +1,4 @@
-/* queue.c - the SiS 6326's command path (docs/sis6326.md, SI1): the Turbo Queue (its 32 KB at 4 MB - 64 KB), the
+/* queue.c - the SiS 6326's command path (docs/sis.md, SI1): the Turbo Queue (its 32 KB at 4 MB - 64 KB), the
  * engine's idle test and the bounded waits with a stop on a stuck engine, and the issue of one 2D command.
  *
  * X.Org waits for the engine before every command ("TQ is never used on 6326/5597, because the accelerator always

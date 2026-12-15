@@ -1,4 +1,4 @@
-/* pm2tri0.c - PM2TRI0: the Permedia 2's first triangles by register writes (docs/permedia2.md, PM2; SISTRI0's and
+/* pm2tri0.c - PM2TRI0: the Permedia 2's first triangles by register writes (docs/3dlabs.md, PM2; SISTRI0's and
  * STRI0's way). In 640x480x16 (the layer's own mode), the localbuffer at 1 MB, through the Delta's float vertex
  * stores, each step named before it runs (<NAME>-STEP), every wait bounded, the engine's registers said if it
  * stops (and then nothing more is sent):

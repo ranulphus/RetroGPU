@@ -1,4 +1,4 @@
-/* test_pm2_tri.c - the Permedia 2 layer's 3D set-up (hal/src/3dlabs/tri.c, tex.c; docs/permedia2.md, PM2) on a model of
+/* test_pm2_tri.c - the Permedia 2 layer's 3D set-up (hal/src/3dlabs/tri.c, tex.c; docs/3dlabs.md, PM2) on a model of
  * the chip's register interface as TI's Programmer's Reference describes it: the input FIFO's room (InFIFOSpace,
  * random and often small: no word written beyond the room last read), the Delta's three float vertex stores
  * (0x9180, 0x9200, 0x9280 + 8 x slot) and DrawTriangle (0x9308). For every triangle:

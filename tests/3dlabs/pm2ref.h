@@ -1,4 +1,4 @@
-/* pm2ref.h - the Permedia 2 3D probes' reference (PM2TRI0, PM2TRI; docs/permedia2.md, PM2): VTRI's OpenGL rules
+/* pm2ref.h - the Permedia 2 3D probes' reference (PM2TRI0, PM2TRI; docs/3dlabs.md, PM2): VTRI's OpenGL rules
  * (tests/s3/vtri.c) and the SiS 6326 lane's reference (tests/sis/sisref.c) carried to the Permedia 2's
  * pipeline as TI's Programmer's Reference describes it: a pixel drawn when its sample point is inside the triangle
  * (on an edge: the top-left rule); each attribute the plane through the vertices there (texture coordinates

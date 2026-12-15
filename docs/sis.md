@@ -1,5 +1,7 @@
 # The SiS 6326
 
+*The `sis` family since the owner's rename of 2026-12-15 (`sis6326` before it; `docs/families.md`). The names below are those of their time; where a person types an old one (`DGL_DEVICE`, a card class) it still works.*
+
 The P3 bench has had a SiS 6326 since 2026-12-10, in place of the Radeon 9200, and it is now that PC's only display
 card. It is an 8 MB PCI board (the owner's word). GLOS's `PCI` reads it as 1039:6326 rev 0b at 00:0e.0, with no IRQ
 and BARs df000000 / dfff0000 / io dc00. GLOS leaves the card to DOS (`keeper=dos`) and runs its desktop through VBE.
@@ -7,7 +9,7 @@ and BARs df000000 / dfff0000 / io dc00. GLOS leaves the card to DOS (`keeper=dos
 The plan (the SiS 6326 and Permedia 2 plan, 2026-12-11) runs from SI0 to SI6:
 
 - **SI0:** a read-only probe (this page's first section).
-- **SI1:** a register layer of its own (`hal/src/sis6326`, `libsis6326.a`) and 2D, with the 8 MB window's aliasing
+- **SI1:** a register layer of its own (`hal/src/sis`, `libsis.a`) and 2D, with the 8 MB window's aliasing
   tests.
 - **SI2:** 3D by register writes.
 - **SI3:** the device on `rg_device`.
@@ -29,7 +31,7 @@ SiS's data sheet (revisions Ax/Bx) is there as a private reference, for facts on
 
 ## SI0: SISPROBE
 
-`SISPROBE` (`tests/sis6326/sisprobe.c`) does §9's read-only list and §11's 8 MB reads. Its name is not the plan's
+`SISPROBE` (`tests/sis/sisprobe.c`) does §9's read-only list and §11's 8 MB reads. Its name is not the plan's
 `SPROBE`, which is already the Savage4's.
 
 - **Writes:** only these.
@@ -102,7 +104,7 @@ BAR1) and reads them then. The owner reads the RAM chips on the board, for §11'
 
 ## SI1: the layer and 2D (built 2026-12-11; results follow after the bench runs)
 
-### The layer (`hal/src/sis6326`, `hal/include/sis6326`, `libsis6326.a`)
+### The layer (`hal/src/sis`, `hal/include/sis`, `libsis.a`)
 
 - **chip.c:**
   - finds the 6326 on PCI (buses 0-7) and maps BAR1 (64 KB) and BAR0. BAR0 is mapped as 8 MB when SR0C says 8 MB
@@ -354,7 +356,7 @@ With the BIOS's own state for its calls, the run worked:
 
 ## SI2: 3D by register writes (built 2026-12-11; results follow after the bench runs)
 
-### The layer's 3D (`hal/src/sis6326/tri.c`, `tex.c`)
+### The layer's 3D (`hal/src/sis/tri.c`, `tex.c`)
 
 - **3D on:** `sis_3d_begin` sets SR39 D2 (put back at `sis_unmap`, read back). It splits the Turbo Queue for 3D as
   Utah-GLX did: SR3C = 3, 2D 4 KB / 3D 28 KB, with the queue off and on again around the change. While 3D is on,
@@ -436,7 +438,7 @@ wraps.
   - **The options:** `prset` turns on TenPRSET (8A00 D11, which neither driver sets) for a run where nothing draws;
     `nohigh` keeps Z and the texture in the low 4 MB.
 - **SISTRI** (`SISTRI [n=N] [only=CASE] [xyb=F] [uvb=F] [zs=65535|65536] [k=MIN,MAX] [low] [15] [notq]`): VTRI's
-  scenes against `tests/sis6326/sisref.c`, VTRI's OpenGL reference carried to the 6326's pipeline (environment,
+  scenes against `tests/sis/sisref.c`, VTRI's OpenGL reference carried to the 6326's pipeline (environment,
   fog, alpha test, Z test, blend, then truncation to 565/555). Pixels within 2 of a Z or alpha decision are left
   out. The cases:
   - **Without textures:**
@@ -907,8 +909,8 @@ draws the sync frame every time.
 
 ## SI3: the device (built 2026-12-11; results follow after the bench run)
 
-`hal/src/rg/sis6326.c` (`rg_sis6326_device`, "sis6326") puts the SiS layer behind RetroGPU's device table. It follows
-the ViRGE/DX device's model (`hal/src/rg/virge.c`): a PCI card, modes by the BIOS, flips by the display start.
+`hal/src/rg/sis.c` (`rg_sis6326_device`, "sis") puts the SiS layer behind RetroGPU's device table. It follows
+the ViRGE/DX device's model (`hal/src/rg/s3.c`): a PCI card, modes by the BIOS, flips by the display start.
 
 - **Probe:** the card on PCI; the memory size from SR0C (`sis_vram_size`: SR05 opened for the read and put back).
 - **Modes:** the BIOS's VBE modes with a linear window, at 8, 15 and 16 bits.
@@ -931,7 +933,7 @@ the ViRGE/DX device's model (`hal/src/rg/virge.c`): a PCI card, modes by the BIO
   | The layer's staging, Turbo Queue, cursor | 3E0000h-3FFFFFh |
   | The texture heap (`mem_start`..`mem_end`) | 400000h-7FFFFFh, through the 8 MB window (`sis_open_upper`); without it, the rest of the low 4 MB |
 
-  `rg/sis6326_dev.h`'s `rg_sis6326_layout` gives a drawing back end the buffers' offsets, pitch and depth.
+  `rg/sis_dev.h`'s `rg_sis6326_layout` gives a drawing back end the buffers' offsets, pitch and depth.
 - **Swap:** the display start (CR0C/0D, SR27[3:0]), then the vertical retrace, with or without vsync. There is no
   third buffer yet, so without the wait the next frame would be drawn into the one on screen (the ViRGE/DX's rule).
 - **2D:** the layer's fill, copy, copy from another surface, image and mono.
@@ -945,10 +947,10 @@ the ViRGE/DX device's model (`hal/src/rg/virge.c`): a PCI card, modes by the BIO
 - **The device list:** after the Savage4's, before the TNT2's (`hal/src/rg/device.c`; the host test
   `test_rgdev` checks the order).
 - **DOS-GL until SI4.** DOS-GL has no back end for this device yet. On the P3 it picks the device and then falls
-  back to the VBE device with the software renderer, as before. `DGL_DEVICE=sis6326` says there is no back end.
+  back to the VBE device with the software renderer, as before. `DGL_DEVICE=sis` says there is no back end.
 - **Built into:**
   - DOS-GL's `libGL.a` (`gl/Makefile`'s `HAL_SRCS`);
-  - `librg.a`, and RGDEV with `libsis6326.a`;
+  - `librg.a`, and RGDEV with `libsis.a`;
   - Glide's Open Watcom `mgahal.lib` (`HAL_OW_RG`), ready for SI5. Under Open Watcom the layer formats its few
     messages without the C library, and tri.c takes |x| by hand. The OVL links; `check-clib` and `check-exports`
     pass.
@@ -982,12 +984,12 @@ the ViRGE/DX device's model (`hal/src/rg/virge.c`): a PCI card, modes by the BIO
 - **The device reports 15 depth bits.** The chip writes Z16 = z × 32768: 15 bits in a 16-bit word. So the device
   now gives 15 (`depth_bits`, and modes' `max_depth_bits`), and DOS-GL's GL_DEPTH_BITS says so; RGDEV's open line
   reads `depth=15`.
-- **`rg/sis6326_dev.h`** exports the open context (`rg_sis6326`: buffers, pitch, depth, heap) and
+- **`rg/sis_dev.h`** exports the open context (`rg_sis6326`: buffers, pitch, depth, heap) and
   `rg_sis6326_color_off`, as the TNT2's does.
 
 ## SI4: DOS-GL's back end (built 2026-12-11; results follow after the bench runs)
 
-`gl/src/backend/sis6326/backend.c` (`dgl_sis6326_backend`) is chosen by `context.c`'s `backend_for` for the
+`gl/src/backend/sis/backend.c` (`dgl_sis6326_backend`) is chosen by `context.c`'s `backend_for` for the
 sis6326 device, so on the P3 DOS-GL now draws with the chip rather than falling back to the VBE device. It follows
 the Savage4 back end's shape: clip-space vertices are clipped (the shared clipper with a guard band), projected,
 culled and offset on the CPU, then sent as window-space floats through `sis_tri` (fans for polygons, quads for
@@ -1035,7 +1037,7 @@ lines and points).
 
   The host test checks all four.
 
-**Approximations (each said once with a DGL-WARN line, and to be listed in the manifest's `sis6326` class where
+**Approximations (each said once with a DGL-WARN line, and to be listed in the manifest's `sis` class where
 the P3 measures a difference):**
 - GL_BLEND of a colour texture, GL_ADD and GL_COMBINE are drawn as GL_MODULATE: the chip has no add, and blends
   only luminance.
@@ -1053,7 +1055,7 @@ the P3 measures a difference):**
 | Command | What to expect |
 |---|---|
 | `RGDEV dev=sis6326 bpp=15` | open `640x480x15 (555, mode 110) ... depth=15` |
-| DOS-GL conformance at 16 bits (card `sis6326`) | most tests pass. Differences expected in the GL_BLEND/GL_ADD environment tests, partial colour masks, and the mipmap level tests (the chip's LOD); those become the manifest's `sis6326` class |
+| DOS-GL conformance at 16 bits (card `sis`) | most tests pass. Differences expected in the GL_BLEND/GL_ADD environment tests, partial colour masks, and the mipmap level tests (the chip's LOD); those become the manifest's `sis` class |
 | GLQuake (`timedemo demo1`) | draws by the chip, one texture unit: its lightmaps by a second pass blended (GLQuake's own path without multitexture) |
 | GLBENCH Canyon, and Toy Town's one-unit pass | draw; first SiS scores |
 
@@ -1296,7 +1298,7 @@ the card at 1 MB, and its restore "passed" against the fakes.
 **The mark.** Every raw-register program now carries it: SISPROBE, SISTWOD, SISFLIP, SISCURS, SIS8MB, SISMMIO,
 SISRESET, SISTRI0, SISTRI and RGDEV. GLOS then runs each one in the system VM with the card's own ports.
 - The mark is DOS-GL's own (`gl/src/dgl/glos.c`): "GLOS-GLW", a NUL, then version 1, in `.data`, kept by `used`.
-- It lives in `tests/sis6326/sisrun.c` (every probe but SISPROBE), `tests/sis6326/sisprobe.c` and `tests/rg/rgdev.c`.
+- It lives in `tests/sis/sisrun.c` (every probe but SISPROBE), `tests/sis/sisprobe.c` and `tests/rg/rgdev.c`.
 - `make glw-check` builds the ten programs and fails if any lacks the string. No message contains it, so the count
   comes from the mark alone.
 
@@ -1416,7 +1418,7 @@ the engine draws from its own memory. That is not proven. One experiment settles
 
 ## SI5: Glide's back end (built 2026-12-11; results follow after the bench runs)
 
-`glide/src/backend/sis6326/sis6326.c` (`mg_sis6326_backend`), on the ViRGE's and the Savage4's shape, is probed in
+`glide/src/backend/sis/sis6326.c` (`mg_sis6326_backend`), on the ViRGE's and the Savage4's shape, is probed in
 `glide/src/glide/sst.c` after the Savage4. The layer was already in the OVL (`HAL_OW_RG`); `check-clib` passes.
 
 - **The window:** the BIOS's 565 mode at the Voodoo's 2048-byte pitch where it fits (640x480 and 800x600 with two
@@ -1482,7 +1484,7 @@ was the missing gamma ramp.
   all: the linear 1/w there is 1, which halved fell to the cleared 0.
   - W is now halved upward, so those tips stay above the clear.
   - The ties are the precision every card with a 16-bit aux buffer shows (TNT2, Rage 128, Radeon, Savage4: all
-    ungated). In the `sis6326` class: not gated.
+    ungated). In the `sis` class: not gated.
 - **t13** (cells 12 and 13 only): TEXTURE_SUB_ITRGB, a subtraction the environment hasn't; and
   CCRGB_BLEND_ITRGB_ON_TEXALPHA, the constant and iterated colours blended by the texel's alpha, which no
   environment takes, and which isn't the documented blend on the retail Voodoo either. Both are approximate in the
@@ -1592,7 +1594,7 @@ before it.
 | Write-combining (GLOS's `MTRR LFB ON`) | 3ee4e68 (the list) | stores 9 → 45 MB/s; Screamer Rally 10.4 → 11.6 (+11.5%), GTA 13.0 → 13.4, GLQuake 8.54 → 8.72; frames the same | the card on the checked list |
 | Sub-images in place | 7469b42 | GLQuake 8.53 → 8.56; whole lightmap uploads 12.6 → 0 a second, 241 → 39 KB a second | yes |
 
-**The third buffer** (`hal/src/rg/sis6326.c`, `rg/tribuf.h` as the TNT2 device uses it).
+**The third buffer** (`hal/src/rg/sis.c`, `rg/tribuf.h` as the TNT2 device uses it).
 - Until now every swap waited for the retrace, vsync or not, so the next frame wasn't drawn into the buffer still on
   screen.
 - The chip's CRTC vertical counter, CR1C and CR1D[2:0] latched by a read of CR20, works: tribuf measured 525 lines
@@ -1624,12 +1626,12 @@ to 1024 marked TEXBORDER writes queued behind them, video memory then searched f
 - So 3D keeps the Turbo Queue off (SI2's choice), and the CPU stays at most a triangle ahead. X.Org found the 6326's
   queue unusable for 2D too. `DGL_SIS6326_TQ`, `_TQCFG`, `_QM` and `_QLIMIT` stay as switches for trials.
 
-**The span fix's constant bytes** (`hal/src/sis6326/tri.c`). The layer's centring of colour and fog worked out a
+**The span fix's constant bytes** (`hal/src/sis/tri.c`). The layer's centring of colour and fog worked out a
 gradient, with a division, for each of eight bytes a triangle. A byte that is the same at all three vertices has no
 gradient and is left as it is; the fog/specular word is skipped when it isn't sent. The bytes sent are the same, so
 the CRCs are too.
 
-**Write-combining.** SISWC (`tests/sis6326/siswc.c`, VWC's twin; SISWCM is the same without GLOS's window mark, so it
+**Write-combining.** SISWC (`tests/sis/siswc.c`, VWC's twin; SISWCM is the same without GLOS's window mark, so it
 runs in a machine). It ran with GLOS's `MTRR LFB ON` and without it (df000000, 8 MB):
 
 | | WC off | WC on |

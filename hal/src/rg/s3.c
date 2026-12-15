@@ -1,4 +1,4 @@
-/* s3.c - the S3 ViRGE/DX device (rg/device.h; docs/virge.md V3): the
+/* s3.c - the S3 ViRGE/DX device (rg/device.h; docs/s3.md V3): the
  * ViRGE layer (hal/src/s3, libs3's calls) behind the device table, the
  * second card behind it after the Matrox one.
  *

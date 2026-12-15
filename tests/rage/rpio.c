@@ -1,4 +1,4 @@
-/* rpio.c - RPIO: what the Rage 128's CCE takes in PIO mode (docs/rage128.md, R4's speed): cycles a dword (the
+/* rpio.c - RPIO: what the Rage 128's CCE takes in PIO mode (docs/rage.md, R4's speed): cycles a dword (the
  * time-stamp counter) for 200,000 dwords of type-2 no-ops, of type-0 writes to CONSTANT_COLOR_C, and of 1-pixel
  * triangles (the 3D context sent once), each to the idle wait; the FIFO-room reads that found too little room
  * (r128_cce_waits). Then the same writes straight to PM4_FIFO_DATA_EVEN/ODD in pairs with no room check at all,

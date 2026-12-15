@@ -1,5 +1,5 @@
 /* stwod.c - STWOD: the S3 Savage4 layer's 2D drawing through the BCI (docs/savage.md, S4-2; VTWOD's twin, from
- * tests/s3/vtwod.c, the ViRGE/DX layer's 2D drawing, docs/virge.md V1),
+ * tests/s3/vtwod.c, the ViRGE/DX layer's 2D drawing, docs/s3.md V1),
  * as TWODTEST checks the Matrox HAL's: at each depth (8 and 16 bits) it
  * draws with each primitive on the screen and on two surfaces off it, of
  * other pitches, draws the same with the software model (tests/hal/sw2d.c)

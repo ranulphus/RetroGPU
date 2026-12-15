@@ -1,4 +1,4 @@
-/* nvidia.c - the Riva TNT2 device (rg/device.h; docs/tnt2.md T3): the TNT2 layer (hal/src/nvidia, libnvidia's calls)
+/* nvidia.c - the Riva TNT2 device (rg/device.h; docs/nvidia.md T3): the TNT2 layer (hal/src/nvidia, libnvidia's calls)
  * behind the device table, as the ViRGE/DX's (rg/s3.c).
  *
  * Modes are the BIOS's (VBE, with a linear framebuffer) in 16 and 32 bits a pixel: the 3D engine draws R5G6B5 and
@@ -217,7 +217,7 @@ static void mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
     tnt2_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? TNT2_MONO_TRANSPARENT : 0u);
 }
 
-/* The NV4 family's cursor is in instance memory, not VRAM: off is not used (docs/tnt2.md). */
+/* The NV4 family's cursor is in instance memory, not VRAM: off is not used (docs/nvidia.md). */
 static int dev_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512])
 {
     (void)off;

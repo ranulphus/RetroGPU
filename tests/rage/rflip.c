@@ -1,4 +1,4 @@
-/* rflip.c - when the Rage 128 takes a new display start (docs/rage128.md, R1), for someone watching the screen: VFLIP
+/* rflip.c - when the Rage 128 takes a new display start (docs/rage.md, R1), for someone watching the screen: VFLIP
  * (tests/s3/vflip.c), from which it is made. Two 640x480 16-bit buffers are flipped every frame; after each flip
  * the buffer just hidden is cleared to black, left so for 8 ms, then filled with the phase's colour. If the chip shows a start from the next frame on, the
  * screen shows only finished frames: one steady colour. If it takes the start a frame late, the cleared buffer is
@@ -7,7 +7,7 @@
  *   RFLIP [secs=N]           each phase N seconds (8)
  *
  * Phase 1, blue: the device's order today (the retrace wait, then the start written).
- * Phase 2, green: the start written, then the retrace wait (the order the TNT2 needed, docs/tnt2.md).
+ * Phase 2, green: the start written, then the retrace wait (the order the TNT2 needed, docs/nvidia.md).
  * Phase 3, red (RFLIP ring: this phase alone): the CCE from a ring, each flip in the command stream
  * (r128_flip_queue: the start, WAIT_UNTIL's EVENT_CRTC_OFFSET, a sequence number into GUI_SCRATCH_REG0) and the
  * hidden buffer's black clear queued straight after it, the CPU not waiting for the retrace. The engine has to stall

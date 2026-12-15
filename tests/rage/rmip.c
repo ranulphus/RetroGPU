@@ -1,4 +1,4 @@
-/* rmip.c - RMIP: which mipmap level the Rage 128 samples (docs/rage128.md, R2): a 128 x 128 RGB565 texture whose
+/* rmip.c - RMIP: which mipmap level the Rage 128 samples (docs/rage.md, R2): a 128 x 128 RGB565 texture whose
  * eight levels are each one colour, at PRIM_TEX_n_OFFSET_C for level n from the largest, drawn NEAREST_MIPMAP_NEAREST
  * on quads of 128 down to 1 pixels a side (1 to 128 texels a pixel along both axes): the colour at each quad's
  * centre says which level the chip took; the levels' slots are also filled the other way round in a second pass

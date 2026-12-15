@@ -1,4 +1,4 @@
-/* regs_r128.h - the ATI Rage 128's registers this layer uses (docs/rage128.md, R1): offsets and bits as X.org's
+/* regs_r128.h - the ATI Rage 128's registers this layer uses (docs/rage.md, R1): offsets and bits as X.org's
  * xf86-video-r128 driver's r128_reg.h names them. That file's notice:
  *
  *   Copyright 1999, 2000 ATI Technologies Inc., Markham, Ontario, Precision Insight, Inc., Cedar Park, Texas, and

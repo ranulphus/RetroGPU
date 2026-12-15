@@ -1,4 +1,4 @@
-/* 3dlabs.c - the 3Dlabs Permedia 2 device (rg/device.h; docs/permedia2.md PM3): the Permedia 2 layer (hal/src/3dlabs,
+/* 3dlabs.c - the 3Dlabs Permedia 2 device (rg/device.h; docs/3dlabs.md PM3): the Permedia 2 layer (hal/src/3dlabs,
  * lib3dlabs's calls) behind the device table, on the SiS 6326 device's model (hal/src/rg/sis.c on its branch): a
  * PCI card, flips by the display start.
  *
@@ -638,7 +638,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         pm2_3d_reuse = !(ru && *ru == '0');
 #if !defined(__WATCOMC__)
         if (dma && (*dma == '1' || !strcmp(dma, "force"))) {
-            /* DGL_PM2_DMA=1: the graphics registers' writes through a buffer the chip fetches (docs/permedia2.md "DMA";
+            /* DGL_PM2_DMA=1: the graphics registers' writes through a buffer the chip fetches (docs/3dlabs.md "DMA";
                refused where VDS is present: =force overrides); DGL_PM2_DMA_KB its size (16-256, 256: halved until DOS
                memory has it); DGL_PM2_PACK=0 the writes as tag/data pairs, as before (default: TI's increment and
                hold formats, pm2.h) */

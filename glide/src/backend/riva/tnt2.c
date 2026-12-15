@@ -1,4 +1,4 @@
-/* tnt2.c - the Riva TNT2's Glide back end (T5 of docs/tnt2.md; the plan of 2026-11-19): Glide 2 on the NV5 through
+/* tnt2.c - the Riva TNT2's Glide back end (T5 of docs/nvidia.md; the plan of 2026-11-19): Glide 2 on the NV5 through
  * the TNT2 device (hal/src/rg/nvidia.c: the mode, the buffers) and its layer (hal/src/nvidia: the command ring, 2D,
  * the textured triangle object 0x54).
  *
@@ -792,7 +792,7 @@ static void tri_one(const GrVertex *a, const GrVertex *b, const GrVertex *c, GrL
 }
 
 /* A level the texture manager converted: swizzled into place (the chip's layout), then the triangle state sent
- * again (the texture cache keeps texels it read: docs/tnt2.md). */
+ * again (the texture cache keeps texels it read: docs/nvidia.md). */
 static void tex_write(uint32_t org, const uint16_t *texels, int hw_w, int hw_h)
 {
     const void *lv[1];

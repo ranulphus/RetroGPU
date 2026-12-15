@@ -1,5 +1,5 @@
 /* test_sis6326tri.c - the SiS 6326 layer's 3D set-up (hal/src/sis/tri.c, tex.c) against a model of the chip's
- * register interface as the sources describe it (docs/sis6326.md, SI2): the three vertex slots, TPRIMSET's top,
+ * register interface as the sources describe it (docs/sis.md, SI2): the three vertex slots, TPRIMSET's top,
  * middle and bottom slots and its direction bit, the fire on vertex c's ARGB, TEND after each triangle, and the 3D
  * queue's room (TSTATUS D[27:16]). Checked for every triangle:
  *   - the slots hold the vertices given (plus sis_3d_xy_bias), each register the state needs written;

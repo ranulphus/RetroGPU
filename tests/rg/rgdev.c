@@ -1,5 +1,5 @@
 /* rgdev.c - RGDEV: one of RetroGPU's devices (hal/include/rg/device.h)
- * driven through the device table alone (docs/virge.md V3): chosen as
+ * driven through the device table alone (docs/s3.md V3): chosen as
  * DOS-GL chooses (DGL_DEVICE, or the first that probes), its modes listed,
  * a context opened and cleared, a script of 2D drawing into the hidden
  * buffer, compared pixel for pixel through the device's own read with the

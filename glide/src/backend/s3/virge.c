@@ -1,4 +1,4 @@
-/* virge.c - the S3 ViRGE/DX's Glide back end (V5 of docs/virge.md; the plan of 2026-11-20): Glide 2 through the
+/* virge.c - the S3 ViRGE/DX's Glide back end (V5 of docs/s3.md; the plan of 2026-11-20): Glide 2 through the
  * ViRGE device (hal/src/rg/s3.c: the mode, the buffers) and its layer (hal/src/s3: 2D, the display start, the
  * 3D triangle with the host's set-up).
  *

@@ -1,4 +1,4 @@
-/* ntri32.c - NTRI32: the Riva TNT2's 3D at 32 bits a pixel (docs/tnt2.md, T2): the target X8R8G8B8 with a Z24S8
+/* ntri32.c - NTRI32: the Riva TNT2's 3D at 32 bits a pixel (docs/nvidia.md, T2): the target X8R8G8B8 with a Z24S8
  * buffer (the chip pairs the depth buffer's width with the colour's). One Gouraud triangle (coverage against OpenGL's
  * rule with vertices on the chip's 1/16-pixel grid; the corners' colours), three overlapping flat triangles with
  * LEQUAL and Z writes (each pixel's nearest; a Z value read back), and alpha 128 over a known colour.

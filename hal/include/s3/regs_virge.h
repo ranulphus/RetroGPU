@@ -1,5 +1,5 @@
 /* regs_virge.h - S3 ViRGE family registers used by RetroGPU's ViRGE/DX layer
- * (docs/virge.md). From S3's "ViRGE Integrated 3D Accelerator" data book
+ * (docs/s3.md). From S3's "ViRGE Integrated 3D Accelerator" data book
  * (August 1996), sections 15, 18, 19 and 22; the ViRGE/DX (86C375) shares
  * its S3d engine. Offsets are from the new MMIO base, the chip's 64 MB
  * window + 16 MB (BAR0 + 0x1000000). */

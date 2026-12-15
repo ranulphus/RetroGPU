@@ -1,4 +1,4 @@
-/* tri.c - the Rage 128's 3D engine through the CCE (docs/rage128.md, R2): the 3D context as Mesa 7.x's r128 driver
+/* tri.c - the Rage 128's 3D engine through the CCE (docs/rage.md, R2): the 3D context as Mesa 7.x's r128 driver
  * starts it (r128_state.c's r128DDInitState) and Linux's DRM sends it (r128_state.c's r128_emit_context,
  * r128_emit_setup, r128_emit_masks, r128_emit_window: one type-0 packet each), then triangles as 3D_RNDR_GEN_PRIM
  * packets with the vertices inline (X.org's r128_exa_render.c's R128CCEComposite; MIT). The depth buffer is linear

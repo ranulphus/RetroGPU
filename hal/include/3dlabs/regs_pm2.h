@@ -1,4 +1,4 @@
-/* regs_pm2.h - the 3Dlabs Permedia 2's registers as RetroGPU's layer uses them (docs/permedia2.md). Region 0's
+/* regs_pm2.h - the 3Dlabs Permedia 2's registers as RetroGPU's layer uses them (docs/3dlabs.md). Region 0's
  * offsets and bits from TI's TVP4020 Hardware Reference (a fact source only), cross-checked with NetBSD's pm2reg.h
  * (BSD) and X.Org's xf86-video-glint 1.2.9 (MIT/X11); the graphics registers at 0x8000 + tag x 8, their tags from
  * TI's Programmer's Reference (Appendix E), cross-checked with Mesa's GLINT offsets (gamma_client.h, MIT). Notes:

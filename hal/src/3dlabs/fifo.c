@@ -1,4 +1,4 @@
-/* fifo.c - the Permedia 2's input FIFO and the Sync (docs/permedia2.md, PM1). Every graphics register write is a
+/* fifo.c - the Permedia 2's input FIFO and the Sync (docs/3dlabs.md, PM1). Every graphics register write is a
  * tag/data entry in a FIFO of 256 (InFIFOSpace counts the room); a write to a full FIFO is lost (ErrorFlags bit 0)
  * unless the input disconnect is on, which this layer leaves off as the BIOS does: the waits here come first, so
  * no write needs it, and a stuck engine then costs lost writes, never a held PCI bus. The Sync is TI's (and X.Org's

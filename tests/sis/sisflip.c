@@ -1,4 +1,4 @@
-/* sisflip.c - SISFLIP: when the SiS 6326 takes a new display start, and by which registers (docs/sis6326.md, SI1),
+/* sisflip.c - SISFLIP: when the SiS 6326 takes a new display start, and by which registers (docs/sis.md, SI1),
  * for someone watching the screen; SFLIP's way (tests/savage/sflip.c). Two 640x480 16-bit buffers, at 0 and at
  * 1 MB, flipped every frame; after each flip the buffer just hidden is cleared to black by the CPU, left so for
  * 8 ms, then filled with the phase's colour. If the chip shows a start from the next frame on, the screen shows one

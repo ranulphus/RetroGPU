@@ -1,4 +1,4 @@
-/* ntri.c - NTRI: the Riva TNT2's 3D triangles (docs/tnt2.md, T2) against OpenGL's rules, worked out here: VTRI's
+/* ntri.c - NTRI: the Riva TNT2's 3D triangles (docs/nvidia.md, T2) against OpenGL's rules, worked out here: VTRI's
  * scenes and reference (tests/s3/vtri.c) on the TNT2's textured-triangle object. A pixel is drawn when its centre
  * is inside the triangle (on an edge: the top-left rule), with each attribute the plane through the vertices at that
  * centre (texture coordinates perspective-correct when asked), textures sampled as OpenGL samples them (NEAREST,
@@ -263,7 +263,7 @@ static void both(const gl_vertex *a0, const gl_vertex *b0, const gl_vertex *c0, 
     ref_tri(a, b, c, zfunc, zwrite);
 }
 
-/* The chip's words for the state (docs/tnt2.md): the texture's FORMAT and FILTER, BLEND and CONTROL. */
+/* The chip's words for the state (docs/nvidia.md): the texture's FORMAT and FILTER, BLEND and CONTROL. */
 static void send_state(void)
 {
     static const uint32_t cfmt[3] = { 0x600, 0x400, 0x200 };   /* A8R8G8B8, A4R4G4B4, A1R5G5B5 */

@@ -1,4 +1,4 @@
-/* tnt2.c - the Riva TNT2's register layer (docs/tnt2.md, T1): the chip found on PCI and mapped; its graphics engine,
+/* tnt2.c - the Riva TNT2's register layer (docs/nvidia.md, T1): the chip found on PCI and mapped; its graphics engine,
  * FIFO and instance memory set up as X.org's xf86-video-nv sets up the NV4 family (nv_hw.c's NVLoadStateExt with no
  * display state: the BIOS's mode is left as it is); the command ring in video memory (nv_xaa.c's NVResetGraphics,
  * NVDmaWait, NVDmaKickoff, NVSync); the 2D operations: the target surface, the clip, solid fill, copies on the
@@ -99,7 +99,7 @@ int tnt2_map(void)
             sys_wc_fb(tnt2.bar1, tnt2.fb_size, 0x10DE, tnt2.device);   /* (at ring 0 only; any card not known bad: mtrr_card_known_bad) */
         return tnt2_fb ? 0 : -1;
     }
-    /* The memory's size as nv_setup.c reads an NV4's PFB_BOOT_0 (confirmed on the P3's M64: 32 MB, docs/tnt2.md). */
+    /* The memory's size as nv_setup.c reads an NV4's PFB_BOOT_0 (confirmed on the P3's M64: 32 MB, docs/nvidia.md). */
     boot = PFB[0];
     if (boot & 0x100)
         tnt2.fb_size = TNT2_NV4_VRAM_STRAP(boot);
@@ -262,7 +262,7 @@ static void kick_soon(void)
 
 /* A position in the command stream (laps round the ring, and the place in it), and whether the chip has done
  * everything written before it: its read pointer well past it (the margin taken to be more than the FIFO's cache
- * and PGRAPH's pipeline hold: an assumption, not a documented figure; docs/tnt2.md), or every command done. The chip is never more than a lap behind (ring_wait). */
+ * and PGRAPH's pipeline hold: an assumption, not a documented figure; docs/nvidia.md), or every command done. The chip is never more than a lap behind (ring_wait). */
 #define MARK_MARGIN (tnt2.arch == 40 ? 2048 : 1024)    /* (the NV40's FIFO cache: 512 entries, 128 before) */
 
 /* PGRAPH_STATUS, busy bits only (TNT2_PGRAPH_BUSY: the NV40 keeps bit 14 set while idle). */
@@ -801,7 +801,7 @@ int tnt2_vsync_wait(uint32_t timeout_us)
 }
 
 /* ---- 3D (T2): the 3D surfaces (class 0x53) and the textured triangle (0x54), as Mesa's classic nouveau driver
- * drives them (MIT; docs/tnt2.md lists what was taken). Objects as the X driver's 2D ones: instance words written
+ * drives them (MIT; docs/nvidia.md lists what was taken). Objects as the X driver's 2D ones: instance words written
  * here (class, patch valid; the DMA instances in word 2: VRAM, instance 0x1200) and found through RAMHT, so no DMA
  * method is sent. Only methods the hardware itself handles are used: on the NV04 family the 3D surfaces' clip
  * methods (0x2F8, 0x2FC) trap to a driver (nouveau emulates them), and with no interrupt handler here a trap would

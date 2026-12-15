@@ -1,4 +1,4 @@
-/* r128.c - the ATI Rage 128's Glide back end (R5 of docs/rage128.md; the plan of 2026-11-21): Glide 2 through the
+/* r128.c - the ATI Rage 128's Glide back end (R5 of docs/rage.md; the plan of 2026-11-21): Glide 2 through the
  * Rage 128 device (hal/src/rg/rage.c: the mode, the buffers, the CCE) and its layer (hal/src/rage: 2D, the 3D
  * context and 3D_RNDR_GEN_PRIM's triangles).
  *

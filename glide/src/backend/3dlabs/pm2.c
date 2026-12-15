@@ -1,4 +1,4 @@
-/* pm2.c - the 3Dlabs Permedia 2's Glide back end (PM5 of docs/permedia2.md; the SiS 6326 and Permedia 2 plan's
+/* pm2.c - the 3Dlabs Permedia 2's Glide back end (PM5 of docs/3dlabs.md; the SiS 6326 and Permedia 2 plan's
  * Design 5): Glide 2 through the Permedia 2 device (hal/src/rg/3dlabs.c: the mode, the buffers, the memory clock) and
  * its layer (hal/src/3dlabs: the Delta's float vertex stores, the 3D state, the display start). DOS-GL's back end on the
  * same chip (gl/src/backend/3dlabs) measured what this one relies on.

@@ -46,7 +46,7 @@
    },
    "riva": {
     "gate": false,
-    "why": "W-buffering in Z16 (a linear 1/w); the chip's float Z was worse (docs/tnt2.md)"
+    "why": "W-buffering in Z16 (a linear 1/w); the chip's float Z was worse (docs/nvidia.md)"
    },
    "rage": {
     "gate": false,

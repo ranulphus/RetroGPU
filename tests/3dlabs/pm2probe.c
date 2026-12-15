@@ -1,5 +1,5 @@
 /* pm2probe.c - PM2PROBE: the 3Dlabs Permedia 2's first step (PM0 of the SiS 6326 and Permedia 2 plan,
- * docs/permedia2.md). The card: bench E's Creative CT6610 (TI's TVP4020, PCI 104C:3D07, 4 MB SGRAM).
+ * docs/3dlabs.md). The card: bench E's Creative CT6610 (TI's TVP4020, PCI 104C:3D07, 4 MB SGRAM).
  *
  *   PM2PROBE [--out DIR]
  *

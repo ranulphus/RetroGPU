@@ -1,4 +1,4 @@
-/* backend.c - DOS-GL's drawing back end on the S3 ViRGE/DX and the Trio3D (backend.h; RetroGPU's docs/virge.md, V4,
+/* backend.c - DOS-GL's drawing back end on the S3 ViRGE/DX and the Trio3D (backend.h; RetroGPU's docs/s3.md, V4,
  * the plan of 2026-12-14 as revised): GL's drawing on the ViRGE device (hal/src/rg/s3.c) through the ViRGE layer's
  * 3D triangle (hal/src/s3/tri.c: the host's set-up of each triangle into the engine's registers). The Trio3D has
  * the same engine and takes the same calls.
@@ -25,7 +25,7 @@
  *   - environments: GL_REPLACE and GL_DECAL as the engine's DECAL (the texel), GL_MODULATE as its MODULATE, GL_ADD as
  *     its REFLECTION (the sum), GL_REPLACE of an alpha texture as MODULATE by its white texel; the texel blended by the
  *     vertex's alpha as MODULATE by a white vertex (the Trio3D's DECAL mixes the vertex's colour in then:
- *     docs/virge.md, Glide's case); GL_BLEND as MODULATE by an inverted copy (exact with a black environment colour);
+ *     docs/s3.md, Glide's case); GL_BLEND as MODULATE by an inverted copy (exact with a black environment colour);
  *   - blending: SRC_ALPHA, ONE_MINUS_SRC_ALPHA by the texel's alpha or the vertex's; ZERO, ONE (and a colour mask
  *     that writes nothing) as a depth-only draw, by the vertex's alpha 0; the lightmap pairs (ZERO, SRC_COLOR;
  *     DST_COLOR, ZERO; ZERO, ONE_MINUS_SRC_COLOR) by a black copy whose alpha is 1 - L or L, with the texel's alpha

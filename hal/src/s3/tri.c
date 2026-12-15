@@ -1,4 +1,4 @@
-/* tri.c - the ViRGE/DX's S3d engine, 3D triangles (docs/virge.md, V2): the
+/* tri.c - the ViRGE/DX's S3d engine, 3D triangles (docs/s3.md, V2): the
  * host's set-up of one triangle into the 3D triangle register group (data
  * book 15.4.5.2 and 19.4), Gouraud shaded with an optional Z test, drawn
  * as OpenGL rasterises: the pixels whose centres are inside, by the top-left
@@ -16,7 +16,7 @@
  * side 02 on the first line; its Y delta follows side 02 up a line.
  *
  * Textures (data book 15.4.8; the scales from 86Box's model, which bench C
- * checks: docs/virge.md). U and V are the texel position in the largest
+ * checks: docs/s3.md). U and V are the texel position in the largest
  * level, 2^(27 - s) to a texel (s: the mipmap size field), the engine taking
  * the texel from the integer part, wrapped, and its LINEAR weights from the
  * fraction, with no half-texel offset: so OpenGL's is put into the planes.
@@ -157,7 +157,7 @@ enum { A_R, A_G, A_B, A_A, A_Z, A_U, A_V, A_W, A_D, NATTR };
  * 2^wbits; the engine takes the texel position as U/W, so U is the position
  * times W over 2^7: U's fraction 2^(wbits - 7). Z along a line (TdZdX) has
  * 15 fractional bits, as the data book says. Bench C's ViRGE/DX settled both
- * (2026-11-19, docs/virge.md): 86Box's DX model had 2^11 and 16 bits.
+ * (2026-11-19, docs/s3.md): 86Box's DX model had 2^11 and 16 bits.
  * virge_tri_tune changes them for VTRI's sweeps. */
 static int persp_uw_shift = 7, z_dx_frac = 15;
 #define PERSP_UW_SHIFT persp_uw_shift
@@ -352,7 +352,7 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
     WR(VIRGE_3D_AS_RS, pair(fx7(clampd(grad[A_A][2], 0, 255.99)), fx7(clampd(grad[A_R][2], 0, 255.99))));
     /* (Z along a line: 16 fractional bits in 86Box's model, which starts each
      * line's Z at TZS << 1 and adds TdZdX to that; the data book says S16.15
-     * for TdZdX as for TZS and TdZdY. Bench C decides: docs/virge.md.) */
+     * for TdZdX as for TZS and TdZdY. Bench C decides: docs/s3.md.) */
     WR(VIRGE_3D_DZDX, (int32_t)floor(mga_ldexp(sx * grad[A_Z][0], z_dx_frac) + 0.5));
     WR(VIRGE_3D_DZDY, fx15(grad[A_Z][0] * dx02 - grad[A_Z][1]));
     WR(VIRGE_3D_ZS, fx15(clampd(grad[A_Z][2], 0, 65535.99)));

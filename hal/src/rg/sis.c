@@ -1,4 +1,4 @@
-/* sis.c - the SiS 6326 device (rg/device.h; docs/sis6326.md SI3): the SiS layer (hal/src/sis, libsis's
+/* sis.c - the SiS 6326 device (rg/device.h; docs/sis.md SI3): the SiS layer (hal/src/sis, libsis's
  * calls) behind the device table, on the ViRGE/DX device's model (hal/src/rg/s3.c): a PCI card, modes by the
  * BIOS, flips by the display start.
  *

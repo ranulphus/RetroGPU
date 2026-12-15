@@ -1,5 +1,5 @@
 /* rringp.c - RRINGP: whether the Rage 128's CCE fetches a bus-master ring (192BM) from its own VRAM, and at which
- * address (docs/rage128.md, R4's speed). Each try loads the microcode, starts 192BM with PM4_BUFFER_OFFSET at one
+ * address (docs/rage.md, R4's speed). Each try loads the microcode, starts 192BM with PM4_BUFFER_OFFSET at one
  * candidate address for a 64 KB ring at VRAM offset RING, writes NOPs and one type-0 packet (DP_BRUSH_FRGD_CLR = a
  * marker) into the ring through the framebuffer window, gives the chip the write index, and reads back the read
  * index, PM4_STAT, PM4_BUFFER_ADDR and the register. The tries: the VRAM offset itself; the same with bus mastering
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
             r128_wr(0x0A18, chunk | 7u << 21);
             /* X.org's R128DRIPciInit for AGP boards: the bus master's pointer, PM4 and other reads forced to PCI.
              * (The other ways tried, a ring at a VRAM offset among them, never fetched; the VRAM ones wedged the
-             * chip's bus mastering until a power cycle, so they're gone: docs/rage128.md.) */
+             * chip's bus mastering until a power cycle, so they're gone: docs/rage.md.) */
             r128_wr(0x0A18, chunk | 7u << 21);
             try_one("syspci", 0, 0x02000000u, 1, (volatile uint32_t *)(blk + (al - lin)));
             r128_wr(0x0A18, chunk);

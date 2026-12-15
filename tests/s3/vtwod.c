@@ -1,4 +1,4 @@
-/* vtwod.c - VTWOD: the ViRGE/DX layer's 2D drawing (docs/virge.md, V1),
+/* vtwod.c - VTWOD: the ViRGE/DX layer's 2D drawing (docs/s3.md, V1),
  * as TWODTEST checks the Matrox HAL's: at each depth (8 and 16 bits) it
  * draws with each primitive on the screen and on two surfaces off it, of
  * other pitches, draws the same with the software model (tests/hal/sw2d.c)

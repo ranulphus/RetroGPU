@@ -1,4 +1,4 @@
-/* tnt2.h - the Riva TNT2's register layer (docs/tnt2.md, T1): the NV4 family (the TNT and TNT2) found on PCI and
+/* tnt2.h - the Riva TNT2's register layer (docs/nvidia.md, T1): the NV4 family (the TNT and TNT2) found on PCI and
  * mapped, its graphics engine fed by a command ring in video memory, and its 2D operations. Calls mirror the
  * ViRGE/DX layer's (s3/virge.h) and the Matrox HAL's engine_* where they can. */
 #ifndef TNT2_TNT2_H
@@ -67,7 +67,7 @@ extern volatile uint8_t *tnt2_fb;       /* BAR1, once mapped */
                           : ((id) & 0x0FF0) == 0x0140 || ((id) & 0x0FF0) == 0x0390 ? 40 : 4)
 /* The memory's size (tnt2_map's): from the NV1x on, PFB 0x10020C in MB (nv_setup.c); the NV4's PFB_BOOT_0 as
  * nv_setup.c reads it: bit 8 set, a strap in bits 12-15, else a table by bits 0-1 (confirmed on the P3's M64: 32 MB,
- * docs/tnt2.md) */
+ * docs/nvidia.md) */
 #define TNT2_NV10_VRAM(pfb_20c)  ((pfb_20c) & 0xFFF00000u)
 #define TNT2_NV4_VRAM_STRAP(boot) (((((boot) >> 12) & 0x0F) * 2 + 2) << 20)
 #define TNT2_NV4_VRAM_MB         { 32, 4, 8, 16 }
@@ -345,7 +345,7 @@ void tnt2_ramp_off(void);                       /* ... and the RAMDAC as it was 
 /* 3D (T2, bring-up): the 3D surfaces and the textured triangle (classes 0x53 and 0x54) on subchannels 4 and 7.
  * Vertices are Direct3D's TLVERTEX: window x and y in pixels, z in [0, 1], 1/w, colour and specular as A8R8G8B8
  * (specular's top byte the fog factor), u and v. tnt2_3d_state takes the triangle object's words as the chip has
- * them (docs/tnt2.md): the texture's offset, FORMAT, FILTER, BLEND, CONTROL and the fog colour. tnt2_3d_trap:
+ * them (docs/nvidia.md): the texture's offset, FORMAT, FILTER, BLEND, CONTROL and the fog colour. tnt2_3d_trap:
  * PGRAPH's interrupt status (nonzero: a method trapped, and the engine waits), with the trapped method and data. */
 typedef struct {
     float sx, sy, sz, rhw;

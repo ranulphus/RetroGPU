@@ -1,4 +1,4 @@
-/* sisprobe.c - SISPROBE: the SiS 6326's first step (SI0, docs/sis6326.md; the research notes' §9 "S0" list and §11's
+/* sisprobe.c - SISPROBE: the SiS 6326's first step (SI0, docs/sis.md; the research notes' §9 "S0" list and §11's
  * 8 MB reads): find the chip on PCI and read, as the BIOS (or the program before) left them,
  *   - PCI configuration 00h-3Fh (no BAR sizing), the revision, subsystem, BARs, interrupt pin and capability list;
  *   - the video BIOS's name and the VBE mode in force (4F03);

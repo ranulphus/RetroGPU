@@ -1,4 +1,4 @@
-/* The Permedia 2 layer's 2D (hal/src/3dlabs/engine2d.c; docs/permedia2.md, PM1) against tests/hal/sw2d.c, on a model of
+/* The Permedia 2 layer's 2D (hal/src/3dlabs/engine2d.c; docs/3dlabs.md, PM1) against tests/hal/sw2d.c, on a model of
  * the rectangle primitive as the layer reads TI's and X.Org's descriptions: FBWindowBase + y x W + x in pixels (W
  * from FBReadMode's PP fields), FBSourceOffset the source's distance, a packed copy's rectangle in 32-bit words
  * clipped by PackedDataLimits to pixels, its source the destination's pixel + FBSourceOffset - the relative offset,

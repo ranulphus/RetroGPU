@@ -1,4 +1,4 @@
-/* backend.c - DOS-GL's drawing back end on the Riva TNT2 (backend.h; RetroGPU's docs/tnt2.md, T4): GL's drawing
+/* backend.c - DOS-GL's drawing back end on the Riva TNT2 (backend.h; RetroGPU's docs/nvidia.md, T4): GL's drawing
  * on the TNT2 device (hal/src/rg/nvidia.c) through the TNT2 layer's textured-triangle object (class 0x54).
  *
  * The chip sets triangles up itself from window-space vertices (Direct3D's TLVERTEX), so the work here is GL's:
@@ -26,14 +26,14 @@
 #include <string.h>
 
 /* NDC units either side: the clipper's planes beyond the viewport (x and y stay within +-2048 at 640 wide). 4.0 kept:
-   docs/tnt2.md's GLQuake runs barely moved with the resolution and gained with the band at 4 (the clipping it spares
+   docs/nvidia.md's GLQuake runs barely moved with the resolution and gained with the band at 4 (the clipping it spares
    the P3), so the TNT2's rasteriser seems not to walk what its 3D clip rejects - unlike the Permedia 2's, which walked
-   five screens a GLQuake frame at 4.0 (docs/permedia2.md, 2026-12-13). DGL_TNT2_GUARD=x (>= 1; 1.01: the viewport's
+   five screens a GLQuake frame at 4.0 (docs/3dlabs.md, 2026-12-13). DGL_TNT2_GUARD=x (>= 1; 1.01: the viewport's
    edges) for the A/B on the card. */
 static float guard_ndc = 4.0f;
 #define GUARD guard_ndc
 
-/* The chip's words (docs/tnt2.md). */
+/* The chip's words (docs/nvidia.md). */
 #define F_DMA_A      0x00000001u
 #define F_ORIGIN     0x000000A0u         /* zero- and first-order-hold origins at the texel's corner (Mesa's) */
 #define F_A1R5G5B5   0x00000200u
@@ -407,13 +407,13 @@ static ttex *tex_words(dgl_texture *t, uint32_t *off, uint32_t *format, uint32_t
         *off = x->off;
         *ss = t->wrap_s == GL_REPEAT, *st = t->wrap_t == GL_REPEAT;
         *format = x->format | wrap_of(t->wrap_s) << 24 | wrap_of(t->wrap_t) << 28 | (uint32_t)(mip ? x->levels : 1) << 12;
-        /* The level by footprint sums, rounded down after the bias: +4/8 gives OpenGL's nearest (docs/tnt2.md). */
+        /* The level by footprint sums, rounded down after the bias: +4/8 gives OpenGL's nearest (docs/nvidia.md). */
         *filter = mag << 28 | min << 24 | (mip ? 4u << 16 : 0u) | 0x1010u;
     }
     return x;
 }
 
-/* The multitexture object's combiners (docs/tnt2.md): each stage out = in0*in1 + in2*in3, an input a byte of
+/* The multitexture object's combiners (docs/nvidia.md): each stage out = in0*in1 + in2*in3, an input a byte of
  * (source << 2 | alpha << 1 | inverse): 1 zero, 2 the constant, 3 the vertex's colour, 4 the stage before, 5 and 6
  * the textures. */
 enum { CS_ZERO = 1, CS_CONST = 2, CS_PRIM = 3, CS_PREV = 4, CS_TEX0 = 5 };
@@ -585,7 +585,7 @@ static void validate(void)
         shift_s = t->wrap_s == GL_REPEAT, shift_t = t->wrap_t == GL_REPEAT;
         format = x->format | wrap_of(t->wrap_s) << 24 | wrap_of(t->wrap_t) << 28 |
                  (uint32_t)(mip ? x->levels : 1) << 12;
-        /* The level by footprint sums, rounded down after the bias: +4/8 gives OpenGL's nearest (docs/tnt2.md). */
+        /* The level by footprint sums, rounded down after the bias: +4/8 gives OpenGL's nearest (docs/nvidia.md). */
         filter = mag << 28 | min << 24 | (mip ? 4u << 16 : 0u) | 0x1010u;
         switch (e->mode) {
         case GL_MODULATE: blend |= TB_MODULATEALPHA; break;

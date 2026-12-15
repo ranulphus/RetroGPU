@@ -5,7 +5,7 @@
  * chosen when the runtime finds its card (mg_device_open) and kept in mg_be. The Matrox back end is the runtime's
  * own code, moved behind this table without changing a register write (glide/tools/conform/regcrc.py checks it);
  * other vendors' cards (the Riva TNT2, the ViRGE/DX) are back ends of their own beside it (the plan of 2026-11-19:
- * docs/tnt2.md T5, docs/virge.md V5). */
+ * docs/nvidia.md T5, docs/s3.md V5). */
 #ifndef MG_BACKEND_H
 #define MG_BACKEND_H
 #include "glide/entry.h"

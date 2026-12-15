@@ -1,5 +1,5 @@
 /* chip.c - the S3 ViRGE/DX: finding it on PCI, its registers and window,
- * and modes through its BIOS (docs/virge.md, V1). The BIOS may be VBE 1.2,
+ * and modes through its BIOS (docs/s3.md, V1). The BIOS may be VBE 1.2,
  * with no linear framebuffer: the mode is set by the BIOS, then the chip's
  * linear address window (CR58) and new MMIO (CR53) are opened here, at the
  * PCI BAR (data book sections 15.1.2 and 15.2.2). */

@@ -134,13 +134,13 @@ build/djgpp/MATHBNCH.EXE: tests/hal/mathbnch.c hal/src/x87math.c hal/include/mga
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ tests/hal/mathbnch.c hal/src/x87math.c tests/shim/hx.c build/djgpp/libmgahal.a -lm
-# The S3 ViRGE/DX (docs/virge.md): its register layer as a library of its own (hal/src/s3, not part of the
+# The S3 ViRGE/DX (docs/s3.md): its register layer as a library of its own (hal/src/s3, not part of the
 # Matrox HAL's), VPROBE (PCI, IDs, the BIOS's modes, the linear window) and VTWOD (its 2D against sw2d.c).
 S3_SRCS := hal/src/s3/chip.c hal/src/s3/engine2d.c hal/src/s3/cursor.c hal/src/s3/tri.c hal/src/x87math.c
 build/djgpp/libs3.a: $(S3_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# The ATI Rage 128 (docs/rage128.md): its register layer, a library of its own as the ViRGE's and the TNT2's are.
+# The ATI Rage 128 (docs/rage.md): its register layer, a library of its own as the ViRGE's and the TNT2's are.
 RAGE_SRCS := hal/src/rage/chip.c hal/src/rage/engine2d.c hal/src/rage/cursor.c hal/src/rage/cce.c hal/src/rage/tri.c \
              hal/src/rage/cce_ucode.c
 build/djgpp/librage.a: $(RAGE_SRCS:%.c=build/djgpp/%.o)
@@ -153,7 +153,7 @@ RADEON_SRCS := hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cu
 build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# The Riva TNT2 (docs/tnt2.md): its register layer, a library of its own as the ViRGE's is.
+# The Riva TNT2 (docs/nvidia.md): its register layer, a library of its own as the ViRGE's is.
 NVIDIA_SRCS := hal/src/nvidia/tnt2.c hal/src/nvidia/rankine.c hal/src/nvidia/rkfprog.c hal/src/nvidia/ctxnv40.c
 # The NV40 context tables, nouveau's generator's output (tools/nv40ctx: `make nv40ctx` after changing it; the host
 # test test_nv40ctx compares them with the generator). Chipsets: 0x43, the GeForce 6200 (docs/nv40.md).
@@ -167,7 +167,7 @@ nv40ctx:
 build/djgpp/libnvidia.a: $(NVIDIA_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# RetroGPU's device level (hal/include/rg, gl/docs/b1.md; docs/virge.md V3): the devices behind one table, the
+# RetroGPU's device level (hal/include/rg, gl/docs/b1.md; docs/s3.md V3): the devices behind one table, the
 # Matrox one on the HAL, the ViRGE/DX's on its layer and the memory one (gl/docs/b2.md); RGDEV drives them through
 # the table alone.
 RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/s3.c hal/src/rg/mem.c \
@@ -202,7 +202,7 @@ DJ_SRC_SCOMB := tests/savage/scomb.c build/djgpp/libsavage.a
 DJ_SRC_SBLEND := tests/savage/sblend.c build/djgpp/libsavage.a
 DJ_SRC_SPERF := tests/savage/sperf.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
-# The 3Dlabs Permedia 2 (docs/permedia2.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
+# The 3Dlabs Permedia 2 (docs/3dlabs.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
 # control, memory and video registers, the RAMDAC, SR05/GR09, the VBE modes and the video BIOS (reads only).
 DJ_SRC_PM2PROBE := tests/3dlabs/pm2probe.c
 # PM1: its register layer as a library of its own (the Savage4's shape): the FIFO and the Sync, the modes it sets
@@ -229,7 +229,7 @@ DJ_SRC_PM2FILL := tests/3dlabs/pm2fill.c build/djgpp/lib3dlabs.a
 # an input DMA transfer held at SuspendUntilFrameBlank with the timing generator off (text mode, or 640x480 with
 # VideoControl's enable cleared), DMACount left not 0; GLOS's system VM, then glos kill.
 DJ_SRC_PM2STALL := tests/3dlabs/pm2stall.c build/djgpp/lib3dlabs.a
-# The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
+# The SiS 6326 (docs/sis.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
 DJ_SRC_SISPROBE := tests/sis/sisprobe.c
 # SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor),
@@ -251,7 +251,7 @@ DJ_SRC_SISMMIO := tests/sis/sismmio.c tests/sis/sisrun.c build/djgpp/libsis.a
 # and STRI, which are the Savage4's.
 DJ_SRC_SISTRI0 := tests/sis/sistri0.c tests/sis/sisref.c tests/sis/sisrun.c build/djgpp/libsis.a
 DJ_SRC_SISTRI := tests/sis/sistri.c tests/sis/sisref.c tests/sis/sisrun.c build/djgpp/libsis.a
-# SISRESET: an engine found stuck (docs/sis6326.md, "The stuck engine"): its state read, recover.c's steps tried in
+# SISRESET: an engine found stuck (docs/sis.md, "The stuck engine"): its state read, recover.c's steps tried in
 # turn until it reads idle, each logged; everything else put back as found.
 DJ_SRC_SISRESET := tests/sis/sisreset.c tests/sis/sisrun.c build/djgpp/libsis.a
 # SISWC (SI6): the CPU's writes to the card's memory timed and checked, for GLOS's write-combining setting (VWC's twin)
@@ -270,7 +270,7 @@ GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLI
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
 	  [ $$n -gt 0 ] || exit 1; done
-# The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
+# The Riva TNT2 (docs/nvidia.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/nvidia/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
 DJ_SRC_NPRAMIN := tests/nvidia/npramin.c
@@ -307,7 +307,7 @@ DJ_SRC_NTRI := tests/nvidia/ntri.c build/djgpp/libnvidia.a
 DJ_SRC_NTRI32 := tests/nvidia/ntri32.c build/djgpp/libnvidia.a
 DJ_SRC_NSHOW := tests/nvidia/nshow.c build/djgpp/libnvidia.a
 DJ_SRC_STEAL := tests/nvidia/steal.c
-# The ATI Rage 128 Pro (docs/rage128.md): RPROBE (R0: PCI and AGP, the configuration, memory, CRTC and engine
+# The ATI Rage 128 Pro (docs/rage.md): RPROBE (R0: PCI and AGP, the configuration, memory, CRTC and engine
 # registers, the PLLs, the video BIOS's PLL table, the BIOS's modes; reads only, but for the clock index, put back).
 DJ_SRC_RPROBE := tests/rage/rprobe.c
 # The ATI Radeon 7000 / VE (docs/radeon.md): DPROBE (RD0: PCI and AGP, the configuration, memory, CRTC, engine and

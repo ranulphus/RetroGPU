@@ -1,4 +1,4 @@
-/* engine2d.c - the Permedia 2's 2D drawing (docs/permedia2.md, PM1): no 2D engine of its own, so every operation is
+/* engine2d.c - the Permedia 2's 2D drawing (docs/3dlabs.md, PM1): no 2D engine of its own, so every operation is
  * a rectangle through the one pipeline (TI's Programmer's Reference: the rectangle primitive, IncreaseX/IncreaseY
  * for overlapping copies), with the ViRGE layer's meaning (s3/virge.h) so the device and the tests treat the
  * cards alike. Sequences from X.Org's xf86-video-glint 1.2.9 (pm2_accel.c: Permedia2InitializeEngine, the block

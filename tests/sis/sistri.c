@@ -1,4 +1,4 @@
-/* sistri.c - SISTRI: the SiS 6326's 3D engine against OpenGL's rules (docs/sis6326.md, SI2; VTRI's scenes,
+/* sistri.c - SISTRI: the SiS 6326's 3D engine against OpenGL's rules (docs/sis.md, SI2; VTRI's scenes,
  * tests/s3/vtri.c, with its reference carried to the 6326 in sisref.c). At 640x480 in 16-bit colour (565; 555
  * with "15"), into the screen, with the Z buffer at 5 MB and the textures at 6 MB (the upper 4 MB, through the 8 MB
  * window: whether the 3D engine reaches it is the open question; "low" puts them at 1 MB and 2 MB). Each case:
@@ -1053,7 +1053,7 @@ static void mipdiag(void)
     sis_3d_texture(NULL);
 }
 
-/* ---- qdiag: which queue discipline draws small triangles right (docs/sis6326.md "The queue"). d8c5618's qdiag on
+/* ---- qdiag: which queue discipline draws small triangles right (docs/sis.md "The queue"). d8c5618's qdiag on
  * the P3: with the Turbo Queue on, every discipline letting more than about 64 units into it lost whole triangles,
  * textured or not; with it off, polling the engine's FIFO was right every time and the fastest (the layer's default
  * since). Each discipline draws three kinds of screen: "mip" (mip-nn's 384 small textured triangles), "states" (the
@@ -1550,7 +1550,7 @@ static void heapcheck(void)
     sis_3d_tex_written();
 }
 
-/* ---- clearmix: clears between frames of 3D drawing, the way DOS-GL's back end draws (docs/sis6326.md, "The
+/* ---- clearmix: clears between frames of 3D drawing, the way DOS-GL's back end draws (docs/sis.md, "The
  * stuck engine"). GLBENCH on b35c811 left 8284 D31 stuck ("Enhanced Color Expansion Busy") within two frames: its
  * last command a 2D fill of the depth buffer at 12C000h after 3D drawing. Here the device's layout (colour A at 0,
  * B at 96000h, Z16 at 12C000h, pitch 1280) and, each frame: the clear (by the 2D engine's fills or the 3D engine's

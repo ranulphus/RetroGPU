@@ -147,7 +147,7 @@ if [ "$tier" = merge ]; then
     pstep loopa-selftest     tools/dev make -s loopa-selftest
     pstep loopa-selftest-ext tools/dev make -s loopa-selftest-ext
     pstep loopa-twodtest     tools/dev make -s loopa-twodtest
-    # The S3 ViRGE/DX's layer (docs/virge.md): its probe, and its 2D, cursor and display start on both boards.
+    # The S3 ViRGE/DX's layer (docs/s3.md): its probe, and its 2D, cursor and display start on both boards.
     pstep s3-vprobe          loopa_pass regress-vprobe --machine 486dx4 --card virge --exe build/djgpp/VPROBE.EXE --idle 90 --timeout 400
     pstep s3-vtwod-486       loopa_pass regress-vtwod-486 --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
     pstep s3-vtwod-p2        loopa_pass regress-vtwod-p2 --machine bf6 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900

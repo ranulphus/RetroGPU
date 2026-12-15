@@ -1,4 +1,4 @@
-/* pm2twod.c - PM2TWOD: the 3Dlabs Permedia 2 layer's 2D drawing through the rectangle primitive (docs/permedia2.md,
+/* pm2twod.c - PM2TWOD: the 3Dlabs Permedia 2 layer's 2D drawing through the rectangle primitive (docs/3dlabs.md,
  * PM1; STWOD's twin, tests/savage/stwod.c): at each depth it draws with each primitive on the screen (640x480) and on
  * three surfaces off it, draws the same with the software model (tests/hal/sw2d.c) in a copy of video memory, and
  * compares the two byte for byte. Every buffer's width is one of TI's table's: the screen 640, s1 and s3 320 (copies

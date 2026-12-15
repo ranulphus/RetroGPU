@@ -1,5 +1,5 @@
 /* siswc.c - SISWC: what the CPU's writes to the SiS 6326's video memory cost, and whether what must hold with
- * write-combining on does (docs/sis6326.md, SI6), VWC's and DWC's twin for GLOS's write-combining setting: run once as
+ * write-combining on does (docs/sis.md, SI6), VWC's and DWC's twin for GLOS's write-combining setting: run once as
  * GLOS has the range and once after `MTRR LFB ON`.
  *
  *   SISWC

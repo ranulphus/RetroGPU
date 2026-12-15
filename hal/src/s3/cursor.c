@@ -1,4 +1,4 @@
-/* cursor.c - the ViRGE/DX's hardware cursor and display start (docs/virge.md,
+/* cursor.c - the ViRGE/DX's hardware cursor and display start (docs/s3.md,
  * V1; data book 15.5 and section 18), with the Matrox HAL's calls' meaning
  * (cursor_* and crtc_set_start in mga/hal.h). The cursor is 64 x 64, its AND
  * and XOR masks word-interleaved in VRAM on a 1 KB boundary, in the Windows
@@ -139,7 +139,7 @@ MGA_COLD int virge_set_start(uint32_t byte_off)
  * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
  * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
  * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
- * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
+ * garbled every few frames with it, so it is gone: the TNT2's order (docs/nvidia.md), nothing before the write. */
 MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
 {
     if (virge_set_start(byte_off) != 0)

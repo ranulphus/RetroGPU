@@ -1,4 +1,4 @@
-/* cursor.c - the Rage 128's hardware cursor (docs/rage128.md, R1), as X.org's xf86-video-r128 drives it
+/* cursor.c - the Rage 128's hardware cursor (docs/rage.md, R1), as X.org's xf86-video-r128 drives it
  * (r128_cursor.c, MIT): 64 x 64 at 2 bits a pixel, each row 8 bytes of the AND mask then 8 of the XOR mask, the
  * leftmost pixel in bit 7 (the flags SOURCE_MASK_INTERLEAVE_64, BIT_ORDER_MSBFIRST: Windows' AND/XOR meaning);
  * true-colour CUR_CLR0/1; a position off the top or the left made by the offset registers and the image's start. */

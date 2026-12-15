@@ -1,6 +1,6 @@
 /* dma.c - the Permedia 2's input DMA: the graphics registers' writes collected in a buffer in the PC's memory and
  * fetched by the chip (TI PRM 3.2.4: DMAAddress, then DMACount starts a transfer of under 64 K words into the FIFO, the
- * FIFO's room waited for by the chip itself; one transfer at a time, DMACount 0 when it is done). docs/permedia2.md,
+ * FIFO's room waited for by the chip itself; one transfer at a time, DMACount 0 when it is done). docs/3dlabs.md,
  * "DMA".
  *
  * Why: with the 256-word FIFO the host and the chip overlap by a few triangles, so a frame took their times added

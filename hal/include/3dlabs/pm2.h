@@ -1,4 +1,4 @@
-/* pm2.h - RetroGPU's 3Dlabs Permedia 2 register layer (docs/permedia2.md; the SiS 6326 and Permedia 2 plan's PM1):
+/* pm2.h - RetroGPU's 3Dlabs Permedia 2 register layer (docs/3dlabs.md; the SiS 6326 and Permedia 2 plan's PM1):
  * finding and mapping the chip (bench E's Creative CT6610, TI's TVP4020), the input FIFO and the Sync, modes the
  * layer sets itself (the BIOS's VBE has only 640x400 and 640x480 at 8 bits, banked: PM0), the display start, 2D
  * through the one pipeline's rectangle primitive, and the RAMDAC's cursor. Sequences from X.Org's xf86-video-glint
@@ -125,7 +125,7 @@ void    pm2_sr_write(uint8_t index, uint8_t value);
 uint8_t pm2_gr_read(uint8_t index);
 void    pm2_gr_write(uint8_t index, uint8_t value);
 
-/* ---- wait.c: the bounded waits' clock (the SiS 6326 lane's lesson, docs/sis6326.md, 2026-12-11). Under GLOS each
+/* ---- wait.c: the bounded waits' clock (the SiS 6326 lane's lesson, docs/sis.md, 2026-12-11). Under GLOS each
    sys_time_us (DJGPP's uclock: PIT port reads between cli and sti, each trapped) costs tens of microseconds, and its
    time can leap when the timer ticks GLOS held back during a BIOS call arrive at once. So a wait polls 256 times
    before it reads the clock, then reads it every 64 polls, and gives up only when the clock says the time is over
@@ -150,7 +150,7 @@ extern unsigned pm2_sync_extra;     /* words other than the Sync tag the last pm
 extern int pm2_quiet;               /* nothing written to the FIFO since the last pm2_sync came back (the engine idle) */
 uint32_t pm2_error_flags(int clear);/* ErrorFlags (bit 0: a write to a full FIFO), cleared if asked */
 uint32_t pm2_gp_read(uint32_t reg); /* a graphics register after a Sync; 0xDEADDEAD if the Sync failed */
-/* Frame fences (the device's async swap: docs/permedia2.md, "The async swap"). Each swap's serial goes into the stream
+/* Frame fences (the device's async swap: docs/3dlabs.md, "The async swap"). Each swap's serial goes into the stream
    after its queued flip (pm2_3d_fence), and the host reads the slot in video memory, never the output FIFO. issue:
    the next serial, its swap's time kept. extend: the slot's raw read (16 or 32 bits) to the serial it means; one ahead
    of the issued or behind the seen is junk (the done kept). advance: done moved on to d (forward only, the issued at
@@ -237,7 +237,7 @@ int  pm2_soft_reset(void);
 /* (soft resets so far; the reset keeps the display's registers - VClkCtl, ChipConfig, FIFODiscon, the apertures and
    the timing generator, VideoControl last - and writes BypassWriteMask all ones, as the mode set) */
 extern uint32_t pm2_soft_resets;
-/* The input DMA (dma.c; docs/permedia2.md "DMA"): start - a buffer of kb KB (16-256, halved until DOS memory has it)
+/* The input DMA (dma.c; docs/3dlabs.md "DMA"): start - a buffer of kb KB (16-256, halved until DOS memory has it)
    locked, bus mastering on; the size in KB, or -1 and *why (VDS present unless force: a GLOS machine's frames can be
    taken back). From then on the graphics registers' writes go through it. stop - what waits sent and done, the
    buffer given back, bus mastering as found (pm2_text_mode does it first). flush - what waits sent (wait: and done).
@@ -348,7 +348,7 @@ int  pm2_in_mode(void);
 const struct pm2_mode *pm2_current(void);
 const struct pm2_state *pm2_found(void);
 /* After pm2_text_mode: how many restored registers read back other than found (the first few named in why). What
-   can't be compared is left out, each for its reason (docs/permedia2.md, "The restore's check"): pixel clock A
+   can't be compared is left out, each for its reason (docs/3dlabs.md, "The restore's check"): pixel clock A
    (write-only: TI's HRM, and it reads 0 on bench E), its PLL's lock checked instead; the RAMDAC's misc control bit 0
    until the unblank, checked after it. */
 int  pm2_restore_mismatches(char *why, int n);

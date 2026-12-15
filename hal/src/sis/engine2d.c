@@ -1,4 +1,4 @@
-/* engine2d.c - the SiS 6326's 2D engine (docs/sis6326.md, SI1), with the ViRGE layer's calls' meaning
+/* engine2d.c - the SiS 6326's 2D engine (docs/sis.md, SI1), with the ViRGE layer's calls' meaning
  * (s3/virge.h's engine2d part) so the device and the tests treat both alike: a target in the low 4 MB, a clip
  * (inclusive-exclusive) applied here exactly before anything is sent (the engine's own clip needs SR27's logical
  * width, and its inside/outside bit is read two ways by the sources), fills, copies (overlapping, in all four

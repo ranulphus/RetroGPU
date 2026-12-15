@@ -1,4 +1,4 @@
-/* tri.c - the Permedia 2's 3D by register writes (3dlabs/tri.h; docs/permedia2.md, PM2). Every register and bit here is
+/* tri.c - the Permedia 2's 3D by register writes (3dlabs/tri.h; docs/3dlabs.md, PM2). Every register and bit here is
  * from TI's TVP4020 Programmer's Reference (private: facts only; its section beside each), GLINT's encodings in
  * Mesa's gamma driver (MIT) for the blend factors, and X.Org's xf86-video-glint 1.2.9 (MIT/X11) for the colour
  * formats' words (its Xv DitherMode and AlphaBlendMode for 5:6:5). No open driver drives this chip's 3D.

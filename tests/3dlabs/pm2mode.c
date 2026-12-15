@@ -1,4 +1,4 @@
-/* pm2mode.c - PM2MODE: one mode on the 3Dlabs Permedia 2, set by the layer itself (docs/permedia2.md, PM1; bench E's
+/* pm2mode.c - PM2MODE: one mode on the 3Dlabs Permedia 2, set by the layer itself (docs/3dlabs.md, PM1; bench E's
  * BIOS has no linear modes), for the owner to watch: colour bars and a 1-pixel white border drawn by the CPU through
  * the frame buffer aperture, held for a few seconds, then everything put back and the text mode restored.
  *

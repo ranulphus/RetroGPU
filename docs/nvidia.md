@@ -1,6 +1,8 @@
 # The Riva TNT2: a plan
 
-**The layer's families since** (`hal/src/tnt2`, `tnt2.arch`): 4 the NV4/NV5 (this page), 10 the NV1x (docs/nv10.md),
+*The `nvidia` family since the owner's rename of 2026-12-15 (`tnt2` before it; `docs/families.md`). The names below are those of their time; where a person types an old one (`DGL_DEVICE`, a card class) it still works.*
+
+**The layer's families since** (`hal/src/nvidia`, `tnt2.arch`): 4 the NV4/NV5 (this page), 10 the NV1x (docs/nv10.md),
 30 the NV34 (docs/nv30.md: Rankine), 40 the NV43 (docs/nv40.md: Curie, 2026-12-02: the context program, the 2D
 objects linked by method, the GeForce 6200 in p4cuda).
 
@@ -11,7 +13,7 @@ cursor and display start read back as written and look right on the screen (T1 d
 pass on the card at 16 bits, NTRI32 at 32. T3's device passes RGDEV. T4: DOS-GL draws on the TNT2 and passes its whole
 conformance suite on the P3.**
 
-The owner's order of 2026-11-12 (`gl/docs/backends.md`): the S3 ViRGE/DX first (`docs/virge.md`), then the Riva
+The owner's order of 2026-11-12 (`gl/docs/backends.md`): the S3 ViRGE/DX first (`docs/s3.md`), then the Riva
 TNT2, then ATI's Rage 128 Pro, then perhaps the Radeon 7000 VE. Each card gets a plan of its own before its work
 starts: the references and their licences, the emulator's part, the tests, the PRD amendments. This is the TNT2's.
 
@@ -71,7 +73,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
 
 ## T1 so far (the P3, 2026-11-19)
 
-- **The register layer** (`hal/include/tnt2/tnt2.h`, `hal/src/tnt2/tnt2.c`, built as `libtnt2.a`): the chip found and
+- **The register layer** (`hal/include/nvidia/tnt2.h`, `hal/src/nvidia/tnt2.c`, built as `libnvidia.a`): the chip found and
   mapped (memory size from `PFB_BOOT_0`); `tnt2_accel_init` sets up the units, instance memory (the hash table and
   the eight objects), PGRAPH and PFIFO as `nv_hw.c` does for an NV4 with no display state (the BIOS's mode stays),
   and starts the command ring (32 KB at the top of video memory, less 128 KB, as the reference). Fill and
@@ -81,7 +83,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
 - **The timer:** `nv_hw.c` writes PTIMER through a dword pointer without dividing the offsets by 4 (so at 0x9800,
   0x9840, 0x9500, 0x9400); the layer writes the NV4's timer registers those values fit (0x9200, 0x9210, 0x9140,
   0x9100).
-- **`NTWOD`** (`tests/tnt2/ntwod.c`, against `tests/hal/sw2d.c`): at 16 and 8 bits (BIOS modes 111h and 101h), clear,
+- **`NTWOD`** (`tests/nvidia/ntwod.c`, against `tests/hal/sw2d.c`): at 16 and 8 bits (BIOS modes 111h and 101h), clear,
   fills, fills in random clips, copies (overlapping too), copies on a surface off the screen of another pitch, and a
   mixed run: all byte for byte the same as the software model on the P3's M64.
 - **Then the rest of the 2D** (as `nv_xaa.c`):
@@ -124,7 +126,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
   slots 8 and 9; the surfaces' offsets, format (R5G6B5 or X8R8G8B8, pitch-linear) and pitch; the triangle's state
   block (the texture, BLEND, CONTROL, fog colour); vertices as Direct3D's TLVERTEX into slots 0-2 and DRAWPRIMITIVE
   0x102; untextured drawing through a 1x1 white texel modulated (Mesa's way).
-- **`NTRI0`** (`tests/tnt2/ntri0.c`): one Gouraud triangle at 640x480x16: nothing trapped, its coverage exactly
+- **`NTRI0`** (`tests/nvidia/ntri0.c`): one Gouraud triangle at 640x480x16: nothing trapped, its coverage exactly
   OpenGL's (58,057 pixels, none outside, none missing) and the corners' colours right, at the first attempt.
 - **Textures:** `tnt2_tex_load` stores a texture's levels swizzled from the CPU (Mesa's layout: x and y bits
   interleaved up to the shorter side, the longer side's high bits above; levels one after another). `NTRI0`'s
@@ -139,7 +141,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
   (a triangle sent without it trapped: METHOD_CNT, INVALID_STATE at its first vertex), which is why Mesa sends it
   before every run of triangles. The layer keeps the 3D target and state and sends both again before the next
   triangle when 2D has run in between.
-- **`NTRI`** (`tests/tnt2/ntri.c`): VTRI's scenes and OpenGL reference, at R5G6B5 with Direct3D's texture
+- **`NTRI`** (`tests/nvidia/ntri.c`): VTRI's scenes and OpenGL reference, at R5G6B5 with Direct3D's texture
   environments (DECAL: the texel's colour and alpha; MODULATEALPHA: the products). **The chip sets triangles up
   from x and y in 1/16 pixel:** with vertices rounded to 1/16 (or coarser) for both, coverage and colours are exact;
   at 1/32 the edges differ (the reference rounds them so, `snap=4`, the default).
@@ -160,7 +162,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
 
 ## T3 so far (the P3, 2026-11-19)
 
-- **The TNT2 device** (`hal/src/rg/tnt2.c`, on the layer, as the ViRGE/DX's `rg/virge.c`): the BIOS's VBE modes
+- **The TNT2 device** (`hal/src/rg/nvidia.c`, on the layer, as the ViRGE/DX's `rg/s3.c`): the BIOS's VBE modes
   with a linear framebuffer in 16 (R5G6B5 only) and 32 bits; colour buffers A and B, the depth buffer at the
   colour's width (Z16 with 16-bit colour, Z24S8 with 32) and pitch, each 4 KB aligned, the rest below the layer's top
   128 KB for drawing; the engine set up after the mode set; swaps by the display start in the vertical blank; the
@@ -175,7 +177,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
 
 ## T4 so far (the P3, 2026-11-19)
 
-- **DOS-GL's TNT2 drawing back end** (`gl/src/backend/tnt2/backend.c`): on the P3 DOS-GL now draws on the TNT2
+- **DOS-GL's TNT2 drawing back end** (`gl/src/backend/riva/backend.c`): on the P3 DOS-GL now draws on the TNT2
   device instead of the VBE device's software renderer. GL's clip-space vertices are clipped (the shared clipper,
   a guard band of 2), projected, culled and offset as the software back end does, then handed to the chip as
   TLVERTEX (it sets triangles up itself); flat shading gives every vertex the provoking one's colour.
@@ -219,7 +221,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
   documented figure; GLQuake's frames with ~2,000 rectangles a second written so show no stale texels) or everything
   is done. Each draw marks its textures;
   a rectangle written into a texture in place (`tnt2_tex_sub_rgba8`) waits for its mark first.
-- **Conformance on the P3** (`CARD=tnt2 make conform-bench PC=bench-p3`, OSMesa's references, the default
+- **Conformance on the P3** (`CARD=riva make conform-bench PC=bench-p3`, OSMesa's references, the default
   tolerances): the first run passed 31 of 35; then four fixes: a clipped polygon's area over all its vertices (t35:
   a quad clipped to the guard band had its first three vertices on one line and was dropped), the whole-period
   shift (t14: 30,000 periods along), palettes (t19), the fog split (t10). **Then the whole suite passes: all 33 tests
@@ -251,7 +253,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
   whole frame at 152.7: 2,950 on the 451 MHz P3), GL's transform 975 (~300 cycles a vertex), the back end's
   projection ~1,000 (~300 a vertex), validation 570 (~1,000 a begin: GLQuake sets the texture environment twice a
   surface), texture work ~800, setup 290, the swap 200. With the texture cache emptied after each rectangle (below):
-  75.8 and 94.2 with `-mtex`. **`STEAL`** (`tests/tnt2/steal.c`: a tight loop on the time-stamp counter, gaps over
+  75.8 and 94.2 with `-mtex`. **`STEAL`** (`tests/nvidia/steal.c`: a tight loop on the time-stamp counter, gaps over
   400 cycles summed) under GLOS on the P3: 1.1% of the CPU lost (GLOS's 1 kHz tick, ~4,800 cycles each), so the
   game's time is the game's own.
 - **SDL programs on the P3** (DOSBench's tests, full screen): Fifth Wheel's FW1 at **167.7 fps** (2,969 frames, median
@@ -267,7 +269,7 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
 
 - **The seam first** (`glide/docs/backend.md`): the Glide runtime's Matrox code moved behind a back-end table
   (`glide/src/backend`), checked by register CRCs and frames identical on four Matrox cards and both replays.
-- **The TNT2's Glide back end** (`glide/src/backend/tnt2/tnt2.c`), in the same `GLIDE2X.OVL` (the TNT2 device and
+- **The TNT2's Glide back end** (`glide/src/backend/riva/tnt2.c`), in the same `GLIDE2X.OVL` (the TNT2 device and
   layer now build with Open Watcom too: `HAL_OW_RG`):
   - The window through the TNT2 device at a **1024-pixel pitch**, the Voodoo's 2048-byte stride that Glide games
     assume (`rg_open.pitch_px`: VBE 4F06, else the CRTC's offset CR13/CR19); double buffered, Z16.
@@ -355,7 +357,7 @@ again (B0's rule).
 | **T0** | `NPROBE.EXE`: PCI IDs and BARs, the chip's ID (PMC), memory size and bus width (PFB), the BIOS's VBE modes and its linear window. Read-only | The P3's card described in this doc |
 | **T1** | The register layer: chip enable, PFIFO and PGRAPH set-up, instance memory and RAMHT, one channel by programmed I/O, the engine's idle wait, mode set by the BIOS, display start (page flips), the 2D objects (fill, blit, image from the CPU, mono expansion), the cursor. `NTWOD` against `tests/hal/sw2d.c` | `NTWOD` pixel-exact on the P3 |
 | **T2** | 3D: the 3D surfaces, the DX5 textured triangle (then DX6's two textures), texture upload (swizzled) in the chip's formats, Z clear. `NTRI` draws the conformance scenes' triangles straight through it against OpenGL's rules (as `VTRI` does) | `NTRI` within DOS-GL's conformance tolerances (D16) on the P3 |
-| **T3** | The TNT2 device on B1's interface | `DGL_DEVICE=tnt2` opens, clears and presents; GLOS's desktop on it (with GLOS's session) |
+| **T3** | The TNT2 device on B1's interface | `DGL_DEVICE=nvidia` opens, clears and presents; GLOS's desktop on it (with GLOS's session) |
 | **T4** | GL's TNT2 back end: state, textures, triangles, the gaps listed (the software renderer, B2, for what the chip can't do) | DOS-GL's conformance on the P3 against OSMesa; GLOS's screensavers; Fifth Wheel and the ports on the P3 |
 | **T5** | Glide's TNT2 back end (the owner wants it, as V5 for the ViRGE) | The Glide conformance suite with any approximations listed; GTA and Screamer Rally replays with stated tolerances |
 | **T6** | Docs and the PRDs | The owner's review |

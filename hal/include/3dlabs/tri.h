@@ -1,4 +1,4 @@
-/* tri.h - the Permedia 2 layer's 3D (docs/permedia2.md, PM2; the SiS 6326 and Permedia 2 plan's PM2 row): triangles
+/* tri.h - the Permedia 2 layer's 3D (docs/3dlabs.md, PM2; the SiS 6326 and Permedia 2 plan's PM2 row): triangles
  * through the Delta unit's float vertex stores (it sorts the vertices, culls by the sign of the area and computes
  * every unit's start and gradients itself: TI's Programmer's Reference 5.2), the localbuffer (Z16, or Z15 and a
  * one-bit stencil in bit 15), the texture units (no mipmaps: one map a triangle; NEAREST or LINEAR for both

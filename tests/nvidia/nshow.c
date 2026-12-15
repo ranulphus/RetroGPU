@@ -1,4 +1,4 @@
-/* nshow.c - NSHOW: the Riva TNT2's cursor and page flips for a person to look at (docs/tnt2.md: no screen capture
+/* nshow.c - NSHOW: the Riva TNT2's cursor and page flips for a person to look at (docs/nvidia.md: no screen capture
  * on the P3). At 640x480x16, two pages shown in turn every 2 seconds (page A red with a white square top left, page B
  * blue with a white square bottom right, by the display start in the vertical blank), and the hardware cursor, an
  * arrow, circling the screen; after SECS/2 seconds the cursor's colours change (white with a black border, then

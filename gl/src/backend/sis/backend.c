@@ -1,4 +1,4 @@
-/* backend.c - DOS-GL's drawing back end on the SiS 6326 (backend.h; RetroGPU's docs/sis6326.md, the SiS 6326 and
+/* backend.c - DOS-GL's drawing back end on the SiS 6326 (backend.h; RetroGPU's docs/sis.md, the SiS 6326 and
  * Permedia 2 plan's SI4): GL's drawing on the SiS 6326 device (hal/src/rg/sis.c) through the SiS layer's 3D
  * engine (hal/src/sis/tri.c: float vertices into the chip's three slots, the engine's FIFO polled).
  *
@@ -889,7 +889,7 @@ static int tb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
 
 /* SI6's experiments, by the environment, said when set: DGL_SIS6326_QM=poll|drain|sync (the 3D queue's discipline:
  * sis6326.h; sync times the chip's own share of a frame), DGL_SIS6326_QLIMIT=N (units in flight), DGL_SIS6326_TQ=1
- * (the Turbo Queue on for 3D: it loses triangles on the P3, docs/sis6326.md SI6) with DGL_SIS6326_TQCFG */
+ * (the Turbo Queue on for 3D: it loses triangles on the P3, docs/sis.md SI6) with DGL_SIS6326_TQCFG */
 static void experiments(void)
 {
     static int done;

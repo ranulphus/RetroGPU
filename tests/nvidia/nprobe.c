@@ -1,4 +1,4 @@
-/* nprobe.c - the Riva TNT2's step T0 (docs/tnt2.md): find the chip on PCI, read its windows, its ID, memory,
+/* nprobe.c - the Riva TNT2's step T0 (docs/nvidia.md): find the chip on PCI, read its windows, its ID, memory,
  * straps and clock registers through BAR0 (reads only: nothing is written to the chip), and list every VBE mode
  * its BIOS offers (NPROBE-MODE lines, unfiltered).
  *

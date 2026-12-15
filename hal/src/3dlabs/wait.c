@@ -1,5 +1,5 @@
-/* wait.c - the Permedia 2 layer's bounded waits' clock (pm2.h; docs/permedia2.md, "The waits"). The SiS 6326 lane
- * found (docs/sis6326.md, 2026-12-11) that a wait reading the clock after every poll is slow under GLOS (each
+/* wait.c - the Permedia 2 layer's bounded waits' clock (pm2.h; docs/3dlabs.md, "The waits"). The SiS 6326 lane
+ * found (docs/sis.md, 2026-12-11) that a wait reading the clock after every poll is slow under GLOS (each
  * DJGPP uclock() traps on its PIT port reads, cli and sti: tens of microseconds) and can be fooled when the clock
  * leaps (the timer ticks GLOS held back while a BIOS call kept interrupts off arrive at once). So: 256 polls before
  * the clock is read at all, then a read every 64 polls; over only when the clock says so AND min_polls polls have

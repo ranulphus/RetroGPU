@@ -1,5 +1,5 @@
 /* pm2curs.c - PM2CURS: the 3Dlabs Permedia 2's hardware cursor (the TVP4020 RAMDAC's), for someone watching
- * (docs/permedia2.md, PM1; SCURSOR's way, tests/savage/scursor.c): a 640x480 mode with sixteen grey bars, a 64x64
+ * (docs/3dlabs.md, PM1; SCURSOR's way, tests/savage/scursor.c): a 640x480 mode with sixteen grey bars, a 64x64
  * cursor (a white arrow with a black outline, a see-through background, and an inverted square at its tail) moved
  * in a circle for secs seconds, its colours made red (outline) and green (fill) half way, then held still for two
  * seconds partly off the top left corner (at -10,-20: the arrow's tip cut off). If the cursor draws, the arrow goes

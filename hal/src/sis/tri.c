@@ -1,4 +1,4 @@
-/* tri.c - the SiS 6326's 3D engine by register writes (docs/sis6326.md, SI2). Facts from Utah-GLX's sis6326 driver
+/* tri.c - the SiS 6326's 3D engine by register writes (docs/sis.md, SI2). Facts from Utah-GLX's sis6326 driver
  * (sis6326tri.c's set-up and write order, sis6326state.c's state registers, sis6326regs.h; MIT), register meanings
  * from SiS's data sheet (a private reference); see ~/bench-archive/sis6326-src/notes/sis6326.md §5.
  *

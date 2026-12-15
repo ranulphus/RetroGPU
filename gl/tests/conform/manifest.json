@@ -22,7 +22,7 @@
   "3dlabs": {
    "tol": 24,
    "ignore": [[19, 29, 211, 231], [224, 29, 416, 231], [429, 249, 621, 451]],
-   "_why": "One unit, so the test's passes: x2 (DST_COLOR, SRC_COLOR), x4 (that, then DST_COLOR, ONE) and unit 0's x2 (DST_COLOR, ONE) need a source factor that reads the destination, which none of the Permedia 2's three blends has (docs/permedia2.md, 'Blending for PM4'): x2 is drawn as the 1x modulate and DST_COLOR, ONE leaves the destination (DGL-WARN pm2), so those three quads show the 1x picture. x1 (a channel at a time through the write masks), ADD and the lightmap ignored are GL's at the default tolerance."
+   "_why": "One unit, so the test's passes: x2 (DST_COLOR, SRC_COLOR), x4 (that, then DST_COLOR, ONE) and unit 0's x2 (DST_COLOR, ONE) need a source factor that reads the destination, which none of the Permedia 2's three blends has (docs/3dlabs.md, 'Blending for PM4'): x2 is drawn as the 1x modulate and DST_COLOR, ONE leaves the destination (DGL-WARN pm2), so those three quads show the 1x picture. x1 (a channel at a time through the write masks), ADD and the lightmap ignored are GL's at the default tolerance."
   }
  },
  "t33": {
@@ -76,7 +76,7 @@
   "_why": "Every pixel compared, edges too: lines and points are all edge; positions on a 1/16 grid both renderers share."
  },
  "_default_s3": {
-  "_why": "The S3 ViRGE/DX's and Trio3D's back end (docs/virge.md V4): 15-bit colour (RGB555), Z16, its approximations listed in gl/src/backend/s3/backend.c. Entries only where measured, each with its own _why, from Loop A (86Box's ViRGE/DX); bench C's ViRGE/DX (VR3, 2026-12-15) within 0.002 of them on every frame (the Trio3D's, VR4, to come). No tolerance is loosened for 86Box's known gaps (the Trio3D's DECAL, textures of 2 texels or fewer, alpha-0 texels' depth writes); its dither is the chip's (t76)."
+  "_why": "The S3 ViRGE/DX's and Trio3D's back end (docs/s3.md V4): 15-bit colour (RGB555), Z16, its approximations listed in gl/src/backend/s3/backend.c. Entries only where measured, each with its own _why, from Loop A (86Box's ViRGE/DX); bench C's ViRGE/DX (VR3, 2026-12-15) within 0.002 of them on every frame (the Trio3D's, VR4, to come). No tolerance is loosened for 86Box's known gaps (the Trio3D's DECAL, textures of 2 texels or fewer, alpha-0 texels' depth writes); its dither is the chip's (t76)."
  },
  "_default_soft8": {
   "box": true,
@@ -90,7 +90,7 @@
   },
   "3dlabs": {
    "ignore": [[19, 239, 211, 441]],
-   "_why": "The bottom-left quad, ONE_MINUS_DST_COLOR, ZERO (Cs (1 - Cd)): the Permedia 2 blends three ways only (84, 81, 16: docs/permedia2.md, 'Blending for PM4'), none with a source factor that reads the destination, so it is drawn as SRC_ALPHA, ONE_MINUS_SRC_ALPHA (DGL-WARN pm2). The other five quads are GL's: the colour modulates a channel at a time through the write masks, flat alpha in slices of 1/32."
+   "_why": "The bottom-left quad, ONE_MINUS_DST_COLOR, ZERO (Cs (1 - Cd)): the Permedia 2 blends three ways only (84, 81, 16: docs/3dlabs.md, 'Blending for PM4'), none with a source factor that reads the destination, so it is drawn as SRC_ALPHA, ONE_MINUS_SRC_ALPHA (DGL-WARN pm2). The other five quads are GL's: the colour modulates a channel at a time through the write masks, flat alpha in slices of 1/32."
   }
  },
  "t16_0": {

@@ -1,4 +1,4 @@
-/* cursor.c - the Permedia 2's hardware cursor, the TVP4020 RAMDAC's own (docs/permedia2.md, PM1): 64 x 64, two
+/* cursor.c - the Permedia 2's hardware cursor, the TVP4020 RAMDAC's own (docs/3dlabs.md, PM1): 64 x 64, two
  * planes of 512 bytes in the RAMDAC (not in video memory), written through the cursor RAM data port with the
  * address moving on by itself (TI: plane 0 bytes 000h-1FFh, plane 1 200h-3FFh; the address's top two bits in the
  * cursor control register's bits 3-2, carried into by the count). X.Org's pm2_dac.c drives it in its X11 mode, the

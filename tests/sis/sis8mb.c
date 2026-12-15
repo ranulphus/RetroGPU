@@ -1,4 +1,4 @@
-/* sis8mb.c - SIS8MB: the SiS 6326's upper 4 MB (docs/sis6326.md, SI1; the research notes' §11 "S1, with writes").
+/* sis8mb.c - SIS8MB: the SiS 6326's upper 4 MB (docs/sis.md, SI1; the research notes' §11 "S1, with writes").
  * The data sheet knows 1-4 MB, SR0C says 8 MB on the P3's card, VBE reports 4 MB; X.Org writes SR21 = 80h | base
  * for an 8 MB window (D7 reserved in the data sheet) and keeps the 2D engine, the display, the cursor and the queue
  * in the low 4 MB. This probe asks, in order, each step named before it runs:

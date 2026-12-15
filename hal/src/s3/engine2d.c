@@ -1,4 +1,4 @@
-/* engine2d.c - the ViRGE/DX's S3d engine, 2D (docs/virge.md, V1): fills,
+/* engine2d.c - the ViRGE/DX's S3d engine, 2D (docs/s3.md, V1): fills,
  * copies within and between surfaces, colour expansion and images from the
  * CPU, from the BitBLT/rectangle fill register group (data book 15.4.4 and
  * 19.3). Its coordinates are 11-bit and unsigned, so every operation is

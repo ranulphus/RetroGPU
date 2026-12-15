@@ -1,6 +1,6 @@
 /* chip.c - the SiS 6326: finding it on PCI, its two windows, the extension registers open for the session, modes
  * through the BIOS's VBE with the layer's registers after them, the display start and pitch, the 8 MB window
- * (docs/sis6326.md, SI1). Facts from xf86-video-sis 0.12.0 (sis_vga.c's SISInit for the old series: SR0B, SR20/21,
+ * (docs/sis.md, SI1). Facts from xf86-video-sis 0.12.0 (sis_vga.c's SISInit for the old series: SR0B, SR20/21,
  * SR27; sis_setup.c's memory size; sis_driver.c's AdjustFrame and the lock's restore), MIT; register meanings from
  * SiS's data sheet (a private reference); see ~/bench-archive/sis6326-src/notes/sis6326.md §2, §3 and §11. */
 #include "sis/sis6326.h"
@@ -386,7 +386,7 @@ int sis_map(void)
         return -1;
     }
     /* (the frame buffer write-combining where this program may set it, ring 0: plain DOS's CWSDPR0 or DOS/4GW; under
-       GLOS, GLOS's own setting. SI6 checked the card with it: docs/sis6326.md, hal/src/mtrr.c's list) */
+       GLOS, GLOS's own setting. SI6 checked the card with it: docs/sis.md, hal/src/mtrr.c's list) */
     sys_wc_fb(sis.fb_phys, sis.vram_bytes, 0x1039, 0x6326);
     sis_dead = 0;
     sis.tq = 0, sis.upper = 0, sis.mode_bpp = 0, sis.d3 = 0;

@@ -1,4 +1,4 @@
-/* sisrun.h - what the SiS 6326 probes share (docs/sis6326.md, SI1): the log file, each step named before it runs
+/* sisrun.h - what the SiS 6326 probes share (docs/sis.md, SI1): the log file, each step named before it runs
  * (so a hang names its step), the card opened with its state as found logged, and closed with the layer's restore
  * checked. */
 #ifndef SISRUN_H

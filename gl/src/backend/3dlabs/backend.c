@@ -1,4 +1,4 @@
-/* backend.c - DOS-GL's drawing back end on the 3Dlabs Permedia 2 (backend.h; RetroGPU's docs/permedia2.md, PM4, the
+/* backend.c - DOS-GL's drawing back end on the 3Dlabs Permedia 2 (backend.h; RetroGPU's docs/3dlabs.md, PM4, the
  * SiS 6326 and Permedia 2 plan's Design 4): GL's drawing on the Permedia 2 device (hal/src/rg/3dlabs.c) through the
  * layer's Delta unit (hal/src/3dlabs/tri.c: three float vertex stores and DrawTriangle).
  *
@@ -22,7 +22,7 @@
  *     through the SGRAM's write masks, a texture's channel through a CI8 copy and the LUT (chan_passes; one pass for
  *     a grey source; where the heap can't hold three copies, one CI8 copy through a 256-colour palette of its own,
  *     the LUT loaded a channel a pass; DGL_PM2_PAL=1 that always; DGL_PM2_MODULATE=lum: one pass by the luminance).
- *     docs/permedia2.md "Blending for PM4" and "PM4
+ *     docs/3dlabs.md "Blending for PM4" and "PM4
  *     on the card" have the tables;
  *   - luminance, alpha and intensity textures as CI8 through the texel LUT (and the modulate recipes' alphas through
  *     it too), opaque grey ones too; an opaque texture's levels as CI8 through one table shared by every texture

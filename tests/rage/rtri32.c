@@ -1,4 +1,4 @@
-/* rtri32.c - RTRI32: the Rage 128's 3D at 32 bits a pixel (docs/rage128.md, R2), as NTRI32 is the TNT2's: the
+/* rtri32.c - RTRI32: the Rage 128's 3D at 32 bits a pixel (docs/rage.md, R2), as NTRI32 is the TNT2's: the
  * target ARGB8888 with a Z24S8 buffer. One Gouraud triangle (coverage against OpenGL's rule with vertices at
  * quarter pixels; the corners' colours), three overlapping flat triangles with LEQUAL and Z writes (each pixel's
  * nearest; a Z value read back to say where the chip keeps the 24 bits), and alpha 128 over a known colour.

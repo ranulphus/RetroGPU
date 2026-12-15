@@ -34,7 +34,7 @@
 
 /* NDC units either side: the clipper's planes beyond the viewport. 4.0 kept: the Savage4's GLQuake runs at 640x480 (61-68
    fps, docs/savage.md) couldn't have walked the ~5 M pixels a frame a 4.0 band gives GLQuake's triangles (the
-   Permedia 2's chip did, 2026-12-13: docs/permedia2.md), so its rasteriser doesn't walk what its scissor rejects.
+   Permedia 2's chip did, 2026-12-13: docs/3dlabs.md), so its rasteriser doesn't walk what its scissor rejects.
    DGL_SAVAGE_GUARD=x (>= 1; 1.01: the viewport's edges) for the A/B on the card. */
 static float guard_ndc = 4.0f;
 #define GUARD guard_ndc

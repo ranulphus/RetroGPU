@@ -165,7 +165,7 @@ uint32_t radeon_rd(uint32_t off);
 void     radeon_wr(uint32_t off, uint32_t v);
 /* After the CPU wrote video memory the chip will read: the CPU's write-combining buffers out (a locked instruction),
  * the last dword written (at offset last) read back, and the chip's destination cache flushed (the Rage 128 kept
- * the host's last written lines in its cache: docs/rage128.md, bench A). */
+ * the host's last written lines in its cache: docs/rage.md, bench A). */
 void     radeon_vram_written(uint32_t last);
 /* A PLL register read through the clock index, then the 5 ms the RV100 needs after every PLL access (X.org's
  * CHIP_ERRATA_PLL_DELAY: "the chip could hang on a subsequent access"). The layer's one PLL write: the R200's

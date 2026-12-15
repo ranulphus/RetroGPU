@@ -1,4 +1,4 @@
-/* ntwod.c - NTWOD: the Riva TNT2 layer's first 2D (docs/tnt2.md, T1), as VTWOD checks the ViRGE's: at each depth
+/* ntwod.c - NTWOD: the Riva TNT2 layer's first 2D (docs/nvidia.md, T1), as VTWOD checks the ViRGE's: at each depth
  * (16 and 8 bits) solid fills and screen-to-screen copies (overlapping ones too), on the screen and on a surface off
  * it of another pitch, each also drawn by the software model (tests/hal/sw2d.c) in a copy of VRAM, the two compared
  * byte for byte. Coordinates stay inside the surface (the methods' x and y are 16 bits each); clipping is tested

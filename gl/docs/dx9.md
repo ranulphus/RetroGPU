@@ -124,7 +124,7 @@ The owner, 2026-12-09: "All known gaps", cube maps on the DX9 cards added, one m
 | X1650 Pro (R500) | no | coordinates scaled in the program | yes (programs, the route) | yes | no (not yet) | occlusion queries by the RV530's Z pipes |
 | X700, X550 (R420, R300) | no | as the R500 | as the R500 | as the R500 | no | by review |
 
-**The NV cards** (`gl/src/backend/nv30`, `hal/src/tnt2`): textures in three layouts (`prepare()`): swizzled (powers of
+**The NV cards** (`gl/src/backend/nv30`, `hal/src/nvidia`): textures in three layouts (`prepare()`): swizzled (powers of
 two), pitch-linear (the NV40's NPOT, its LINEAR bit and TEX_SIZE1's pitch) and cube maps (Mesa's: the levels of a face,
 then the next face a layer on); `tnt2_rankine_unit_any`, `tnt2_rankine_unit_z2` for depth at any size. Framebuffer
 targets at any level and face whose offset is 64-byte aligned (`lvl_off`; drawn bits a level and face), linear
@@ -483,7 +483,7 @@ where an alpha texture's colour is white), fixed.
     scissor in the clear's own state (the colour under GL's mask, the depth by a test always passing, the stencil
     replaced under its write mask), so every sample of its pixels takes the values. `GL_MULTISAMPLE` off turns alpha
     to coverage off; edges stay multisampled.
-- **The 7600 GT** (`gl/src/backend/nv30`, `hal/src/tnt2/rankine.c`; Mesa's nv30 driver, which leaves samples off:
+- **The 7600 GT** (`gl/src/backend/nv30`, `hal/src/nvidia/rankine.c`; Mesa's nv30 driver, which leaves samples off:
   notes in `~/bench-archive/nv40-src/notes/nv40-msaa.md`; docs/nv40.md's D3):
   - 2 or 4 samples at 16 bits as well as 32 (the NV40 multisamples 565 with Z16); `DGL_MSAA_MAX` caps the count;
   - colour and depth buffers at twice the width (2x) or both ways (4x), linear, from the heap; RT_FORMAT's 0x3000
@@ -534,7 +534,7 @@ where an alpha texture's colour is white), fixed.
   - the texture matrices, with q kept for the card to divide by per pixel;
   - the fog distance (-z_eye) and the clip planes' distances;
   - a small cache of programs by key.
-- **NV40** (`hal/src/tnt2/nv40vp.c`), after Mesa 20.3.5's `nv40_vertprog.h` and `nvfx_vertprog.c` (MIT):
+- **NV40** (`hal/src/nvidia/nv40vp.c`), after Mesa 20.3.5's `nv40_vertprog.h` and `nvfx_vertprog.c` (MIT):
   - one slot an instruction; ADD's operands in sources 0 and 2, the scalar unit's operand in 2;
   - one input attribute and one constant an instruction;
   - x/y/z/w and one negation a source: 0, 1 and mixed negations made in a temp by masked moves, exactly (a product by 0

@@ -1,4 +1,4 @@
-/* vtri.c - VTRI: the ViRGE/DX's 3D triangles (docs/virge.md, V2) against
+/* vtri.c - VTRI: the ViRGE/DX's 3D triangles (docs/s3.md, V2) against
  * OpenGL's rules, worked out here: a pixel is drawn when its centre is
  * inside the triangle (on an edge: the top-left rule), with each attribute
  * the plane through the vertices at that centre (texture coordinates

@@ -1,4 +1,4 @@
-/* regs_sis6326.h - the SiS 6326's registers as RetroGPU's layer uses them (docs/sis6326.md, SI1). Facts from
+/* regs_sis6326.h - the SiS 6326's registers as RetroGPU's layer uses them (docs/sis.md, SI1). Facts from
  * xf86-video-sis 0.12.0 (sis_accel.h/.c's "old series" engine, sis_vga.c, sis_cursor.c, sis_setup.c, sis_driver.c),
  * XFree86 3.3.6's SVGA driver (sis_Blitter.h, sis_colexp.c, sis_curs.c) and Utah-GLX's sis6326 driver, all MIT/X11;
  * register meanings checked against SiS's data sheet (a private reference). Each fact's source is in

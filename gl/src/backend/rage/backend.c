@@ -1,4 +1,4 @@
-/* backend.c - DOS-GL's drawing back end on the ATI Rage 128 (backend.h; RetroGPU's docs/rage128.md, R4): GL's
+/* backend.c - DOS-GL's drawing back end on the ATI Rage 128 (backend.h; RetroGPU's docs/rage.md, R4): GL's
  * drawing on the Rage 128 device (hal/src/rg/rage.c) through the layer's 3D context and 3D_RNDR_GEN_PRIM packets
  * (hal/src/rage/tri.c), the CCE fed by the CPU in PIO mode.
  *
@@ -8,7 +8,7 @@
  * context's words (the texture environments after Mesa's r128 driver's r128UpdateTextureEnv, blending, the alpha,
  * depth and stencil tests, fog, the colour mask, the scissor); textures converted to the chip's formats and written
  * by the CPU into the device's heap (the Matrox back end's allocator, vram.c), the levels as Mesa lays them out
- * (each after the last, 32-byte aligned; the offset slots from the smallest level: docs/rage128.md, RMIP); clears by
+ * (each after the last, 32-byte aligned; the offset slots from the smallest level: docs/rage.md, RMIP); clears by
  * the 2D engine.
  *
  * What the chip cannot do is approximated and said once (DGL-WARN): GL_COMBINE_ARB's functions beyond the chip's
@@ -236,7 +236,7 @@ static rtex *prepare(dgl_texture *t)
         }
     }
     o = (x->block + 31u) & ~31u;
-    /* The engine idle before the CPU writes VRAM (docs/rage128.md, R4): written while it was busy (a clear's fill),
+    /* The engine idle before the CPU writes VRAM (docs/rage.md, R4): written while it was busy (a clear's fill),
      * a texture's last 32-byte line was still old when the triangles after it read it (conformance t14), though the
      * CPU read it back right. */
     r128_sync(1000000);

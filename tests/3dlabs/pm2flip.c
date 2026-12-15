@@ -1,4 +1,4 @@
-/* pm2flip.c - PM2FLIP: when the 3Dlabs Permedia 2 takes a new display start, and by which path (docs/permedia2.md,
+/* pm2flip.c - PM2FLIP: when the 3Dlabs Permedia 2 takes a new display start, and by which path (docs/3dlabs.md,
  * PM1), for someone watching the screen; SFLIP's way (tests/savage/sflip.c). Two 640x480 16-bit buffers, at 0 and
  * at 1 MB, flipped every frame; after each flip the buffer just hidden is cleared to black by the CPU, left so for
  * 8 ms, then filled with the phase's colour. If the chip shows the new start from the next frame on and the wait

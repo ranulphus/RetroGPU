@@ -1,4 +1,4 @@
-/* pm23d.h - what the Permedia 2 3D probes (PM2TRI0, PM2TRI; docs/permedia2.md, PM2) share, after pm2util.h: the
+/* pm23d.h - what the Permedia 2 3D probes (PM2TRI0, PM2TRI; docs/3dlabs.md, PM2) share, after pm2util.h: the
  * memory layout at 640x480x16, the mode and the 3D state, the clears by the CPU, a Sync that names a stopped
  * engine, the vertices drawn by the card and the reference alike, the comparison as an HX-TEST, and the texture
  * coordinates' scale measured (uvscale: the references don't say what s and t are in). */

@@ -1,4 +1,4 @@
-/* ntri0.c - NTRI0: the Riva TNT2's first 3D (docs/tnt2.md, T2's bring-up): the 3D surfaces and textured-triangle
+/* ntri0.c - NTRI0: the Riva TNT2's first 3D (docs/nvidia.md, T2's bring-up): the 3D surfaces and textured-triangle
  * objects set up, then one Gouraud triangle (red, green and blue corners; the untextured way: a white texel
  * modulated) on a black 640x480x16 screen. Its coverage is counted against OpenGL's rule (pixel centres inside, the
  * top-left rule), the colours read near each corner, and PGRAPH's interrupt status read after each step: a method

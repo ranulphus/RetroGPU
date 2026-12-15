@@ -1,4 +1,4 @@
-/* recover.c - the SiS 6326's 2D engine found stuck, and the steps that may bring it back (docs/sis6326.md, "The
+/* recover.c - the SiS 6326's 2D engine found stuck, and the steps that may bring it back (docs/sis.md, "The
  * stuck engine").
  *
  * The P3, 2026-12-11 (df75fa1): every program found the engine busy straight after its mode set, before any command

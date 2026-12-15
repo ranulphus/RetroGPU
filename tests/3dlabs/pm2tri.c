@@ -1,4 +1,4 @@
-/* pm2tri.c - PM2TRI: the Permedia 2's 3D against OpenGL's rules (docs/permedia2.md, PM2; VTRI's scenes,
+/* pm2tri.c - PM2TRI: the Permedia 2's 3D against OpenGL's rules (docs/3dlabs.md, PM2; VTRI's scenes,
  * tests/s3/vtri.c, with SISTRI's way: tests/sis/sistri.c). At 640x480x16 (RGB565) into the screen, Z16 at
  * 1 MB, maps at 2 MB, through the Delta's float vertex stores; each case drawn by the card and by the reference
  * (pm2ref.c), the screen compared pixel by pixel: coverage, and the colour within tol steps of 5 bits, passing when
@@ -267,7 +267,7 @@ static void blend_codes_case(int ramp)
 /* ---- blend-recipes: GL blend pairs the chip has no code for, built from the three it does (84 Blend, 16 Format, 81
    PreMult under Ramp: the second run). Each cell: a horizontal gradient under a vertical source quad drawn the
    recipe's way; its inner pixels against GL's own pair on the source as GL would have it (the destination's alpha
-   1: 565). PM4's blending is planned on these (docs/permedia2.md, "Blending for PM4"). */
+   1: 565). PM4's blending is planned on these (docs/3dlabs.md, "Blending for PM4"). */
 typedef struct {
     const char *name;
     int gl_src, gl_dst;                 /* GL's pair, in GLINT's numbering (pr_factor) */

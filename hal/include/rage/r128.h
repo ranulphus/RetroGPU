@@ -1,4 +1,4 @@
-/* r128.h - RetroGPU's ATI Rage 128 register layer (docs/rage128.md, step R1): finding and mapping the chip, modes
+/* r128.h - RetroGPU's ATI Rage 128 register layer (docs/rage.md, step R1): finding and mapping the chip, modes
  * through its VBE 2.0 BIOS with the linear window, the display start and pitch, the cursor, and the 2D engine by
  * MMIO (the CCE off: NONPM4). The 2D calls follow the Matrox HAL's and the ViRGE layer's (s3/virge.h), so the
  * device level (rg_device) puts any of them behind one interface: a target in VRAM, a clip, then fills, copies,

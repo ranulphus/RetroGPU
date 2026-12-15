@@ -1,4 +1,4 @@
-/* sismmio.c - SISMMIO: where the SiS 6326's 2D registers answer (docs/sis6326.md, SI1). The P3's first SISTWOD
+/* sismmio.c - SISMMIO: where the SiS 6326's 2D registers answer (docs/sis.md, SI1). The P3's first SISTWOD
  * (2026-12-11) read ffff at BAR1 + 82AA/82A8 with SR0B = 64h and SR27 = 70h in text mode. This reads the 2D
  * engine's registers 8280h-82ACh (twelve dwords) through each MMIO window SR0B D[6:5] can select, with SR27 D6 (the
  * engine's registers) off and on, each setting put back before the next, and reads nothing else of the engine. No

@@ -1,4 +1,4 @@
-/* virge.h - RetroGPU's S3 ViRGE/DX register layer (docs/virge.md, step V1):
+/* virge.h - RetroGPU's S3 ViRGE/DX register layer (docs/s3.md, step V1):
  * finding and mapping the chip, modes through its BIOS with the linear
  * window opened by this code (its BIOS may be VBE 1.2, with none), and the
  * S3d engine's 2D drawing. The 2D calls follow the Matrox HAL's (mga/hal.h,

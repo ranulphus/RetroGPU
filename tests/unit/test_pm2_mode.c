@@ -1,4 +1,4 @@
-/* The Permedia 2's mode setter (hal/src/3dlabs/mode.c; docs/permedia2.md, PM1): TI's table of widths; the pixel PLL
+/* The Permedia 2's mode setter (hal/src/3dlabs/mode.c; docs/3dlabs.md, PM1): TI's table of widths; the pixel PLL
  * (X.Org's search: 25.175 MHz to M 197 N 14 P 3, the nearest of every M, N and P in its ranges, the refusals); DMT's
  * 640x480, 800x600 and 1024x768 at 60 Hz in X.Org's units at 8, 16 and 32 bits; TI's worked 640x480x16 and
  * 800x600x32 75 Hz values (the vertical ones and the strides, the units' choice being X's); the limits; and the

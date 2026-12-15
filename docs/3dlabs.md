@@ -1,5 +1,7 @@
 # The 3Dlabs Permedia 2 (Creative CT6610)
 
+*The `3dlabs` family since the owner's rename of 2026-12-15 (`pm2` before it; `docs/families.md`). The names below are those of their time; where a person types an old one (`DGL_DEVICE`, a card class) it still works.*
+
 The Tualatin bench (bench E) has had a Creative CT6610 since 2026-12-10, in place of the Savage4. It is a 3Dlabs
 Permedia 2 made by TI (the TVP4020), with 4 MB of SGRAM on PCI. GLOS's own scan, read only on 2026-12-10, shows
 `104c:3d07` rev 01 at 02:04.0, IRQ 10, BARs e6000000 / e5800000 / e5000000. It is the PC's only display card; native
@@ -12,11 +14,11 @@ device on `rg_device`, then DOS-GL's and Glide's back ends.
 | Step | What | Exit |
 |---|---|---|
 | **PM0** | `PM2PROBE`: the read-only list (below) | the card's facts on this page |
-| **PM1** | the layer (`hal/src/pm2`, `libpm2.a`) and 2D: the FIFO and Sync, modes set by the layer itself (PM0: no linear VBE modes), ScreenBase, the RAMDAC's cursor; fills, packed copies, colour expansion, images; `PM2MODE` watched first, `PM2TWOD` at 8/16/32 bits; `PM2FLIP` and `PM2CURS` watched | the owner sees the mode and the text mode back; byte-exact against `tests/hal/sw2d.c`; flips and cursor right |
+| **PM1** | the layer (`hal/src/3dlabs`, `lib3dlabs.a`) and 2D: the FIFO and Sync, modes set by the layer itself (PM0: no linear VBE modes), ScreenBase, the RAMDAC's cursor; fills, packed copies, colour expansion, images; `PM2MODE` watched first, `PM2TWOD` at 8/16/32 bits; `PM2FLIP` and `PM2CURS` watched | the owner sees the mode and the text mode back; byte-exact against `tests/hal/sw2d.c`; flips and cursor right |
 | **PM2** | 3D by register writes: `PM2TRI0`, `PM2TRI`, the localbuffer (Z16, Z15 + 1-bit stencil), the Delta unit, textures and the LUT, filters, wraps, MODULATE/DECAL/COPY, fog, every GLINT blend code, the chroma test | within DOS-GL's tolerances; the notes' open 3D questions settled here |
-| **PM3** | the device (`hal/src/rg/pm2.c`) | RGDEV passes; GLOS's desktop and sessions on it |
-| **PM4** | DOS-GL's back end (`gl/src/backend/pm2`) | conformance against OSMesa, approximations listed; GLQuake; GLBENCH's Canyon and Toy Town |
-| **PM5** | Glide's back end (`glide/src/backend/pm2`) | Glide conformance; the GTA and Screamer Rally replays; a live game |
+| **PM3** | the device (`hal/src/rg/3dlabs.c`) | RGDEV passes; GLOS's desktop and sessions on it |
+| **PM4** | DOS-GL's back end (`gl/src/backend/3dlabs`) | conformance against OSMesa, approximations listed; GLQuake; GLBENCH's Canyon and Toy Town |
+| **PM5** | Glide's back end (`glide/src/backend/3dlabs`) | Glide conformance; the GTA and Screamer Rally replays; a live game |
 | **PM6** | speed (write-combining; tag/data DMA against FIFO writes), docs, the merge tier | merged on the owner's word |
 
 The chip is thin for GL 1.1: one texture unit with no mipmaps at all, no alpha test, alpha flat across a triangle,
@@ -38,7 +40,7 @@ models no Permedia), so every behaviour is measured on the card.
 
 ## PM0: PM2PROBE (bench E; written 2026-12-11, not yet run)
 
-`PM2PROBE` (`tests/pm2/pm2probe.c`) reads only. It writes two kinds of index register, each put back as found:
+`PM2PROBE` (`tests/3dlabs/pm2probe.c`) reads only. It writes two kinds of index register, each put back as found:
 
 - the RAMDAC's index (region 0 + 0x4000, the palette write address), which selects the indexed registers;
 - the VGA sequencer and graphics index ports (3C4h, 3CEh), to read SR05 and GR09.
@@ -112,7 +114,7 @@ SSH); GLOS's own-modes path could take PM1's mode set later.
 PM0 settled the first question: the BIOS's VBE has no linear modes, so the layer sets its modes itself, as X.Org's
 `pm2_dac.c` does. Everything here is built and host-tested; the card has not run any of it yet.
 
-### The layer (`hal/src/pm2`, `hal/include/pm2`, `libpm2.a`)
+### The layer (`hal/src/3dlabs`, `hal/include/3dlabs`, `lib3dlabs.a`)
 
 | File | What |
 |---|---|
@@ -356,7 +358,7 @@ only, its section given), GLINT's encodings in Mesa 6.4.2's gamma driver (G; MIT
 and the card. Each convention the references leave open is a variable in the layer, and the probes measure it and
 set it. Facts are marked with their source; guesses are marked **to measure**, with the probe line that settles each.
 
-### The layer's 3D (`hal/src/pm2/tri.c`, `tex.c`; `hal/include/pm2/tri.h`)
+### The layer's 3D (`hal/src/3dlabs/tri.c`, `tex.c`; `hal/include/3dlabs/tri.h`)
 
 | What | How (source) |
 |---|---|
@@ -403,7 +405,7 @@ set it. Facts are marked with their source; guesses are marked **to measure**, w
 | `PM2TRI0` | `[xyb=F] [packed] [flatconst] [nosub] [persp=0\|1] [param=0\|1\|2] [st=maps\|texels,MUL] [32] [only=STEP]` | the first triangles: `gouraud`, `delta`, `depth`, `zrange`, `z15`, `stencil`, `cull`, `clear3d`, `uvscale`, `texture`, `texture-linear`, (`gouraud-32`) |
 | `PM2TRI` | `[n=N] [only=CASE] [seed=N] [xyb=F] [centre=0\|0.5] [alpha=R] [round] [noalpha=A] [ci4high] [packed] [nosub] [persp=] [param=] [st=] [k=MIN,MAX]` | VTRI's scenes and the chip's own: `uvscale`, `calibrate`, `random`, `mesh`, `flat`, `flat-const`, `zbuf`, `zfunc-*`, `alpha-rule`, `blend`, `blend-codes`, `fog`, `tex-*` (nearest, linear, persp, persp-linear, modulate, decal, 8888, 5551, 4444, 565, 332, ci8, ci4, l8, a8, i8, mirror, clamp, nonsquare, alpha, fog), `chroma-pass`, `chroma-fail`, `chroma-texel` |
 
-Both compare the card's screen pixel by pixel against `tests/pm2/pm2ref.c` (VTRI's and the SiS lane's reference,
+Both compare the card's screen pixel by pixel against `tests/3dlabs/pm2ref.c` (VTRI's and the SiS lane's reference,
 carried to this chip's pipeline): coverage, and the colour within one or two 5-bit steps. Memory at 640x480x16: the
 screen at 0, the localbuffer at 1 MB, maps at 2 MB and 2.5 MB, uvscale's 32-bit strip at 3 MB. The host test
 `tests/unit/test_pm2_tri.c` checks the layer's own words against the references' reading (the vertex stores, the
@@ -548,7 +550,7 @@ at 32 bits is untried (every blend run has been at 16).
 
 ## PM3: the device (written 2026-12-11, not yet run)
 
-`hal/src/rg/pm2.c` (`rg_pm2_device`, name "pm2"; its context `rg/pm2_dev.h`) is on the SiS 6326 device's shape. In
+`hal/src/rg/3dlabs.c` (`rg_pm2_device`, name "3dlabs"; its context `rg/3dlabs_dev.h`) is on the SiS 6326 device's shape. In
 `device.c` it is listed after the Savage4's; the SiS 6326's, on its own branch, goes between them at the merge.
 
 - **Probe:** finds the chip, maps it, and checks the VGA's ports are real (`pm2_ports_real`); a GLOS machine's
@@ -591,7 +593,7 @@ RGDEV's model is 8888 at 32 bits since 459ca43, so that line now means something
 
 ## PM4: DOS-GL's back end (written 2026-12-11, not yet run)
 
-`gl/src/backend/pm2/backend.c` (`dgl_pm2_backend`, chosen for the pm2 device by `backend_for`), on the SiS 6326 back
+`gl/src/backend/3dlabs/backend.c` (`dgl_pm2_backend`, chosen for the pm2 device by `backend_for`), on the SiS 6326 back
 end's shape: GL's vertices clipped in clip space (a guard band of 4), projected, culled and offset on the host, then
 sent as window-space floats to the Delta (`pm2_tri`).
 
@@ -644,7 +646,7 @@ sent as window-space floats to the Delta (`pm2_tri`).
 - **Textures** live in the device's heap, written by the CPU after a Sync, and evicted oldest first. A sub-image
   makes the texture again at its next use.
 - **Caps:** one unit, 1024 x 1024 at most, nothing else advertised.
-- **Conformance:** no `pm2` class yet. Its entries come from the first run, each one measured.
+- **Conformance:** no `3dlabs` class yet. Its entries come from the first run, each one measured.
 
 The layer gained `pm2_3d_write_mask`, `pm2_3d_stencil_masks`, `pm2_3d_clip` (the user scissor), `pm2_3d_chroma_bounds`
 and `pm2_3d_clear_rect`. `pm2_3d_clear` is now the whole target through `pm2_3d_clear_rect`.
@@ -664,8 +666,8 @@ Conformance was 67/76 at 16 bits and 66/76 at 32. Every failure was a picture (e
 | t09 (top-left, bottom-middle) | blending by a varying alpha | flat alpha in pieces (mean of corners, 4-way splits three deep): steps up to 0.1 | fixed: slices of 1/32 |
 | t76 (frame 0) | rims round the additive clouds | SRC_ALPHA, ONE of a texture with alpha drew without the texel's alpha | fixed: the premultiplied copy |
 | t27 (32 bits) | the 1024 x 512 frame copy drawn untextured | unsized RGB stored as 8888 at 32 bits (2 MB, the heap ~1.1 MB), though the front end holds it as RGB565 | fixed: 565 (1 MB), and any 8888 copy that can't fit falls back to 16 bits |
-| t09 (bottom-left) | ONE_MINUS_DST_COLOR, ZERO | no blend of the chip's has a source factor that reads the destination | classed (`pm2`) |
-| t25 (x2, x4, unit 0's x2) | DST_COLOR, SRC_COLOR and DST_COLOR, ONE | the same: no source factor reads the destination | classed (`pm2`); DST_COLOR, ONE now keeps the destination (was additive, which washed out to white) |
+| t09 (bottom-left) | ONE_MINUS_DST_COLOR, ZERO | no blend of the chip's has a source factor that reads the destination | classed (`3dlabs`) |
+| t25 (x2, x4, unit 0's x2) | DST_COLOR, SRC_COLOR and DST_COLOR, ONE | the same: no source factor reads the destination | classed (`3dlabs`); DST_COLOR, ONE now keeps the destination (was additive, which washed out to white) |
 
 **A channel at a time.** ZERO, SRC_COLOR (and DST_COLOR, ZERO), ZERO, ONE_MINUS_SRC_COLOR and ONE,
 ONE_MINUS_SRC_COLOR are drawn as up to three passes. Each pass writes one channel through the SGRAM's write mask
@@ -707,7 +709,7 @@ SRC_ALPHA, ONE, the colour recipes untextured and textured, a luminance lightmap
 test, and depth written by the last pass only. It also checks that no pass covers a pixel twice. It found the
 products' error above before any card did.
 
-**The `pm2` class:** t09_0 ignores the bottom-left quad; t25's frame ignores the x2, x4 and unit 0's x2 quads, at
+**The `3dlabs` class:** t09_0 ignores the bottom-left quad; t25's frame ignores the x2, x4 and unit 0's x2 quads, at
 tolerance 24 (the G400's 36 isn't the Permedia 2's). Nothing else is classed: the rest should pass as GL's, and the
 next run says.
 
@@ -1078,7 +1080,7 @@ MHz from the 14.318 MHz crystal with the memory clock PLL at 1Ch/02h/02h (HRM 3.
 MClk is the graphics core's clock as well as the SGRAM's (HRM 4.1). PM2FILL's 49.4 Mpixels a second flat is one
 pixel a clock at 50 MHz.
 
-**`pm2_mclk_*` (hal/src/pm2/mclk.c):**
+**`pm2_mclk_*` (hal/src/3dlabs/mclk.c):**
 - **measure:** Count's rate against the host's clock.
 - **set:** to at most 83 MHz, at or just below the asked frequency. 83 gave M 139, N 12, P 1: **82.93 MHz** (since
   the SGRAM's sheet, below: M 23, N 2, P 1, 82.33 MHz, and the timings in its table, not this one)
@@ -1540,7 +1542,7 @@ About 105 ms of each frame is neither the modelled fill nor texture level.
 walks the scissor's rejects:
 - **Savage4:** its GLQuake ran 61–68 fps at 640x480 with the 4.0 band. That's ≤ 16 ms a frame, which couldn't
   include walking ~5 M pixels at the Savage4's fill rate.
-- **TNT2:** going to a band of 4 helped its CPU-bound P3 run (docs/tnt2.md), and its fill "hardly mattered".
+- **TNT2:** going to a band of 4 helped its CPU-bound P3 run (docs/nvidia.md), and its fill "hardly mattered".
 - Its t11/t35 failures (the 3D clip's minimum edge ignored) might also go with the viewport's edges, with the
   switch at 1.0, which is worth one conformance run when a TNT2 is in a bench.
 - The other back ends use 2.0 (R128, the Radeons, NV30, R300: chips with a hardware guard band) or the software
@@ -2073,7 +2075,7 @@ The suspect is out: reading the fence in a tight loop costs about 1% (17.28 agai
 
 ## PM5: Glide's back end (2026-12-14, not yet run on the card)
 
-`glide/src/backend/pm2/pm2.c` (`mg_pm2_backend`) is probed after the Savage4's in `sst.c`. It follows the ViRGE's and
+`glide/src/backend/3dlabs/pm2.c` (`mg_pm2_backend`) is probed after the Savage4's in `sst.c`. It follows the ViRGE's and
 SiS 6326's pattern, with DOS-GL's findings on this chip.
 
 - **The window:**
@@ -2130,7 +2132,7 @@ SiS 6326's pattern, with DOS-GL's findings on this chip.
 - **Host checks:** `test_pm2glide` checks the blend recipes, and the bounds against the alpha test itself for every
   function, reference, vertex alpha and texel (exact at a vertex alpha of 255, within a level otherwise), key or not.
   The host replay (`hreplay`) builds with the back end.
-- **Not yet:** a `pm2` class in `glide/tests/conform/manifest.json`. One goes in only where Glide's conformance on
+- **Not yet:** a `3dlabs` class in `glide/tests/conform/manifest.json`. One goes in only where Glide's conformance on
   the card measures a difference.
 
 ## The state at the merge (2026-12-14)
@@ -2194,7 +2196,7 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
 |---|---|---|---|
 | t04 | 0.08% | coverage on edges | **fixed (to check)**: vertices a 64th up and left |
 | t08 | 0.05% | coverage on edges | as t04 |
-| t07 | 10.5% | W in Z16 | a `pm2` class, not gated, as every 16-bit card |
+| t07 | 10.5% | W in Z16 | a `3dlabs` class, not gated, as every 16-bit card |
 | t13 | 22.9% | frame 0: cells 8 and 10-15 need an add, the subtraction or a texel-alpha lerp | those cells approximate in the class; frame 1's vertex-alpha cells by the slices (to check) |
 | t14 | 9.4% | an iterated alpha ramp drawn as two flat triangles | **fixed (to check)**: alpha slices |
 | t22 | | capture only, as everywhere | |
@@ -2222,7 +2224,7 @@ edges, which makes a coarse clock's steps whole in the time measured. test_pm2_m
 - **DOS-GL:** t80 passes, in a machine and in the system VM with DMA. Conformance at 16 bits is 84/84 both ways.
 - **Glide's clock:** 74,453 kHz by default (it read 49,860 before).
 - **Glide conformance: 24 of 27.** t07, t08 and t14 are fixed. t04, t13 and the capture-only t22 still fail.
-- **t13:** the `pm2` class applies; frame 0 passes with its cells approximate. The runner's summary prints the worst
+- **t13:** the `3dlabs` class applies; frame 0 passes with its cells approximate. The runner's summary prints the worst
   gated frame's share even when that frame passed (frame 0's 22.9%).
   - The failing frame is frame 1: cells 0, 1, 6 and 7 at 25–54%. Each takes its alpha from the constant or the
     iterated alpha, but MODULATE multiplied in the 4444 texture's own alpha.

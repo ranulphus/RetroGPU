@@ -1,4 +1,4 @@
-/* sistwod.c - SISTWOD: the SiS 6326 layer's 2D through its engine (docs/sis6326.md, SI1; STWOD's twin,
+/* sistwod.c - SISTWOD: the SiS 6326 layer's 2D through its engine (docs/sis.md, SI1; STWOD's twin,
  * tests/savage/stwod.c, as TWODTEST checks the Matrox HAL's). At each depth (8, 15 and 16 bits, 640x480 VBE modes)
  * it draws with each primitive on the screen and on two surfaces off it, of other pitches, draws the same with the
  * software model (tests/hal/sw2d.c) in a copy of VRAM, and compares the two byte for byte. Before those, two

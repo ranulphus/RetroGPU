@@ -1,4 +1,4 @@
-/* cursor.c - the SiS 6326's hardware cursor (docs/sis6326.md, SI1): 64 x 64, two bits a pixel.
+/* cursor.c - the SiS 6326's hardware cursor (docs/sis.md, SI1): 64 x 64, two bits a pixel.
  *
  * The image (XFree86 3.3.6's sis_curs.c writes it explicitly; X.Org's flags for the old series, nibble-swapped
  * interleave-1 with an inverted mask, give the same bytes): 16 bytes a row, four pixels a byte, the leftmost in

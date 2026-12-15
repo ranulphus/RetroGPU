@@ -1,5 +1,5 @@
 /* chip.c - the ATI Rage 128: finding it on PCI, its registers and framebuffer, modes through its VBE 2.0 BIOS with
- * the linear window, the display start and pitch, and the 2D engine's set-up after a mode set (docs/rage128.md,
+ * the linear window, the display start and pitch, and the 2D engine's set-up after a mode set (docs/rage.md,
  * R1; the sequences after X.org's xf86-video-r128, r128_accel.c's R128EngineInit and r128_driver.c's
  * R128AdjustFrame, MIT). */
 #include "rage/r128.h"

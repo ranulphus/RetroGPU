@@ -1,4 +1,4 @@
-/* mode.c - the Permedia 2's modes, set by the layer itself (docs/permedia2.md, PM1): bench E's BIOS offers VBE
+/* mode.c - the Permedia 2's modes, set by the layer itself (docs/3dlabs.md, PM1): bench E's BIOS offers VBE
  * only 640x400 and 640x480 at 8 bits, banked (PM0), so the video timing generator (VTG), the RAMDAC's pixel PLL
  * and colour mode, VideoControl and the hand-over from the VGA are written here, as X.Org's xf86-video-glint 1.2.9
  * does (pm2_dac.c: Permedia2Init's values, PM2DAC_CalculateMNPCForClock's search, Permedia2Save/Restore's

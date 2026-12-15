@@ -1,6 +1,8 @@
 # The ATI Rage 128 Pro
 
-The third vendor after the S3 ViRGE/DX (`docs/virge.md`) and the Riva TNT2 (`docs/tnt2.md`), in the owner's order
+*The `rage` family since the owner's rename of 2026-12-15 (`r128` before it; `docs/families.md`). The names below are those of their time; where a person types an old one (`DGL_DEVICE`, a card class) it still works.*
+
+The third vendor after the S3 ViRGE/DX (`docs/s3.md`) and the Riva TNT2 (`docs/nvidia.md`), in the owner's order
 of 2026-11-12. The card is in bench B (the P3) since 2026-11-20, the TNT2 out.
 
 ## The references and their licences
@@ -15,7 +17,7 @@ of 2026-11-12. The card is in bench B (the P3) since 2026-11-20, the TNT2 out.
 
 ## What R0 found (the P3, 2026-11-20, `RPROBE`)
 
-`RPROBE` (`tests/r128/rprobe.c`) reads only, but for the PLL index (put back).
+`RPROBE` (`tests/rage/rprobe.c`) reads only, but for the PLL index (put back).
 
 - **The chip:** `1002:5046`, a Rage 128 Pro PF (AGP 4x), revision 0, subsystem `0008:1002` (ATI's own board),
   IRQ 10, on bus 1 behind the AGP bridge.
@@ -35,7 +37,7 @@ of 2026-11-12. The card is in bench B (the P3) since 2026-11-20, the TNT2 out.
 
 ## R1: the register layer and the 2D engine (2026-11-21)
 
-`hal/include/r128/`, `hal/src/r128/{chip,engine2d,cursor}.c` (`libr128.a`), after X.org's `xf86-video-r128`.
+`hal/include/rage/`, `hal/src/rage/{chip,engine2d,cursor}.c` (`librage.a`), after X.org's `xf86-video-r128`.
 
 - **Modes:** the BIOS's linear modes (VBE `0x4000 | mode`) at 8, 15, 16 and 32 bits; then the 2D engine set up as
   `R128EngineInit` does. The display start is CRTC_OFFSET in bytes (a multiple of 8), the pitch CRTC_PITCH in
@@ -91,7 +93,7 @@ of 2026-11-12. The card is in bench B (the P3) since 2026-11-20, the TNT2 out.
 
 ## R3: the device (2026-11-21)
 
-`hal/src/rg/r128.c` (`rg_r128_device`, "r128"; its open context for the drawing back ends in `rg/r128_dev.h`), on
+`hal/src/rg/rage.c` (`rg_r128_device`, "rage"; its open context for the drawing back ends in `rg/rage_dev.h`), on
 the TNT2 device's pattern. The device list is now mga, virge, tnt2, r128, then vbe and mem by name.
 
 - **Modes:** the BIOS's linear modes at 16 (R5G6B5) and 32 bits, the ones the 3D engine draws.
@@ -108,11 +110,11 @@ the TNT2 device's pattern. The device list is now mga, virge, tnt2, r128, then v
   wait is short.
 - **RGDEV** on the P3 passes: `dev=r128`, chosen by probe, `pitch=1024`, and with `R128_CCE.BIN` beside it.
 - **DOS-GL** still draws through the VBE software renderer on this card until R4 gives it a back end;
-  `DGL_DEVICE=r128` waits for R4 too.
+  `DGL_DEVICE=rage` waits for R4 too.
 
 ## R4: DOS-GL's back end (2026-11-21)
 
-`gl/src/backend/r128/backend.c` (`dgl_r128_backend`), on the TNT2 back end's pattern for the geometry: clip-space
+`gl/src/backend/rage/backend.c` (`dgl_r128_backend`), on the TNT2 back end's pattern for the geometry: clip-space
 vertices clipped (a guard band of 2), projected, culled and offset on the CPU, then sent to the chip's own set-up as
 window-space vertices; a fog factor a vertex (split where it changes by more than a tenth); lines and points as
 quads; GL_POLYGON whole as one triangle fan (`r128_poly`).
@@ -146,7 +148,7 @@ The owner's aim: about the TNT2 M64's speed on the same P3 (GLQuake 77.4 and 104
 - **Where the time goes** (`PROF=1`, k cycles a frame, GLQuake at 320x200 with `-mtex`): the game 1,615, the
   transform 954, the projection 906, validation 408, textures 660, the swap 294, all at or under the TNT2's; but
   **sending to the chip 2,580 against the TNT2's 290**. In PIO each packet dword is an uncached write over the bus.
-- **RPIO** (`tests/r128/rpio.c`): on the P3 such a write costs 138 CPU cycles (0.3 µs; the ALi chipset), 183 through
+- **RPIO** (`tests/rage/rpio.c`): on the P3 such a write costs 138 CPU cycles (0.3 µs; the ALi chipset), 183 through
   the layer at first (a PM4_STAT read and a clock read every 32 dwords), 144 now. The CCE never made the CPU
   wait: the bus is the limit.
 - **The cuts** (2026-11-21): the FIFO's room read once a batch, the clock only while waiting; the context sent
@@ -157,7 +159,7 @@ The owner's aim: about the TNT2 M64's speed on the same P3 (GLQuake 77.4 and 104
 - **Found on the P3:** after the CPU writes a texture, the pixel cache's flush (PC_GUI_CTLSTAT) must come in the
   stream as well as TEX_CNTL_C's TEX_CACHE_FLUSH; without it every texture written after the first drew nothing
   (conformance t06).
-- **The bus-master ring doesn't fetch** (`tests/r128/rringp.c`): with the ring at a VRAM offset; or in
+- **The bus-master ring doesn't fetch** (`tests/rage/rringp.c`): with the ring at a VRAM offset; or in
   conventional memory through the chip's PCI GART (PCI_GART_PAGE at a 32 KB table, 32 KB aligned; BM_CHUNK_0_VAL's
   force-to-PCI bits as X.org sets them for AGP boards; bus mastering on in BUS_CNTL, the card and the AGP bridge),
   the CCE goes busy at the first write pointer and its read pointer never moves. PM4_BUFFER_OFFSET keeps 25 bits:
@@ -219,7 +221,7 @@ The owner's aim: about the TNT2 M64's speed on the same P3 (GLQuake 77.4 and 104
 
 ## R5: Glide's back end (2026-11-21)
 
-`glide/src/backend/r128/r128.c` (`mg_r128_backend`), on the seam beside the Matrox, TNT2 and ViRGE back ends (the
+`glide/src/backend/rage/r128.c` (`mg_r128_backend`), on the seam beside the Matrox, TNT2 and ViRGE back ends (the
 branch is based on the ViRGE's, `virge5`, for `glide/src/backend/share.c`); probed after them.
 
 - **The window:** the BIOS's 16-bit mode at a 1024-pixel pitch (the Voodoo's 2048-byte stride), double buffered,

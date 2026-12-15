@@ -163,7 +163,7 @@ const rg_device *dgl_pick_device(void)
  * line as GCC had it before them, so that the code after this file keeps its places) */
 static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
 {
-    if (d == dgl_virge_backend.dev)             /* (the S3 ViRGE/DX's and the Trio3D's: RetroGPU's docs/virge.md, V4) */
+    if (d == dgl_virge_backend.dev)             /* (the S3 ViRGE/DX's and the Trio3D's: RetroGPU's docs/s3.md, V4) */
         return &dgl_virge_backend;
     return NULL;
 }
@@ -174,9 +174,9 @@ static MGA_NOINLINE const dgl_backend *backend_for(const rg_device *d)
         return &dgl_mga_backend;
     if (d == dgl_soft_backend.dev || d == &rg_vbe_device)  /* (the software renderer: in memory, a GLOS window, VBE) */
         return &dgl_soft_backend;
-    if (d == dgl_tnt2_backend.dev)              /* (the Riva TNT2's: RetroGPU's docs/tnt2.md, T4; an NV1x's own: Celsius) */
+    if (d == dgl_tnt2_backend.dev)              /* (the Riva TNT2's: RetroGPU's docs/nvidia.md, T4; an NV1x's own: Celsius) */
         return dgl_nv30_wanted() ? &dgl_nv30_backend : dgl_nv10_wanted() ? &dgl_nv10_backend : dgl_tnt2_drawn() ? &dgl_tnt2_backend : NULL;
-    if (d == dgl_r128_backend.dev)              /* (the ATI Rage 128's: RetroGPU's docs/rage128.md, R4) */
+    if (d == dgl_r128_backend.dev)              /* (the ATI Rage 128's: RetroGPU's docs/rage.md, R4) */
         return &dgl_r128_backend;
     if (d == dgl_radeon_backend.dev)            /* (the ATI Radeon's, R100 family: RetroGPU's docs/radeon.md, RD5; the R300
                                                  * family's its own, RX5; the R200 family's the R100's, its words made
@@ -184,9 +184,9 @@ static MGA_NOINLINE const dgl_backend *backend_for(const rg_device *d)
         return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
     if (d == dgl_savage_backend.dev)            /* (the S3 Savage4's: RetroGPU's docs/savage.md, S4-5) */
         return &dgl_savage_backend;
-    if (d == dgl_sis6326_backend.dev)           /* (the SiS 6326's: RetroGPU's docs/sis6326.md, SI4) */
+    if (d == dgl_sis6326_backend.dev)           /* (the SiS 6326's: RetroGPU's docs/sis.md, SI4) */
         return &dgl_sis6326_backend;
-    if (d == dgl_pm2_backend.dev)               /* (the 3Dlabs Permedia 2's: RetroGPU's docs/permedia2.md, PM4) */
+    if (d == dgl_pm2_backend.dev)               /* (the 3Dlabs Permedia 2's: RetroGPU's docs/3dlabs.md, PM4) */
         return &dgl_pm2_backend;
     return backend_later(d);
 }
@@ -280,7 +280,7 @@ static int opened(const DGLConfig *c, const rg_opened *op)
 }
 
 /* The colour fit of a back end whose 3D draws 16-bit pixels only as RGB555 (draws_555: the ViRGE/DX's and the
- * Trio3D's, docs/virge.md V4): every depth but 15 given as 15. A program's 16 bits (nearly every program asks for
+ * Trio3D's, docs/s3.md V4): every depth but 15 given as 15. A program's 16 bits (nearly every program asks for
  * them) and 24 (packed, not drawn in V4) said in a DGL-INFO line, not a warning; another depth in fit_colour's
  * DGL-WARN; exact: any of them refused, naming 15. (Out of line and after all other code, DGL_COLD, its strings
  * too, MGA_COLD_DATA: the code after this file keeps its places.) */

@@ -1,4 +1,4 @@
-/* siscurs.c - SISCURS: the SiS 6326's hardware cursor, for someone watching (docs/sis6326.md, SI1; SCURSOR's way,
+/* siscurs.c - SISCURS: the SiS 6326's hardware cursor, for someone watching (docs/sis.md, SI1; SCURSOR's way,
  * tests/savage/scursor.c): a 640x480 16-bit mode with sixteen grey bars drawn by the CPU, a 64x64 cursor (a white
  * arrow with a black outline, a see-through background, and an inverted square at its tail) moved in a circle for
  * secs seconds (10), the colours swapped to a red outline and green fill half way, then held 3 seconds partly off
