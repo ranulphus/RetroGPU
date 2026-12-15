@@ -43,6 +43,7 @@ static void log_line(const char *line) { mg_line("%s", line); }
 
 static int pitch_bytes;                 /* the colour buffers' (and, at the widths Glide opens, Z's) */
 static unsigned sync_timeouts;
+static unsigned flip_timeouts;          /* swaps whose retrace wait ran out (50 ms): said at the window's close */
 
 static void sync_said(void)
 {
@@ -144,7 +145,7 @@ static void win_close(void)
     mg.screen555 = 0;
     sys_unhook_faults();
     sys_unhook_exit();
-    mg_line("MGL-WINCLOSE frames=%u sync_timeouts=%u", mg.frame, sync_timeouts);
+    mg_line("MGL-WINCLOSE frames=%u sync_timeouts=%u flip_timeouts=%u", mg.frame, sync_timeouts, flip_timeouts);
 }
 
 static void fault(void) { rg_virge_device.close(); }
@@ -186,7 +187,8 @@ static void swap(int swap_interval)
      * start first steady). Interval 0 waits for one retrace too: the start's latch, before the next frame is drawn
      * into the buffer still on screen (a Voodoo's swap shows at once; this chip's only at the blank). */
     PROF_BACK(PROF_G_VSYNC);
-    virge_flip(mg.buf_off[mg.back], swap_interval);
+    if (virge_flip(mg.buf_off[mg.back], swap_interval) != 0)
+        flip_timeouts++;
     PROF_BACK(PROF_G_SWAP);
 }
 
