@@ -16,6 +16,7 @@
   ]
  },
  "combine": {
+  "virge": {"frac": 0.461, "_why": "The one-unit passes: the coloured lightmap by its luminance (the ViRGE's lightmap pair of a coloured texture, as t20's: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). ), and (ONE, ONE), (DST_COLOR, SRC_COLOR) and (DST_COLOR, ONE) a 50% blend (listed). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 43.53% of pixels past the tolerance, worst 134 levels; provisional until bench C's card (VR3)."},
   "tol": 36,
   "_why": "The G400 combiner's multiplies drop bits ((a*b)>>8 in 86Box's model, which truncates; the datasheet's '16:16:16, saturate, rup' is not settled on silicon), and unit 1's x2 and x4 (modbright) scale the loss of two multiplies in a row: those quads come out a few levels darker than Mesa (worst 25 and 33). x1, ADD and unit 0's x2 stay within 17."
  },
@@ -77,6 +78,7 @@
   "_why": "The software renderer at 8 bits: a fixed 3-3-2 palette, ordered-dithered 4x4, so both frames are compared through imgcmp's 4x4 box (the dither averages back to the colour there)."
  },
  "t09_0": {
+  "virge": {"frac": 0.566, "_why": "The ViRGE's blends: panel 0 (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) exact; (ONE, ONE) and (ONE_MINUS_DST_COLOR, ZERO) a 50% blend, (SRC_ALPHA, ONE) by the alpha blend, (DST_COLOR, ZERO) and (ZERO, SRC_COLOR) of coloured vertices by their luminance (black vertices whose alpha is 1 - L), each listed in gl/src/backend/virge/backend.c. Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 53.56% of pixels past the tolerance, worst 132 levels; provisional until bench C's card (VR3)."},
   "soft8": {
    "frac": 0.03,
    "_why": "8 bits: the destination is read back as a dithered palette level, blended, and dithered again with the same pixel's threshold, so the errors correlate and the 4x4 box no longer averages them away (worst 46 levels on 1.8% of pixels). A property of blending into a dithered 3-3-2 buffer."
@@ -242,9 +244,11 @@
   "_why": "Non-finite vertices (gl/docs/backend-interface.md): NaN (sign clear, and 0xFFFFFFFF), +Inf and -Inf in x, y, z and w, through immediate mode, arrays, elements, buffer objects and display lists, in every primitive mode; each frame drawn with them and without the primitives that use them, compared in the test (HX-TEST nonfinite-N), and the frame without them compared with Mesa's."
  },
  "t76": {
+  "virge": {"excuse_loopa": ["alpha0"], "_why": "HX-TEST alpha0 in Loop A only (tools/conform/run.py's excuse_loopa): 86Box's ViRGE dithers every 3D pixel by a device setting (its \"dithering\", on by default), not a register: the engine's 3D command has no dither bit (its 32 bits are all its other fields), and the chip has no alpha test to discard alpha-0 fragments, so a blended pixel under an alpha-0 texel is re-quantised (51,321 of 257,224 changed, worst by 17: the quads' faint rectangles) where GL leaves it. Provisional: bench C's card re-judges it (VR3), where the excuse doesn't apply."},
   "_why": "Alpha-0 fragments under GL_SRC_ALPHA blending (gl/docs/backend-interface.md): soft clouds whose texels are alpha 0 near their edges, over a sky read back first; every pixel under alpha-0 texels must be the sky's, bit for bit (HX-TEST alpha0: a 16-bit Matrox card's dither shifted them before DOS-GL discarded such fragments), alpha-0 fragments still writing depth with the mask on (HX-TEST zwrite), and an occlusion query's counts the same blended or not (HX-TEST query, where offered)."
  },
  "t76_0": {
+  "virge": {"frac": 0.062, "_why": "The additive clouds (SRC_ALPHA, ONE) by the ViRGE's alpha blend (alpha 0 exact; elsewhere what is under them dims by 1 - alpha where GL keeps it: listed in gl/src/backend/virge/backend.c). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 5.57% of pixels past the tolerance, worst 66 levels; provisional until bench C's card (VR3)."},
   "soft8": {
    "frac": 0.01,
    "_why": "8 bits: the additive clouds' saturating rims, blended into a dithered 3-3-2 buffer, as t09_0 (0.57% of pixels, worst 37 levels, before and after the alpha-0 discard: its pixels under alpha-0 texels are the sky's exactly either way)."
@@ -269,6 +273,7 @@
   "_why": "glTexCoord4's q divided at each pixel (gl/src/gl/texq.c; docs/backend-interface.md, texq), as NFSIISE (NFS II SE's Glide on OpenGL) draws: pre-transformed vertices under a glOrtho with glTexCoord4f(s/w, t/w, 0, 1/w). Floors in perspective by immediate mode (glTexCoord4f, glMultiTexCoord4fARB through a texture matrix), glDrawElements and glDrawArrays from arrays of four (floats, doubles with a stride), glArrayElement, a display list; then two units (t85_1). Divided at the vertices (every renderer before) the checkers bend along the triangles' edges; size-4 arrays' q was ignored by the fixed function."
  },
  "t85_1": {
+  "virge": {"frac": 0.084, "_why": "The ViRGE's lightmap pair of a coloured texture, the one-unit second pass's coloured stripes: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 7.64% of pixels past the tolerance, worst 90 levels; provisional until bench C's card (VR3)."},
   "g400": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "The units' q differ (panel 2: unit 0 projective, unit 1 plain on the screen; panel 3 the other way round): these cards' two units share one 1/w (texq.c's dgl_texq_fold), which takes unit 0's q, so unit 1's coordinates are divided at the vertices and interpolated by unit 0's weights (DGL-WARN once). Panel 1 (the same q on both, NFSIISE's case) is compared; the G200 draws two passes, each exact."},
   "g450": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "as g400's"},
   "g400pci": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "as g400's"},
@@ -278,5 +283,23 @@
   "radeon": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "as g400's"},
   "savage": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "as g400's"},
   "nv11": {"ignore": [[216, 124, 426, 356], [428, 124, 638, 356]], "_why": "as g400's"}
+ },
+ "t20_0": {
+  "virge": {"frac": 0.208, "_why": "The ViRGE's lightmap pair of a coloured texture, the one-unit second pass's RGB lightmap: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 19.46% of pixels past the tolerance, worst 82 levels; provisional until bench C's card (VR3)."}
+ },
+ "t21_0": {
+  "virge": {"frac": 0.119, "_why": "Panel C, GL_BLEND by one unit in two passes: its second pass's coloured texture by its luminance (the ViRGE's lightmap pair of a coloured texture, as t20's: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). ) Panels A (a grey lightmap) and B (GL_DECAL of RGBA in two passes) exact. Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 11.02% of pixels past the tolerance, worst 164 levels; provisional until bench C's card (VR3)."}
+ },
+ "t22_0": {
+  "virge": {"frac": 0.498, "_why": "The ViRGE's lightmap pair of a coloured texture, the one-unit second pass's coloured lightmap: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 47.14% of pixels past the tolerance, worst 115 levels; provisional until bench C's card (VR3)."}
+ },
+ "vbo": {
+  "virge": {"frac": 0.478, "_why": "The ViRGE's lightmap pair of a coloured texture, the one-unit second pass's coloured lightmap: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 45.17% of pixels past the tolerance, worst 115 levels; provisional until bench C's card (VR3)."}
+ },
+ "t28_0": {
+  "virge": {"frac": 0.029, "_why": "The ViRGE's lightmap pair of a coloured texture, the lightmap pass (ZERO, SRC_COLOR) of a coloured checker: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 2.42% of pixels past the tolerance, worst 124 levels; provisional until bench C's card (VR3)."}
+ },
+ "t30_0": {
+  "virge": {"frac": 0.116, "_why": "The ViRGE's lightmap pair of a coloured texture, the one-unit second pass's coloured lightmap: multiplied by its luminance (a black copy whose alpha is 1 - L, drawn with the texel's alpha blend: exact for grey; the chip has no write masks for a pass a channel). Listed in gl/src/backend/virge/backend.c (the owner's answer, 2026-12-14: approximations, no software fallback). Measured in Loop A (86Box's ViRGE/DX, bf6, virge4 46bc38f and ebbb1fe): 10.75% of pixels past the tolerance, worst 124 levels; provisional until bench C's card (VR3)."}
  }
 }

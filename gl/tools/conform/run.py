@@ -158,6 +158,24 @@ def frames_skipped(out):
     return names
 
 
+def failed_checks(out):
+    """The test's own checks that failed (HX-TEST name FAIL), and whether those were all its run's failures (HX-DONE's
+    count: the program ended, and nothing else failed)."""
+    names, done = [], None
+    for f in glob.glob(os.path.join(out, "*.log")):
+        for line in open(f, errors="replace"):
+            i = line.find("HX-TEST ")
+            if i >= 0:
+                w = line[i + len("HX-TEST "):].split()
+                if len(w) >= 2 and w[1] == "FAIL":
+                    names.append(w[0])
+            i = line.find("HX-DONE ")
+            if i >= 0:
+                w = line[i + len("HX-DONE "):].split()
+                done = int(w[0]) if w and w[0].isdigit() else None
+    return names, done is not None and done == len(names)
+
+
 def check(test, card, pc=None):
     out = os.path.join(ROOT, "out", "conform", pc or label(card), test)
     ref = os.path.join(ROOT, "out", "conform", "ref", test)
@@ -181,6 +199,15 @@ def check(test, card, pc=None):
         res = run_dos(test, card, out)
     report = {"test": test, "card": res.get("card", card) if pc else label(card), "run": res["status"], "frames": {}}
     ok = res["status"] == "PASS"
+    # A renderer's class may excuse some of the test's own checks in Loop A only (the manifest's "excuse_loopa" under
+    # the test's name: an emulator's gap, each with its _why, re-judged on the card): the run passes when those were
+    # its only failures.
+    excuse = MANIFEST.get(test, {}).get(rend, {}).get("excuse_loopa", []) if not pc else []
+    if not ok and excuse and res["status"] == "FAIL":
+        failed, only = failed_checks(out)
+        if failed and only and all(n in excuse for n in failed):
+            ok = True
+            report.update(run="PASS", excused=failed)
     if ok and skipped(out):                     # (a feature this card doesn't advertise: ct_has, CT-SKIP)
         report.update(run="SKIPPED", ok=True, why=skipped(out))
         json.dump(report, open(os.path.join(out, "check.json"), "w"), indent=1)
