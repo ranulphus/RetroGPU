@@ -82,18 +82,51 @@ void virge_cursor_move(int x, int y)
     virge_cr_write(0x49, (uint8_t)y);       /* (written last: the position takes effect) */
 }
 
-int virge_set_start(uint32_t byte_off)
+/* The VGA's registers through new MMIO (+8000h: 83B0h-83DFh are ports 3B0h-3DFh, X.Org's s3virge's way), which a
+ * GLOS machine doesn't trap: there every IN and OUT of the VGA's ports is a trapped access, tens of microseconds on
+ * bench C's 486. The ports while new MMIO isn't mapped (the layer opens it after every mode set, open_window). */
+#if defined(__GNUC__)
+#  define VGA_INLINE static inline __attribute__((always_inline))
+#else
+#  define VGA_INLINE static
+#endif
+
+VGA_INLINE uint8_t vga_in(uint16_t port)
+{
+    return virge.mmio ? virge.mmio[0x8000u + port] : sys_inb(port);
+}
+
+VGA_INLINE void cr_out(uint8_t index, uint8_t value)
+{
+    if (virge.mmio) {
+        virge.mmio[0x83D4] = index;
+        virge.mmio[0x83D5] = value;
+    } else
+        virge_cr_write(index, value);
+}
+
+VGA_INLINE uint8_t cr_in(uint8_t index)
+{
+    if (!virge.mmio)
+        return virge_cr_read(index);
+    virge.mmio[0x83D4] = index;
+    return virge.mmio[0x83D5];
+}
+
+/* (The start, the flip and the retrace wait MGA_COLD: once a frame, after all other code under DJGPP, so their
+   MMIO paths move no other function; this file's .text keeps its size by the padding below.) */
+MGA_COLD int virge_set_start(uint32_t byte_off)
 {
     uint32_t u = byte_off >> 2;
     if ((byte_off & 3) || byte_off >= virge.vram_bytes)
         return -1;
-    virge_cr_write(0x38, 0x48);
-    virge_cr_write(0x39, 0xA5);
-    virge_cr_write(0x0D, (uint8_t)u);
-    virge_cr_write(0x0C, (uint8_t)(u >> 8));
-    virge_cr_write(0x31, (uint8_t)((virge_cr_read(0x31) & ~0x30) | (((u >> 16) & 3) << 4)));
-    virge_cr_write(0x51, (uint8_t)((virge_cr_read(0x51) & ~0x03) | ((u >> 18) & 3)));
-    virge_cr_write(0x69, (uint8_t)((virge_cr_read(0x69) & ~0x0F) | ((u >> 16) & 0x0F)));
+    cr_out(0x38, 0x48);
+    cr_out(0x39, 0xA5);
+    cr_out(0x0D, (uint8_t)u);
+    cr_out(0x0C, (uint8_t)(u >> 8));
+    cr_out(0x31, (uint8_t)((cr_in(0x31) & ~0x30) | (((u >> 16) & 3) << 4)));
+    cr_out(0x51, (uint8_t)((cr_in(0x51) & ~0x03) | ((u >> 18) & 3)));
+    cr_out(0x69, (uint8_t)((cr_in(0x69) & ~0x0F) | ((u >> 16) & 0x0F)));
     return 0;
 }
 
@@ -107,7 +140,7 @@ int virge_set_start(uint32_t byte_off)
  * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
  * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
  * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
-int virge_flip(uint32_t byte_off, int retraces)
+MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
 {
     if (virge_set_start(byte_off) != 0)
         return -1;
@@ -118,24 +151,25 @@ int virge_flip(uint32_t byte_off, int retraces)
     return 0;
 }
 #if defined(__DJGPP__) && defined(__GNUC__)
-/* (Padding, never run: the guard's 80 bytes less the retrace wait's growth, so DOS-GL's code after this file keeps
-   its addresses and the other cards' hot paths don't move with the ViRGE's flip.) */
-__asm__(".text\n\t.skip 48, 0xCC\n\t.text");
+/* (Padding, never run: the 560 bytes the start, the flip and the retrace wait had here before they went cold, so
+   DOS-GL's code after this file keeps its addresses and the other cards' hot paths don't move with the ViRGE's.) */
+__asm__(".text\n\t.skip 560, 0xCC\n\t.text");
 #endif
 
-/* The next vertical retrace's start, by input status 1 (3DAh bit 3). The retrace lasts two lines (64 us at 640x480),
- * so the port is read back to back and the clock only every 64th read: on bench C's 486 in a GLOS machine the clock
- * (the PIT, trapped) made each read of both take long enough to miss the pulse, and 66-70 of VFLIP's ~180 waits a
- * phase ran out their 50 ms (2026-12-15). */
-int virge_vsync_wait(uint32_t timeout_us)
+/* The next vertical retrace's start, by input status 1 (3DAh bit 3) read through new MMIO (83DAh). The retrace lasts
+ * two lines (64 us at 640x480), so it is read back to back and the clock only every 1024th read. On bench C's 486 in
+ * a GLOS machine the port and the clock (the PIT) are trapped: with both read each poll 66-70 of VFLIP's ~180 waits a
+ * phase ran out their 50 ms, with the clock every 64th port read still 13, and Glide's GTA replay 89 of 295 swaps,
+ * flashing as it went (2026-12-15). */
+MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();
     unsigned n = 0;
-    while (sys_inb(0x3DA) & 0x08)               /* out of any retrace in progress */
-        if (!(++n & 63) && sys_time_us() - t0 >= timeout_us)
+    while (vga_in(0x3DA) & 0x08)                /* out of any retrace in progress */
+        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us)
             return -1;
-    while (!(sys_inb(0x3DA) & 0x08))            /* to the next one's start */
-        if (!(++n & 63) && sys_time_us() - t0 >= timeout_us)
+    while (!(vga_in(0x3DA) & 0x08))             /* to the next one's start */
+        if (!(++n & 1023) && sys_time_us() - t0 >= timeout_us)
             return -1;
     return 0;
 }

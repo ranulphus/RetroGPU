@@ -331,10 +331,18 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
       go on: not yet). VFLIP's red phase shows the case: the start written, no wait, the clear at once.
     - **The retrace wait missed retraces on bench C:** VFLIP's waits there timed out (50 ms) 66-70 times of about
       180 a phase, against none in Loop A: the vertical retrace lasts two lines (64 us), and each poll read the clock
-      as well (the PIT, trapped in a GLOS machine on the 486). It now reads the clock every 64th poll. A late return
-      never let drawing into the shown buffer (the start was written before the wait), but frames took up to 50 ms
-      longer.
-    - **Still open:** what GTA's flashes are, if not these; to be watched again with VFLIP's three phases.
+      as well (the PIT, trapped in a GLOS machine on the 486). 50b50d6 read the clock every 64th poll only.
+    - **Watched again (e0cd33c):** GTA's replay `flip_timeouts=89` of 295 swaps, its flashes as before; VFLIP's
+      blue and green 13 timeouts each (29 ms frames), green solid, blue flashing in the screen's middle 60%; red (no
+      wait) a live top-down fill at about 3 fps. In a GLOS machine every IN and OUT of the VGA's ports is trapped
+      (GLOS passes 3B0h-3DFh through to a full-screen machine's card, ndm.c, a trap each), tens of microseconds on
+      the 486, so back-to-back reads still missed the two-line pulse. Since then the flip's registers go through new
+      MMIO, which GLOS doesn't trap: the ViRGE answers the VGA's ports 3B0h-3DFh at MMIO 83B0h-83DFh (X.Org's
+      s3virge reaches the VGA that way; 86Box models it), so the start's CRTC writes and the retrace polls are MMIO
+      (the clock every 1024th poll; the 50 ms limit kept, and Glide's `flip_timeouts`). The subsystem status's
+      sticky vertical sync bit (8504h bit 0) would be unmissable, but clearing it writes the interrupt enables too,
+      and the status read doesn't give them back: not used. The flip path is MGA_COLD (after all code under DJGPP)
+      with cursor.c's .text kept by padding, so DOS-GL's other code keeps its addresses.
   - **GLQuake** (the 486 build, MAX_LIGHTMAPS 64): faulted at start-up, the build's memory fit, not the back end.
     **Fifth Wheel FW1 at LOW:** SDL3's CPUID faulted at video init (bench C's 486 has none: every SDL3 program's
     SIGILL); SDL patch 0021 (branch sdl-cpuid, proven on Loop A's 486dx2) guards it, cherry-picked onto virge4.
