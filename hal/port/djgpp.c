@@ -406,13 +406,22 @@ static CLK_COLD uint64_t rd_tsc_cold(void) { return rd_tsc(); }
 static CLK_COLD uint64_t rd_pit(void) { return (uint64_t)uclock(); }
 static CLK_COLD uint32_t bios_tick(void) { return _farpeekl(_dos_ds, 0x46C); }
 static CLK_COLD uint64_t rd_uc(void) { (void)uclock_us(); return (uint64_t)uc_last; }
-static CLK_COLD int rd_busy(void) { return clk_busy(); }
+/* The program's interrupts off: the real IF (plain DOS, CWSDPMI, ring 0), or the virtual IF a DPMI host keeps for a
+ * program it runs at IOPL 0, where CLI only clears that and PUSHF shows the real one (GLOS: there 0x46C stands still
+ * until it is set again, 2026-12-15). DPMI 0902h. */
+static CLK_COLD int clk_ints_off(void)
+{
+    uint32_t fl;
+    __asm__ __volatile__("pushfl\n\tpopl %0" : "=r"(fl));
+    return !(fl & 0x200u) || __dpmi_get_virtual_interrupt_state() == 0;
+}
+static CLK_COLD int rd_busy(void) { return clk_busy() || clk_ints_off(); }
 static CLK_COLD void clk_said(void)
 {
     if (sys_clock_changed)
         sys_clock_changed();
 }
-static const tsc_reads clk_reads CLK_RO = { rd_tsc_cold, rd_pit, bios_tick, 0, rd_uc, rd_busy, clk_said };
+static const tsc_reads clk_reads CLK_RO = { rd_tsc_cold, rd_pit, bios_tick, 0, 0, rd_uc, rd_busy, clk_said };
 
 /* CPUID says a TSC (leaf 1, EDX bit 4); a CPU without CPUID (EFLAGS.ID fixed: a 386, most 486s) has none. */
 static CLK_COLD int cpu_tsc(void)
@@ -494,10 +503,10 @@ static CLK_COLD void clk_start(void)
         tsc_clk_to_uclock(c, &clk_reads, TSC_NM_UC_REFUSED);
 }
 
-/* The program's moment to measure (sys.h): once, and not while busy. */
+/* The program's moment to measure (sys.h): once, and not while busy or with its interrupts off. */
 CLK_COLD void sys_clock_start(void)
 {
-    if (clk.c.mode == TSC_CLK_START && !clk_busy())
+    if (clk.c.mode == TSC_CLK_START && !rd_busy())
         clk_start();
 }
 

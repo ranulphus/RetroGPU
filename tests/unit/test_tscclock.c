@@ -169,6 +169,7 @@ static struct {
     uint32_t tick_late, pit_lag, lost;
     int stopped;
     uint32_t seed;
+    uint32_t tick_every;                                /* (ticks this many times further apart: 0 or 1 as a PC's) */
 } sim;
 
 static uint32_t hash32(uint32_t x)
@@ -195,7 +196,7 @@ static uint32_t sim_tick(void)
     sim.ns += 1000u;
     if (sim.stopped)
         return 1234u;
-    k = sim.ns / TSC_TICK_NS;
+    k = sim.ns / (TSC_TICK_NS * (uint64_t)(sim.tick_every ? sim.tick_every : 1u));
     if (sim.tick_late && sim.ns < k * TSC_TICK_NS + hash32((uint32_t)k) % sim.tick_late)
         k--;                                            /* (tick k not seen yet) */
     return (uint32_t)k - sim.lost;
@@ -209,7 +210,7 @@ static uint64_t sim_pit(void)
     return (uint64_t)((long double)t * TSC_PIT_HZ / 1e9L);
 }
 
-static const tsc_reads sim_reads = { sim_tsc, sim_pit, sim_tick, 0, NULL, NULL, NULL };
+static const tsc_reads sim_reads = { sim_tsc, sim_pit, sim_tick, 0, 0, NULL, NULL, NULL };
 
 static void sim_machine(uint64_t hz, uint32_t tick_late, uint32_t pit_lag)
 {
@@ -378,6 +379,15 @@ static void test_wait(void)
     sim.stopped = 0;                                    /* (a tick that moves: measured as ever) */
     hz = tsc_measure(&r, TSC_ROUTE_PIT, &t, &pit, &route);
     CHECK(within_ppm(hz, 350000000u, 20));
+    /* ticks 0.22 s apart (each just inside the wait), the whole measure's end 3 s on: over by then, not after the 43
+       waits the two routes' tries would take (9.5 s) */
+    sim_machine(350000000u, 0, 0);
+    sim.tick_every = 4;
+    start = sim.ns;
+    r.until = sim_tsc() + 3u * 350000000ull;
+    (void)tsc_measure(&r, TSC_ROUTE_PIT, &t, &pit, &route);
+    CHECK(sim.ns - start < 3300000000ull);
+    sim.tick_every = 0;
 }
 
 /* The window less its far-out intervals, looks every 2 s (as the port's), the counter exact at 350 MHz times
@@ -465,7 +475,7 @@ static struct {
     long double ns, tsc, hz;
     unsigned idle_slow;
     int64_t lost;
-    int stopped, stop_at_pit, said, busy;
+    int stopped, stop_at_pit, said, busy, ints_off, measured_off;
     uint32_t stop_value;
     long double resume_ns, stop_len;
     uint64_t uc_last;
@@ -478,6 +488,9 @@ static uint32_t pc_real_tick(void)
 
 static void pc_go(long double ns, int idle)
 {
+    if (pc.ints_off && !pc.stopped) {                   /* (0x46C stands still while the program's IF is clear) */
+        pc.stopped = 1, pc.stop_value = pc_real_tick(), pc.resume_ns = 0;
+    }
     pc.ns += ns;
     pc.tsc += ns * pc.hz / 1e9L * (idle ? (100u - pc.idle_slow) / 100.0L : 1.0L);
     if (pc.stopped && pc.resume_ns > 0 && pc.ns >= pc.resume_ns)
@@ -501,7 +514,7 @@ static uint32_t pc_tick(void)
     return pc_tick_now();
 }
 
-static uint64_t pc_pit(void)
+static uint64_t pc_uclock(void)
 {
     long double in;
     pc_go(10000, 0);
@@ -515,22 +528,40 @@ static uint64_t pc_pit(void)
     return (uint64_t)pc_tick_now() << 16 | (uint32_t)(in * 65536.0L / TSC_TICK_NS);
 }
 
+static uint64_t pc_pit(void)                            /* (the measure's: never with interrupts off) */
+{
+    pc.measured_off += pc.ints_off;
+    return pc_uclock();
+}
+
 static uint64_t pc_uc(void)
 {
-    uint64_t u = pc_pit();
+    uint64_t u = pc_uclock();
     if (u < pc.uc_last)
         u = pc.uc_last;                                 /* (the port's uclock_us: held, never behind) */
     return pc.uc_last = u;
 }
 
-static int pc_busy(void) { return pc.busy; }
+/* The program's interrupts back on: IRQ 0 taken again (the PIC kept one: 0x46C one on), the ticks in between lost. */
+static void pc_ints_on(void)
+{
+    if (pc.ints_off && pc.stopped) {
+        pc.lost += (int64_t)pc_real_tick() - (int64_t)pc.stop_value - 1;
+        if ((int64_t)pc_real_tick() - (int64_t)pc.stop_value < 1)
+            pc.lost += 1;
+        pc.stopped = 0;
+    }
+    pc.ints_off = 0;
+}
+
+static int pc_busy(void) { return pc.busy || pc.ints_off; }
 static void pc_said(void)
 {
-    CHECK(!pc.busy);
+    CHECK(!pc.busy && !pc.ints_off);
     pc.said++;
 }
 
-static const tsc_reads pc_reads = { pc_tsc, pc_pit, pc_tick, 0, pc_uc, pc_busy, pc_said };
+static const tsc_reads pc_reads = { pc_tsc, pc_pit, pc_tick, 0, 0, pc_uc, pc_busy, pc_said };
 
 static void pc_new(uint64_t hz, unsigned idle_slow)
 {
@@ -748,6 +779,61 @@ static void test_clock(void)
         memset(&k, 0, sizeof k);
         pc_frames(&c, &k, 60, 20);
         CHECK(labs(pc_off_ppt(&k)) <= 2);
+    }
+
+    /* interrupts off in half of every frame (a CLI'd wait, an interrupt handler), the clock read there too: 0x46C
+       stands still in it (GLOS: the system VM takes no IRQ 0 while the program's virtual IF is clear). No look or
+       measure there, ever; a counter slow in halts still corrected by the looks outside */
+    {
+        long double end;
+        pc_new(349993000u, 20u);
+        pc_start(&c, TSC_ROUTE_PIT);
+        memset(&k, 0, sizeof k);
+        end = pc.ns + 120e9L;
+        while (pc.ns < end) {
+            pc.ints_off = 1;
+            pc_go(5e6L, 0);
+            pc_read(&c, &k);
+            pc_go(5e6L, 0);
+            pc_read(&c, &k);
+            pc_ints_on();
+            pc_go(5e6L, 1);
+            pc_read(&c, &k);
+            pc_go(5e6L, 1);
+            pc_read(&c, &k);
+        }
+        CHECK_EQ(pc.measured_off, 0);
+        CHECK_EQ(c.mode, TSC_CLK_UCLOCK);
+        CHECK_EQ(k.backs, 0);
+        CHECK(k.still_max < 0.05e9L);
+    }
+    /* 7 s with interrupts off, the clock read all the while (a handler or a CLI'd wait spinning; EV11 b's 6.4-6.8 s
+       hold-up at frame 67 with the default clock, 2026-12-15): no look, no measure, the counter on; after, its ticks
+       lost: fast verdicts, measured again (the quick route alone, outside) at most three times, the counter kept */
+    for (force = TSC_ROUTE_PIT; force <= TSC_ROUTE_TICKS; force++) {
+        long double end;
+        int i;
+        pc_new(349993000u, 0);
+        pc_start(&c, force);
+        memset(&k, 0, sizeof k);
+        pc_frames(&c, &k, 30, 20);
+        for (i = 0; i < 3; i++) {
+            pc.ints_off = 1;
+            end = pc.ns + 7e9L;
+            while (pc.ns < end) {
+                pc_go(1e6L, 0);
+                pc_read(&c, &k);
+            }
+            pc_ints_on();
+            pc_frames(&c, &k, 20, 20);
+        }
+        CHECK_EQ(pc.measured_off, 0);
+        CHECK_EQ(c.mode, TSC_CLK_TSC);
+        CHECK_EQ(c.kept, 0);
+        CHECK_EQ(k.backs, 0);
+        CHECK(k.still_max < 0.05e9L);
+        CHECK(k.read_max < 0.6e9L);                     /* (a quick measure, if any: under 0.5 s) */
+        CHECK(labs(pc_off_ppt(&k)) <= 1);
     }
 
     /* busy (GLOS's GPU lock in use) through a slow counter's windows: no look, no measure, nothing told; the window

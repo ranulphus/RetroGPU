@@ -106,8 +106,10 @@ typedef struct {
     uint64_t (*pit)(void);          /* uclock(): BIOS ticks << 16 | the PIT's count since the last */
     uint32_t (*tick)(void);         /* the BIOS tick, 0x46C */
     uint64_t wait;                  /* counts a tick may take before it is taken as stopped (0: TSC_WAIT_MAX) */
+    uint64_t until;                 /* the counter past which no tick is waited for any more (0: no such end) */
     uint64_t (*uc)(void);           /* uclock() as the clock reads it: held, never behind its last (the port's uclock_us) */
-    int (*busy)(void);              /* a lock nothing may hold up is held (sys_clock_busy): no look, no measure */
+    int (*busy)(void);              /* a lock nothing may hold up is held (sys_clock_busy), or the program's interrupts
+                                       are off (0x46C stands still): no look, no measure, nothing told */
     void (*said)(void);             /* the clock changed mid-run (sys_clock_changed): told outside such a lock */
 } tsc_reads;
 
@@ -115,14 +117,16 @@ typedef struct {
                                        350 MHz: the first measure's, the rate not known yet) */
 
 /* The BIOS tick past `from`: its value in *now, the counter read just after in *at. -1: it didn't move within the
- * reads' `wait` counts, or TSC_WAIT_MAX (IRQ 0 not counted, interrupts off). */
+ * reads' `wait` counts, or TSC_WAIT_MAX (IRQ 0 not counted, interrupts off), or the counter passed their `until`. */
 MGA_INLINE int tsc_tick_after(const tsc_reads *r, uint32_t from, uint32_t *now, uint64_t *at)
 {
-    uint64_t t0 = r->tsc(), wait = r->wait ? r->wait : TSC_WAIT_MAX;
+    uint64_t t0 = r->tsc(), t, wait = r->wait ? r->wait : TSC_WAIT_MAX;
     uint32_t k;
-    while ((k = r->tick()) == from)
-        if (r->tsc() - t0 > wait)
+    while ((k = r->tick()) == from) {
+        t = r->tsc();
+        if (t - t0 > wait || (r->until && t > r->until))
             return -1;
+    }
     *at = r->tsc();
     *now = k;
     return 0;
@@ -369,7 +373,12 @@ MGA_INLINE int tsc_window_look(tsc_window *w, uint64_t tsc, uint32_t tick, uint3
  * Standing still while the counter runs a quarter second: the counter's clock again, at its rate, from uclock's last
  * reading plus the counter's time since, and never uclock() again this run (Echoes froze there: its game's clock
  * stopped for good, 2026-12-14). A change mid-run is told (the reads' said: DOS-GL's DGL-CLOCK line again) at a
- * reading outside the lock. */
+ * reading outside the lock.
+ *
+ * Nothing looks or measures while the reads' busy says so: a lock nothing may hold up, or the program's interrupts
+ * off. Under GLOS 0x46C moves only when the system VM takes IRQ 0, which it doesn't while the program's virtual IF is
+ * clear (a CLI, an interrupt handler: GLOS, 2026-12-15): a look there sees the tick stand still, and a measure waits
+ * for a tick that can't come. */
 enum { TSC_CLK_START, TSC_CLK_TSC, TSC_CLK_UCLOCK };
 enum { TSC_NM_TSC, TSC_NM_UC_ENV, TSC_NM_UC_NONE, TSC_NM_UC_FAULTS, TSC_NM_UC_REFUSED, TSC_NM_UC_BACK, TSC_NM_UC_DRIFT,
        TSC_NM_UC_NOTYET };          /* why the clock is what it is (the port's sys_clock_name) */
@@ -398,7 +407,8 @@ typedef struct {
     int tell;                       /* a change not yet told (the reads' said) */
 } tsc_clock;
 
-#define TSC_AGAIN_WAIT 4u           /* the watch's measures: a tick waited for 1/4 s of counts at most */
+#define TSC_AGAIN_WAIT 4u           /* the watch's measures: a tick waited for 1/4 s of counts at most, */
+#define TSC_AGAIN_MAX  3u           /* and the whole measure over in 3 s of counts (the tick route's two tries: 1.8 s) */
 #define TSC_UC_STILL   4u           /* uclock's clock after the counter's: standing still 1/4 s of counts is stopped */
 
 /* uclock()'s units (UCLOCKS_PER_SEC: the PIT's) to microseconds, as the port's uclock_us gives them. */
@@ -468,15 +478,25 @@ MGA_INLINE void tsc_clk_to_uclock(tsc_clock *c, const tsc_reads *r, int name)
     c->name = name;
 }
 
-/* The rate measured again after a drift (by `force`'s route), a tick waited for 1/TSC_AGAIN_WAIT s at most: 1 taken
- * (it changed that way), 0 the rate as before, -1 refused. */
+/* The rate measured again after a drift, a tick waited for 1/TSC_AGAIN_WAIT s at most and the whole over within
+ * TSC_AGAIN_MAX s (a BIOS tick that comes late every time: each wait under the limit): slow, by `force`'s route; fast,
+ * by the quick route alone (the tick route's ticks are the ones lost). 1 taken (it changed that way), 0 the rate as
+ * before, -1 refused. */
 MGA_INLINE int tsc_clk_again(tsc_clock *c, const tsc_reads *r, int drift, int force)
 {
     tsc_reads q = *r;
     uint64_t t, pit, d, hz;
-    int route;
+    int route = TSC_ROUTE_PIT;
     q.wait = c->hz / TSC_AGAIN_WAIT;
-    hz = tsc_clk_measure(&q, force, &t, &pit, &route);
+    q.until = r->tsc() + TSC_AGAIN_MAX * c->hz;
+    if (drift < 0) {
+        (void)q.pit();
+        hz = tsc_measure_pit(&q, &t, &pit);
+        if (hz == TSC_STOPPED)
+            hz = 0;
+    } else {
+        hz = tsc_clk_measure(&q, force, &t, &pit, &route);
+    }
     if (!hz)
         return -1;
     if (!tsc_rate_changed(c->hz, hz, drift))

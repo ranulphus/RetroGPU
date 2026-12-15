@@ -157,7 +157,9 @@ dglShutdown();
   other way in the next; an interval between two looks far out where the rest agree, a program held up or 0x46C
   jumping, is left out) has its rate measured again if the counter ran slow (an AMD K8's counter runs at its P-state's
   clock), and one that measures as before (a K8's slowing in its halts) goes back to uclock(). That measure waits a
-  quarter second at most for a tick; refused, the counter goes on at its rate (`(kept: a measure refused)`). uclock()
+  quarter second at most for a tick, 3 s in all; refused, the counter goes on at its rate (`(kept: a measure refused)`).
+  No look or measure while the program's interrupts are off (PUSHF, or DPMI 0902h for the virtual IF a host keeps at
+  IOPL 0): under GLOS 0x46C stands still then (the system VM takes no IRQ 0 while it is clear). uclock()
   after the counter's never stands still for good: where the BIOS tick stops (uclock() then wraps inside one tick) the
   counter takes over again within a quarter second, for the rest of the run (`(kept: uclock stopped)`; Echoes' clock
   froze there under GLOS, 2026-12-14). A counter that ran fast saw ticks lost and carries on (measured again at most
