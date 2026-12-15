@@ -16,7 +16,8 @@
  * that the TSC alone, with a
  * watch now and then on the BIOS tick (a memory read, no trap) for a TSC whose rate changes under the program: an AMD
  * K8's counts at the core's clock, its P-state's, and slows in its C1E halts where the BIOS enables them. Nothing
- * changes the P-state under DOS or GLOS, but GLOS halts when idle: tsc_drifted, tsc_rate_changed and the port. */
+ * changes the P-state under DOS or GLOS, but GLOS halts when idle: tsc_drifted, tsc_rate_changed and the clock
+ * (tsc_clock, at the end; the port keeps only its reads and the readings' inline part). */
 #ifndef MGA_TSCCLOCK_H
 #define MGA_TSCCLOCK_H
 #include "mga/types.h"
@@ -98,23 +99,29 @@ MGA_INLINE uint64_t tsc_calibrate_ticks(const uint64_t tsc[3], const uint32_t ti
     return h1 < TSC_MIN_HZ ? 0 : h1;
 }
 
-/* ---- The measure, with the reads given: the port's (RDTSC, uclock(), 0x46C), or a test's simulated machine. */
+/* ---- The measure, with the reads given: the port's (RDTSC, uclock(), 0x46C), or a test's simulated machine. The
+ * measure reads the first three; the clock (tsc_clock, below) the rest too. */
 typedef struct {
     uint64_t (*tsc)(void);
     uint64_t (*pit)(void);          /* uclock(): BIOS ticks << 16 | the PIT's count since the last */
     uint32_t (*tick)(void);         /* the BIOS tick, 0x46C */
+    uint64_t wait;                  /* counts a tick may take before it is taken as stopped (0: TSC_WAIT_MAX) */
+    uint64_t (*uc)(void);           /* uclock() as the clock reads it: held, never behind its last (the port's uclock_us) */
+    int (*busy)(void);              /* a lock nothing may hold up is held (sys_clock_busy): no look, no measure */
+    void (*said)(void);             /* the clock changed mid-run (sys_clock_changed): told outside such a lock */
 } tsc_reads;
 
-#define TSC_WAIT_MAX 0x80000000ull  /* counts a tick may take before it is taken as stopped (0.5 s at 4 GHz) */
+#define TSC_WAIT_MAX 0x80000000ull  /* counts a tick may take before it is taken as stopped (0.5 s at 4 GHz, 6.1 s at
+                                       350 MHz: the first measure's, the rate not known yet) */
 
-/* The BIOS tick past `from`: its value in *now, the counter read just after in *at. -1: it didn't move within
- * TSC_WAIT_MAX counts (IRQ 0 not counted, interrupts off). */
+/* The BIOS tick past `from`: its value in *now, the counter read just after in *at. -1: it didn't move within the
+ * reads' `wait` counts, or TSC_WAIT_MAX (IRQ 0 not counted, interrupts off). */
 MGA_INLINE int tsc_tick_after(const tsc_reads *r, uint32_t from, uint32_t *now, uint64_t *at)
 {
-    uint64_t t0 = r->tsc();
+    uint64_t t0 = r->tsc(), wait = r->wait ? r->wait : TSC_WAIT_MAX;
     uint32_t k;
     while ((k = r->tick()) == from)
-        if (r->tsc() - t0 > TSC_WAIT_MAX)
+        if (r->tsc() - t0 > wait)
             return -1;
     *at = r->tsc();
     *now = k;
@@ -290,6 +297,314 @@ MGA_INLINE int tsc_rate_changed(uint64_t old_hz, uint64_t new_hz, int drift)
     if (drift > 0)
         return new_hz < old_hz - old_hz / 64u;
     return new_hz > old_hz + old_hz / 64u;
+}
+
+/* ---- The watch's window: the counter and the BIOS tick from its start, look by look, judged (tsc_watch_look) less
+ * the intervals between looks that were far out (more than TSC_FAR_US and a quarter of their own length), while those
+ * are fewer than half its intervals. A program held up a while, a BIOS tick that jumped (DOS's set time) or ticks a
+ * machine owed and then gave at once land between two looks: one interval far out where the rest agree. A counter
+ * slow in the CPU's halts is out in every interval (far out or not), so it still shows. Judged whole, two hold-ups
+ * of that kind up to 13 s apart drifted two windows running and had the counter measured again mid-game; Echoes'
+ * 3.5 s hold-up at its frame 40 under GLOS (EV11 b, 2026-12-14) is the kind. */
+typedef struct {
+    uint64_t tsc, last_tsc;         /* the counter at the window's start, and at its last look */
+    uint32_t last_tick;             /* the BIOS tick at its last look */
+    uint32_t ticks, far_ticks;      /* its ticks, look by look (over midnight, or 0x46C set back: an interval's own),
+                                       and those of its far-out intervals */
+    uint64_t us, far_us;            /* the counter's microseconds the same */
+    uint32_t n, n_far;              /* its intervals, and those far out */
+    int seen;                       /* the last window's drift (tsc_watch_step) */
+} tsc_window;
+
+#define TSC_WINDOW_MAX 4096u        /* ticks (3.75 min) in agreement: a new window */
+#define TSC_FAR_US     500000u      /* an interval further out than this (and a quarter of its length) is far out */
+
+MGA_INLINE void tsc_window_begin(tsc_window *w, uint64_t tsc, uint32_t tick)
+{
+    w->tsc = w->last_tsc = tsc;
+    w->last_tick = tick;
+    w->ticks = w->far_ticks = w->n = w->n_far = 0;
+    w->us = w->far_us = 0;
+}
+
+/* A look at counter `tsc` and BIOS tick `tick` (the counter's microsecond scale mult_us): the verdict (TSC_WATCH_).
+ * A first sighting (TSC_WATCH_RESTART) and a long window in agreement begin a new window here; after SLOW or FAST the
+ * caller begins one (tsc_window_begin) when it has done what it does. */
+MGA_INLINE int tsc_window_look(tsc_window *w, uint64_t tsc, uint32_t tick, uint32_t mult_us)
+{
+    uint32_t it = tsc_ticks_between(w->last_tick, tick);
+    uint64_t ius = tsc_to_us(tsc - w->last_tsc, mult_us), tick_us = (uint64_t)it * TSC_TICK_NS / 1000u;
+    int step;
+    w->us += ius;
+    w->ticks += it;
+    w->n++;
+    if ((tick_us > ius ? tick_us - ius : ius - tick_us) > TSC_FAR_US + ius / 4u)
+        w->far_us += ius, w->far_ticks += it, w->n_far++;
+    w->last_tsc = tsc, w->last_tick = tick;
+    if (2u * w->n_far < w->n)
+        step = tsc_watch_look(w->us - w->far_us, w->ticks - w->far_ticks, &w->seen);
+    else
+        step = tsc_watch_look(w->us, w->ticks, &w->seen);
+    if (step == TSC_WATCH_RESTART || (step == TSC_WATCH_KEEP && w->ticks >= TSC_WINDOW_MAX))
+        tsc_window_begin(w, tsc, tick);
+    return step;
+}
+
+/* ---- The clock (the DJGPP port's sys_time_us and sys_time_ns; tests/unit/test_tscclock.c's simulated machines).
+ * Until the program asks for the counter (the port's sys_clock_start), and without one, uclock()'s readings. Then the
+ * counter at its measured rate: a reading is base + the counter since base_tsc, by the port inline while under `span`
+ * counts; past it (every 2 s), the watch's look (tsc_clk_look). Every change goes on from where the clock was: it never
+ * goes back, and while the counter runs it never stands still.
+ *
+ * The watch: two windows running that drift the same way (each less its far-out intervals: tsc_window_look). Slow twice:
+ * the rate measured again by the route that measured it, a tick waited for a quarter second at most (a stopped tick
+ * held Echoes' game 6.4 s at TSC_WAIT_MAX, 2026-12-14). A new rate that way is taken (a K8's counter runs at its
+ * P-state's clock); the same rate means the counter slows in the CPU's halts (a K8's in C1E, GLOS idle): uclock()'s
+ * clock from then on; a measure refused (the tick didn't come, or its windows disagreed) keeps the counter at its rate,
+ * never uclock() on a word it couldn't check. Fast twice: BIOS ticks lost, or a rate that rose: measured again by the
+ * quick route at most three times a run, never by the tick route (whose ticks are the ones lost); the counter goes on.
+ *
+ * uclock()'s clock after the counter's: uclock() is the BIOS tick << 16 and the PIT's count, so where 0x46C stops
+ * (IRQ 0 not counted) it wraps inside one tick and the port's hold (never behind its last reading) stands it still.
+ * Standing still while the counter runs a quarter second: the counter's clock again, at its rate, from uclock's last
+ * reading plus the counter's time since, and never uclock() again this run (Echoes froze there: its game's clock
+ * stopped for good, 2026-12-14). A change mid-run is told (the reads' said: DOS-GL's DGL-CLOCK line again) at a
+ * reading outside the lock. */
+enum { TSC_CLK_START, TSC_CLK_TSC, TSC_CLK_UCLOCK };
+enum { TSC_NM_TSC, TSC_NM_UC_ENV, TSC_NM_UC_NONE, TSC_NM_UC_FAULTS, TSC_NM_UC_REFUSED, TSC_NM_UC_BACK, TSC_NM_UC_DRIFT,
+       TSC_NM_UC_NOTYET };          /* why the clock is what it is (the port's sys_clock_name) */
+#define TSC_KEPT_REFUSED 1          /* (kept) the watch's measure refused: the counter kept at its rate */
+#define TSC_KEPT_STOPPED 2          /* uclock() stood still while the counter ran: the counter again, and kept */
+
+typedef struct {
+    int mode;                       /* TSC_CLK_ */
+    uint32_t base_us, mult_us, mult_ns;
+    uint64_t base_tsc;              /* the counter where the clock read base_us and base_ns */
+    uint64_t span;                  /* counts past base_tsc before a look: the watch's, or a counter gone back */
+    uint64_t base_ns;
+    uint64_t hz;                    /* the counter's measured rate (0: never measured) */
+    int watch;                      /* 0 with DGL_CLOCK=tsc */
+    int fast_left;                  /* quick measures left for fast drifts */
+    int force;                      /* TSC_ROUTE_TICKS with DGL_CLOCK=ticks, or in a GLOS machine */
+    int route;                      /* the route that measured the rate: TSC_ROUTE_ */
+    int again;                      /* the rate measured again by the watch */
+    uint32_t machine;               /* GLOS's native machine the program runs in, 0 none */
+    uint32_t uc_us;                 /* uclock's clock: its readings plus these (going on from the counter's) */
+    uint64_t uc_ns;
+    int name;                       /* TSC_NM_ */
+    tsc_window w;
+    uint64_t uc_last, uc_last_tsc;  /* uclock's clock after the counter's: its latest reading, the counter then */
+    int kept;                       /* TSC_KEPT_ */
+    int tell;                       /* a change not yet told (the reads' said) */
+} tsc_clock;
+
+#define TSC_AGAIN_WAIT 4u           /* the watch's measures: a tick waited for 1/4 s of counts at most */
+#define TSC_UC_STILL   4u           /* uclock's clock after the counter's: standing still 1/4 s of counts is stopped */
+
+/* uclock()'s units (UCLOCKS_PER_SEC: the PIT's) to microseconds, as the port's uclock_us gives them. */
+MGA_INLINE uint32_t tsc_uc_us(uint64_t u)
+{
+    return (uint32_t)(u * 1000000ull / TSC_PIT_HZ);
+}
+
+/* The counter at hz from counter t on, the clock there us and ns; the watch's window begun. */
+MGA_INLINE void tsc_clk_tsc(tsc_clock *c, const tsc_reads *r, uint64_t hz, uint64_t t, uint32_t us, uint64_t ns)
+{
+    c->hz = hz;
+    c->mult_us = tsc_mult(hz, 1000000u, TSC_US_SHIFT);
+    c->mult_ns = tsc_mult(hz, 1000000000u, TSC_NS_SHIFT);
+    c->base_tsc = t;
+    c->base_us = us;
+    c->base_ns = ns;
+    c->span = c->watch ? 2u * hz : 1ull << 62;
+    tsc_window_begin(&c->w, t, r->tick());
+    c->w.seen = 0;
+    c->mode = TSC_CLK_TSC;
+}
+
+/* The rate by the routes (tsc_measure; `force` TSC_ROUTE_TICKS for the tick route alone), the route in *route: 0
+ * refused. *tsc_at and *pit_at: the quick route's last sample (*pit_at ~0 after the tick route). */
+MGA_INLINE uint64_t tsc_clk_measure(const tsc_reads *r, int force, uint64_t *tsc_at, uint64_t *pit_at, int *route)
+{
+    (void)r->pit();                 /* (uclock()'s first call sets the PIT counting linearly, mode 2, and waits a tick) */
+    *pit_at = ~0ull;
+    return tsc_measure(r, force, tsc_at, pit_at, route);
+}
+
+/* The counter's clock from now on, going on from uclock's (or starting where uclock() reads): 0, or -1 when both routes
+ * were refused. After the quick route the clock goes on from its last sample; after the tick route, from uclock's
+ * clock read now (held: never behind a reading already given). */
+MGA_INLINE int tsc_clk_to_tsc(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t t, pit, u, hz = tsc_clk_measure(r, c->force, &t, &pit, &c->route);
+    if (!hz)
+        return -1;
+    if (c->route == TSC_ROUTE_PIT) {
+        tsc_clk_tsc(c, r, hz, t, tsc_uc_us(pit) + c->uc_us, tsc_pit_to_ns(pit) + c->uc_ns);
+    } else {
+        u = r->uc();
+        t = r->tsc();
+        tsc_clk_tsc(c, r, hz, t, tsc_uc_us(u) + c->uc_us, tsc_pit_to_ns(u) + c->uc_ns);
+    }
+    c->name = TSC_NM_TSC;
+    return 0;
+}
+
+/* uclock's clock from now on, going on from where the clock is (at the start, uclock's own readings: as before). No
+ * second try at the counter's measure: it takes up to 2.4 s, and must not come in the middle of a program's run (in a
+ * GLOS app, inside its GPU lock: GLOS's watchdog ends it after 500 ms). */
+MGA_INLINE void tsc_clk_to_uclock(tsc_clock *c, const tsc_reads *r, int name)
+{
+    if (c->mode == TSC_CLK_TSC) {
+        uint64_t t = r->tsc(), d = t - c->base_tsc, u;
+        if (d >= 1ull << 63)
+            d = c->span;            /* (a counter gone back: on from the latest it could have read) */
+        u = r->uc();
+        c->uc_us = c->base_us + (uint32_t)tsc_to_us(d, c->mult_us) - tsc_uc_us(u);
+        c->uc_ns = c->base_ns + tsc_to_ns(d, c->mult_ns) - tsc_pit_to_ns(u);
+        c->uc_last = u, c->uc_last_tsc = t;
+    }
+    c->mode = TSC_CLK_UCLOCK;
+    c->name = name;
+}
+
+/* The rate measured again after a drift (by `force`'s route), a tick waited for 1/TSC_AGAIN_WAIT s at most: 1 taken
+ * (it changed that way), 0 the rate as before, -1 refused. */
+MGA_INLINE int tsc_clk_again(tsc_clock *c, const tsc_reads *r, int drift, int force)
+{
+    tsc_reads q = *r;
+    uint64_t t, pit, d, hz;
+    int route;
+    q.wait = c->hz / TSC_AGAIN_WAIT;
+    hz = tsc_clk_measure(&q, force, &t, &pit, &route);
+    if (!hz)
+        return -1;
+    if (!tsc_rate_changed(c->hz, hz, drift))
+        return 0;
+    t = r->tsc();
+    d = t - c->base_tsc;
+    tsc_clk_tsc(c, r, hz, t, c->base_us + (uint32_t)tsc_to_us(d, c->mult_us), c->base_ns + tsc_to_ns(d, c->mult_ns));
+    c->route = route;
+    c->again = 1;
+    return 1;
+}
+
+/* The watch's look, every 2 s of counts (and a counter gone back). */
+MGA_INLINE void tsc_clk_look(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t t = r->tsc(), d = t - c->base_tsc;
+    int step, got;
+    if (d >= 1ull << 63) {
+        tsc_clk_to_uclock(c, r, TSC_NM_UC_BACK);
+        c->tell = 1;
+        return;
+    }
+    c->span = d + 2u * c->hz;
+    if (!c->watch || (r->busy && r->busy()))
+        return;                     /* (busy: the window goes on, judged at a look outside the lock) */
+    step = tsc_window_look(&c->w, t, r->tick(), c->mult_us);
+    if (step == TSC_WATCH_SLOW) {
+        got = tsc_clk_again(c, r, 1, c->route);
+        if (got > 0) {
+            c->tell = 1;
+            return;
+        }
+        if (got == 0 && !(c->kept & TSC_KEPT_STOPPED)) {
+            tsc_clk_to_uclock(c, r, TSC_NM_UC_DRIFT);   /* (slow in the halts) */
+            c->tell = 1;
+            return;
+        }
+        if (got < 0 && !(c->kept & TSC_KEPT_REFUSED)) {
+            c->kept |= TSC_KEPT_REFUSED;                /* (the counter kept at its rate) */
+            c->tell = 1;
+        }
+    } else if (step == TSC_WATCH_FAST && c->route == TSC_ROUTE_PIT && c->fast_left > 0) {
+        c->fast_left--;
+        if (tsc_clk_again(c, r, -1, TSC_ROUTE_PIT) > 0) {
+            c->tell = 1;
+            return;
+        }
+    }
+    if (step == TSC_WATCH_SLOW || step == TSC_WATCH_FAST)
+        tsc_window_begin(&c->w, r->tsc(), r->tick());   /* (after the measure: from now) */
+}
+
+/* uclock()'s reading for the clock in *u: 1. After the counter's clock, uclock() standing still while the counter runs
+ * on 1/TSC_UC_STILL s: the counter's clock again (and kept), from where uclock's stood plus the counter's time since
+ * it last moved: 0, the reading the counter's. */
+MGA_INLINE int tsc_clk_uc(tsc_clock *c, const tsc_reads *r, uint64_t *u)
+{
+    uint64_t t, d;
+    *u = r->uc();
+    if (c->mode != TSC_CLK_UCLOCK || !c->hz)
+        return 1;                   /* (no counter measured: uclock() alone, as ever) */
+    t = r->tsc();
+    d = t - c->uc_last_tsc;
+    if (*u != c->uc_last || d >= 1ull << 63) {
+        c->uc_last = *u, c->uc_last_tsc = t;
+        return 1;
+    }
+    if (d < c->hz / TSC_UC_STILL)
+        return 1;
+    tsc_clk_tsc(c, r, c->hz, t, tsc_uc_us(*u) + c->uc_us + (uint32_t)tsc_to_us(d, c->mult_us),
+                tsc_pit_to_ns(*u) + c->uc_ns + tsc_to_ns(d, c->mult_ns));
+    c->name = TSC_NM_TSC;
+    c->kept |= TSC_KEPT_STOPPED;
+    c->tell = 1;
+    return 0;
+}
+
+/* A change told (the reads' said), outside the lock: before a reading is taken, so that one the teller reads (a
+ * reading inside said) is never after the one returned. */
+MGA_INLINE void tsc_clk_told(tsc_clock *c, const tsc_reads *r)
+{
+    if (c->tell && r->said && !(r->busy && r->busy())) {
+        c->tell = 0;
+        r->said();
+    }
+}
+
+/* What a reading leaves to the slow path: the watch's look; before the counter's measure, and after uclock() took
+ * over, uclock's reading. */
+MGA_INLINE uint32_t tsc_clk_slow_us(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t u;
+    if (c->mode == TSC_CLK_TSC)
+        tsc_clk_look(c, r);
+    if (c->tell)
+        tsc_clk_told(c, r);
+    if (c->mode != TSC_CLK_TSC && tsc_clk_uc(c, r, &u))
+        return tsc_uc_us(u) + c->uc_us;
+    return c->base_us + (uint32_t)tsc_to_us(r->tsc() - c->base_tsc, c->mult_us);
+}
+
+MGA_INLINE uint64_t tsc_clk_slow_ns(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t u;
+    if (c->mode == TSC_CLK_TSC)
+        tsc_clk_look(c, r);
+    if (c->tell)
+        tsc_clk_told(c, r);
+    if (c->mode != TSC_CLK_TSC && tsc_clk_uc(c, r, &u))
+        return tsc_pit_to_ns(u) + c->uc_ns;
+    return c->base_ns + tsc_to_ns(r->tsc() - c->base_tsc, c->mult_ns);
+}
+
+/* A whole reading, as the port's sys_time_us and sys_time_ns take it (they read the counter inline). */
+MGA_INLINE uint32_t tsc_clk_us(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t d;
+    if (c->mode == TSC_CLK_TSC && (d = r->tsc() - c->base_tsc) < c->span)
+        return c->base_us + (uint32_t)tsc_to_us(d, c->mult_us);
+    return tsc_clk_slow_us(c, r);
+}
+
+MGA_INLINE uint64_t tsc_clk_ns(tsc_clock *c, const tsc_reads *r)
+{
+    uint64_t d;
+    if (c->mode == TSC_CLK_TSC && (d = r->tsc() - c->base_tsc) < c->span)
+        return c->base_ns + tsc_to_ns(d, c->mult_ns);
+    return tsc_clk_slow_ns(c, r);
 }
 
 #endif

@@ -154,11 +154,17 @@ dglShutdown();
   thread's lateness), by the BIOS tick alone (about 0.9 s: two windows of 8 ticks; `tsc (ticks)`). In a GLOS machine
   (GLOS 2.22's SYS STAT names it, for any program) the tick route is taken at once: `tsc (ticks, machine 3)`. Every 2 s the
   counter is compared with the BIOS tick: a drift of 3% in two windows running (a late tick shows in one window, the
-  other way in the next) has its rate measured again if the counter ran slow (an AMD K8's counter runs at its P-state's
-  clock), and one that measures as before (a K8's slowing in its halts) goes back to uclock(). A counter that ran fast
-  saw ticks lost and carries on (measured again at most three times a run, never by the tick route). `DGL_CLOCK=uclock`
-  keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch; `DGL_CLOCK=ticks` measures by the BIOS tick
-  alone. `dglClockSource` says which (`tsc`, `tsc (ticks)`, `tsc (ticks, machine N)`, or `uclock` and why).
+  other way in the next; an interval between two looks far out where the rest agree, a program held up or 0x46C
+  jumping, is left out) has its rate measured again if the counter ran slow (an AMD K8's counter runs at its P-state's
+  clock), and one that measures as before (a K8's slowing in its halts) goes back to uclock(). That measure waits a
+  quarter second at most for a tick; refused, the counter goes on at its rate (`(kept: a measure refused)`). uclock()
+  after the counter's never stands still for good: where the BIOS tick stops (uclock() then wraps inside one tick) the
+  counter takes over again within a quarter second, for the rest of the run (`(kept: uclock stopped)`; Echoes' clock
+  froze there under GLOS, 2026-12-14). A counter that ran fast saw ticks lost and carries on (measured again at most
+  three times a run, never by the tick route). A change mid-run logs the `DGL-CLOCK` line again, with or without
+  `DGL_STATS`. `DGL_CLOCK=uclock` keeps uclock(); `DGL_CLOCK=tsc` takes the counter without that watch;
+  `DGL_CLOCK=ticks` measures by the BIOS tick alone. `dglClockSource` says which (`tsc`, `tsc (ticks)`,
+  `tsc (ticks, machine N)`, or `uclock` and why).
 - Test hooks, over COM1:
   - `DGL_EXIT_AFTER=n` ends the program after n swaps (0: no limit). With
     it set, `dglInit` logs `DGL-START` and every way out logs
