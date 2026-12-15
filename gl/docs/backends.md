@@ -142,7 +142,7 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     Each swap copies the front buffer to the screen, through the linear framebuffer when the mode has one (VBE
     2.0), else through window A in its granularity's steps (`vbe_set_bank`). 8-bit contexts set the DAC to their
     3-3-2 colours. `dglInit` takes it by name (`DGL_DEVICE=vbe`), or when no card DOS-GL draws on is found, or the
-    one found has no back end of its own yet (the ViRGE/DX until V4). `DGL_VBE_BANKED=1` uses the window even
+    one found has no back end of its own (the ViRGE/DX's came with V4). `DGL_VBE_BANKED=1` uses the window even
     where there is a linear framebuffer (a test of the banked path). `DGL_COLOR_BITS` overrides the context's depth.
   - **Tested in 86Box:** DOS-GL's conformance, all 35 tests run and passed (t33 and t34's stencil included):
     - on the S3 Trio64 (`CARD=vbe`, VBE 2.0) at 16 bits through its linear framebuffer, at 16 bits through the

@@ -78,8 +78,8 @@ def run_dos(test, card, out):
 
 
 SOFT_BPP = 16                                   # (--soft --bpp; and --bpp on the cards below)
-SOFT_DOS = ("vbe", "virge")                     # cards DOS-GL draws on with the software renderer (B3; the ViRGE
-                                                # until V4): judged as "soft" (soft8, soft32 with --bpp)
+SOFT_DOS = ("vbe",)                             # cards DOS-GL draws on with the software renderer (B3; the ViRGE
+                                                # too until V4): judged as "soft" (soft8, soft32 with --bpp)
 
 
 def run_soft(test, out):

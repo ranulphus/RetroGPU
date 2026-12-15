@@ -144,8 +144,8 @@ static void after_init(const DGLConfig *c);
 static const dgl_backend *backend_for(const rg_device *d);
 
 /* The full-screen device: DGL_DEVICE's, or the first card found that DOS-GL
-   draws on; with none (or one without a back end of its own yet: the
-   ViRGE/DX's waits for V4), the software renderer through the VBE BIOS (B3).
+   draws on; with none (or one without a back end DOS-GL can draw with), the
+   software renderer through the VBE BIOS (B3).
    NULL with rg_error() set. dglInit's, and dglEnumModes' before it. */
 const rg_device *dgl_pick_device(void)
 {
@@ -159,7 +159,16 @@ const rg_device *dgl_pick_device(void)
     return d;
 }
 
-static const dgl_backend *backend_for(const rg_device *d)
+/* (the back ends that came after the rest: out of line and after all other code, DGL_COLD, and backend_for kept out of
+ * line as GCC had it before them, so that the code after this file keeps its places) */
+static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
+{
+    if (d == dgl_virge_backend.dev)             /* (the S3 ViRGE/DX's and the Trio3D's: RetroGPU's docs/virge.md, V4) */
+        return &dgl_virge_backend;
+    return NULL;
+}
+
+static MGA_NOINLINE const dgl_backend *backend_for(const rg_device *d)
 {
     if (d == dgl_mga_backend.dev)
         return &dgl_mga_backend;
@@ -175,7 +184,7 @@ static const dgl_backend *backend_for(const rg_device *d)
         return dgl_r300_wanted() ? &dgl_r300_backend : &dgl_radeon_backend;
     if (d == dgl_savage_backend.dev)            /* (the S3 Savage4's: RetroGPU's docs/savage.md, S4-5) */
         return &dgl_savage_backend;
-    return NULL;
+    return backend_later(d);
 }
 
 /* The device's open, from the program's configuration (the defaults filled
@@ -415,7 +424,7 @@ int dglInit(const DGLConfig *cfg)
         dgl_set_error("%s", rg_error());
         return -1;
     }
-    if (!backend_for(dgl_dev)) {                /* (the ViRGE/DX's waits for V4) */
+    if (!backend_for(dgl_dev)) {                /* (DGL_DEVICE naming a card DOS-GL can't draw on) */
         dgl_set_error("DOS-GL has no drawing back end for the %s device yet", dgl_dev->name);
         return -1;
     }

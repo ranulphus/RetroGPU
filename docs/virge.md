@@ -150,9 +150,9 @@ licences are listed in V1 before any code is written from them.
   in the vertical blank; reads to RGBA8 at 15, 16 and 24 bits; no GLOS window (B3's software path will show a
   window's pixels for cards other than Matrox ones). The layer gained `virge_list_modes` and `virge_idle`.
 - **The choice:** DGL_DEVICE `mga` or `virge`; unset, the Matrox card first, then the ViRGE/DX. With neither,
-  the reasons of both. DOS-GL itself draws on the Matrox device only until V4 (and B2): on a ViRGE-only PC
-  `dglInit` refuses ("DOS-GL has no drawing back end for the virge device yet"), while `dglEnumModes` and
-  `dglGetDeviceInfo` describe the card.
+  the reasons of both. Until V4 DOS-GL drew on the Matrox device only (then on a ViRGE-only PC its software renderer
+  through VBE, B3), while `dglEnumModes` and `dglGetDeviceInfo` described the card; V4 gives it a back end of its
+  own (`gl/src/backend/virge/backend.c`).
 - **`RGDEV`** (`tests/rg/rgdev.c`): a device driven through the table alone: chosen as DOS-GL chooses, its
   modes listed, a 640x480 context opened (double buffered, with depth) and found black, 200 random 2D operations
   into the hidden buffer compared pixel for pixel through the device's own read with `tests/hal/sw2d.c`'s model,
@@ -284,8 +284,8 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   the back end's set-up and the player, 5.8% the retrace. Write-combining would cut the write-back, but GLOS's `MTRR
   LFB ON` finds no frame buffer for this card yet (GLOS told; its auto list leaves S3 out, and any range must stop
   before the MMIO at +16 MB).
-- **DOS-GL:** no ViRGE drawing back end yet (V4), so DOS-GL draws with its software renderer through VBE here, as
-  on the ViRGE/DX; with the chip now found, `dgl_pick_device` still falls back to VBE (no back end for the device).
+- **DOS-GL:** V4's back end takes the Trio3D as it takes the ViRGE/DX (the same engine; on the card in V4's VR4).
+  Before V4 DOS-GL drew with its software renderer through VBE here, as on the ViRGE/DX.
 - **Flips** (the owner watching GTA's replay, 2026-12-03 evening): the Trio3D takes the display start at the
   vertical blank. The retrace waited for first and the start written after it showed every frame a refresh late
   (black flicker every frame); the start first, then the retrace (Glide's order), is right. `virge_flip` (cursor.c)

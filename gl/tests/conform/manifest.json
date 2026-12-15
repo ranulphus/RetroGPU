@@ -69,6 +69,9 @@
   "frac": 0,
   "_why": "Every pixel compared, edges too: lines and points are all edge; positions on a 1/16 grid both renderers share."
  },
+ "_default_virge": {
+  "_why": "The S3 ViRGE/DX's and Trio3D's back end (docs/virge.md V4): 15-bit colour (RGB555), Z16, its approximations listed in gl/src/backend/virge/backend.c. Entries only where measured, each with its own _why; Loop A's (86Box's ViRGE/DX) stay provisional until bench C's card, and no tolerance is loosened for 86Box's known gaps (the Trio3D's DECAL, textures of 2 texels or fewer, dithering, alpha-0 texels' depth writes)."
+ },
  "_default_soft8": {
   "box": true,
   "_why": "The software renderer at 8 bits: a fixed 3-3-2 palette, ordered-dithered 4x4, so both frames are compared through imgcmp's 4x4 box (the dither averages back to the colour there)."
