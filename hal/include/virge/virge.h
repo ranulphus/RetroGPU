@@ -27,7 +27,9 @@ typedef struct {
 extern virge_chip virge;            /* the one ViRGE this layer drives */
 
 /* chip.c */
-int  virge_find(void);              /* 0: a ViRGE/DX, /GX or Trio3D on PCI (bus 0-1); fills virge's PCI fields */
+int  virge_find(void);              /* 0: a ViRGE/DX, /GX or Trio3D on PCI (bus 0-1), the first found, and it is the
+                                       primary VGA card (not one beside a card the BIOS made the display); fills
+                                       virge's PCI fields. -1: none, or not the display */
 int  virge_map(void);               /* 0: framebuffer and MMIO mapped, new MMIO and the window on */
 void virge_unmap(void);
 uint8_t virge_cr_read(uint8_t index);
@@ -85,7 +87,7 @@ void virge_cursor_colours(uint32_t c0, uint32_t c1);
 void virge_cursor_show(int on);
 void virge_cursor_move(int x, int y);
 int  virge_set_start(uint32_t byte_off);
-int  virge_flip(uint32_t byte_off, int retraces);  /* the start, then retraces waits: the next frame drawn safely */
+int  virge_flip(uint32_t byte_off, int retraces);  /* the start, then retraces waits (at least one: its latch) */
 int  virge_vsync_wait(uint32_t timeout_us);        /* to the start of the next vertical retrace: 0, or -1 */
 
 /* tri.c: 3D triangles (V2), drawn as OpenGL rasterises: the pixels whose

@@ -82,52 +82,100 @@ void virge_cursor_move(int x, int y)
     virge_cr_write(0x49, (uint8_t)y);       /* (written last: the position takes effect) */
 }
 
-int virge_set_start(uint32_t byte_off)
+/* The VGA's registers through new MMIO (+8000h: 83B0h-83DFh are ports 3B0h-3DFh, X.Org's s3virge's way), which a
+ * GLOS machine doesn't trap: there every IN and OUT of the VGA's ports is a trapped access, tens of microseconds on
+ * bench C's 486. The ports while new MMIO isn't mapped (the layer opens it after every mode set, open_window). */
+#if defined(__GNUC__)
+#  define VGA_INLINE static inline __attribute__((always_inline))
+#else
+#  define VGA_INLINE static
+#endif
+
+VGA_INLINE uint8_t vga_in(uint16_t port)
+{
+    return virge.mmio ? virge.mmio[0x8000u + port] : sys_inb(port);
+}
+
+VGA_INLINE void cr_out(uint8_t index, uint8_t value)
+{
+    if (virge.mmio) {
+        virge.mmio[0x83D4] = index;
+        virge.mmio[0x83D5] = value;
+    } else
+        virge_cr_write(index, value);
+}
+
+VGA_INLINE uint8_t cr_in(uint8_t index)
+{
+    if (!virge.mmio)
+        return virge_cr_read(index);
+    virge.mmio[0x83D4] = index;
+    return virge.mmio[0x83D5];
+}
+
+/* (The start, the flip and the retrace wait MGA_COLD: once a frame, after all other code under DJGPP, so their
+   MMIO paths move no other function; this file's .text keeps its size by the padding below.) */
+MGA_COLD int virge_set_start(uint32_t byte_off)
 {
     uint32_t u = byte_off >> 2;
     if ((byte_off & 3) || byte_off >= virge.vram_bytes)
         return -1;
-    virge_cr_write(0x38, 0x48);
-    virge_cr_write(0x39, 0xA5);
-    virge_cr_write(0x0D, (uint8_t)u);
-    virge_cr_write(0x0C, (uint8_t)(u >> 8));
-    virge_cr_write(0x31, (uint8_t)((virge_cr_read(0x31) & ~0x30) | (((u >> 16) & 3) << 4)));
-    virge_cr_write(0x51, (uint8_t)((virge_cr_read(0x51) & ~0x03) | ((u >> 18) & 3)));
-    virge_cr_write(0x69, (uint8_t)((virge_cr_read(0x69) & ~0x0F) | ((u >> 16) & 0x0F)));
+    cr_out(0x38, 0x48);
+    cr_out(0x39, 0xA5);
+    cr_out(0x0D, (uint8_t)u);
+    cr_out(0x0C, (uint8_t)(u >> 8));
+    cr_out(0x31, (uint8_t)((cr_in(0x31) & ~0x30) | (((u >> 16) & 3) << 4)));
+    cr_out(0x51, (uint8_t)((cr_in(0x51) & ~0x03) | ((u >> 18) & 3)));
+    cr_out(0x69, (uint8_t)((cr_in(0x69) & ~0x0F) | ((u >> 16) & 0x0F)));
     return 0;
 }
 
-/* A flip: the start written, then retraces waits (0: none). The chip takes the start at the vertical blank's start
- * (bench A's Trio3D, 2026-12-03: written after the retrace began, each frame showed a refresh late, black flicker;
- * written first, as here, right but for a flicker low on the screen a few times a run): a start written in the
- * blank's lines before the retrace is taken only a frame later, though the retrace wait then returns at once, so
- * there the retrace is waited for first. Input status 1 (0x3DA): bit 0 blanking, bit 3 the vertical retrace; a blank
- * longer than 20 us isn't a line's. */
-int virge_flip(uint32_t byte_off, int retraces)
+/* A flip: the start written, then retraces waits (at least one, whatever the caller's interval), always in that order.
+ * The wait is the start's latch: until the next retrace begins the chip still shows the old front, and drawing into it
+ * then shows (a swap that returned at once, as Glide's interval 0 did, drew the next frame on screen: VFLIP's red
+ * phase). The chip takes the start at the
+ * vertical blank: one written after the retrace wait is shown a frame late while the next frame is drawn into the
+ * buffer on screen (bench A's Trio3D 2026-12-03: black flicker every frame; bench C's ViRGE/DX 2026-12-15, VFLIP
+ * watched by the owner: the retrace wait first flashed, the start first was steady). Until 2026-12-15 a call in the
+ * blank's lines before the retrace waited for the retrace first (a guard against a start there being taken a frame
+ * later); that wrote the start right at the retrace's start, and Glide's GTA replay on bench C flashed black and
+ * garbled every few frames with it, so it is gone: the TNT2's order (docs/tnt2.md), nothing before the write. */
+MGA_COLD int virge_flip(uint32_t byte_off, int retraces)
 {
-    uint32_t t0 = sys_time_us();
-    while ((sys_inb(0x3DA) & 0x09) == 0x01)
-        if (sys_time_us() - t0 > 20u) {         /* (the vertical blank, before its retrace) */
-            while (!(sys_inb(0x3DA) & 0x08) && sys_time_us() - t0 < 5000u)
-                ;
-            break;
-        }
     if (virge_set_start(byte_off) != 0)
         return -1;
-    while (retraces-- > 0)
+    do
         if (virge_vsync_wait(50000) != 0)
             return -1;
+    while (--retraces > 0);
     return 0;
 }
+#if defined(__DJGPP__) && defined(__GNUC__)
+/* (Padding, never run: the 560 bytes the start, the flip and the retrace wait had here before they went cold, so
+   DOS-GL's code after this file keeps its addresses and the other cards' hot paths don't move with the ViRGE's.) */
+__asm__(".text\n\t.skip 560, 0xCC\n\t.text");
+#endif
 
-int virge_vsync_wait(uint32_t timeout_us)
+/* The next vertical retrace's start, by input status 1 (3DAh bit 3) read through new MMIO (83DAh). The retrace lasts
+ * two lines (64 us at 640x480), so it is read back to back and the clock only every 1024th read. On bench C's 486 in
+ * a GLOS machine the port and the clock (the PIT) are trapped: with both read each poll 66-70 of VFLIP's ~180 waits a
+ * phase ran out their 50 ms, with the clock every 64th port read 13, at 83DAh 1 in 420.
+ *
+ * The limit is only for a retrace that never comes (a status that doesn't change), so it takes both the clock and
+ * 2^18 reads (tens of milliseconds at any bus's read time) before it gives up. With the clock alone it ended waits
+ * early where the clock is coarse: the Open Watcom build's (Glide's OVL) is the BIOS tick, 54.9 ms steps, so a 50 ms
+ * limit came at the next tick, 0-55 ms after the start was written and often before the retrace; the flip returned
+ * before the start's latch and the next frame was drawn into the buffer on screen. That was Glide's GTA replay on
+ * bench C: flip_timeouts 89, 50, 39 of 295 swaps, its random black and half-drawn flashes (2026-12-15). */
+MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();
-    while (sys_inb(0x3DA) & 0x08)               /* out of any retrace in progress */
-        if (sys_time_us() - t0 >= timeout_us)
+    uint32_t n = 0;
+    while (vga_in(0x3DA) & 0x08)                /* out of any retrace in progress */
+        if (!(++n & 1023) && n >= (1u << 18) && sys_time_us() - t0 >= timeout_us)
             return -1;
-    while (!(sys_inb(0x3DA) & 0x08))            /* to the next one's start */
-        if (sys_time_us() - t0 >= timeout_us)
+    while (!(vga_in(0x3DA) & 0x08))             /* to the next one's start */
+        if (!(++n & 1023) && n >= (1u << 18) && sys_time_us() - t0 >= timeout_us)
             return -1;
     return 0;
 }

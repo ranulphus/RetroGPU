@@ -54,7 +54,7 @@ plugs into B1 once it lands.
 | **V1** | The register layer: the MMIO window, the engine's FIFO and idle wait, mode set by the BIOS plus the linear window, display start (for page flips), the 2D engine (fill, screen-to-screen blit, image upload, colour expansion, lines, the cursor). A 2D test (`VTWOD`) against the software 2D reference the Matrox `twodtest` uses (`tests/hal/sw2d.c`); bench C's own BIOS listed | V0 | `VTWOD` pixel-exact in Loop A on the 486DX4 and Pentium II profiles; bench C: `VPROBE` and `VTWOD` pass |
 | **V2** | The 3D triangle: host set-up into the chip's triangle registers (edges, colour, Z, perspective texture coordinates), texture upload in its formats, Z clear. A test (`VTRI`) drawing the conformance scenes' triangles straight through it, compared with OSMesa at the tolerances of DOS-GL's conformance (D16) | V1 | `VTRI` within tolerance in Loop A; bench C agrees with 86Box, or each difference is written down (as `docs/emulated-g200.md` does for the Matrox model) |
 | **V3** | The ViRGE device on B1's interface: probe, modes, surfaces (front, back, Z in the 4 MB), present (flip or copy), memory, 2D, cursor | B1 | `DGL_DEVICE=virge` opens, clears and presents; GLOS's desktop on it through the device (with GLOS's session) |
-| **V4** | GL's ViRGE back end: state validation, textures (GL's formats converted to the chip's), triangles; what the chip cannot do (blends other than source alpha, fog with blending, stencil) goes to the software renderer once B2 exists, approximated until then and listed | V3; B2 for the fallback | DOS-GL's conformance on the ViRGE/DX against OSMesa with its tolerances, each approximation listed; GLOS's screensavers; Fifth Wheel on bench C |
+| **V4** | GL's ViRGE back end: state validation, textures (GL's formats converted to the chip's), triangles; what the chip cannot do (blends other than source alpha, fog with blending, stencil) approximated and listed (the owner, 2026-12-14: no software fallback; "V4" below) | V3 | Done 2026-12-15: DOS-GL's conformance on bench C's ViRGE/DX, 53 of 53 run tests within the listed approximations; its flips steady (VFLIP, GTA's replay). Fifth Wheel dropped by the owner; GLOS's screensavers and the Trio3D (VR4) later |
 | **V5** | Glide's ViRGE back end: Glide's state on the chip, its combines and blends approximated where the chip cannot, listed per game (as the G100's were) | V3; Glide's drawing seam (B0's second level for Glide) | The Glide conformance suite with the approximations listed; GTA and Screamer Rally replays with stated tolerances |
 | **V6** | Docs and the PRDs: DOS-GL's other-vendor non-goal, the Glide runtime's Matrox-only scope, a decision for the ViRGE's place | V4, V5 | The owner's review |
 
@@ -150,9 +150,9 @@ licences are listed in V1 before any code is written from them.
   in the vertical blank; reads to RGBA8 at 15, 16 and 24 bits; no GLOS window (B3's software path will show a
   window's pixels for cards other than Matrox ones). The layer gained `virge_list_modes` and `virge_idle`.
 - **The choice:** DGL_DEVICE `mga` or `virge`; unset, the Matrox card first, then the ViRGE/DX. With neither,
-  the reasons of both. DOS-GL itself draws on the Matrox device only until V4 (and B2): on a ViRGE-only PC
-  `dglInit` refuses ("DOS-GL has no drawing back end for the virge device yet"), while `dglEnumModes` and
-  `dglGetDeviceInfo` describe the card.
+  the reasons of both. Until V4 DOS-GL drew on the Matrox device only (then on a ViRGE-only PC its software renderer
+  through VBE, B3), while `dglEnumModes` and `dglGetDeviceInfo` described the card; V4 gives it a back end of its
+  own (`gl/src/backend/virge/backend.c`).
 - **`RGDEV`** (`tests/rg/rgdev.c`): a device driven through the table alone: chosen as DOS-GL chooses, its
   modes listed, a 640x480 context opened (double buffered, with depth) and found black, 200 random 2D operations
   into the hidden buffer compared pixel for pixel through the device's own read with `tests/hal/sw2d.c`'s model,
@@ -193,6 +193,13 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   defaults pass in Loop A with it on both boards, as on the card; with the old constants (`pshift=11 zfrac=16`)
   the patched model fails the same four cases as the card did, by nearly the same counts (`tex-persp` 41,478
   pixels off in both, from the same first pixel; `tex-8888` 42,547 against 42,546).
+- **The chip's dither (found by V4's t76; the card's as well as 86Box's):** every 3D pixel is dithered, with no
+  control: the engine's 3D command has no dither bit (its 32 bits are all its other fields, as `regs_virge.h` and the
+  model decode them), so neither GL_DITHER nor anything else turns it off. 86Box does the same by a device setting
+  (its ViRGE's "dithering", on by default; Loop A's harness keeps it). A blended pixel under an alpha-0 texel is
+  therefore re-quantised where GL leaves it: t76's own check, 51,321 of 257,224 pixels changed, worst by 17, in Loop
+  A and on bench C's ViRGE/DX alike (VR3, 2026-12-15). A listed approximation of the back end's: the GL manifest
+  excuses t76's alpha0 for the `virge` class everywhere (`excuse`; `excuse_loopa` is for an emulator's own gaps).
 
 ## V5 so far (Glide on the ViRGE/DX: the plan of 2026-11-20)
 
@@ -242,8 +249,118 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
       the texel's and the vertex's alpha;
     - t22 gamma, not gating.
   - **The replays in Loop A:** GTA (frames 60-295) at most 0.012% out, Screamer Rally (60-240) at most 0.23%.
-  - **Owed:** bench C (VFLIP watched, conformance, the replays, the live games); the Matrox REGCRC check of
-    W2 (running).
+  - **Bench C** (in V4's VR3, 2026-12-15, V4 below): Glide's conformance 26 of 26 gating, the replays within
+    their tolerances, the flips watched (GTA's flashes were the Open Watcom clock's, fixed in b59293a).
+  - **Owed:** the live games on bench C; the Matrox REGCRC check of W2 (running).
+
+## V4 (DOS-GL on the ViRGE/DX and the Trio3D: the plan of 2026-12-14, branch `virge4`, done 2026-12-15)
+
+- **The owner's answers (2026-12-14):** draws the chip can't do are approximated and listed, with no per-draw
+  software fallback (November's "to the software renderer once B2 exists" withdrawn: on a 486 it reads video memory
+  back at 6-8 MB/s); windowed GL on a ViRGE desktop is out of V4 (full screen only; it goes with the windowed-GL
+  plan's W6); the Trio3D's run (VR4) waits for bench A's onboard chip.
+- **Colour (VR0):** the 3D draws 16-bit pixels only as RGB555, so the context fits the colour, not the device (whose
+  565 modes RGDEV and GLOS's desktop use): a back end's `draws_555` makes `fit_colour` open a 15-bit mode where a
+  program asks for 16 bits (a DGL-INFO line), or 24 (packed, not drawn in V4); `exact` refuses them.
+- **The back end (VR1, `gl/src/backend/virge/backend.c`):** its own copy of the CPU front half. The engine takes
+  unsigned window coordinates and clips only to the whole target, so every primitive is clipped in clip space to the
+  near and far planes and a guard band, then cut exactly in window space to the rectangle the viewport, the scissor
+  and the window share (texture coordinates perspective-correct; lines and points widened to quads first).
+  `test_virgebe` (gl's host tests) runs it on the real clipper and checks every vertex given `virge_tri` lies in the
+  target, and every pixel against the primitive's own. Coverage is tri.c's own top-left rule (no 64th-pixel shift:
+  that was the Voodoo's in Glide's back end). Textures in square slots of at least 8 x 8, ARGB1555 or ARGB4444, the
+  device's memory after the buffers; clears by the 2D engine; `read_depth` from Z16.
+- **The approximations (VR2, VR2b),** each said once (`DGL-WARN virge: ...`):
+  - the alpha test by a keyed copy of the texture (failing texels' alpha 0, drawn with the texel's alpha blend; the
+    engine still writes their depth); on the vertices' alpha, each piece cut exactly where it crosses the reference;
+  - the lightmap pairs ((ZERO, SRC_COLOR), (DST_COLOR, ZERO), (ZERO, ONE_MINUS_SRC_COLOR)) by a black copy whose
+    alpha is 1 - L (or L), with the texel's alpha blend: exact for grey textures (GLQuake's), the luminance for
+    coloured ones (the chip has no write masks for a pass a channel);
+  - (SRC_ALPHA, ONE) by the alpha blend (alpha 0 exact); other pairs a 50% blend (`DGL_VIRGE_BLEND=skip`: not drawn);
+  - fog on untextured triangles through a white texel; none under the vertex's alpha blend or a lightmap pair;
+  - environments: GL_ADD as the engine's REFLECTION; GL_BLEND by an inverted copy (exact with a black environment
+    colour); GL_DECAL of an RGBA texture in two passes (the vertices' colour, then the texel by its alpha at the same
+    depths) where nothing else needs the alpha, else the texel; MODULATE's alpha the texel's alone;
+  - clamped textures cut where the coordinate leaves the texture, the pieces outside held at the edge texel (Glide's
+    clamp cuts; GL_CLAMP as GL_CLAMP_TO_EDGE);
+  - levels: the chip's own at each pixel by default; `DGL_VIRGE_LOD=host` chooses GL's level and filter a piece at a
+    time (the Permedia 2's); no trilinear filter;
+  - `GL_MAX_TEXTURE_SIZE` 512 (the chip's; conformance t27 copies the frame in tiles below 1024, as main's SiS 6326
+    work made it).
+- **The layer (VR2):** `virge_find` takes the chip only as the primary VGA card (its PCI I/O decode on; behind a
+  bridge, the bridge's VGA Enable): the layer drives its CRTC through the VGA's ports, and a second ViRGE would
+  otherwise outrank the other cards in DOS-GL's choice.
+- **Loop A (86Box's ViRGE/DX):** the conformance runner's `--machine` and `--mem` (VR0) run the 486dx4 with bench
+  C's 32 MB as well as bf6, results apart. bf6 at 46bc38f (VR2): 40 of the 53 tests run passed (32 skip by
+  capability); the 13 failures led to t06's clamp cuts, t76's (SRC_ALPHA, ONE) by the alpha blend, t83's signed fog
+  coordinates, t21's two-pass DECAL and t27's frame in tiles (main's), the rest being the approximations above as
+  designed (t09, t20, t21's panel C, t22, t24, t25, t28, t30, t85_1). The manifest's `virge` class gives each
+  approximated frame its measured fraction and a little more, with its `_why`; with it 53 of 53 run tests pass on
+  both boards, the 486dx4 measuring every frame as bf6 to four decimals. VR0's Matrox REGCRC: 84 of 85 identical
+  (t27's own change). VTRI on both boards and Glide's ViRGE conformance (54 of 54) after the layer's changes.
+- **Bench C (VR3, 2026-12-15; the 486DX4-100, 32 MB, the ViRGE/DX; native GLOS main fb5814ae):**
+  - **DOS-GL's conformance, in machines (virge4 061eaaa):** 53 of 53 run tests pass (t76 by its excuse), 32 skip by
+    capability or the manifest, all as in Loop A; every approximated frame within 0.002 of Loop A's fraction (t09
+    0.5360 against 0.5356, t20 0.1963, t22 0.4713, t24 0.4519, t25 0.4350, t30 0.1078, t85 0.0763, t76's frame 5.67%
+    against 5.57%). t76's alpha0 check failed pixel for pixel as in Loop A (51,321 of 257,224, worst by 17): the chip
+    dithers (above). t70 froze the whole PC once (black screen, no network) at the 67th GLOS session since the boot,
+    before its first line after HX-START; after a restart it ran (SKIPPED: no depth textures) with the rest, and it
+    hasn't come back: not explained (a soak of short sessions would show whether it recurs near the 67th).
+  - **Glide's conformance (V5's owed):** 26 of 26 gating pass; t22 (gamma, not gating) has no frames to judge there
+    (no capture on bench C).
+  - **The replays against the emulated Voodoo's frames:** GTA (60-295) at most 0.02% of pixels out, Screamer Rally
+    (60-240) at most 0.23%.
+  - **Flips** (the owner watching VFLIP and GTA's replay, five rounds). The chip takes the display start at the
+    vertical blank: a start written after the retrace wait is shown a frame late (VFLIP's blue phase flashed black,
+    its green, the start first, steady). The changes, each watched on bench C:
+    - 54f94b5: `virge_flip` (cursor.c, Glide's swap and DOS-GL's device alike, on both chips) writes the start with
+      nothing before it; its guard for the blank's lines before the retrace, which waited for the retrace first, is
+      gone. GTA's random black and half-drawn flashes stayed ("all basically the same").
+    - 50b50d6: every flip waits for at least one retrace whatever the interval (Glide's interval 0 did no wait, and
+      DOS-GL's device without vsync on a card over 4 MB: the next frame drawn into the buffer on screen; VFLIP's red
+      phase shows that case). GTA's trace swaps at interval 1 all the same, so not GTA's flashes. The retrace polled
+      with the clock read every 64th poll: VFLIP's waits had timed out (50 ms) 66-70 times of about 180 a phase,
+      the retrace's two lines (64 us) missed between polls that each read a trapped port and the trapped PIT.
+    - 0e86d15: the start's CRTC writes and the retrace polls through new MMIO (the ViRGE answers the VGA's ports
+      3B0h-3DFh at 83B0h-83DFh, as X.Org's s3virge reaches them; 86Box models it), which a GLOS machine doesn't trap
+      (it passes a full-screen machine's 3B0h-3DFh one trapped access at a time): VFLIP's time-outs 13, then 1 in 420.
+    - 3567cc8, reverted: the subsystem status's sticky vertical sync bit (VSY, 8504h bit 0) never sets on the card
+      with the interrupts' enables at 0, and enabling the chip's interrupt under GLOS is a risk.
+    - b59293a, the cause of GTA's flashes: Glide's OVL is built with Open Watcom, whose `sys_time_us` is the BIOS
+      tick (54.9 ms steps, `hal/port/ow_dos4g.c`), so the flip's 50 ms limit came at the next tick, 0-55 ms after the
+      start was written and often before the retrace (GTA's `flip_timeouts` 89, 50, 39 of 295): the flip returned
+      before the latch and the next frame was drawn into the buffer on screen. (A wait that truly ran its 50 ms had
+      seen three vertical syncs: its start had latched.) The limit now needs both the clock and 2^18 reads of the
+      status. On bench C: VFLIP's four phases with no time-out (blue 446 frames, green 442, red 598, cyan 40 at
+      200 ms: VFLIP's phase 4, a 2D clear and 400 3D triangles at once after each flip and the swap's engine sync),
+      GTA's replay `flip_timeouts=0` of 295 twice; the owner watching GTA: "No flashes this time, looks fixed".
+      Then VFLIP watched (w-vflip7, b59293a, no retrace time-out in any phase): cyan steady, so the engine has
+      finished before each flip (the engine-sync theory ruled out).
+    - The flip path is MGA_COLD (after all code under DJGPP) with cursor.c's and the device's .text kept by padding,
+      so DOS-GL's other code keeps its addresses; Glide's `MGL-WINCLOSE` says `flip_timeouts`.
+  - **Not run: the games' timings** (dropped from VR3 by the owner, 2026-12-15: "not sure there is any point
+    running Fifth Wheel on the ViRGE DX ... We just need to make sure our drivers are correct and then move on"; V4 on
+    the 486 is about correctness). Both had met the 486's memory under GLOS (32 MB): GLQuake's 486 build
+    (MAX_LIGHTMAPS 64, MAX_MOD_KNOWN 512) faulted at start-up; Fifth Wheel's FW1 at LOW, once SDL patch 0021
+    (cherry-picked onto virge4 from sdl-cpuid: bench C's 486 has no CPUID, every SDL3 program's SIGILL at video init)
+    got it past SDL, ran out of memory (`GLOS-WARN dpmi-no-memory ... free_kb=256 held_kb=26020`, then a page
+    fault; in Loop A's plain DOS at 32 MB it ran with 5.5 MB free). DOS-GL's clock there: `DGL-CLOCK uclock (no
+    TSC)`.
+- **Open after V4:**
+  - **A fine clock for the Open Watcom port (its own branch, after V4; the coordinator, 2026-12-15).**
+    `hal/port/ow_dos4g.c`'s `sys_time_us` is the BIOS tick (54.9 ms steps), so every deadline wait in Glide's OVL is
+    off by up to a tick on every card: the FIFO waits (200 ms), the engine syncs (500 ms), the Permedia 2's clock
+    measurement (already made to work on tick edges), the Matrox's waits. GTA's flashes on the ViRGE were one
+    (above); V4 fixed only the retrace wait's limit, by a floor of reads. The port wants the TSC where there is one
+    (RDTSC, calibrated against the tick once, as DJGPP's port does), the PIT where there isn't (the 486s), or the tick
+    with a floor of reads as here.
+  - **The Trio3D (VR4):** the fleet session's, on bench A, later: its flips take the same path (MMIO 83DAh, the
+    limit's floor), so its rare flicker low on the screen is to be watched again there.
+  - **t70's one freeze on bench C** (above): not explained.
+  - **A third buffer** on cards over 4 MB, so a swap without vsync needn't wait for the start's latch.
+  - **`DGL_VIRGE_LOD`:** the chip's own levels stay the default (t14 passes on them; t36 skips: no lod bias);
+    `host` is there for programs that need GL's level choice exactly.
+  - **GLOS's screensavers on the ViRGE** (the plan's exit): not checked in V4.
 
 ## The owner's answers (2026-11-12)
 
@@ -284,15 +401,17 @@ SSH (`tools/bench/run.py --pc bench-486`), their lines read from GLOS's log.
   the back end's set-up and the player, 5.8% the retrace. Write-combining would cut the write-back, but GLOS's `MTRR
   LFB ON` finds no frame buffer for this card yet (GLOS told; its auto list leaves S3 out, and any range must stop
   before the MMIO at +16 MB).
-- **DOS-GL:** no ViRGE drawing back end yet (V4), so DOS-GL draws with its software renderer through VBE here, as
-  on the ViRGE/DX; with the chip now found, `dgl_pick_device` still falls back to VBE (no back end for the device).
+- **DOS-GL:** V4's back end takes the Trio3D as it takes the ViRGE/DX (the same engine; on the card in V4's VR4).
+  Before V4 DOS-GL drew with its software renderer through VBE here, as on the ViRGE/DX.
 - **Flips** (the owner watching GTA's replay, 2026-12-03 evening): the Trio3D takes the display start at the
   vertical blank. The retrace waited for first and the start written after it showed every frame a refresh late
   (black flicker every frame); the start first, then the retrace (Glide's order), is right. `virge_flip` (cursor.c)
-  now does both for Glide's swap and the device's (the device waited first: it would have flickered so), and keeps the
-  write out of the blank's lines before the retrace (a start written there is taken a frame later while the retrace
-  wait returns at once). **Open:** a flicker low on the screen 4-5 times in a 25-second GTA replay, before and after
-  that guard; the swap waits for the engine idle with its FIFO empty first (X.Org's way). Not explained yet.
+  now does both for Glide's swap and the device's (the device waited first: it would have flickered so). It also
+  kept the write out of the blank's lines before the retrace, by waiting for the retrace first there (a start written
+  in those lines was thought taken a frame later); that guard is gone since bench C (2026-12-15, below): it wrote the
+  start right at the retrace's start. **Open:** a flicker low on the screen 4-5 times in a 25-second GTA replay, seen
+  before and after that guard; the swap waits for the engine idle with its FIFO empty first (X.Org's way). Not
+  explained yet; the Trio3D's run (VR4) watches GTA again without the guard.
 - **Write-combining** (GLOS main a9596acf: `glos mtrr lfb on`, 16 MB at f4000000, registers outside): GTA's replay
   23.09-23.11 s off (23.56 the first, warming up), 23.07-23.10 on: no gain, though the profile above gives the
   write-back 22%. Either the runtime's mapping of the frame buffer doesn't get it (GLOS's DPMI mapping attributes)

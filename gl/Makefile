@@ -6,6 +6,7 @@
 #   (the game ports: Quake, Quake II, Half-Life, PrBoom-plus, Duke3D, ClassiCube: the DOS-Ports repository,
 #    ~/DOS-Ports, which builds against this tree: make -C ~/DOS-Ports all)
 #   make sdl / sdl-examples / loopa-sdl   SDL3 on DOS with DOS-GL (tools/sdl, docs/sdl.md)
+#   make conform CARD=virge [MACHINE=486dx4] [MEM=32] [TESTS=...]   the conformance suite in Loop A (a board, its MB)
 #   make conform-bench PC=bench-g400 [TESTS=...]   the conformance suite on a bench PC
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
 #   make soft-tilecheck   its tiles against drawing at once, every frame byte for byte (docs/b2.md B2.7)
@@ -83,6 +84,8 @@ DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
             $(wildcard src/backend/savage/*.c) $(wildcard src/backend/pm2/*.c) \
             $(wildcard src/backend/sis6326/*.c)
+# (the ViRGE's back end, V4: the archive's last member, after the clock's; see DGL_APART)
+DGL_LATE := src/backend/virge/backend.c
 LIB := build/lib/libGL.a
 
 .PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help
@@ -119,6 +122,27 @@ build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fdata-sections
 # (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
 # their own after the hot code)
 build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
+# (DGL_APART: code DOS-GL links since V4, the ViRGE's back end and its layer's 3D triangle (which only Glide linked
+# before), its whole .text renamed .rodata.dgl_apart_* once compiled (and .data and .bss to sections of their own).
+# The linker's script puts every .ro* after every .text and .text.* (DGL_COLD's way), and .data.* and .bss.* after
+# .data, wherever the object comes in its order (the archive's index takes members as their symbols are wanted, not
+# as listed), so every other object's code keeps the place it had: with its string and floating-point constants too,
+# which GCC keeps in .text for DJGPP and -ffunction-sections leaves there.)
+DJOBJCOPY := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-objcopy
+DGL_APART := build/djgpp/src/backend/virge/backend.o build/djgpp/mgahal/hal/src/virge/tri.o
+$(DGL_APART): APART_AS = $(subst /,_,$(basename $(subst build/djgpp/,,$(subst mgahal/hal/src/,,$@))))
+build/djgpp/src/backend/virge/backend.o: src/backend/virge/backend.c build/prof_mode
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $< (apart)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
+	  --rename-section .bss=.bss.$(APART_AS) $@
+build/djgpp/mgahal/hal/src/virge/tri.o: $(MGAHAL)/hal/src/virge/tri.c build/prof_mode
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $< (apart)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
+	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
@@ -134,7 +158,7 @@ $(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS) $(DGL_LAST)
 # It takes no function from DJGPP's libm (fdlibm, software): its maths are the x87's (mga/x87math.h), whatever
 # order a program links in. tools/nolibm.sh refuses a library that would.
 $(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS)) \
-        $(DGL_LAST:%.c=build/djgpp/%.o)
+        $(DGL_LAST:%.c=build/djgpp/%.o) $(DGL_LATE:%.c=build/djgpp/%.o)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  AR      $@"
 	$(Q)rm -f $@ && $(DJAR) rcs $@ $^
@@ -221,6 +245,7 @@ soft-conform:
 	  python3 tools/conform/run.py --soft --bpp $(or $(BPP),16) $(TESTS)'
 conform: conform-dos dostools
 	$(MGAHAL)/tools/dev sh -c '$(MAKE) conform-host && python3 tools/conform/run.py --card $(CARD) \
+	  $(if $(MACHINE),--machine $(MACHINE)) $(if $(MEM),--mem $(MEM)) \
 	  $(if $(BPP),--bpp $(BPP)) $(if $(PRE),--pre "$(PRE)") $(TESTS)'
 # The same on a bench PC (RetroGPU's tools/bench/run.py, on the host: the PC must reach it).
 conform-bench: conform-dos
@@ -235,7 +260,10 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe
+# (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
+UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
+build/host/test_virgebe: src/backend/virge/backend.c $(MGAHAL)/hal/include/virge/virge.h
 UNIT_pm2be := src/backend/mga/vram.c
 build/host/test_pm2be: src/backend/pm2/backend.c $(MGAHAL)/hal/include/pm2/tri.h   # (the test includes the back end)
 # pm2town: GLBENCH's Toy Town (GTOWN.PAK) replayed through the Permedia 2 back end, its chip's triangles counted by
@@ -293,7 +321,7 @@ build/rig/mgahal/%.o: $(MGAHAL)/%.c
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(RIG_CFLAGS) -MMD -MP -c -o $@ $<
 build/rig/libGL.a: $(DGL_SRCS:%.c=build/rig/%.o) $(GEN_SRCS:%.c=build/rig/%.o) $(call hal_objs,rig,$(RIG_HAL)) \
-                   $(DGL_LAST:%.c=build/rig/%.o)
+                   $(DGL_LAST:%.c=build/rig/%.o) $(DGL_LATE:%.c=build/rig/%.o)
 	$(Q)rm -f $@ && ar rcs $@ $^
 build/rig/conform/%: build/rig/libGL.a tests/conform/ct_rig.c tests/conform/ct.h $$(wildcard tests/conform/$$*_*.c)
 	@mkdir -p $(dir $@)

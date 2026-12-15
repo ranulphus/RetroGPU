@@ -144,8 +144,8 @@ static void after_init(const DGLConfig *c);
 static const dgl_backend *backend_for(const rg_device *d);
 
 /* The full-screen device: DGL_DEVICE's, or the first card found that DOS-GL
-   draws on; with none (or one without a back end of its own yet: the
-   ViRGE/DX's waits for V4), the software renderer through the VBE BIOS (B3).
+   draws on; with none (or one without a back end DOS-GL can draw with), the
+   software renderer through the VBE BIOS (B3).
    NULL with rg_error() set. dglInit's, and dglEnumModes' before it. */
 const rg_device *dgl_pick_device(void)
 {
@@ -159,7 +159,16 @@ const rg_device *dgl_pick_device(void)
     return d;
 }
 
-static const dgl_backend *backend_for(const rg_device *d)
+/* (the back ends that came after the rest: out of line and after all other code, DGL_COLD, and backend_for kept out of
+ * line as GCC had it before them, so that the code after this file keeps its places) */
+static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
+{
+    if (d == dgl_virge_backend.dev)             /* (the S3 ViRGE/DX's and the Trio3D's: RetroGPU's docs/virge.md, V4) */
+        return &dgl_virge_backend;
+    return NULL;
+}
+
+static MGA_NOINLINE const dgl_backend *backend_for(const rg_device *d)
 {
     if (d == dgl_mga_backend.dev)
         return &dgl_mga_backend;
@@ -179,7 +188,7 @@ static const dgl_backend *backend_for(const rg_device *d)
         return &dgl_sis6326_backend;
     if (d == dgl_pm2_backend.dev)               /* (the 3Dlabs Permedia 2's: RetroGPU's docs/permedia2.md, PM4) */
         return &dgl_pm2_backend;
-    return NULL;
+    return backend_later(d);
 }
 
 /* The device's open, from the program's configuration (the defaults filled
@@ -270,13 +279,48 @@ static int opened(const DGLConfig *c, const rg_opened *op)
     return 0;
 }
 
+/* The colour fit of a back end whose 3D draws 16-bit pixels only as RGB555 (draws_555: the ViRGE/DX's and the
+ * Trio3D's, docs/virge.md V4): every depth but 15 given as 15. A program's 16 bits (nearly every program asks for
+ * them) and 24 (packed, not drawn in V4) said in a DGL-INFO line, not a warning; another depth in fit_colour's
+ * DGL-WARN; exact: any of them refused, naming 15. (Out of line and after all other code, DGL_COLD, its strings
+ * too, MGA_COLD_DATA: the code after this file keeps its places.) */
+static const char fit555_refused[] MGA_COLD_DATA = "%dx%d at %d bits: this card's 3D draws 15 bits (RGB555)";
+static const char fit555_info[] MGA_COLD_DATA =
+    "DGL-INFO asked %dx%dx%d: given %dx%dx15 (the card's 3D draws 16-bit pixels as RGB555)";
+static const char fit555_warn[] MGA_COLD_DATA = "DGL-WARN asked %dx%dx%d%s: given %dx%dx15%s (the card's closest)";
+static const char fit555_z24[] MGA_COLD_DATA = " Z24", fit555_z16[] MGA_COLD_DATA = " Z16";
+static const char fit555_no[] MGA_COLD_DATA = "";
+static DGL_COLD int fit_colour_555(rg_open *o, int exact)
+{
+    const int want = o->color_bits ? o->color_bits : 16;
+    if (want == 15)
+        return 0;
+    if (exact) {
+        dgl_set_error(fit555_refused, o->width, o->height, want);
+        return -1;
+    }
+    if (want == 16 || want == 24) {
+        DGL_INFO(fit555_info, o->width, o->height, want, o->width, o->height);
+    } else {
+        DGL_WARN(fit555_warn, o->width, o->height, want, o->depth_bits > 16 ? fit555_z24 : fit555_no, o->width,
+                 o->height, o->depth_bits > 16 ? fit555_z16 : fit555_no);
+        if (o->depth_bits > 16)
+            o->depth_bits = 16;
+    }
+    o->color_bits = 15;
+    return 0;
+}
+
 /* The best fit (the owner, 2026-11-27): a colour depth the card doesn't draw at that size is given as 16 bits (the
- * device would refuse it: a G100, the ViRGE, a size a card draws only at 16), said in a DGL-WARN line; exact: an
- * error naming what it draws instead. (Sizes: the device's own rules, scaled where the BIOS lacks one.) */
+ * device would refuse it: a G100, a size a card draws only at 16), said in a DGL-WARN line; exact: an error naming
+ * what it draws instead. (Sizes: the device's own rules, scaled where the BIOS lacks one.) The ViRGE's 15 bits:
+ * fit_colour_555. */
 static int fit_colour(rg_open *o, int exact)
 {
     rg_mode m[64];
     int want = o->color_bits ? o->color_bits : 16, n, i, has_depth = 0, size_any = 0, size_at = 0;
+    if (dgl_be->draws_555)
+        return fit_colour_555(o, exact);
     if (want == 16)
         return 0;
     n = dgl_dev->modes(m, 64);
@@ -384,7 +428,7 @@ int dglInit(const DGLConfig *cfg)
         dgl_set_error("%s", rg_error());
         return -1;
     }
-    if (!backend_for(dgl_dev)) {                /* (the ViRGE/DX's waits for V4) */
+    if (!backend_for(dgl_dev)) {                /* (DGL_DEVICE naming a card DOS-GL can't draw on) */
         dgl_set_error("DOS-GL has no drawing back end for the %s device yet", dgl_dev->name);
         return -1;
     }
