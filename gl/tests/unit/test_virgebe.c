@@ -7,7 +7,8 @@
  * compared with the triangle's own, cut to the rectangle, by the top-left rule: none twice, none missing, none
  * outside), textured ones, wide lines, big points, non-finite vertices, and clears. VR2's: the alpha test's exact cut
  * on the vertices' alpha (the pixels against GL's test at their centres), the host's level a piece (its pieces tile
- * the triangle), the keyed and lightmap copies' texels, and fog's white texel. */
+ * the triangle), the keyed and lightmap copies' texels, and fog's white texel; clamped textures' cuts (their pieces
+ * tile the triangle, every coordinate sent on the texture). */
 #include "unit.h"
 #include "../../src/backend/virge/backend.c"
 #include <stdarg.h>
@@ -67,7 +68,7 @@ GLfloat dgl_tex_lod_bias(int unit) { (void)unit; return 0; }
 float dgl_texq_fold(dgl_cvtx *c) { (void)c; return 1.0f; }
 
 /* The layer: the target, the state, the triangles */
-static int tw, th, tex_on, sent, bad;
+static int tw, th, tex_on, sent, bad, clamp_check, off_texture;
 static virge_texture last_tex;
 static int cov[H][W];
 
@@ -154,6 +155,9 @@ void virge_tri(const virge_vertex *a, const virge_vertex *b, const virge_vertex 
         ok &= p->a >= 0 && p->a <= 255.0f;
         if (tex_on)
             ok &= fin(p->s) && fin(p->t) && fin(p->oow) && p->oow > 0;
+        if (clamp_check && cur_x && !(p->s >= -1e-4f * cur_x->ks && p->s <= 1.0001f * cur_x->ks &&
+                                      p->t >= -1e-4f * cur_x->kt && p->t <= 1.0001f * cur_x->kt))
+            off_texture++;
         x[i] = p->x, y[i] = p->y;
     }
     if (!ok) {
@@ -529,6 +533,19 @@ static void copies(void)
     CHECK(tb_begin());
     p = (const uint16_t *)(vram + cur_c->block);
     CHECK(cur_c == &cur_x->c[K_INV] && ((p[0] >> 8) & 15u) == 15);
+    /* GL_DECAL of a texture with alpha, unblended: two passes (the vertices' colour, then the texel by its alpha) */
+    defaults();
+    bound = &tex, all[0] = &tex, nall = 1;
+    dgl_gl.texture_2d = 1, env.mode = GL_DECAL;
+    CHECK(tb_begin() && decal2);
+    i = sent;
+    tb_triangle(&v[0], &v[1], &v[2], &v[2]);
+    CHECK(sent == i + 2 && tex_on && last_tex.env == VIRGE_TEXENV_DECAL);
+    dgl_gl.blend = 1, dgl_gl.blend_src = GL_SRC_ALPHA, dgl_gl.blend_dst = GL_ONE_MINUS_SRC_ALPHA, dgl_gl.dirty = ~0u;
+    CHECK(tb_begin() && !decal2);       /* (blended: the texel alone) */
+    /* (GL_SRC_ALPHA, GL_ONE): the alpha blend, by the texel's */
+    dgl_gl.blend_dst = GL_ONE, env.mode = GL_MODULATE, dgl_gl.dirty = ~0u;
+    CHECK(tb_begin() && cur_c == &cur_x->c[K_PLAIN] && alpha_as == A_GL);
     /* fog on untextured triangles: the white texel, MODULATE */
     defaults();
     dgl_gl.fog = 1;
@@ -540,6 +557,42 @@ static void copies(void)
     /* a context's heap again: every copy gone, the white texel made anew */
     tex_reset(0x30000u, sizeof vram);
     CHECK(tex.be == NULL && white_ok);
+}
+
+/* Clamped textures: each triangle cut where s or t leaves the texture, the pieces outside held at its edge texel */
+static void clamps(void)
+{
+    static unsigned char texels[16 * 8 * 4];
+    static dgl_texture tex;
+    int k, i;
+    memset(&tex, 0, sizeof tex);
+    tex.level[0].w = 16, tex.level[0].h = 8, tex.level[0].ifc = DGL_IF_RGB, tex.level[0].ifmt = GL_RGB;
+    tex.level[0].rgba = texels;
+    tex.dirty = 1;
+    clamp_check = 1;
+    for (k = 0; k < 300; k++) {
+        dgl_cvtx v[3];
+        defaults();
+        random_view();
+        tex.min_filter = tex.mag_filter = k & 1 ? GL_LINEAR : GL_NEAREST;
+        tex.wrap_s = k & 2 ? GL_CLAMP_TO_EDGE : GL_REPEAT, tex.wrap_t = k & 4 ? GL_CLAMP : GL_CLAMP_TO_EDGE;
+        bound = &tex, all[0] = &tex, nall = 1;
+        dgl_gl.texture_2d = 1;
+        memset(cov, 0, sizeof cov);
+        for (i = 0; i < 3; i++) {
+            random_vertex(&v[i], 1.5);
+            if (!(k & 2))
+                v[i].s = (float)rnd();          /* (s repeats here: on the texture to be checked) */
+        }
+        if (!tb_begin())
+            continue;
+        CHECK(clamp_t == 1 && clamp_s == !!(k & 2));
+        tb_triangle(&v[0], &v[1], &v[2], &v[2]);
+        compare_cover(v, 3);
+    }
+    clamp_check = 0;
+    printf("virgebe: clamped: %d vertices off the texture\n", off_texture);
+    CHECK(off_texture == 0);
 }
 
 static void clears(void)
@@ -565,6 +618,7 @@ void unit_run(void)
     alpha_cut();
     host_levels();
     copies();
+    clamps();
     clears();
     printf("virgebe: %d triangles sent, %d outside the target; pixels %d right, %d twice, %d missing, %d outside the "
            "rectangle; %d clears\n", sent, bad, covered_ok, covered_twice, covered_missing, covered_outside, fills);
