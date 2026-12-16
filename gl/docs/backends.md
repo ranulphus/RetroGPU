@@ -3,7 +3,7 @@
 **Status (2026-11-13): plan v1, approved by the owner. B0 written and reviewed (`docs/backend-interface.md`); the
 merge into RetroGPU has landed (2026-11-08). B1 is done (2026-11-14, `docs/b1.md`): the Matrox code behind the
 device level (`hal/src/rg`) and GL's drawing back end (`src/backend/mga`), pixel and register identical. Next, by
-the owner's order, the ViRGE/DX's device (`docs/virge.md` V3), then B2. 2026-11-12: the S3 ViRGE/DX added to the order of the other cards, first (see the end). 2026-11-13: B1 to B5
+the owner's order, the ViRGE/DX's device (`docs/s3.md` V3), then B2. 2026-11-12: the S3 ViRGE/DX added to the order of the other cards, first (see the end). 2026-11-13: B1 to B5
 built by the DOS-GL session (below).**
 
 The owner's decision (2026-11-06), from GLOS's v1 route (GLOS `docs/v1-route.md`): **DOS-GL gains a software
@@ -50,7 +50,7 @@ texture objects and their GL formats. Below one interface, a back end does what 
 | **Textures** | Allocate, upload (sub-images too), free; its own memory and formats (VRAM for a card, system memory for software) |
 | **Drawing** | Triangles in clip space, as DOS-GL's sink has them today: each back end clips (with a shared clipper and its own guard band) and projects to its own precision (B0, settled at the review); clear; finish and flush |
 | **Reading** | Read pixels; snapshots and crash dumps (`snap.c`, `crash.c`) |
-| **Selection** | Found and chosen at `dglInit`: `DGL_DEVICE=mga` / `soft` / another card's (`virge`, `tnt2`, ...), or the first that works |
+| **Selection** | Found and chosen at `dglInit`: `DGL_DEVICE=mga` / `soft` / another card's (`s3`, `nvidia`, ...: docs/families.md), or the first that works |
 
 Matrox-only features stay reachable through capabilities, not as the GL layer's knowledge of registers. These
 include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Three settle the interface's details:
@@ -250,10 +250,10 @@ sparse ROM set), and bench C is its silicon tier. The ViRGE/DX gets its own plan
 TNT2 will: the references and their licences (the data book, the open drivers of the time), 86Box's model against
 the bench, and the PRD amendments (DOS-GL's other-vendor non-goal, and the Glide runtime's Matrox-only scope).
 
-**As built (V4, 2026-12-15; `docs/virge.md`):** the owner's answers of 2026-12-14 changed "What follows" for GL: no
+**As built (V4, 2026-12-15; `docs/s3.md`):** the owner's answers of 2026-12-14 changed "What follows" for GL: no
 draw goes to the software renderer (on a 486 it reads video memory back at 6-8 MB/s); what the chip can't do is
-approximated and listed, each said once as `DGL-WARN virge: ...` and in `gl/src/backend/virge/backend.c`'s head.
-- **The back end** (`gl/src/backend/virge/`, selected after the Matrox cards when the ViRGE/DX or the Trio3D is the
+approximated and listed, each said once as `DGL-WARN virge: ...` and in `gl/src/backend/s3/backend.c`'s head.
+- **The back end** (`gl/src/backend/s3/`, selected after the Matrox cards when the ViRGE/DX or the Trio3D is the
   primary VGA card): its own copy of the CPU front half; every primitive cut exactly to the target in window space
   (the engine's coordinates are unsigned, its clip the whole target); colour fitted to RGB555 by the table's
   `draws_555`; textures ARGB1555 or ARGB4444 in square slots up to 512; clears by the 2D engine.
@@ -261,7 +261,7 @@ approximated and listed, each said once as `DGL-WARN virge: ...` and in `gl/src/
   blend; Quake's lightmap pairs by a black copy with alpha 1 - L (exact for grey lightmaps, the luminance for
   coloured ones); the alpha test by keyed copies; GL_BLEND and GL_ADD environments by copies and REFLECTION; RGBA
   DECAL in two passes; clamping by cuts; the chip's own dither on every 3D pixel; no trilinear filter, no stencil.
-- **Conformance:** the manifest's `virge` class, each approximated frame's measured fraction with its `_why`. On
+- **Conformance:** the manifest's `s3` class, each approximated frame's measured fraction with its `_why`. On
   bench C's ViRGE/DX in GLOS machines 53 of 53 run tests pass (t76's alpha0 excused: the chip's dither), 32 skip by
   capability, every frame within 0.002 of 86Box's.
 - **Not in V4:** windowed GL on a ViRGE desktop (full screen only); the Trio3D's run on bench A (VR4, later).

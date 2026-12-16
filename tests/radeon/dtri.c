@@ -1,5 +1,5 @@
 /* dtri.c - DTRI: the Radeon's 3D triangles (docs/radeon.md, RD2) against OpenGL's rules, worked out here: DTRI's
- * scenes and reference (tests/r128/rtri.c, from which it is made; NTRI's and VTRI's before it) by plain register
+ * scenes and reference (tests/rage/rtri.c, from which it is made; NTRI's and VTRI's before it) by plain register
  * writes (hal/src/radeon/tri.c: no command processor). A pixel is drawn when its centre is inside the triangle (on
  * an edge: the top-left rule), with each attribute the plane through the vertices at that centre (texture
  * coordinates perspective-correct when asked), textures sampled as OpenGL samples them (NEAREST, LINEAR, the

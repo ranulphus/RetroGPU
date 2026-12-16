@@ -19,22 +19,22 @@ export WATCOM DJGPP_PREFIX NASM_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGP
 # ---- HAL -----------------------------------------------------------------
 HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/src/chip.c hal/src/clocks.c hal/src/vbe.c hal/src/fifo.c hal/src/engine.c hal/src/dac.c hal/src/texhw.c hal/src/present.c hal/src/setup/trap.c hal/src/vram.c hal/src/blit.c hal/src/cursor.c hal/src/warp.c hal/src/vds.c
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
-# layers: Glide's back ends in glide/src/backend/tnt2 and virge; the Permedia 2's and its mode timings: backend/pm2;
-# the SiS 6326's: backend/sis6326); rg/device.c's list and the Matrox and memory devices stay DJGPP's.
-HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/tnt2.c hal/src/rg/tribuf.c hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c hal/src/tnt2/ctxnv40.c \
-              hal/src/rg/virge.c hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c \
-              hal/src/rg/r128.c hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c \
-              hal/src/r128/tri.c hal/src/r128/cce_ucode.c \
+# layers: Glide's back ends in glide/src/backend/riva and s3; the Permedia 2's and its mode timings: backend/3dlabs;
+# the SiS 6326's: backend/sis); rg/device.c's list and the Matrox and memory devices stay DJGPP's.
+HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/nvidia.c hal/src/rg/tribuf.c hal/src/nvidia/tnt2.c hal/src/nvidia/rankine.c hal/src/nvidia/rkfprog.c hal/src/nvidia/ctxnv40.c \
+              hal/src/rg/s3.c hal/src/s3/chip.c hal/src/s3/engine2d.c hal/src/s3/cursor.c hal/src/s3/tri.c \
+              hal/src/rg/rage.c hal/src/rage/chip.c hal/src/rage/engine2d.c hal/src/rage/cursor.c hal/src/rage/cce.c \
+              hal/src/rage/tri.c hal/src/rage/cce_ucode.c \
               hal/src/rg/radeon.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cursor.c \
               hal/src/radeon/tri.c hal/src/radeon/cp.c hal/src/radeon/cp_ucode.c hal/src/radeon/tcl.c \
               hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/r200tri.c hal/src/radeon/r200tcl.c \
               hal/src/rg/savage.c hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c \
               hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
-              hal/src/rg/pm2.c hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c \
-              hal/src/pm2/mclk.c hal/src/pm2/dma.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c hal/src/pm2/tri.c \
-              hal/src/pm2/tex.c hal/src/mode/timing.c \
-              hal/src/rg/sis6326.c hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c \
-              hal/src/sis6326/cursor.c hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/recover.c
+              hal/src/rg/3dlabs.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c hal/src/3dlabs/mode.c \
+              hal/src/3dlabs/mclk.c hal/src/3dlabs/dma.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c hal/src/3dlabs/tri.c \
+              hal/src/3dlabs/tex.c hal/src/mode/timing.c \
+              hal/src/rg/sis.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
+              hal/src/sis/cursor.c hal/src/sis/tri.c hal/src/sis/tex.c hal/src/sis/recover.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
@@ -134,16 +134,16 @@ build/djgpp/MATHBNCH.EXE: tests/hal/mathbnch.c hal/src/x87math.c hal/include/mga
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJLD    $@"
 	$(Q)$(DJCC) $(DJ_CFLAGS) $(DJ_SHIM) -o $@ tests/hal/mathbnch.c hal/src/x87math.c tests/shim/hx.c build/djgpp/libmgahal.a -lm
-# The S3 ViRGE/DX (docs/virge.md): its register layer as a library of its own (hal/src/virge, not part of the
+# The S3 ViRGE/DX (docs/s3.md): its register layer as a library of its own (hal/src/s3, not part of the
 # Matrox HAL's), VPROBE (PCI, IDs, the BIOS's modes, the linear window) and VTWOD (its 2D against sw2d.c).
-VIRGE_SRCS := hal/src/virge/chip.c hal/src/virge/engine2d.c hal/src/virge/cursor.c hal/src/virge/tri.c hal/src/x87math.c
-build/djgpp/libvirge.a: $(VIRGE_SRCS:%.c=build/djgpp/%.o)
+S3_SRCS := hal/src/s3/chip.c hal/src/s3/engine2d.c hal/src/s3/cursor.c hal/src/s3/tri.c hal/src/x87math.c
+build/djgpp/libs3.a: $(S3_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# The ATI Rage 128 (docs/rage128.md): its register layer, a library of its own as the ViRGE's and the TNT2's are.
-R128_SRCS := hal/src/r128/chip.c hal/src/r128/engine2d.c hal/src/r128/cursor.c hal/src/r128/cce.c hal/src/r128/tri.c \
-             hal/src/r128/cce_ucode.c
-build/djgpp/libr128.a: $(R128_SRCS:%.c=build/djgpp/%.o)
+# The ATI Rage 128 (docs/rage.md): its register layer, a library of its own as the ViRGE's and the TNT2's are.
+RAGE_SRCS := hal/src/rage/chip.c hal/src/rage/engine2d.c hal/src/rage/cursor.c hal/src/rage/cce.c hal/src/rage/tri.c \
+             hal/src/rage/cce_ucode.c
+build/djgpp/librage.a: $(RAGE_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 # The ATI Radeon (docs/radeon.md): its register layer, a library of its own as the Rage 128's.
@@ -153,35 +153,35 @@ RADEON_SRCS := hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/cu
 build/djgpp/libradeon.a: $(RADEON_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# The Riva TNT2 (docs/tnt2.md): its register layer, a library of its own as the ViRGE's is.
-TNT2_SRCS := hal/src/tnt2/tnt2.c hal/src/tnt2/rankine.c hal/src/tnt2/rkfprog.c hal/src/tnt2/ctxnv40.c
+# The Riva TNT2 (docs/nvidia.md): its register layer, a library of its own as the ViRGE's is.
+NVIDIA_SRCS := hal/src/nvidia/tnt2.c hal/src/nvidia/rankine.c hal/src/nvidia/rkfprog.c hal/src/nvidia/ctxnv40.c
 # The NV40 context tables, nouveau's generator's output (tools/nv40ctx: `make nv40ctx` after changing it; the host
 # test test_nv40ctx compares them with the generator). Chipsets: 0x43, the GeForce 6200 (docs/nv40.md).
 NV40CTX_CHIPSETS := 0x43 0x4b
 nv40ctx:
 	$(Q)$(HOST_CC) -std=gnu99 -O1 -Wall -Wno-sign-compare -Itools/nv40ctx -o build/host/nv40ctx-gen \
 	    tools/nv40ctx/gen.c tools/nv40ctx/ctxnv40.c
-	$(Q)build/host/nv40ctx-gen hal/src/tnt2/ctxnv40.c $(NV40CTX_CHIPSETS)
-	@echo "nv40ctx: hal/src/tnt2/ctxnv40.c for $(NV40CTX_CHIPSETS)"
+	$(Q)build/host/nv40ctx-gen hal/src/nvidia/ctxnv40.c $(NV40CTX_CHIPSETS)
+	@echo "nv40ctx: hal/src/nvidia/ctxnv40.c for $(NV40CTX_CHIPSETS)"
 .PHONY: nv40ctx
-build/djgpp/libtnt2.a: $(TNT2_SRCS:%.c=build/djgpp/%.o)
+build/djgpp/libnvidia.a: $(NVIDIA_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-# RetroGPU's device level (hal/include/rg, gl/docs/b1.md; docs/virge.md V3): the devices behind one table, the
+# RetroGPU's device level (hal/include/rg, gl/docs/b1.md; docs/s3.md V3): the devices behind one table, the
 # Matrox one on the HAL, the ViRGE/DX's on its layer and the memory one (gl/docs/b2.md); RGDEV drives them through
 # the table alone.
-RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/virge.c hal/src/rg/mem.c \
-            hal/src/rg/vbe_soft.c hal/src/rg/tnt2.c hal/src/rg/r128.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
-            hal/src/rg/savage.c hal/src/rg/sis6326.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_tnt2.c \
-            hal/src/rg/win_radeon.c hal/src/rg/win_r128.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c \
-            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c hal/src/rg/pm2.c
+RG_SRCS := hal/src/rg/device.c hal/src/rg/log.c hal/src/rg/glos.c hal/src/rg/mga.c hal/src/rg/mga_glos.c hal/src/rg/s3.c hal/src/rg/mem.c \
+            hal/src/rg/vbe_soft.c hal/src/rg/nvidia.c hal/src/rg/rage.c hal/src/rg/radeon.c hal/src/rg/tribuf.c \
+            hal/src/rg/savage.c hal/src/rg/sis.c hal/src/rg/rgpresent.c hal/src/rg/win_mga.c hal/src/rg/win_nvidia.c \
+            hal/src/rg/win_radeon.c hal/src/rg/win_rage.c hal/src/rg/win_savage.c hal/src/rg/win_mem.c \
+            hal/src/rg/glwin.c hal/src/rg/mga_glwin.c hal/src/rg/3dlabs.c
 $(RG_SRCS:%.c=build/djgpp/%.o): DJ_CFLAGS += -I$(GLOS)/include
 build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a build/djgpp/libsis6326.a
-DJ_SRC_VPROBE := tests/virge/vprobe.c
+DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libs3.a build/djgpp/libnvidia.a \
+                build/djgpp/librage.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/lib3dlabs.a build/djgpp/libsis.a
+DJ_SRC_VPROBE := tests/s3/vprobe.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
 DJ_SRC_SPROBE := tests/savage/sprobe.c
 SAVAGE_SRCS := hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c hal/src/savage/engine2d.c \
@@ -202,65 +202,65 @@ DJ_SRC_SCOMB := tests/savage/scomb.c build/djgpp/libsavage.a
 DJ_SRC_SBLEND := tests/savage/sblend.c build/djgpp/libsavage.a
 DJ_SRC_SPERF := tests/savage/sperf.c build/djgpp/libsavage.a
 DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
-# The 3Dlabs Permedia 2 (docs/permedia2.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
+# The 3Dlabs Permedia 2 (docs/3dlabs.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
 # control, memory and video registers, the RAMDAC, SR05/GR09, the VBE modes and the video BIOS (reads only).
-DJ_SRC_PM2PROBE := tests/pm2/pm2probe.c
+DJ_SRC_PM2PROBE := tests/3dlabs/pm2probe.c
 # PM1: its register layer as a library of its own (the Savage4's shape): the FIFO and the Sync, the modes it sets
 # itself (the timing generator, the pixel PLL, the RAMDAC; DMT's timings from hal/src/mode/timing.c), the display
 # start, 2D through the rectangle primitive, the RAMDAC's cursor. PM2MODE (one mode, colour bars, the PLL and
 # timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
 # (watched).
-PM2_SRCS := hal/src/pm2/chip.c hal/src/pm2/wait.c hal/src/pm2/fifo.c hal/src/pm2/mode.c hal/src/pm2/mclk.c hal/src/pm2/dma.c hal/src/pm2/engine2d.c hal/src/pm2/cursor.c \
-            hal/src/pm2/tri.c hal/src/pm2/tex.c hal/src/mode/timing.c
-build/djgpp/libpm2.a: $(PM2_SRCS:%.c=build/djgpp/%.o)
+3DLABS_SRCS := hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c hal/src/3dlabs/mode.c hal/src/3dlabs/mclk.c hal/src/3dlabs/dma.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
+               hal/src/3dlabs/tri.c hal/src/3dlabs/tex.c hal/src/mode/timing.c
+build/djgpp/lib3dlabs.a: $(3DLABS_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-DJ_SRC_PM2MODE := tests/pm2/pm2mode.c build/djgpp/libpm2.a
-DJ_SRC_PM2TWOD := tests/pm2/pm2twod.c tests/hal/sw2d.c build/djgpp/libpm2.a
-DJ_SRC_PM2FLIP := tests/pm2/pm2flip.c build/djgpp/libpm2.a
-DJ_SRC_PM2CURS := tests/pm2/pm2curs.c build/djgpp/libpm2.a
-# PM2: 3D by register writes through the Delta unit (pm2/tri.h). PM2TRI0 (one Gouraud triangle, Z, one textured; the
+DJ_SRC_PM2MODE := tests/3dlabs/pm2mode.c build/djgpp/lib3dlabs.a
+DJ_SRC_PM2TWOD := tests/3dlabs/pm2twod.c tests/hal/sw2d.c build/djgpp/lib3dlabs.a
+DJ_SRC_PM2FLIP := tests/3dlabs/pm2flip.c build/djgpp/lib3dlabs.a
+DJ_SRC_PM2CURS := tests/3dlabs/pm2curs.c build/djgpp/lib3dlabs.a
+# PM2: 3D by register writes through the Delta unit (3dlabs/tri.h). PM2TRI0 (one Gouraud triangle, Z, one textured; the
 # raster rule, the Delta's loads, Z's scale, Z15 + S1, culling, what s and t are in) and PM2TRI (VTRI's scenes, every
-# blend code, the LUT's formats, the chroma test), both against tests/pm2/pm2ref.c.
-DJ_SRC_PM2TRI0 := tests/pm2/pm2tri0.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
-DJ_SRC_PM2TRI := tests/pm2/pm2tri.c tests/pm2/pm2ref.c build/djgpp/libpm2.a
-DJ_SRC_PM2FILL := tests/pm2/pm2fill.c build/djgpp/libpm2.a
+# blend code, the LUT's formats, the chroma test), both against tests/3dlabs/pm2ref.c.
+DJ_SRC_PM2TRI0 := tests/3dlabs/pm2tri0.c tests/3dlabs/pm2ref.c build/djgpp/lib3dlabs.a
+DJ_SRC_PM2TRI := tests/3dlabs/pm2tri.c tests/3dlabs/pm2ref.c build/djgpp/lib3dlabs.a
+DJ_SRC_PM2FILL := tests/3dlabs/pm2fill.c build/djgpp/lib3dlabs.a
 # PM2STALL: the engine stalled on purpose for GLOS's settle (hal/src/rg/settle.c) to take its RESET path at a kill:
 # an input DMA transfer held at SuspendUntilFrameBlank with the timing generator off (text mode, or 640x480 with
 # VideoControl's enable cleared), DMACount left not 0; GLOS's system VM, then glos kill.
-DJ_SRC_PM2STALL := tests/pm2/pm2stall.c build/djgpp/libpm2.a
-# The SiS 6326 (docs/sis6326.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
+DJ_SRC_PM2STALL := tests/3dlabs/pm2stall.c build/djgpp/lib3dlabs.a
+# The SiS 6326 (docs/sis.md, the SiS 6326 and Permedia 2 plan): SISPROBE (SI0: PCI, the SR/CR registers, BAR2's
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
-DJ_SRC_SISPROBE := tests/sis6326/sisprobe.c
+DJ_SRC_SISPROBE := tests/sis/sisprobe.c
 # SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor),
 # and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits), SISFLIP and SISCURS (watched), SIS8MB (the
 # upper 4 MB through the 8 MB window, the engine and the display at and past 4 MB).
-SIS6326_SRCS := hal/src/sis6326/chip.c hal/src/sis6326/queue.c hal/src/sis6326/engine2d.c hal/src/sis6326/cursor.c \
-                hal/src/sis6326/tri.c hal/src/sis6326/tex.c hal/src/sis6326/recover.c
-build/djgpp/libsis6326.a: $(SIS6326_SRCS:%.c=build/djgpp/%.o)
+SIS_SRCS := hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c hal/src/sis/cursor.c \
+            hal/src/sis/tri.c hal/src/sis/tex.c hal/src/sis/recover.c
+build/djgpp/libsis.a: $(SIS_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
-DJ_SRC_SISTWOD := tests/sis6326/sistwod.c tests/sis6326/sisrun.c tests/hal/sw2d.c build/djgpp/libsis6326.a
-DJ_SRC_SISFLIP := tests/sis6326/sisflip.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
-DJ_SRC_SISCURS := tests/sis6326/siscurs.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
-DJ_SRC_SIS8MB := tests/sis6326/sis8mb.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SISTWOD := tests/sis/sistwod.c tests/sis/sisrun.c tests/hal/sw2d.c build/djgpp/libsis.a
+DJ_SRC_SISFLIP := tests/sis/sisflip.c tests/sis/sisrun.c build/djgpp/libsis.a
+DJ_SRC_SISCURS := tests/sis/siscurs.c tests/sis/sisrun.c build/djgpp/libsis.a
+DJ_SRC_SIS8MB := tests/sis/sis8mb.c tests/sis/sisrun.c build/djgpp/libsis.a
 # (SISMMIO: where the 2D registers answer, through each MMIO window SR0B selects, SR27 D6 off and on; reads only)
-DJ_SRC_SISMMIO := tests/sis6326/sismmio.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SISMMIO := tests/sis/sismmio.c tests/sis/sisrun.c build/djgpp/libsis.a
 # SI2: 3D by register writes. SISTRI0 (the first triangles: Gouraud, Z, a texture, the upper 4 MB, 15 and 8 bits)
-# and SISTRI (VTRI's scenes against tests/sis6326/sisref.c's OpenGL reference); their names aren't the plan's STRI0
+# and SISTRI (VTRI's scenes against tests/sis/sisref.c's OpenGL reference); their names aren't the plan's STRI0
 # and STRI, which are the Savage4's.
-DJ_SRC_SISTRI0 := tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
-DJ_SRC_SISTRI := tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
-# SISRESET: an engine found stuck (docs/sis6326.md, "The stuck engine"): its state read, recover.c's steps tried in
+DJ_SRC_SISTRI0 := tests/sis/sistri0.c tests/sis/sisref.c tests/sis/sisrun.c build/djgpp/libsis.a
+DJ_SRC_SISTRI := tests/sis/sistri.c tests/sis/sisref.c tests/sis/sisrun.c build/djgpp/libsis.a
+# SISRESET: an engine found stuck (docs/sis.md, "The stuck engine"): its state read, recover.c's steps tried in
 # turn until it reads idle, each logged; everything else put back as found.
-DJ_SRC_SISRESET := tests/sis6326/sisreset.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SISRESET := tests/sis/sisreset.c tests/sis/sisrun.c build/djgpp/libsis.a
 # SISWC (SI6): the CPU's writes to the card's memory timed and checked, for GLOS's write-combining setting (VWC's twin)
-DJ_SRC_SISWC := tests/sis6326/siswc.c tests/sis6326/sisrun.c build/djgpp/libsis6326.a
+DJ_SRC_SISWC := tests/sis/siswc.c tests/sis/sisrun.c build/djgpp/libsis.a
 # (SISWCM: the same without GLOS's window mark, so GLOS runs it in a machine rather than the system VM)
 DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # GLOS's window mark (GLOS-GLW in .data): GLOS (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA
 # ports are virtual until it goes full screen; the probes that drive a card's registers carry the mark and run in
-# GLOS's system VM with the card's own ports (tests/pm2/pm2util.h, tests/sis6326/sisrun.c, sisprobe.c,
+# GLOS's system VM with the card's own ports (tests/3dlabs/pm2util.h, tests/sis/sisrun.c, sisprobe.c,
 # tests/rg/rgdev.c). `make glw-check` builds them and checks each carries it (the string, its NUL and version 1: the
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
@@ -270,46 +270,46 @@ GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLI
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
 	  [ $$n -gt 0 ] || exit 1; done
-# The Riva TNT2 (docs/tnt2.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
-DJ_SRC_NPROBE := tests/tnt2/nprobe.c
+# The Riva TNT2 (docs/nvidia.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
+DJ_SRC_NPROBE := tests/nvidia/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
-DJ_SRC_NPRAMIN := tests/tnt2/npramin.c
+DJ_SRC_NPRAMIN := tests/nvidia/npramin.c
 # DCEL0 (the NV1x's Q3: Celsius, 0x96, set up as Mesa's NV11 driver was captured doing on bench E; one triangle).
-DJ_SRC_DCEL0 := tests/tnt2/dcel0.c build/djgpp/libtnt2.a
+DJ_SRC_DCEL0 := tests/nvidia/dcel0.c build/djgpp/libnvidia.a
 # DRK0 (the NV34's FX3: Rankine, 0x0697, with nouveau's context image; one triangle).
-DJ_SRC_DRK0 := tests/tnt2/drk0.c build/djgpp/libtnt2.a
-DJ_SRC_DRK1 := tests/tnt2/drk1.c build/djgpp/libtnt2.a
-DJ_SRC_DRK2 := tests/tnt2/drk2.c build/djgpp/libtnt2.a
-DJ_SRC_DCEL1 := tests/tnt2/dcel1.c build/djgpp/libtnt2.a
+DJ_SRC_DRK0 := tests/nvidia/drk0.c build/djgpp/libnvidia.a
+DJ_SRC_DRK1 := tests/nvidia/drk1.c build/djgpp/libnvidia.a
+DJ_SRC_DRK2 := tests/nvidia/drk2.c build/djgpp/libnvidia.a
+DJ_SRC_DCEL1 := tests/nvidia/dcel1.c build/djgpp/libnvidia.a
 # DCFOG (the NV1x's Q4: what Celsius does with a vertex's fog value, by mode and coefficients; interpolation).
-DJ_SRC_DCFOG := tests/tnt2/dcfog.c build/djgpp/libtnt2.a
+DJ_SRC_DCFOG := tests/nvidia/dcfog.c build/djgpp/libnvidia.a
 # DCGUARD (the NV1x's Q4: how far off the screen Celsius draws a vertex right: its guard band).
-DJ_SRC_DCGUARD := tests/tnt2/dcguard.c build/djgpp/libtnt2.a
+DJ_SRC_DCGUARD := tests/nvidia/dcguard.c build/djgpp/libnvidia.a
 # DCPERF (the NV1x's Q4: what Celsius's draws, state changes and fill cost).
-DJ_SRC_DCPERF := tests/tnt2/dcperf.c build/djgpp/libtnt2.a
+DJ_SRC_DCPERF := tests/nvidia/dcperf.c build/djgpp/libnvidia.a
 # DCFILL (the NV1x's Q4: what Celsius's pixels cost, state by state).
-DJ_SRC_DCFILL := tests/tnt2/dcfill.c build/djgpp/libtnt2.a
+DJ_SRC_DCFILL := tests/nvidia/dcfill.c build/djgpp/libnvidia.a
 # DCTEXC (the NV1x's Q4: Celsius's texture cache against texels the CPU rewrites).
-DJ_SRC_DCTEXC := tests/tnt2/dctexc.c build/djgpp/libtnt2.a
+DJ_SRC_DCTEXC := tests/nvidia/dctexc.c build/djgpp/libnvidia.a
 # NREGS (the NV1x's Q4 speed: its set-up registers after the layer's set-up, to compare with nouveau's).
-DJ_SRC_NREGS := tests/tnt2/nregs.c build/djgpp/libtnt2.a
+DJ_SRC_NREGS := tests/nvidia/nregs.c build/djgpp/libnvidia.a
 # DCTNL (the NV1x's Q5: Celsius's own transform against the CPU's path: perspective, the near plane, fog).
-DJ_SRC_DCTNL := tests/tnt2/dctnl.c build/djgpp/libtnt2.a
+DJ_SRC_DCTNL := tests/nvidia/dctnl.c build/djgpp/libnvidia.a
 # NTWOD (T1: the first 2D, fills and copies, against sw2d.c).
-DJ_SRC_NTWOD := tests/tnt2/ntwod.c tests/hal/sw2d.c build/djgpp/libtnt2.a
+DJ_SRC_NTWOD := tests/nvidia/ntwod.c tests/hal/sw2d.c build/djgpp/libnvidia.a
 # NTRI0 (T2's bring-up: the 3D objects and one Gouraud triangle).
-DJ_SRC_NTRI0 := tests/tnt2/ntri0.c build/djgpp/libtnt2.a
+DJ_SRC_NTRI0 := tests/nvidia/ntri0.c build/djgpp/libnvidia.a
 # NRASTER: the raster line (PCRTC 0x600808) for triple buffering (rg/tribuf.h); reads only.
-DJ_SRC_NRASTER := tests/tnt2/nraster.c build/djgpp/libtnt2.a
-DJ_SRC_NSPLIT := tests/tnt2/nsplit.c build/djgpp/libtnt2.a
+DJ_SRC_NRASTER := tests/nvidia/nraster.c build/djgpp/libnvidia.a
+DJ_SRC_NSPLIT := tests/nvidia/nsplit.c build/djgpp/libnvidia.a
 # NTRI (T2: VTRI's scenes against OpenGL's rules on the TNT2).
-DJ_SRC_NTRI := tests/tnt2/ntri.c build/djgpp/libtnt2.a
-DJ_SRC_NTRI32 := tests/tnt2/ntri32.c build/djgpp/libtnt2.a
-DJ_SRC_NSHOW := tests/tnt2/nshow.c build/djgpp/libtnt2.a
-DJ_SRC_STEAL := tests/tnt2/steal.c
-# The ATI Rage 128 Pro (docs/rage128.md): RPROBE (R0: PCI and AGP, the configuration, memory, CRTC and engine
+DJ_SRC_NTRI := tests/nvidia/ntri.c build/djgpp/libnvidia.a
+DJ_SRC_NTRI32 := tests/nvidia/ntri32.c build/djgpp/libnvidia.a
+DJ_SRC_NSHOW := tests/nvidia/nshow.c build/djgpp/libnvidia.a
+DJ_SRC_STEAL := tests/nvidia/steal.c
+# The ATI Rage 128 Pro (docs/rage.md): RPROBE (R0: PCI and AGP, the configuration, memory, CRTC and engine
 # registers, the PLLs, the video BIOS's PLL table, the BIOS's modes; reads only, but for the clock index, put back).
-DJ_SRC_RPROBE := tests/r128/rprobe.c
+DJ_SRC_RPROBE := tests/rage/rprobe.c
 # The ATI Radeon 7000 / VE (docs/radeon.md): DPROBE (RD0: PCI and AGP, the configuration, memory, CRTC, engine and
 # command processor registers, the PLLs with the RV100's 5 ms, the BIOS's modes; reads only).
 DJ_SRC_DPROBE := tests/radeon/dprobe.c
@@ -337,22 +337,22 @@ DJ_SRC_DTCL0 := tests/radeon/dtcl0.c build/djgpp/libradeon.a
 # DTCL2 (the R200 T&L plan's RT1: the RV280's transform engine through r200tcl.c, DTCL0's scene).
 DJ_SRC_DTCL2 := tests/radeon/dtcl2.c build/djgpp/libradeon.a
 # RTWOD (R1: the 2D engine against sw2d.c at 8, 16 and 32 bits) and RFLIP (when the start is taken, watched).
-DJ_SRC_RTWOD := tests/r128/rtwod.c tests/hal/sw2d.c build/djgpp/libr128.a
-DJ_SRC_RFLIP := tests/r128/rflip.c build/djgpp/libr128.a
+DJ_SRC_RTWOD := tests/rage/rtwod.c tests/hal/sw2d.c build/djgpp/librage.a
+DJ_SRC_RFLIP := tests/rage/rflip.c build/djgpp/librage.a
 # RTRI0 (R2's bring-up: the CCE, the 3D context, Gouraud triangles with Z, against a reference).
-DJ_SRC_RTRI0 := tests/r128/rtri0.c build/djgpp/libr128.a
+DJ_SRC_RTRI0 := tests/rage/rtri0.c build/djgpp/librage.a
 # RTRI (R2's exit: NTRI's scenes against OpenGL's rules through the CCE).
-DJ_SRC_RTRI := tests/r128/rtri.c build/djgpp/libr128.a
-DJ_SRC_RMIP := tests/r128/rmip.c build/djgpp/libr128.a
-DJ_SRC_RTRI32 := tests/r128/rtri32.c build/djgpp/libr128.a
-DJ_SRC_RRINGP := tests/r128/rringp.c build/djgpp/libr128.a
-DJ_SRC_RPIO := tests/r128/rpio.c build/djgpp/libr128.a
-DJ_SRC_VTWOD := tests/virge/vtwod.c tests/hal/sw2d.c build/djgpp/libvirge.a
-DJ_SRC_VTRI := tests/virge/vtri.c build/djgpp/libvirge.a
+DJ_SRC_RTRI := tests/rage/rtri.c build/djgpp/librage.a
+DJ_SRC_RMIP := tests/rage/rmip.c build/djgpp/librage.a
+DJ_SRC_RTRI32 := tests/rage/rtri32.c build/djgpp/librage.a
+DJ_SRC_RRINGP := tests/rage/rringp.c build/djgpp/librage.a
+DJ_SRC_RPIO := tests/rage/rpio.c build/djgpp/librage.a
+DJ_SRC_VTWOD := tests/s3/vtwod.c tests/hal/sw2d.c build/djgpp/libs3.a
+DJ_SRC_VTRI := tests/s3/vtri.c build/djgpp/libs3.a
 # VFLIP (V5's W1: when the chip takes a display start, for someone watching: steady colour or black flashes).
-DJ_SRC_VFLIP := tests/virge/vflip.c build/djgpp/libvirge.a
+DJ_SRC_VFLIP := tests/s3/vflip.c build/djgpp/libs3.a
 # VWC: what the CPU's writes to the ViRGE's frame buffer cost, for GLOS's write-combining setting (as DWC's).
-DJ_SRC_VWC := tests/virge/vwc.c build/djgpp/libvirge.a
+DJ_SRC_VWC := tests/s3/vwc.c build/djgpp/libs3.a
 build/djgpp/HOOKS.EXE: tests/hal/hooks.c
 build/djgpp/SCALE.EXE: tests/hal/scale.c
 build/djgpp/HELLO.EXE: tests/shim/hello.c
@@ -371,7 +371,7 @@ build/djgpp/VRAMBUS.EXE: tests/hal/vrambus.c
 build/djgpp/FOGPROBE.EXE: tests/hal/fogprobe.c
 build/djgpp/CLOCKMON.EXE: tests/hal/clockmon.c
 build/djgpp/MSPLIT.EXE: tests/hal/msplit.c
-build/djgpp/VPROBE.EXE: tests/virge/vprobe.c
+build/djgpp/VPROBE.EXE: tests/s3/vprobe.c
 build/djgpp/SPROBE.EXE: tests/savage/sprobe.c
 build/djgpp/SBCI.EXE: tests/savage/sbci.c build/djgpp/libsavage.a
 build/djgpp/SFLIP.EXE: tests/savage/sflip.c build/djgpp/libsavage.a
@@ -387,56 +387,56 @@ build/djgpp/SPERF.EXE: tests/savage/sperf.c build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libsavage.a
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
-build/djgpp/PM2PROBE.EXE: tests/pm2/pm2probe.c
-build/djgpp/PM2MODE.EXE: tests/pm2/pm2mode.c tests/pm2/pm2util.h build/djgpp/libpm2.a
-build/djgpp/PM2TWOD.EXE: tests/pm2/pm2twod.c tests/pm2/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libpm2.a
+build/djgpp/PM2PROBE.EXE: tests/3dlabs/pm2probe.c
+build/djgpp/PM2MODE.EXE: tests/3dlabs/pm2mode.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
+build/djgpp/PM2TWOD.EXE: tests/3dlabs/pm2twod.c tests/3dlabs/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/PM2FLIP.EXE: tests/pm2/pm2flip.c tests/pm2/pm2util.h build/djgpp/libpm2.a
-build/djgpp/PM2CURS.EXE: tests/pm2/pm2curs.c tests/pm2/pm2util.h build/djgpp/libpm2.a
-build/djgpp/PM2TRI0.EXE: tests/pm2/pm2tri0.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
-                         build/djgpp/libpm2.a
-build/djgpp/PM2FILL.EXE: tests/pm2/pm2fill.c tests/pm2/pm2util.h build/djgpp/libpm2.a
-build/djgpp/PM2STALL.EXE: tests/pm2/pm2stall.c tests/pm2/pm2util.h build/djgpp/libpm2.a
-build/djgpp/PM2TRI.EXE: tests/pm2/pm2tri.c tests/pm2/pm2ref.c tests/pm2/pm2ref.h tests/pm2/pm23d.h tests/pm2/pm2util.h \
-                        build/djgpp/libpm2.a
-build/djgpp/SISPROBE.EXE: tests/sis6326/sisprobe.c
-SIS_RUN := tests/sis6326/sisrun.c tests/sis6326/sisrun.h build/djgpp/libsis6326.a
-build/djgpp/SISTWOD.EXE: tests/sis6326/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h $(SIS_RUN)
+build/djgpp/PM2FLIP.EXE: tests/3dlabs/pm2flip.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
+build/djgpp/PM2CURS.EXE: tests/3dlabs/pm2curs.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
+build/djgpp/PM2TRI0.EXE: tests/3dlabs/pm2tri0.c tests/3dlabs/pm2ref.c tests/3dlabs/pm2ref.h tests/3dlabs/pm23d.h tests/3dlabs/pm2util.h \
+                         build/djgpp/lib3dlabs.a
+build/djgpp/PM2FILL.EXE: tests/3dlabs/pm2fill.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
+build/djgpp/PM2STALL.EXE: tests/3dlabs/pm2stall.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
+build/djgpp/PM2TRI.EXE: tests/3dlabs/pm2tri.c tests/3dlabs/pm2ref.c tests/3dlabs/pm2ref.h tests/3dlabs/pm23d.h tests/3dlabs/pm2util.h \
+                        build/djgpp/lib3dlabs.a
+build/djgpp/SISPROBE.EXE: tests/sis/sisprobe.c
+SIS_RUN := tests/sis/sisrun.c tests/sis/sisrun.h build/djgpp/libsis.a
+build/djgpp/SISTWOD.EXE: tests/sis/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h $(SIS_RUN)
 build/djgpp/SISTWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/SISFLIP.EXE: tests/sis6326/sisflip.c $(SIS_RUN)
-build/djgpp/SISCURS.EXE: tests/sis6326/siscurs.c $(SIS_RUN)
-build/djgpp/SIS8MB.EXE: tests/sis6326/sis8mb.c $(SIS_RUN)
-build/djgpp/SISMMIO.EXE: tests/sis6326/sismmio.c $(SIS_RUN)
-build/djgpp/SISTRI0.EXE: tests/sis6326/sistri0.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
-build/djgpp/SISTRI.EXE: tests/sis6326/sistri.c tests/sis6326/sisref.c tests/sis6326/sisref.h $(SIS_RUN)
-build/djgpp/SISRESET.EXE: tests/sis6326/sisreset.c $(SIS_RUN)
-build/djgpp/SISWC.EXE: tests/sis6326/siswc.c $(SIS_RUN)
-build/djgpp/SISWCM.EXE: tests/sis6326/siswc.c $(SIS_RUN)
+build/djgpp/SISFLIP.EXE: tests/sis/sisflip.c $(SIS_RUN)
+build/djgpp/SISCURS.EXE: tests/sis/siscurs.c $(SIS_RUN)
+build/djgpp/SIS8MB.EXE: tests/sis/sis8mb.c $(SIS_RUN)
+build/djgpp/SISMMIO.EXE: tests/sis/sismmio.c $(SIS_RUN)
+build/djgpp/SISTRI0.EXE: tests/sis/sistri0.c tests/sis/sisref.c tests/sis/sisref.h $(SIS_RUN)
+build/djgpp/SISTRI.EXE: tests/sis/sistri.c tests/sis/sisref.c tests/sis/sisref.h $(SIS_RUN)
+build/djgpp/SISRESET.EXE: tests/sis/sisreset.c $(SIS_RUN)
+build/djgpp/SISWC.EXE: tests/sis/siswc.c $(SIS_RUN)
+build/djgpp/SISWCM.EXE: tests/sis/siswc.c $(SIS_RUN)
 build/djgpp/SISWCM.EXE: DJ_CFLAGS += -DSISRUN_NO_GLW
-build/djgpp/NPROBE.EXE: tests/tnt2/nprobe.c
-build/djgpp/NPRAMIN.EXE: tests/tnt2/npramin.c
-build/djgpp/DCEL0.EXE: tests/tnt2/dcel0.c build/djgpp/libtnt2.a
-build/djgpp/DRK0.EXE: tests/tnt2/drk0.c build/djgpp/libtnt2.a
-build/djgpp/DRK1.EXE: tests/tnt2/drk1.c build/djgpp/libtnt2.a
-build/djgpp/DRK2.EXE: tests/tnt2/drk2.c build/djgpp/libtnt2.a
-build/djgpp/DCEL1.EXE: tests/tnt2/dcel1.c build/djgpp/libtnt2.a
-build/djgpp/DCFOG.EXE: tests/tnt2/dcfog.c build/djgpp/libtnt2.a
-build/djgpp/DCGUARD.EXE: tests/tnt2/dcguard.c build/djgpp/libtnt2.a
-build/djgpp/DCPERF.EXE: tests/tnt2/dcperf.c build/djgpp/libtnt2.a
-build/djgpp/DCFILL.EXE: tests/tnt2/dcfill.c build/djgpp/libtnt2.a
-build/djgpp/DCTEXC.EXE: tests/tnt2/dctexc.c build/djgpp/libtnt2.a
-build/djgpp/NREGS.EXE: tests/tnt2/nregs.c build/djgpp/libtnt2.a
-build/djgpp/DCTNL.EXE: tests/tnt2/dctnl.c build/djgpp/libtnt2.a
-build/djgpp/NTWOD.EXE: tests/tnt2/ntwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libtnt2.a
+build/djgpp/NPROBE.EXE: tests/nvidia/nprobe.c
+build/djgpp/NPRAMIN.EXE: tests/nvidia/npramin.c
+build/djgpp/DCEL0.EXE: tests/nvidia/dcel0.c build/djgpp/libnvidia.a
+build/djgpp/DRK0.EXE: tests/nvidia/drk0.c build/djgpp/libnvidia.a
+build/djgpp/DRK1.EXE: tests/nvidia/drk1.c build/djgpp/libnvidia.a
+build/djgpp/DRK2.EXE: tests/nvidia/drk2.c build/djgpp/libnvidia.a
+build/djgpp/DCEL1.EXE: tests/nvidia/dcel1.c build/djgpp/libnvidia.a
+build/djgpp/DCFOG.EXE: tests/nvidia/dcfog.c build/djgpp/libnvidia.a
+build/djgpp/DCGUARD.EXE: tests/nvidia/dcguard.c build/djgpp/libnvidia.a
+build/djgpp/DCPERF.EXE: tests/nvidia/dcperf.c build/djgpp/libnvidia.a
+build/djgpp/DCFILL.EXE: tests/nvidia/dcfill.c build/djgpp/libnvidia.a
+build/djgpp/DCTEXC.EXE: tests/nvidia/dctexc.c build/djgpp/libnvidia.a
+build/djgpp/NREGS.EXE: tests/nvidia/nregs.c build/djgpp/libnvidia.a
+build/djgpp/DCTNL.EXE: tests/nvidia/dctnl.c build/djgpp/libnvidia.a
+build/djgpp/NTWOD.EXE: tests/nvidia/ntwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libnvidia.a
 build/djgpp/NTWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/NTRI0.EXE: tests/tnt2/ntri0.c build/djgpp/libtnt2.a
-build/djgpp/NRASTER.EXE: tests/tnt2/nraster.c build/djgpp/libtnt2.a
-build/djgpp/NSPLIT.EXE: tests/tnt2/nsplit.c build/djgpp/libtnt2.a
-build/djgpp/NTRI.EXE: tests/tnt2/ntri.c build/djgpp/libtnt2.a
-build/djgpp/NTRI32.EXE: tests/tnt2/ntri32.c build/djgpp/libtnt2.a
-build/djgpp/NSHOW.EXE: tests/tnt2/nshow.c build/djgpp/libtnt2.a
-build/djgpp/STEAL.EXE: tests/tnt2/steal.c
-build/djgpp/RPROBE.EXE: tests/r128/rprobe.c
+build/djgpp/NTRI0.EXE: tests/nvidia/ntri0.c build/djgpp/libnvidia.a
+build/djgpp/NRASTER.EXE: tests/nvidia/nraster.c build/djgpp/libnvidia.a
+build/djgpp/NSPLIT.EXE: tests/nvidia/nsplit.c build/djgpp/libnvidia.a
+build/djgpp/NTRI.EXE: tests/nvidia/ntri.c build/djgpp/libnvidia.a
+build/djgpp/NTRI32.EXE: tests/nvidia/ntri32.c build/djgpp/libnvidia.a
+build/djgpp/NSHOW.EXE: tests/nvidia/nshow.c build/djgpp/libnvidia.a
+build/djgpp/STEAL.EXE: tests/nvidia/steal.c
+build/djgpp/RPROBE.EXE: tests/rage/rprobe.c
 build/djgpp/DPROBE.EXE: tests/radeon/dprobe.c
 build/djgpp/DTWOD.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libradeon.a
 build/djgpp/DTWOD.EXE: DJ_CFLAGS += -Itests/hal
@@ -452,22 +452,22 @@ build/djgpp/DWC.EXE: tests/radeon/dwc.c build/djgpp/libradeon.a
 build/djgpp/DCURSOR.EXE: tests/radeon/dcursor.c build/djgpp/libradeon.a
 build/djgpp/DTCL0.EXE: tests/radeon/dtcl0.c build/djgpp/libradeon.a
 build/djgpp/DTCL2.EXE: tests/radeon/dtcl2.c build/djgpp/libradeon.a
-build/djgpp/RTWOD.EXE: tests/r128/rtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libr128.a
+build/djgpp/RTWOD.EXE: tests/rage/rtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librage.a
 build/djgpp/RTWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/RFLIP.EXE: tests/r128/rflip.c build/djgpp/libr128.a
-build/djgpp/RTRI0.EXE: tests/r128/rtri0.c build/djgpp/libr128.a
-build/djgpp/RTRI.EXE: tests/r128/rtri.c build/djgpp/libr128.a
-build/djgpp/RMIP.EXE: tests/r128/rmip.c build/djgpp/libr128.a
-build/djgpp/RTRI32.EXE: tests/r128/rtri32.c build/djgpp/libr128.a
-build/djgpp/RRINGP.EXE: tests/r128/rringp.c build/djgpp/libr128.a
-build/djgpp/RPIO.EXE: tests/r128/rpio.c build/djgpp/libr128.a
-build/djgpp/VTWOD.EXE: tests/virge/vtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libvirge.a
+build/djgpp/RFLIP.EXE: tests/rage/rflip.c build/djgpp/librage.a
+build/djgpp/RTRI0.EXE: tests/rage/rtri0.c build/djgpp/librage.a
+build/djgpp/RTRI.EXE: tests/rage/rtri.c build/djgpp/librage.a
+build/djgpp/RMIP.EXE: tests/rage/rmip.c build/djgpp/librage.a
+build/djgpp/RTRI32.EXE: tests/rage/rtri32.c build/djgpp/librage.a
+build/djgpp/RRINGP.EXE: tests/rage/rringp.c build/djgpp/librage.a
+build/djgpp/RPIO.EXE: tests/rage/rpio.c build/djgpp/librage.a
+build/djgpp/VTWOD.EXE: tests/s3/vtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libs3.a
 build/djgpp/VTWOD.EXE: DJ_CFLAGS += -Itests/hal
-build/djgpp/VTRI.EXE: tests/virge/vtri.c build/djgpp/libvirge.a
-build/djgpp/VFLIP.EXE: tests/virge/vflip.c build/djgpp/libvirge.a
-build/djgpp/VWC.EXE: tests/virge/vwc.c build/djgpp/libvirge.a
-build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libvirge.a build/djgpp/libtnt2.a \
-                       build/djgpp/libr128.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/libpm2.a build/djgpp/libsis6326.a
+build/djgpp/VTRI.EXE: tests/s3/vtri.c build/djgpp/libs3.a
+build/djgpp/VFLIP.EXE: tests/s3/vflip.c build/djgpp/libs3.a
+build/djgpp/VWC.EXE: tests/s3/vwc.c build/djgpp/libs3.a
+build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libs3.a build/djgpp/libnvidia.a \
+                       build/djgpp/librage.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/lib3dlabs.a build/djgpp/libsis.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/STACKPG.EXE: tests/shim/stackpg.c
 build/djgpp/MOUSETST.EXE: tests/shim/mousetst.c

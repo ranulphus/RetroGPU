@@ -55,22 +55,22 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/engine.c src/dac.c src/texhw.c src/present.c src/debug/regtrace.c src/setup/trap.c src/warp.c \
               src/blit.c src/cursor.c src/mtrr.c src/mtrr_fb.c src/vds.c \
               src/rg/device.c src/rg/log.c src/rg/glos.c src/rg/mga.c src/rg/mga_glos.c src/rg/tribuf.c \
-              src/virge/chip.c src/virge/engine2d.c src/virge/cursor.c src/virge/tri.c src/rg/virge.c \
-              src/tnt2/tnt2.c src/tnt2/rankine.c src/tnt2/rkfprog.c src/tnt2/ctxnv40.c src/tnt2/nv40vp.c src/tnt2/nvfp.c src/rg/tnt2.c \
-              src/r128/chip.c src/r128/engine2d.c src/r128/cursor.c src/r128/cce.c src/r128/tri.c \
-              src/r128/cce_ucode.c src/rg/r128.c \
+              src/s3/chip.c src/s3/engine2d.c src/s3/cursor.c src/s3/tri.c src/rg/s3.c \
+              src/nvidia/tnt2.c src/nvidia/rankine.c src/nvidia/rkfprog.c src/nvidia/ctxnv40.c src/nvidia/nv40vp.c src/nvidia/nvfp.c src/rg/nvidia.c \
+              src/rage/chip.c src/rage/engine2d.c src/rage/cursor.c src/rage/cce.c src/rage/tri.c \
+              src/rage/cce_ucode.c src/rg/rage.c \
               src/radeon/chip.c src/radeon/engine2d.c src/radeon/cursor.c src/radeon/tri.c src/radeon/cp.c src/radeon/r300fp.c \
               src/radeon/cp_ucode.c src/radeon/tcl.c src/radeon/r300tri.c src/radeon/r500fp.c src/radeon/r500vs.c \
               src/radeon/r200tri.c src/radeon/r200tcl.c \
               src/rg/radeon.c src/pir/pir.c \
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \
-              src/pm2/chip.c src/pm2/wait.c src/pm2/fifo.c src/pm2/mode.c src/pm2/engine2d.c src/pm2/cursor.c \
-              src/pm2/tri.c src/pm2/tex.c src/pm2/mclk.c src/pm2/dma.c src/mode/timing.c src/rg/pm2.c \
-              src/sis6326/chip.c src/sis6326/queue.c src/sis6326/engine2d.c src/sis6326/cursor.c src/sis6326/tri.c \
-              src/sis6326/tex.c src/sis6326/recover.c src/rg/sis6326.c \
-              src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_tnt2.c \
-              src/rg/win_radeon.c src/rg/win_r128.c src/rg/win_savage.c src/rg/win_mem.c \
+              src/3dlabs/chip.c src/3dlabs/wait.c src/3dlabs/fifo.c src/3dlabs/mode.c src/3dlabs/engine2d.c src/3dlabs/cursor.c \
+              src/3dlabs/tri.c src/3dlabs/tex.c src/3dlabs/mclk.c src/3dlabs/dma.c src/mode/timing.c src/rg/3dlabs.c \
+              src/sis/chip.c src/sis/queue.c src/sis/engine2d.c src/sis/cursor.c src/sis/tri.c \
+              src/sis/tex.c src/sis/recover.c src/rg/sis.c \
+              src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_nvidia.c \
+              src/rg/win_radeon.c src/rg/win_rage.c src/rg/win_savage.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
@@ -80,12 +80,12 @@ ct_flags = $(if $(filter t33 t45 t59,$(1)),-DCT_STENCIL=8)$(if $(filter t45,$(1)
 # what the two add goes after all the drawing code, which keeps its addresses: clock.c, gl/docs/dx7.md)
 DGL_LAST := src/dgl/clock.c
 DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/*.c) $(wildcard src/backend/mga/*.c) $(wildcard src/backend/soft/*.c) \
-            $(wildcard src/backend/tnt2/*.c) $(wildcard src/backend/r128/*.c) $(wildcard src/backend/radeon/*.c) \
+            $(wildcard src/backend/riva/*.c) $(wildcard src/backend/rage/*.c) $(wildcard src/backend/radeon/*.c) \
             $(wildcard src/backend/nv10/*.c) $(wildcard src/backend/r300/*.c) $(wildcard src/backend/nv30/*.c) \
-            $(wildcard src/backend/savage/*.c) $(wildcard src/backend/pm2/*.c) \
-            $(wildcard src/backend/sis6326/*.c)
+            $(wildcard src/backend/savage/*.c) $(wildcard src/backend/3dlabs/*.c) \
+            $(wildcard src/backend/sis/*.c)
 # (the ViRGE's back end, V4: the archive's last member, after the clock's; see DGL_APART)
-DGL_LATE := src/backend/virge/backend.c
+DGL_LATE := src/backend/s3/backend.c
 LIB := build/lib/libGL.a
 
 .PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help
@@ -109,7 +109,7 @@ build/build_id: FORCE
 # (D7-D9's own code in sections of their own: the linker puts every .text.* after the whole .text, so the fixed
 # function's hot code keeps the places it had before them; the 7600 GT's GLQuake moved 2% with the layout)
 build/djgpp/src/gl/progarb.o build/djgpp/src/gl/progdraw.o build/djgpp/src/gl/progparse.o build/djgpp/src/gl/progfff.o \
-build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/tnt2/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
+build/djgpp/src/gl/query.o build/djgpp/mgahal/hal/src/nvidia/nvfp.o build/djgpp/mgahal/hal/src/radeon/r300fp.o \
 build/djgpp/src/dgl/cpurate.o build/djgpp/src/backend/mga/kcache.o \
 build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/texq.o: DJ_CFLAGS += -ffunction-sections
 # (GL_EXT_fog_coord's, the packed pixel types' and texq.c's, wholly so: no switch's table left in their .text either)
@@ -129,15 +129,15 @@ build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
 # as listed), so every other object's code keeps the place it had: with its string and floating-point constants too,
 # which GCC keeps in .text for DJGPP and -ffunction-sections leaves there.)
 DJOBJCOPY := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-objcopy
-DGL_APART := build/djgpp/src/backend/virge/backend.o build/djgpp/mgahal/hal/src/virge/tri.o
+DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o
 $(DGL_APART): APART_AS = $(subst /,_,$(basename $(subst build/djgpp/,,$(subst mgahal/hal/src/,,$@))))
-build/djgpp/src/backend/virge/backend.o: src/backend/virge/backend.c build/prof_mode
+build/djgpp/src/backend/s3/backend.o: src/backend/s3/backend.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
 	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
-build/djgpp/mgahal/hal/src/virge/tri.o: $(MGAHAL)/hal/src/virge/tri.c build/prof_mode
+build/djgpp/mgahal/hal/src/s3/tri.o: $(MGAHAL)/hal/src/s3/tri.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
 	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
@@ -263,12 +263,12 @@ UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r5
               cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe
 # (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
 UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
-build/host/test_virgebe: src/backend/virge/backend.c $(MGAHAL)/hal/include/virge/virge.h
+build/host/test_virgebe: src/backend/s3/backend.c $(MGAHAL)/hal/include/s3/virge.h
 UNIT_pm2be := src/backend/mga/vram.c
-build/host/test_pm2be: src/backend/pm2/backend.c $(MGAHAL)/hal/include/pm2/tri.h   # (the test includes the back end)
+build/host/test_pm2be: src/backend/3dlabs/backend.c $(MGAHAL)/hal/include/3dlabs/tri.h   # (the test includes the back end)
 # pm2town: GLBENCH's Toy Town (GTOWN.PAK) replayed through the Permedia 2 back end, its chip's triangles counted by
 # cause (a tool, not a test: build/host/pm2town ~/GLOSBench/build/data/GTOWN.PAK)
-build/host/pm2town: tests/unit/pm2town.c src/backend/pm2/backend.c src/backend/mga/vram.c $(MGAHAL)/hal/include/pm2/tri.h
+build/host/pm2town: tests/unit/pm2town.c src/backend/3dlabs/backend.c src/backend/mga/vram.c $(MGAHAL)/hal/include/3dlabs/tri.h
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -O2 -o $@ tests/unit/pm2town.c src/backend/mga/vram.c -lm
 UNIT_cpurate := src/dgl/cpurate.c
@@ -276,13 +276,13 @@ UNIT_cpurate := src/dgl/cpurate.c
 UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c
 build/host/test_clockstart: HOST_CFLAGS += -I$(GLOS)/include
 UNIT_kcache := src/backend/mga/kcache.c src/backend/mga/vram.c
-UNIT_rkfprog := $(MGAHAL)/hal/src/tnt2/rkfprog.c
+UNIT_rkfprog := $(MGAHAL)/hal/src/nvidia/rkfprog.c
 UNIT_r500fp := $(MGAHAL)/hal/src/radeon/r500fp.c $(MGAHAL)/hal/src/radeon/r300tri.c $(MGAHAL)/hal/src/radeon/r300fp.c $(MGAHAL)/hal/src/pir/pir.c
 UNIT_progff := src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/buffer.c src/gl/matrix.c src/gl/state.c src/gl/raster.c src/gl/light.c src/gl/texgen.c \
                src/gl/clip.c src/gl/progff.c $(MGAHAL)/hal/src/pir/pir.c
-UNIT_nv40vp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/tnt2/nv40vp.c
-UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/tnt2/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
-UNIT_nvfp := $(MGAHAL)/hal/src/pir/pir.c $(MGAHAL)/hal/src/tnt2/nvfp.c
+UNIT_nv40vp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/nvidia/nv40vp.c
+UNIT_progfff := $(UNIT_progff) src/gl/progfff.c $(MGAHAL)/hal/src/nvidia/nvfp.c $(MGAHAL)/hal/src/radeon/r300fp.c
+UNIT_nvfp := $(MGAHAL)/hal/src/pir/pir.c $(MGAHAL)/hal/src/nvidia/nvfp.c
 UNIT_r300fp := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r300fp.c
 UNIT_r500vs := $(UNIT_progff) src/gl/progparse.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_progparse := $(UNIT_progff) src/gl/progparse.c

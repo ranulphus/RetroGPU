@@ -1,5 +1,5 @@
 /* dflip.c - when the Radeon takes a new display start (docs/radeon.md, RD1), for someone watching the screen: RFLIP
- * (tests/r128/rflip.c), from which it is made. Two 640x480 16-bit buffers are flipped every frame; after each flip
+ * (tests/rage/rflip.c), from which it is made. Two 640x480 16-bit buffers are flipped every frame; after each flip
  * the buffer just hidden is cleared to black, left so for 8 ms, then filled with the phase's colour. If the chip
  * shows a start from the next frame on, the screen shows only finished frames: one steady colour. If it takes the
  * start a frame late, the cleared buffer is still on screen while it is black: black flashes.

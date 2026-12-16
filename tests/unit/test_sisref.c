@@ -1,10 +1,10 @@
-/* test_sisref.c - the SiS 6326 3D probes' reference (tests/sis6326/sisref.c) checked against itself and by hand:
+/* test_sisref.c - the SiS 6326 3D probes' reference (tests/sis/sisref.c) checked against itself and by hand:
  * a jittered mesh drawn additively touches every pixel inside it once (the top-left rule), a flat colour stays
  * flat, a texture mapped one texel a pixel comes back texel for texel (NEAREST, at OpenGL's pixel centres), wrap,
  * mirror and clamp place texels where OpenGL does, the Z test keeps the nearer, blending and fog compute what the
  * factors say, and a buffer compared with itself has nothing off. */
 #include "unit.h"
-#include "../sis6326/sisref.h"
+#include "../sis/sisref.h"
 #include <stdint.h>
 #include <stdlib.h>
 

@@ -3,7 +3,7 @@
  * (hal/src/savage/tri.c: the state registers and DRAW_PRIM through the BCI).
  *
  * The chip sets triangles up itself from window-space vertices (Direct3D's TLVERTEX, the TNT2's), so this is the
- * TNT2 back end's shape (gl/src/backend/tnt2/backend.c): clip-space vertices clipped (the shared clipper, a guard
+ * TNT2 back end's shape (gl/src/backend/riva/backend.c): clip-space vertices clipped (the shared clipper, a guard
  * band), projected, culled and offset here, then sent with their colours, 1/w, two units' coordinates and a fog
  * factor. What S4-3 and S4-4 measured decides the rest:
  *   - the chip samples at whole-pixel centres with Direct3D's top-left rule: vertices go half a pixel up and left;
@@ -34,7 +34,7 @@
 
 /* NDC units either side: the clipper's planes beyond the viewport. 4.0 kept: the Savage4's GLQuake runs at 640x480 (61-68
    fps, docs/savage.md) couldn't have walked the ~5 M pixels a frame a 4.0 band gives GLQuake's triangles (the
-   Permedia 2's chip did, 2026-12-13: docs/permedia2.md), so its rasteriser doesn't walk what its scissor rejects.
+   Permedia 2's chip did, 2026-12-13: docs/3dlabs.md), so its rasteriser doesn't walk what its scissor rejects.
    DGL_SAVAGE_GUARD=x (>= 1; 1.01: the viewport's edges) for the A/B on the card. */
 static float guard_ndc = 4.0f;
 #define GUARD guard_ndc

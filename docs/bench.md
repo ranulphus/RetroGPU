@@ -51,7 +51,7 @@ through it instead, with the poller as the fallback (GLOS PRD D10, H8):
   5. the PC does not reboot. On `HANG` or `TIMEOUT` the job is killed (`glos kill`), and the `reset` hook
      runs only if even that gets no answer.
 - **`--direct`** runs the job's session in GLOS's direct mode (`glos run --direct`: IOPL 3, the real
-  interrupt flag; `docs/rage128.md`'s bursts want it). Protected-mode code at IOPL 3 bypasses GLOS's I/O
+  interrupt flag; `docs/rage.md`'s bursts want it). Protected-mode code at IOPL 3 bypasses GLOS's I/O
   bitmap, so a program's COM1 writes go to the PC's own UART and never reach `glos log`; only RUN.BAT's
   `SERSAY` lines (real-mode code, still trapped) come live. So:
   - `RUN.BAT` sets `HX_LOGFILE=C:\OUT\HX.LOG` (the hx shim's lines, `tests/shim/hx.c`) and

@@ -1,5 +1,5 @@
 /* share.h - drawing helpers for the back ends that draw from Glide's vertices on the CPU's set-up rather than the
- * Matrox's (the ViRGE's, glide/src/backend/virge; the TNT2 back end has its own copies until the TNT2 is back on a
+ * Matrox's (the ViRGE's, glide/src/backend/s3; the TNT2 back end has its own copies until the TNT2 is back on a
  * bench to check a switch: the plan of 2026-11-20). */
 #ifndef BACKEND_SHARE_H
 #define BACKEND_SHARE_H

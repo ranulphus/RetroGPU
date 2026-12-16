@@ -3,7 +3,7 @@
  * family's sequence is its layer's own (named below), on the registers GLOS mapped instead of the layer's mapping;
  * register names from the layers' headers. No C library: GLOS's kernel builds this file.
  *
- * Not here yet: the SiS 6326 (its recovery code, sis6326/recover.c, the reference: no engine reset exists in its data
+ * Not here yet: the SiS 6326 (its recovery code, sis/recover.c, the reference: no engine reset exists in its data
  * sheet or in X.Org's driver; its steps, safest first: a longer wait, 8284 written back, a staging-area fill, an
  * enhanced colour expansion, the 3D engine off and on (SR39 D2), the engine's registers off and on (SR27 D6), the
  * Turbo Queue off and on (SR27 D7), the sequencer's synchronous reset (SR00 D1)). */
@@ -12,14 +12,14 @@
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
 #include "mga/sys.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/regs_pm2.h"
 
 #define DRAIN_US    100000u             /* the wait for work already queued to finish */
 #define DRAIN_POLLS 400000u             /* ... bounded by reads too (each a bus cycle, ~0.3-1 us), whatever the clock */
@@ -345,7 +345,7 @@ static int savage_settle(volatile uint32_t *r, void (*bus_master)(int on))
 }
 
 /* ---- The Permedia 2 (TI TVP4020 104C:3D07, 3Dlabs' 3D3D:0007; the Permedia 2v 3D3D:0009) -------------------------
-   Region 0 (pm2/regs_pm2.h; TI TVP4020 HRM 3.2): ResetStatus (written: the graphics processor's soft reset, "the same
+   Region 0 (3dlabs/regs_pm2.h; TI TVP4020 HRM 3.2): ResetStatus (written: the graphics processor's soft reset, "the same
    as a hardware reset" but for the PCI interface; bit 31 while it runs), InFIFOSpace (the input FIFO's free words: 258
    idle on the CT6610), DMACount (bits 0-15: the input DMA's words left; "undefined action if written when not zero":
    never written here), FIFODiscon (bit 31: the graphics processor active).

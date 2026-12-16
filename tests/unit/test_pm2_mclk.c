@@ -1,4 +1,4 @@
-/* test_pm2_mclk.c - the Permedia 2's system clock (hal/src/pm2/mclk.c) on a model: Count running at the PLL's
+/* test_pm2_mclk.c - the Permedia 2's system clock (hal/src/3dlabs/mclk.c) on a model: Count running at the PLL's
  * frequency against a host clock, the RAMDAC's memory clock registers, MemConfig and BootAddress. The timings for
  * 100 MHz SGRAM at 83 MHz; refused above 83 MHz, or when the clock found isn't the power-on 50.11 MHz; the timings
  * written before the clock is raised, the clock put back before the timings; a PLL that doesn't lock put back. */
@@ -6,8 +6,8 @@
 #include <math.h>
 #include <string.h>
 #define PM2_IO
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #define CHECK_NEAR(a, b, eps) CHECK(fabs((double)(a) - (double)(b)) <= (eps))
 
@@ -100,7 +100,7 @@ int pm2_soft_reset(void)
     return 0;
 }
 
-#include "../../hal/src/pm2/mclk.c"
+#include "../../hal/src/3dlabs/mclk.c"
 
 static void card(void)
 {

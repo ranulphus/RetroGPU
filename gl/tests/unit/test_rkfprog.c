@@ -1,10 +1,10 @@
-/* test_rkfprog.c - the NV30 fragment programs DOS-GL's nv30 back end makes (hal/src/tnt2/rkfprog.c), run through an
+/* test_rkfprog.c - the NV30 fragment programs DOS-GL's nv30 back end makes (hal/src/nvidia/rkfprog.c), run through an
  * interpreter of the chip's encoding (Mesa's nvfx_shader.h, as docs/nv30.md gives it) against GL's own formulas: GL
  * 1.1's texture environments for every base format, GL_COMBINE_ARB's functions, operands and scales, two stages,
  * fog's three modes. The texels are those Rankine's swizzle words hand the program for each format (DRK1: L as
  * (L, L, L, 1), I as (I, I, I, I), A as (0, 0, 0, A)). */
 #include "unit.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include <string.h>
 
 /* ---- The interpreter ------------------------------------------------------------------------------------------ */

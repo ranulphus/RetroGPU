@@ -73,7 +73,25 @@ const rg_device *rg_choose_from(const rg_device *const *list, int n, const char 
 }
 
 
-const rg_device *rg_choose(const char *want) { return rg_choose_from(devices, NDEV, want); }
+/* The devices' names before the families' rename (the owner's, 2026-12-15: docs/families.md), which DGL_DEVICE takes
+   still. Cold, its names too (mga/types.h): the choice runs once, and adding them moved no other code. */
+static const char old_names[][2][8] MGA_COLD_DATA = {
+    { "virge", "s3" }, { "sis6326", "sis" }, { "pm2", "3dlabs" }, { "tnt2", "nvidia" }, { "r128", "rage" } };
+
+RG_COLD const char *rg_device_alias(const char *name)
+{
+    int i;
+    for (i = 0; name && i < (int)(sizeof old_names / sizeof old_names[0]); i++)
+        if (!strcmp(name, old_names[i][0]))
+            return old_names[i][1];
+    return name;
+}
+
+const rg_device *rg_choose(const char *want) { return rg_choose_from(devices, NDEV, rg_device_alias(want)); }
+
+/* An environment variable naming a device (DGL_DEVICE), an old name as its name now: rg_window_device's, cold as the
+   names are (in getenv's place, with its argument: that function's code kept its size) */
+RG_COLD const char *rg_device_env(const char *var) { return rg_device_alias(getenv(var)); }
 
 /* The device GLOS can give a window to (its window_ok), or NULL: the one
    DGL_DEVICE names if it can (DGL_DEVICE=mem: the software renderer's window
@@ -82,7 +100,7 @@ const rg_device *rg_choose(const char *want) { return rg_choose_from(devices, ND
    the software renderer, on any other: gl/docs/backends.md B3). */
 const rg_device *rg_window_device(void)
 {
-    const char *want = getenv("DGL_DEVICE");
+    const char *want = rg_device_env("DGL_DEVICE");
     int i;
     if (want && *want)
         for (i = 0; i < NDEV; i++)

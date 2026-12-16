@@ -2,7 +2,7 @@
  * chip fetches through its own PCI GART, packets out, the idle wait, and the stop. The sequences are Linux 2.6.29's
  * DRM radeon driver's (radeon_cp.c: radeon_cp_load_microcode, radeon_set_pcigart, radeon_cp_init_ring_buffer,
  * radeon_do_cp_start, radeon_do_cp_idle, radeon_do_cp_stop) and, for the memory map, X.org's
- * RADEONRestoreMemMapRegisters; both MIT. Lessons kept from the Rage 128 (docs/rage128.md): the ring in
+ * RADEONRestoreMemMapRegisters; both MIT. Lessons kept from the Rage 128 (docs/rage.md): the ring in
  * conventional memory (linear = physical), never in video memory; a first fetch checked, with everything put back
  * on failure (plain register writes then); no set-up register changed while the ring runs; idle is the ring
  * fetched, the FIFO empty and the engine not active. The chip writes nothing to system memory: the read index and

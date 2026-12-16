@@ -1,5 +1,5 @@
 /* savage_dev.h - the S3 Savage4 device's open context (hal/src/rg/savage.c), for DOS-GL's and Glide's Savage4 back
- * ends, as rg/tnt2_dev.h is the TNT2's. The 3D engine draws only into tiled buffers (docs/savage.md, S4-3): the
+ * ends, as rg/nvidia_dev.h is the TNT2's. The 3D engine draws only into tiled buffers (docs/savage.md, S4-3): the
  * device keeps a tiled back buffer and a tiled depth buffer, and shows frames on two linear screens (the BIOS's
  * mode), the back blitted into the hidden one at a swap, then shown by the display start. */
 #ifndef RG_SAVAGE_DEV_H

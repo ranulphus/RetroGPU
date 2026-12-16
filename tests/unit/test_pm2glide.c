@@ -1,8 +1,8 @@
-/* The Permedia 2 Glide back end's rules (glide/src/backend/pm2/rules.c): Glide's blend pairs as the chip's blends or
+/* The Permedia 2 Glide back end's rules (glide/src/backend/3dlabs/rules.c): Glide's blend pairs as the chip's blends or
  * DOS-GL's recipes on them, every other pair a 50% blend; the alpha test and the chroma key as the chroma test's
  * bounds on the texel's alpha, checked against the test itself for every texel and reference. */
 #include "unit.h"
-#include "backend/pm2/rules.h"
+#include "backend/3dlabs/rules.h"
 #include <math.h>
 
 static int passes(int mode, int lo, int hi, int t)

@@ -9,11 +9,11 @@
 #include "rg/settle.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include "radeon/regs_radeon.h"
-#include "r128/regs_r128.h"
+#include "rage/regs_r128.h"
 #include "savage/regs_savage.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/regs_mga.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -379,7 +379,7 @@ static void test_settle_savage(void)
     CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
 }
 
-/* The Permedia 2 (pm2/regs_pm2.h's region 0). The model's soft reset: a written ResetStatus (a marker, bit 0, kept
+/* The Permedia 2 (3dlabs/regs_pm2.h's region 0). The model's soft reset: a written ResetStatus (a marker, bit 0, kept
    there so the write of 0 shows; bit 31 too while a reset that never ends runs), the display's registers to the
    chip's own values (bench E: VClkCtl 0, ChipConfig 26h, the timing generator and apertures 0, BypassWriteMask
    undefined), then what the scenario says the engine does. */

@@ -1,4 +1,4 @@
-/* test_pm2_dma.c - the Permedia 2's input DMA (hal/src/pm2/dma.c, with fifo.c's waits and Sync) on a model of the
+/* test_pm2_dma.c - the Permedia 2's input DMA (hal/src/3dlabs/dma.c, with fifo.c's waits and Sync) on a model of the
  * chip's DMA controller: DMAAddress then DMACount start a transfer, which the model's "chip" works through a few words
  * at a step (slower than the host writes), DMACount counting down; the words it fetches (as they were at the kick)
  * decoded by TI's hold and increment formats. Checked: what arrives is what was written, in order, across both halves
@@ -8,8 +8,8 @@
 #include "unit.h"
 #include <stdlib.h>
 #include <string.h>
-#include "pm2/pm2.h"
-#include "pm2/regs_pm2.h"
+#include "3dlabs/pm2.h"
+#include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
 
@@ -83,8 +83,8 @@ int pm2_wait_over(pm2_wait *w, uint32_t timeout_us, uint32_t min_polls)
 }
 uint8_t pm2_dac_read(uint8_t index) { (void)index; return 0; }
 
-#include "../../hal/src/pm2/fifo.c"
-#include "../../hal/src/pm2/dma.c"
+#include "../../hal/src/3dlabs/fifo.c"
+#include "../../hal/src/3dlabs/dma.c"
 
 /* Packed against pairs: a stream like the layer's (vertex stores' runs, an image's data to one tag, scattered state,
    a kick in the middle of a run now and then) arrives the same, nothing changed after its kick. The headers the chip

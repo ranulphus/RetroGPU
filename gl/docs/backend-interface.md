@@ -148,7 +148,7 @@ One table of functions for GL's drawing, chosen with the device at `dglInit`. In
 (settled at the review):
 - `gl/src/backend/mga/` (B1);
 - `gl/src/backend/soft/` (B2);
-- later `gl/src/backend/tnt2/`.
+- later `gl/src/backend/riva/`.
 
 ```c
 typedef struct dgl_backend {

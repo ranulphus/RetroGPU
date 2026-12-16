@@ -1,7 +1,7 @@
 /* backend.c - DOS-GL's drawing back end on the ATI Radeon (backend.h; RetroGPU's docs/radeon.md, RD5): GL's drawing
  * on the Radeon device (hal/src/rg/radeon.c: the R100 family) through the layer's 3D state and primitives
  * (hal/src/radeon/tri.c), by the command processor's ring when it runs, else by plain register writes. Made from the
- * Rage 128's back end (gl/src/backend/r128).
+ * Rage 128's back end (gl/src/backend/rage).
  *
  * The chip sets triangles up itself from window-space vertices (x, y, z in [0, 1], 1/w, colours, a fog factor in
  * the specular's alpha, s and t for each unit), so the work here is GL's: clip-space vertices clipped (the shared

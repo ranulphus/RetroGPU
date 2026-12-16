@@ -1,5 +1,5 @@
 /* pm2town.c - GLBENCH's Toy Town (GTOWN.PAK) replayed on the host through the Permedia 2 back end
- * (src/backend/pm2/backend.c), its chip's triangles counted by cause rather than drawn. The pack's world as
+ * (src/backend/3dlabs/backend.c), its chip's triangles counted by cause rather than drawn. The pack's world as
  * t_town.c draws it on one texture unit: the sky (its dome, then its clouds blended by alpha), then each cell in the
  * view, its batches (the base texture modulated over the tint, hazed beyond the fog's start; the props atlas
  * alpha-tested), then its lightmap page as a second pass (DST_COLOR, ZERO, no depth writes, white fog). Not
@@ -22,7 +22,7 @@
  * splits, the class splits' roots, after the class splits, the passes, the slices, the chip's triangles, for each
  * kind of draw (plain, a colour blend's passes, blended by alpha); and the heap's uploads. */
 #include "unit.h"
-#include "../../src/backend/pm2/backend.c"
+#include "../../src/backend/3dlabs/backend.c"
 #include <stdarg.h>
 
 int unit_failures, unit_checks;

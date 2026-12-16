@@ -1,4 +1,4 @@
-/* test_pm2_tri.c - the Permedia 2 layer's 3D set-up (hal/src/pm2/tri.c, tex.c; docs/permedia2.md, PM2) on a model of
+/* test_pm2_tri.c - the Permedia 2 layer's 3D set-up (hal/src/3dlabs/tri.c, tex.c; docs/3dlabs.md, PM2) on a model of
  * the chip's register interface as TI's Programmer's Reference describes it: the input FIFO's room (InFIFOSpace,
  * random and often small: no word written beyond the room last read), the Delta's three float vertex stores
  * (0x9180, 0x9200, 0x9280 + 8 x slot) and DrawTriangle (0x9308). For every triangle:
@@ -18,7 +18,7 @@
 #include <stdlib.h>
 
 #define PM2_IO
-#include "pm2/pm2.h"
+#include "3dlabs/pm2.h"
 #include "mga/sys.h"
 
 /* ---- The model: the registers as written, the FIFO's room */
@@ -116,11 +116,11 @@ int pm2_dma_pending(void) { return 0; }
 void pm2_dma_poke(void) {}
 void pm2_dma_stop(void) {}
 void pm2_dma_reset(void) {}
-#include "../../hal/src/pm2/fifo.c"
-#include "../../hal/src/pm2/mode.c"
-#include "../../hal/src/pm2/engine2d.c"
-#include "../../hal/src/pm2/tri.c"
-#include "../../hal/src/pm2/tex.c"
+#include "../../hal/src/3dlabs/fifo.c"
+#include "../../hal/src/3dlabs/mode.c"
+#include "../../hal/src/3dlabs/engine2d.c"
+#include "../../hal/src/3dlabs/tri.c"
+#include "../../hal/src/3dlabs/tex.c"
 
 static float slot(int store, int s)
 {

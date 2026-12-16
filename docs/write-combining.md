@@ -16,8 +16,8 @@ register that only ring-0 code can write.
 ## The three parts
 
 1. **The HAL sets it itself where the program runs at ring 0** (`hal/src/mtrr_fb.c`, `sys_wc_fb` in `mga/sys.h`).
-   - Each card's frame-buffer mapping calls it (`pci.c`, `r128/chip.c`, `savage/chip.c`, `virge/chip.c`,
-     `radeon/chip.c`, `tnt2/tnt2.c`, `rg/vbe_soft.c`).
+   - Each card's frame-buffer mapping calls it (`pci.c`, `rage/chip.c`, `savage/chip.c`, `s3/chip.c`,
+     `radeon/chip.c`, `nvidia/tnt2.c`, `rg/vbe_soft.c`).
    - **DOS-GL:** under CWSDPR0, CWSDPMI's ring-0 variant (rename `CWSDPR0.EXE` to `CWSDPMI.EXE` beside the
      program). CWSDPR0 maps physical memory with PCD alone (its `paging.c`): UC- by the PAT, so the MTRR's type
      applies (SDM 11.5.2.2).

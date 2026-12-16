@@ -1,5 +1,5 @@
 /* backend.c - DOS-GL's drawing back end on the NV1x's own 3D class, Celsius (0x96): the GeForce2 MX and the Quadro2
- * MXR (RetroGPU's docs/nv10.md; the Quadro2 plan's Q4), on the TNT2 device (hal/src/rg/tnt2.c), whose layer drives
+ * MXR (RetroGPU's docs/nv10.md; the Quadro2 plan's Q4), on the TNT2 device (hal/src/rg/nvidia.c), whose layer drives
  * the NV1x since Q1.
  *
  * GL transforms and clips on the CPU, as for the other cards; the chip takes the clip-space vertices (x, y, z, w) from
@@ -18,8 +18,8 @@
 #include "../../dgl/dgl.h"
 #include "../../gl/gl_draw.h"
 #include "../mga/vram.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
 #include "mga/prof.h"
 #include "mga/fp.h"
 #include "mga/x87math.h"

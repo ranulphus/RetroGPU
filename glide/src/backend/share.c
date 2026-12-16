@@ -1,5 +1,5 @@
 /* share.c - drawing helpers for back ends on the CPU's set-up (share.h): copied from the TNT2 back end
- * (glide/src/backend/tnt2/tnt2.c's snap16, st_of, uses_texture, lod_setup, level_at, mid and split), which keeps
+ * (glide/src/backend/riva/tnt2.c's snap16, st_of, uses_texture, lod_setup, level_at, mid and split), which keeps
  * its own until the TNT2 is back on a bench to check the switch. */
 #include "backend/share.h"
 #include "tex/texmgr.h"

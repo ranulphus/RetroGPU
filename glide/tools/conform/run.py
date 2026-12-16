@@ -9,7 +9,7 @@
                             the same on a real PC through tools/bench/run.py
                             (one job per test, one after another), compared
                             the same way; the manifest's class is the PC's card
-                            (bench.local.toml: "tnt2" on the P3) ->
+                            (bench.local.toml: "riva" on a TNT2) ->
                             out/conform/<t>/, summary-<pc>.json
 """
 import concurrent.futures as cf
@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GLIDE = os.path.dirname(os.path.dirname(HERE))   # glide/: the suite and its references
 ROOT = os.path.dirname(GLIDE)   # the repository: build/, out/, tools/
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import families  # noqa: E402
 import imgcmp  # noqa: E402
 
 CACHE = os.environ.get("MGA_CACHE", os.path.expanduser("~/.cache/mga-glide"))
@@ -48,11 +49,12 @@ if "--bench" in sys.argv:
     if os.path.exists(_local):                  # (tools/bench/run.py's load_config: the PC's card)
         for _pc, _v in tomllib.load(open(_local, "rb")).get("pc", {}).items():
             _cfg["pc"].setdefault(_pc, {}).update(_v)
-    CARD = _cfg["pc"][BENCH].get("card", BENCH)
+    CARD = families.renamed(_cfg["pc"][BENCH].get("card", BENCH), "bench.local.toml's card for " + BENCH)
 CHIP = CARD[:-3] if CARD.endswith("pci") else CARD     # (a PCI card draws as its AGP twin: 86Box patch 0116)
 # Manifest entries keyed by card: the G400 family draws with the G200's
-# combine and blend capabilities, so it shares the G200's expectations.
-CARD_CLASS = {"g400": "g200", "g450": "g200", "g550": "g200"}.get(CHIP, CHIP)
+# combine and blend capabilities, so it shares the G200's expectations; other
+# vendors' cards by their back end's class (tools/families.py: 86Box's ViRGE/DX, "virge", is "s3").
+CARD_CLASS = {"g400": "g200", "g450": "g200", "g550": "g200"}.get(CHIP, families.card_class(CHIP))
 # The G200 and the G400 family set triangles up with the WARP (on the G200
 # since G7: docs/g200-warp.md) unless MGA_OPTS turns it off with warp=0; a
 # test's "warp" entry then holds (its own edge rule: docs/g400-warp.md).
@@ -101,7 +103,7 @@ def run_one(test, ovl, outdir):
         return run_one_bench(test, ovl, outdir)
     cmd = [sys.executable, os.path.join(ROOT, "tools", "loopa", "run.py"), "--name", test,
            "--exe", EXE, "--args", test, "--ovl", ovl, "--out", outdir,
-           "--timeout", "180", "--idle", "60", "--card", CARD]
+           "--timeout", "180", "--idle", "60", "--card", families.loopa_card(CARD)]
     if MACHINE:
         cmd += ["--machine", MACHINE]
     if os.environ.get("MGA_OPTS"):             # runtime options for every test, e.g. "bpp=32"
@@ -136,7 +138,7 @@ def cmd_ref(tests):
 
 
 def class_entry(entry):
-    """A manifest entry's settings for this card: its "class" map by chip, then by class (e.g. "virge": the
+    """A manifest entry's settings for this card: its "class" map by chip, then by class (e.g. "s3": the
     ViRGE/DX's own edges, gates or tolerances, each with its "why")."""
     by = entry.get("class", {})
     return by.get(CHIP, by.get(CARD_CLASS, {}))

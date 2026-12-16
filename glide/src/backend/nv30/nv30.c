@@ -1,6 +1,6 @@
 /* nv30.c - Glide's back end on the NV30 family (FX5 of docs/nv30.md: bench G's GeForce FX 5200, NV34): Glide 2 through
- * the TNT2 device (hal/src/rg/tnt2.c, arch 30: the mode, the buffers, the ring) and Rankine, the NV34's 3D class
- * (hal/src/tnt2/rankine.c). The window, flips and texture writes are the TNT2 back end's (backend/tnt2: the same
+ * the TNT2 device (hal/src/rg/nvidia.c, arch 30: the mode, the buffers, the ring) and Rankine, the NV34's 3D class
+ * (hal/src/nvidia/rankine.c). The window, flips and texture writes are the TNT2 back end's (backend/riva: the same
  * device and layout); the combines, the vertices and the state are the R300's (backend/r300), Rankine being fragment
  * programs too.
  *
@@ -23,8 +23,8 @@
 #include "tex/texmgr.h"
 #include "tex/texconv.h"
 #include "rg/device.h"
-#include "rg/tnt2_dev.h"
-#include "tnt2/tnt2.h"
+#include "rg/nvidia_dev.h"
+#include "nvidia/tnt2.h"
 #include "mga/sys.h"
 #include "mga/fp.h"
 #include <string.h>

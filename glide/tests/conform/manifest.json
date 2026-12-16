@@ -17,7 +17,7 @@
   },
   "why_warp": "the WARP (G200, G400 family) sets triangles up with its own edge rule, not exactly the Voodoo's: coverage differs on edges (warp=0 keeps the exact rule)",
   "class": {
-   "virge": {
+   "s3": {
     "edge": true,
     "why": "the ViRGE/DX's set-up evaluates edges exactly (20 fractional bits), the Voodoo's in sixteenths of a pixel: coverage differs by a pixel where an edge passes within a sixteenth of a centre (0.06% of t04)"
    },
@@ -40,15 +40,15 @@
  "t07": {
   "frac": 0.02,
   "class": {
-   "virge": {
+   "s3": {
     "gate": false,
     "why": "W-buffering in a 16-bit Z (a linear 1/w, as the Matrox cards keep it in 32 bits): coarse far away"
    },
-   "tnt2": {
+   "riva": {
     "gate": false,
-    "why": "W-buffering in Z16 (a linear 1/w); the chip's float Z was worse (docs/tnt2.md)"
+    "why": "W-buffering in Z16 (a linear 1/w); the chip's float Z was worse (docs/nvidia.md)"
    },
-   "r128": {
+   "rage": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): Glide's aux buffer is 16-bit"
    },
@@ -72,11 +72,11 @@
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): the chip's float Z encodes the value stored with a mantissa linear in it, where the Voodoo's W code's is linear in 1/w within each octave, so no scale makes them agree (docs/savage.md)"
    },
-   "pm2": {
+   "3dlabs": {
     "gate": false,
     "why": "W-buffering in Z16 (a linear 1/w, as the TNT2's): Glide's aux buffer is 16-bit (bench E, t31: 10.5% of t07 off)"
    },
-   "sis6326": {
+   "sis": {
     "gate": false,
     "why": "W-buffering in Z16 of which the SiS 6326 keeps 15 bits (a linear 1/w, as the TNT2's, halved upward so far fragments stay above a cleared 0): coarser still far away, 12% of t07 on the P3 (85dd05b)"
    }
@@ -117,7 +117,7 @@
   "edge": false,
   "frac": 0.01,
   "class": {
-   "virge": {
+   "s3": {
     "gate": false,
     "why": "gamma not applied: the ViRGE/DX's DAC in 15-bit (86Box's model has no ramp there; bench C to settle)"
    },
@@ -125,7 +125,7 @@
     "gate": false,
     "why": "gamma not applied on the NV1x: its safety rules forbid writing the DAC (docs/nv10.md)"
    },
-   "sis6326": {
+   "sis": {
     "gate": false,
     "why": "the display captured: the P3 has no capture device; the ramp goes into the DAC's 24-bit palette for direct colour (SR07 D2 clear) but isn't seen"
    }
@@ -197,7 +197,7 @@
        12,
        13
       ],
-      "virge": [
+      "s3": [
        8,
        10,
        12,
@@ -205,18 +205,18 @@
        14,
        15
       ],
-      "tnt2": [
+      "riva": [
        12,
        13
       ],
-      "r128": [
+      "rage": [
        12,
        13
       ],
       "savage": [
        4
       ],
-      "pm2": [
+      "3dlabs": [
        8,
        10,
        11,
@@ -225,7 +225,7 @@
        14,
        15
       ],
-      "sis6326": [
+      "sis": [
        12,
        13
       ]
@@ -257,7 +257,7 @@
       "iterated alpha as grey"
      ],
      "why_savage": "cell 4 (the texel alone): one column of 55 pixels at a texel boundary takes the neighbouring texel on alternate rows, the chip's coordinate precision resolving a tie the other way (bench E, 2026-12-05)",
-     "why_sis6326": "cell 12 (TEXTURE_SUB_ITRGB): a subtraction the texture environment hasn't, drawn as the texel; cell 13 (CCRGB_BLEND_ITRGB_ON_TEXALPHA): the constant and the iterated colour blended by the texel's alpha, which no environment takes (DECAL blends the texel's own colour), drawn as the iterated colour; the retail Voodoo's isn't the documented blend either (approximate on the G200, TNT2 and Rage 128)"
+     "why_sis": "cell 12 (TEXTURE_SUB_ITRGB): a subtraction the texture environment hasn't, drawn as the texel; cell 13 (CCRGB_BLEND_ITRGB_ON_TEXALPHA): the constant and the iterated colour blended by the texel's alpha, which no environment takes (DECAL blends the texel's own colour), drawn as the iterated colour; the retail Voodoo's isn't the documented blend either (approximate on the G200, TNT2 and Rage 128)"
     }
    },
    "t13_1.png": {
@@ -274,7 +274,7 @@
      "cols": 6,
      "n": 8,
      "approx": {
-      "virge": [
+      "s3": [
        3,
        4,
        5
@@ -294,8 +294,8 @@
    }
   },
   "why": "cells in 'approx' need an add, a subtract or a texture-alpha factor: the G100 has none of them, the G200 adds via specular but cannot subtract or blend by texel alpha; docs/combine-coverage.md",
-  "why_virge": "the ViRGE/DX's texture environments are DECAL, MODULATE and the sum, blending by the texel's or the vertex's alpha, not their product: adds with alpha, subtraction, texel-alpha lerps, the specular forms and alpha products are approximated",
-  "why_pm2": "the Permedia 2's texture environment is MODULATE (DECAL's texel by a white vertex): adds (with alpha or the specular forms), the subtraction and texel-alpha lerps are approximated (bench E, t31: cells 8 and 10-15)"
+  "why_s3": "the ViRGE/DX's texture environments are DECAL, MODULATE and the sum, blending by the texel's or the vertex's alpha, not their product: adds with alpha, subtraction, texel-alpha lerps, the specular forms and alpha products are approximated",
+  "why_3dlabs": "the Permedia 2's texture environment is MODULATE (DECAL's texel by a white vertex): adds (with alpha or the specular forms), the subtraction and texel-alpha lerps are approximated (bench E, t31: cells 8 and 10-15)"
  },
  "t23": {
   "nocompare": true,

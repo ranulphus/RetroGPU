@@ -1,4 +1,4 @@
-/* test_nv40vp.c - the NV40 vertex program compiler (hal/src/tnt2/nv40vp.c, D2): its words run by an interpreter of
+/* test_nv40vp.c - the NV40 vertex program compiler (hal/src/nvidia/nv40vp.c, D2): its words run by an interpreter of
  * the NV40's encoding (Mesa's nv40_vertprog.h fields; each opcode reading the sources the hardware reads: ADD 0 and 2,
  * the scalar unit 2; a source's abs before its negation; RSQ and LG2 of the value as it comes, no |x| of their own)
  * that refuses what the hardware can't do (a temp read before it is written, two opcodes in one instruction, a
@@ -10,7 +10,7 @@
  * end's CPU draws it. */
 #include "unit.h"
 #include "../../src/gl/gl_prog.h"
-#include "tnt2/nv40vp.h"
+#include "nvidia/nv40vp.h"
 #include "../../src/gl/progparse.h"
 #include "ffstate.h"
 #include "randprog.h"

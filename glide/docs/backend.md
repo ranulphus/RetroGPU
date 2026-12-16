@@ -2,7 +2,7 @@
 
 The Glide 2 runtime (`GLIDE2X.OVL`) draws through one **back end** per family of cards: a table of functions in
 `glide/src/backend/backend.h` (`mg_backend`), chosen when the runtime finds its card. The plan of 2026-11-19 (T5 of
-`docs/tnt2.md`, V5 of `docs/virge.md`) put the Matrox code behind the table and added the Riva TNT2's beside it.
+`docs/nvidia.md`, V5 of `docs/s3.md`) put the Matrox code behind the table and added the Riva TNT2's beside it.
 
 ## The split
 
@@ -22,8 +22,8 @@ nothing changes on a Matrox card), then the TNT2's.
 | Back end | Files | What it draws with |
 |---|---|---|
 | `mga` | `backend/mga/{card,draw,combine}.c` | The runtime's Matrox code as it was: the HAL, the WARP, CPU setup, LOD bands, keyed variants |
-| `tnt2` | `backend/tnt2/tnt2.c` | The TNT2 device (`hal/src/rg/tnt2.c`) and layer (`hal/src/tnt2`): the multitexture triangle object's two-stage combiner |
-| `virge` | `backend/virge/virge.c` | The ViRGE/DX device (`hal/src/rg/virge.c`) and layer (`hal/src/virge`): the host's set-up, DECAL, MODULATE and REFLECTION, a 15-bit screen (V5 of `docs/virge.md`) |
+| `riva` | `backend/riva/tnt2.c` | The TNT2 device (`hal/src/rg/nvidia.c`) and layer (`hal/src/nvidia`): the multitexture triangle object's two-stage combiner |
+| `s3` | `backend/s3/virge.c` | The ViRGE/DX device (`hal/src/rg/s3.c`) and layer (`hal/src/s3`): the host's set-up, DECAL, MODULATE and REFLECTION, a 15-bit screen (V5 of `docs/s3.md`) |
 
 `backend/share.{c,h}` holds what the back ends on the CPU's set-up share: the Voodoo's level model, the split by
 level, table fog and non-affine combines, and the snap. The TNT2 back end still has its own copies, until it can be

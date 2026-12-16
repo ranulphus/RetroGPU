@@ -1,5 +1,5 @@
 /* dtwod.c - DTWOD: the Radeon layer's 2D drawing (docs/radeon.md, RD1), as RTWOD checks the Rage 128's
- * (tests/r128/rtwod.c, from which it is made) and TWODTEST the Matrox HAL's: at each depth (8, 16 and 32 bits) it
+ * (tests/rage/rtwod.c, from which it is made) and TWODTEST the Matrox HAL's: at each depth (8, 16 and 32 bits) it
  * draws with each primitive on the screen and on two surfaces off it, of
  * other pitches, draws the same with the software model (tests/hal/sw2d.c)
  * in a copy of VRAM, and compares the two byte for byte.

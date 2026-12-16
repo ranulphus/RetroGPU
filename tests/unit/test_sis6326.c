@@ -1,5 +1,5 @@
-/* test_sis6326.c - the SiS 6326 layer's 2D (hal/src/sis6326/engine2d.c, queue.c) and cursor image (cursor.c)
- * against a model of the 2D engine as the sources describe it (docs/sis6326.md, SI1): byte rectangles from a first
+/* test_sis6326.c - the SiS 6326 layer's 2D (hal/src/sis/engine2d.c, queue.c) and cursor image (cursor.c)
+ * against a model of the 2D engine as the sources describe it (docs/sis.md, SI1): byte rectangles from a first
  * byte, widths and heights written less one, X decreasing from the row's last byte, Y decreasing from the last row,
  * fills from the background colour, copies from video memory, enhanced colour expansion from one-bit rows in video
  * memory (set bits the foreground colour, clear bits the background colour or the destination kept). The model
@@ -12,8 +12,8 @@
  * not the chip: SISTWOD does that. */
 #include "unit.h"
 #include "sw2d.h"
-#include "sis6326/sis6326.h"
-#include "sis6326/regs_sis6326.h"
+#include "sis/sis6326.h"
+#include "sis/regs_sis6326.h"
 #include "mga/sys.h"
 #include <stdint.h>
 #include <stdlib.h>

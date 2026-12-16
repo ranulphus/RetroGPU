@@ -1,4 +1,4 @@
-/* The NV mode setter's register values (hal/src/tnt2/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz in
+/* The NV mode setter's register values (hal/src/nvidia/mode.c; GLOS's display modes M8): DMT's 640x480 at 60 Hz in
  * X.Org's nv conventions (the syncs' and blanks' ends a character and a line early; MISC E3h and CR07 3Eh as VGA's
  * own), 1600x1200 at 16 bits (the bits past 8 and 10: CR2D, CR25, CR19), 1280x1024's quarter (half the clock
  * across, double scan, the monitor's line rate), the NV34's 12-bit vertical values (CR41), a centred mode's long
@@ -70,7 +70,7 @@ static void wr32(volatile uint8_t *r, uint32_t off, uint32_t v)
     *r32(off) = v;
 }
 
-#include "../../hal/src/tnt2/mode.c"
+#include "../../hal/src/nvidia/mode.c"
 
 static struct hal_timing T(uint32_t khz, int ha, int hf, int hs, int hb, int va, int vf, int vs, int vb, int fl)
 {

@@ -5,11 +5,11 @@
 #include "rg/vramres.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
-#include "tnt2/tnt2.h"
+#include "nvidia/tnt2.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
-#include "r128/r128.h"
-#include "r128/regs_r128.h"
+#include "rage/r128.h"
+#include "rage/regs_r128.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
 
@@ -116,7 +116,7 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
                    "the Savage4 layer's cursor, shadow status and COB");
     case VENDOR_SIS:
         /* TODO (the SiS 6326, branch sis6326, not on main: its constants not reachable here; add them from
-         * sis6326/sis6326.h when it merges): [SIS_STAGING_OFF 0x3E0000, 0x400000), the layer's staging (64 KB at
+         * sis/sis6326.h when it merges): [SIS_STAGING_OFF 0x3E0000, 0x400000), the layer's staging (64 KB at
          * 0x3E0000), the Turbo Queue (32 KB at SIS_TQ_OFF 0x3F0000) and the cursor (1 KB at SIS_CURSOR_OFF 0x3FFC00);
          * and colour and depth buffers only in the low 4 MB (the 2D engine, the display and the 3D engine's writes
          * wrap at 4 MB; its texture reads don't): RG_VRES_NO_TARGET from 4 MB up on an 8 MB card. */
