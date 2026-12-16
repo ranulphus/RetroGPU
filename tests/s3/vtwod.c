@@ -385,16 +385,28 @@ static int depth(int b)
     char n[32];
     uint32_t off;
     bpp = b, bpp_b = b / 8;
+    uint32_t scr_off = 0;
+    int scr_pitch_px;
     name_of(n, "mode");
-    if (virge_find_mode(SW, SH, b, &m) < 0 || virge_set_mode(&m) < 0) {
+    if (virge_find_mode(SW, SH, b, &m) == 0 && virge_set_mode(&m) == 0) {
+        hx_test(n, 1, "mode %03x, pitch %u", m.mode, m.pitch_bytes);
+        off = (uint32_t)m.pitch_bytes * SH;
+        scr_pitch_px = m.pitch_bytes / bpp_b;
+    } else if (b == 24 && virge_find_mode(SW, SH, 16, &m) == 0 && virge_set_mode(&m) == 0) {
+        /* No 24-bit packed mode in this BIOS's list (86Box's 86C375/385 ROM offers 32-bit true colour only),
+         * so the engine's 24-bit format is checked on surfaces off screen, the 16-bit mode showing: the
+         * "screen" surface a 640x480 24-bit one after it. */
+        scr_off = ((uint32_t)m.pitch_bytes * SH + 7) & ~7u;
+        scr_pitch_px = SW;
+        off = scr_off + (uint32_t)SW * 3u * SH;
+        hx_test(n, 1, "no %dx%dx24 VBE mode: 24-bit surfaces off screen under mode %03x", SW, SH, m.mode);
+    } else {
         hx_test(n, 0, "no %dx%dx%d mode", SW, SH, b);
         return 0;
     }
-    hx_test(n, 1, "mode %03x, pitch %u", m.mode, m.pitch_bytes);
     /* The screen, then two surfaces of other pitches off it. */
-    off = (uint32_t)m.pitch_bytes * SH;
     used = off + 400u * 1024u;
-    place(&scr, "screen", 0, SW, SH, m.pitch_bytes / bpp_b);
+    place(&scr, "screen", scr_off, SW, SH, scr_pitch_px);
     place(&s1, "s1", off, 300, 200, 328);
     place(&s2, "s2", (off + 328u * bpp_b * 200 + 7) & ~7u, 500, 120, 520);
     memset((void *)virge.fb, 0, used);
@@ -411,7 +423,7 @@ static int depth(int b)
 int main(int argc, char **argv)
 {
     int i, d8 = 0, d16 = 0, d24 = 0;
-    hx_init(argc, argv, "vtwod");
+    hx_init(1, argv, "vtwod");                  /* (its own arguments only: 8, 16, 24, ops=N; hx refuses others) */
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "8")) d8 = 1;
         else if (!strcmp(argv[i], "16")) d16 = 1;
