@@ -7,6 +7,10 @@
 # MGA_NICE=N runs the command at that niceness inside the container (a
 # container's processes do not inherit the caller's): a shared machine's
 # other work comes first (tools/regress-remote.sh).
+# GLOSBENCH_DIR (GLOS's make usb-stick and cd-image copy GLOS Bench's files
+# out of it) is passed and mounted read-only when it is in the environment, as
+# MGA_GAMES_DIR is: export it (a make variable alone, GLOS's config.mk `?=`,
+# never reaches here).
 set -euo pipefail
 niced=(); [ -n "${MGA_NICE:-}" ] && [ -z "${MGA_NICED:-}" ] && niced=(env MGA_NICED=1 nice -n "$MGA_NICE")
 if [ -f /.dockerenv ] || [ "${MGA_NO_DOCKER:-0}" = 1 ]; then exec "${niced[@]}" "$@"; fi
@@ -32,12 +36,13 @@ mkdir -p "$opt" "$cache"
 tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-it)
 envs=()
 while IFS='=' read -r k _; do
-  case $k in BOX86_*|LOOPA_*|VOODOO_*|MGA_*|FIXTURES_DIR|REF_OVL|GAMES_DIR|WATCOM|DJGPP_PREFIX) envs+=(-e "$k");; esac
+  case $k in BOX86_*|LOOPA_*|VOODOO_*|MGA_*|FIXTURES_DIR|REF_OVL|GAMES_DIR|GLOSBENCH_DIR|WATCOM|DJGPP_PREFIX) envs+=(-e "$k");; esac
 done < <(env)
 exec docker run --rm "${tty[@]}" --init \
   -u "$(id -u):$(id -g)" -e HOME="$HOME" -e MGA_CACHE="$cache" "${envs[@]}" \
   -v "$repo:$repo" -v "$opt:$opt" -v "$cache:$cache" "${extra[@]}" \
   ${MGA_GAMES_DIR:+-v "$MGA_GAMES_DIR:$MGA_GAMES_DIR:ro"} \
   ${MGA_EXTRA_DIR:+-v "$MGA_EXTRA_DIR:$MGA_EXTRA_DIR"} \
+  ${GLOSBENCH_DIR:+-v "$GLOSBENCH_DIR:$GLOSBENCH_DIR:ro"} \
   ${MGA_DOCKER_NETWORK:+--network "$MGA_DOCKER_NETWORK"} \
   -w "$PWD" "$img" "${niced[@]}" "$@"
