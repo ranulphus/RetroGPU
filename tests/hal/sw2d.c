@@ -10,6 +10,8 @@ uint32_t sw_get(const sw_surf *s, int x, int y)
         return p[0];
     if (s->bpp == 16)
         return (uint32_t)p[0] | (uint32_t)p[1] << 8;
+    if (s->bpp == 24)
+        return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 

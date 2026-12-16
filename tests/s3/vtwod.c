@@ -46,7 +46,7 @@ static int rint_(int lo, int hi) { return lo + (int)rnd((unsigned)(hi - lo + 1))
 static uint32_t rpix(void)
 {
     uint32_t v = (rnd(65536) << 16) ^ rnd(65536);
-    return bpp == 16 ? v & 0xFFFF : v & 0xFF;
+    return bpp == 24 ? v & 0xFFFFFF : bpp == 16 ? v & 0xFFFF : v & 0xFF;
 }
 
 static void target(surface *t, int cx0, int cy0, int cx1, int cy1)
@@ -410,14 +410,15 @@ static int depth(int b)
 
 int main(int argc, char **argv)
 {
-    int i, d8 = 0, d16 = 0;
+    int i, d8 = 0, d16 = 0, d24 = 0;
     hx_init(argc, argv, "vtwod");
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "8")) d8 = 1;
         else if (!strcmp(argv[i], "16")) d16 = 1;
+        else if (!strcmp(argv[i], "24")) d24 = 1;     /* (24 packed: asked for by name, as GLOS's 24-bit desktop needs) */
         else if (!strncmp(argv[i], "ops=", 4)) nops = atoi(argv[i] + 4);
     }
-    if (!d8 && !d16)
+    if (!d8 && !d16 && !d24)
         d8 = d16 = 1;
     if (virge_find() < 0 || virge_map() < 0) {
         hx_test("map", 0, "no ViRGE/DX mapped");
@@ -432,6 +433,8 @@ int main(int argc, char **argv)
         depth(8);
     if (d16)
         depth(16);
+    if (d24)
+        depth(24);
     virge_text_mode();
     virge_unmap();
     hx_done(hx_failures() ? 1 : 0);
