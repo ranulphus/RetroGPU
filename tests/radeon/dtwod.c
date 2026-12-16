@@ -50,7 +50,7 @@ static int rint_(int lo, int hi) { return lo + (int)rnd((unsigned)(hi - lo + 1))
 static uint32_t rpix(void)
 {
     uint32_t v = (rnd(65536) << 16) ^ rnd(65536);
-    return bpp == 32 ? v : bpp == 16 ? v & 0xFFFF : v & 0xFF;
+    return bpp == 32 ? v : bpp == 24 ? v & 0xFFFFFF : bpp == 16 ? v & 0xFFFF : v & 0xFF;
 }
 
 static void target(surface *t, int cx0, int cy0, int cx1, int cy1)
@@ -545,12 +545,13 @@ static int depth(int b)
 
 int main(int argc, char **argv)
 {
-    int i, d8 = 0, d16 = 0, d32 = 0;
+    int i, d8 = 0, d16 = 0, d32 = 0, d24 = 0;
     hx_init(1, argv, "dtwod");                  /* (its own arguments only) */
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "8")) d8 = 1;
         else if (!strcmp(argv[i], "16")) d16 = 1;
         else if (!strcmp(argv[i], "32")) d32 = 1;
+        else if (!strcmp(argv[i], "24")) d24 = 1;    /* (24 packed, asked for by name: t42pro RV1, GLOS's 24-bit desktops) */
         else if (!strcmp(argv[i], "each")) each = 1;
         else if (!strcmp(argv[i], "ring")) use_ring = 1;
         else if (!strcmp(argv[i], "aligned")) aligned = 1;
@@ -558,7 +559,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "shift=", 6)) vbase += (uint32_t)atoi(argv[i] + 6) << 10;   /* (KB more) */
         else if (!strncmp(argv[i], "ops=", 4)) nops = atoi(argv[i] + 4);
     }
-    if (!d8 && !d16 && !d32)
+    if (!d8 && !d16 && !d32 && !d24)
         d8 = d16 = d32 = 1;
     if (radeon_find() < 0 || radeon_map() < 0) {
         hx_test("map", 0, "no Rage 128 mapped");
@@ -575,6 +576,8 @@ int main(int argc, char **argv)
         depth(16);
     if (d32 && !stuck)
         depth(32);
+    if (d24 && !stuck)
+        depth(24);
     radeon_text_mode();
     radeon_unmap();
     hx_done(hx_failures() ? 1 : 0);
