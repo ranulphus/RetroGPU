@@ -74,6 +74,42 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 -include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
 .PHONY: hal-kernel-check
 
+# GLOS's loadable s3 module, RetroGPU's half (docs/s3.md, "The attach"): the attach (hal/src/rg/s3_attach.c) and the
+# ViRGE layer's chip.c, cursor.c and engine2d.c (not tri.c, the 3D: FPU code), built as GLOS builds a module (its
+# Makefile's KCFLAGS, -DMGA_GLOS=1 as its HAL rule has, -fno-common; ld -r -S) against its kernel's headers (GLOS: its
+# checkout), into build/kmod/s3.o. `make kmod-s3` also says its size and what it needs of the kernel (nm -u), and fails
+# on a name the kernel doesn't export to modules: its list (GLOS's kernel/kexports.list, KMOD_EXPORTS_LIST) where the
+# checkout has one, else the port's names (hal/port/glos.c, built here with the same flags) and the exports GLOS gives
+# the HAL beside them (KMOD_KERNEL_EXPORTS).
+KMOD_EXPORTS_LIST ?= $(GLOS)/kernel/kexports.list
+KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+KMOD_KERNEL_EXPORTS := memcpy memset memcmp memmove strlen strcmp strncmp snprintf hal_div64 hal_timing_dmt
+KMOD_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
+              -fno-delete-null-pointer-checks -mgeneral-regs-only -O2 -g -Wall -Wextra -Werror -nostdinc \
+              -I$(GLOS)/include -I$(GLOS)/kernel/include -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) \
+              -I$(GLOS)/kernel/include/libc -Ihal/include -DMGA_GLOS=1 -fno-common
+build/kmod/obj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KMOD_CFLAGS) -MMD -MP -c -o $@ $<
+build/kmod/s3.o: $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.o)
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.d) build/kmod/obj/hal/port/glos.d
+kmod-s3: build/kmod/s3.o build/kmod/obj/hal/port/glos.o
+	@size $<
+	@nm -u $< | awk '{print $$2}' > build/kmod/s3.undef
+	@if [ -f "$(KMOD_EXPORTS_LIST)" ]; then sed -e 's/#.*//' -e '/^[[:space:]]*$$/d' "$(KMOD_EXPORTS_LIST)" | \
+	  awk '{print $$1}' > build/kmod/port.def; what="$(KMOD_EXPORTS_LIST)"; else \
+	  { nm -g --defined-only build/kmod/obj/hal/port/glos.o | awk '{print $$3}'; \
+	    for s in $(KMOD_KERNEL_EXPORTS); do echo $$s; done; } > build/kmod/port.def; \
+	  what="the port's names (hal/port/glos.c) and KMOD_KERNEL_EXPORTS"; fi; \
+	  echo "kmod-s3: undefined: $$(tr '\n' ' ' < build/kmod/s3.undef)"; \
+	  bad=; for s in $$(cat build/kmod/s3.undef); do grep -qx "$$s" build/kmod/port.def || bad="$$bad $$s"; done; \
+	  if [ -n "$$bad" ]; then echo "kmod-s3: not exported by the kernel ($$what):$$bad"; exit 1; fi; \
+	  echo "kmod-s3: every one exported ($$what)"
+.PHONY: kmod-s3
+
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
 

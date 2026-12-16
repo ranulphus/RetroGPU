@@ -140,6 +140,22 @@ typedef struct {
 enum { RG_SURF_FRONT, RG_SURF_BACK };   /* the open context's colour buffers: shown, hidden */
 #define RG_MONO_TRANSPARENT 1           /* mono: a clear bit leaves the pixel as it is */
 
+/* A screen someone else has set, for a family's attach (GLOS's desktop through its loadable graphics module: GLOS's
+ * docs/v1/desktop-2d-plan.md; its gfxmod.h's struct gfx_attach has these fields in this order, and its module's glue
+ * copies them across). The mode is the caller's and stays so: an attach calls no BIOS, sets no mode and writes no PCI
+ * configuration; it finds its card by PCI reads, maps its registers through the port (sys_map_phys) and sets its 2D
+ * engine up on this screen. The device it gives has the 2D hooks, idle, sync, caps and info (the rest NULL), and its
+ * surfaces' offsets (rg_surface.off) count from phys, the screen's first pixel, not from the card's memory's start:
+ * the screen is offset 0, a surface beside it in the card's memory its distance from phys. */
+typedef struct rg_attach {
+    uint32_t size;                  /* sizeof (rg_attach): grows at its end */
+    uint32_t phys;                  /* the screen's first pixel, physical */
+    void *fb;                       /* ... mapped (the caller's mapping: the s3 attach neither needs nor unmaps it) */
+    uint32_t pitch_bytes, width, height;
+    uint32_t bpp;                   /* 8, 15 (RGB555), 16 (RGB565), 24 (packed) or 32 */
+    uint32_t vram_bytes;            /* the card's memory as the caller measured it; 0: the family's own measure */
+} rg_attach;
+
 /* The desktop's screen as a GLOS window's present sees it (the windowed-GL plan: the program presents its own frames,
  * GLOS's DRAW_PRESENT_BEGIN giving the screen and the window's visible rectangles): where its first pixel is in the
  * card's memory, its pitch, its size, and its format as GLOS's struct glos_format gives it (bits a pixel, each
@@ -181,6 +197,8 @@ void rg_choose_reset(void);             /* (the unit tests': the stop forgotten)
 #define RG_SWAP_ENGINE 2
 
 #define RG_DEV_BY_NAME 1u           /* chosen only when named (DGL_DEVICE): the memory device */
+/* Known gaps in a device's 2D, one flag each (callers draw those cases on the CPU): */
+#define RG_DEV_NO_MONO_TRANSPARENT 2u   /* the engine's transparent mono expansion isn't to be trusted (X.org's MONO_TRANS_BUG on the ViRGEs): callers draw clear-bit mono on the CPU */
 
 /* A GLOS window the program presents itself (the windowed-GL plan, "the app presents its own frames", 2026-12-12; W0:
  * the hooks, not yet called on a card): at each swap the program asks GLOS for the window's visible rectangles and the
