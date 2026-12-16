@@ -65,25 +65,8 @@ The files inside the moved directories kept their names. Glide's back ends link 
   to `riva`, `r128` to `rage`.
 - `make conform-virge` is `make conform-s3`; `tools/regress.sh`'s `ONLY` patterns match the ViRGE steps' old names.
 
-## Shims (remove after GLOS switches)
+## Shims
 
-GLOS builds some of the HAL's files by path (its Makefile's `HAL_SRCS` and their headers, `kernel/gfx/own.c`'s
-includes), and so does GLOSBench's opt-in `gfors-progcheck`. Until each switches to the new paths, a one-line file at
-each old path includes the new one:
-
-| Old path (shim) | Includes | For |
-|---|---|---|
-| `hal/src/virge/mode.c` | `hal/src/s3/mode.c` | GLOS (`HAL_SRCS`) |
-| `hal/src/tnt2/mode.c` | `hal/src/nvidia/mode.c` | GLOS (`HAL_SRCS`) |
-| `hal/src/r128/mode.c` | `hal/src/rage/mode.c` | GLOS (`HAL_SRCS`) |
-| `hal/include/virge/mode.h` | `hal/include/s3/mode.h` | GLOS (`kernel/gfx/own.c`, the Makefile's header list) |
-| `hal/include/tnt2/mode.h` | `hal/include/nvidia/mode.h` | GLOS (likewise) |
-| `hal/include/r128/mode.h` | `hal/include/rage/mode.h` | GLOS (likewise) |
-| `hal/src/tnt2/nvfp.c`, `hal/src/tnt2/nv40vp.c` | `hal/src/nvidia/nvfp.c`, `nv40vp.c` | GLOSBench (`GFCHECK_SRCS`) |
-| `hal/include/tnt2/nvfp.h`, `hal/include/tnt2/nv40vp.h` | `hal/include/nvidia/nvfp.h`, `nv40vp.h` | GLOSBench (`tools/gen/gfprogcheck.c`) |
-
-GLOS's Makefile lines to change, to switch: `virge/mode.c tnt2/mode.c ... r128/mode.c` in `HAL_SRCS` to
-`s3/mode.c nvidia/mode.c ... rage/mode.c`, and the header globs `include/{virge,tnt2,r128}/` to
-`include/{s3,nvidia,rage}/`; `kernel/gfx/own.c`'s `"r128/mode.h"`, `"tnt2/mode.h"`, `"virge/mode.h"` to
-`"rage/mode.h"`, `"nvidia/mode.h"`, `"s3/mode.h"`. GLOSBench's: `tnt2/nvfp.c tnt2/nv40vp.c` in `GFCHECK_SRCS` and the
-two includes of `tools/gen/gfprogcheck.c`. Then the shims go, with this section.
+The one-line files left at the old paths for GLOS (`hal/src/{virge,tnt2,r128}/mode.c` and their headers) and for
+GLOSBench's opt-in `gfors-progcheck` (`hal/src/tnt2/{nvfp,nv40vp}.c` and their headers) were removed on 2026-12-16,
+after GLOS (main 4d7cc6c9) and GLOSBench (2dcdbbe) switched to the new paths.
