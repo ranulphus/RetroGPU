@@ -93,7 +93,8 @@ int mtrr_plan_wc(const mtrr_state *s, uint32_t phys, uint32_t bytes, mtrr_plan *
  * the frame buffer alone: the callers pass its size, never a register BAR (S3's registers at BAR 0 + 16 MB stay
  * out). None known yet: every card driven so far took it where checked (DWC's read-back and conformance, GLOS's
  * automatic list): the G100 to G550; the TNT, TNT2s, NV11, FX 5200, 6200 and 7600 GT; the Rage 128 Pro, Radeon 7000,
- * 7500, X550 and 9200; the Trio3D and Savage4; under D6 the X1650 Pro (FW1 451.7 fps with it, 424.5 without) and
+ * 7500, X550, 9200 and Mobility 9600 (RV350, 1002:4E50, t42pro, 2026-12-16: DWC's stores 52 -> 176 MB/s, its read-back
+ * and the engine's view of the CPU's writes exact); the Trio3D and Savage4; under D6 the X1650 Pro (FW1 451.7 fps with it, 424.5 without) and
  * the X700; the SiS 6326 (1039:6326, the P3, SI6: SISWC's stores 9 -> 45 MB/s, its read-back and the 2D and 3D
  * engines' view of the CPU's writes exact; GTA's and Screamer Rally's replay frames the same, 13.0 -> 13.4 and
  * 10.4 -> 11.6 fps). A card that misbehaves joins here, by vendor and device. */
