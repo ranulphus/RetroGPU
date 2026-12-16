@@ -34,6 +34,13 @@ Each check runs one short job through run.py and looks at its result:
           HAL's waits took that for a timeout); the clock is the TSC (its
           rate measured against the PIT: hal/include/mga/tscclock.h) and
           keeps the BIOS tick's time to 0.2%
+  owclock OWCLOCK: the Open Watcom port's clock (Glide's OVL) on the 486dx4
+          (no TSC) and the bf6's Pentium II, read back to back for 2 s
+          before sys_clock_start (the PC's timer, read back: the BIOS's mode
+          3) and after it (the 486's timer again, the Pentium II's TSC):
+          never back, the BIOS tick's time to 0.2%, steps of microseconds
+          where the BIOS tick's were 54.9 ms; sys_delay_us's 1, 10 and 50 ms;
+          the catch RDTSC is tried under at ring 3, on UD2
 
   es1371  ESDAC with --sound es1371 (local patch 0142): each DAC's first
           interrupt after a start, and after a stop and a start again, comes
@@ -287,6 +294,21 @@ def check_clock():
     return report("clock", good, "CLOCKMON %s: %s" % (st, stat[len("HX-STAT clock "):] or "no clock line"))
 
 
+def check_owclock():
+    ok = True
+    for m, want in (("486dx4", "pit_(no_TSC),_read-back,_mode_3"), ("bf6", "tsc")):
+        st, serial = job("selftest-owclock-%s" % m, "--machine", m, "--exe", "build/ow/dos/OWCLOCK.EXE", "--args", "2")
+        f = [dict(kv.split("=", 1) for kv in l.split()[2:]) for l in serial.split("\n") if l.startswith("HX-STAT clock ")]
+        failed = [l.split()[1] for l in serial.split("\n") if l.startswith("HX-TEST ") and " FAIL" in l]
+        good = st == "PASS" and len(f) == 2 and f[1].get("source") == want and not failed and \
+            all(x.get("back") == "0" for x in f)
+        ok &= report("owclock-%s" % m, good, "OWCLOCK %s%s: %s" % (
+            st, ", failed: " + " ".join(failed) if failed else "",
+            "; ".join("%s %s-%s us, %s ppm" % (x.get("source"), x.get("min_step_us"), x.get("max_step_us"),
+                                                x.get("rate_ppm")) for x in f) or "no clock lines"))
+    return ok
+
+
 def check_g450mem():
     """Local patch 0129: an emulated G450's VRAM after a soft reset, as bench F's card (RetroGPU
     docs/g450-memory.md). With the HAL's memory set-up nothing changes and no hazard is reported; with it skipped
@@ -362,7 +384,7 @@ def check_es1371():
 CHECKS = {"486": check_486, "vbe": check_vbe, "net": check_net, "com2": check_com2, "himemx": check_himemx,
           "cpu": check_cpu, "pci": check_pci, "rtc": check_rtc, "hazards": check_hazards, "clock": check_clock, "wc": check_wc,
           "umbpci": check_umbpci, "g450mem": check_g450mem, "g100vram": check_g100vram, "g100stall": check_g100stall,
-          "es1371": check_es1371}
+          "es1371": check_es1371, "owclock": check_owclock}
 
 
 def main():

@@ -68,6 +68,20 @@ int mg_device_open(void)
     return -1;
 }
 
+/* The HAL's clock (sys.h; the Open Watcom port's: the TSC measured here, or the PC's timer), said once and again if
+ * it changes mid-run (the TSC's watch). */
+static void clock_line(const char *more)
+{
+    uint32_t khz;
+    const char *name = sys_clock_name(&khz);
+    mg_line("MGL-CLOCK %s %lu kHz%s", name, (unsigned long)khz, more);
+}
+
+static void clock_changed(void)
+{
+    clock_line(" (changed)");
+}
+
 GR_ENTRY(void, grGlideInit, (void))
 {
     GrErrorCallbackFnc_t cb = mg.error_cb;
@@ -78,6 +92,10 @@ GR_ENTRY(void, grGlideInit, (void))
     mg.error_cb = cb;
     mg_line("MGL-INIT MGA-Glide %s", MGA_GLIDE_VERSION);
     mg_config_load();
+    sys_clock_how = mg_config.clock;
+    sys_clock_changed = clock_changed;
+    sys_clock_start();                  /* (before the card's search: its waits' limits on the clock it chose) */
+    clock_line("");
     trace_init_hook();
     mg.gamma = 1.7f;            /* retail Voodoo Graphics default, measured by t22_d */
     strcpy(mg.version, mg_config.report_version);

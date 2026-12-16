@@ -4,6 +4,8 @@
  * DOS/4GW runs a flat, zero-based model: a linear address returned by
  * DPMI 0800h is directly usable as a near pointer. */
 #include "mga/sys.h"
+#include "mga/pitclock.h"
+#include "mga/tscclock.h"
 #include "mga/vds.h"
 #include <conio.h>
 #include <i86.h>
@@ -99,31 +101,7 @@ void sys_dos_free(void *p)
     }
 }
 
-/* Monotonic time from the BIOS tick counter at 0040:006C (18.2 Hz). The
- * PIT cannot be used for sub-tick resolution: the BIOS runs channel 0 in
- * mode 3, which counts through its range twice per tick, so derived time
- * would run backwards. Timeouts only need tick resolution. */
-uint32_t sys_time_us(void)
-{
-    volatile uint32_t *ticks = (volatile uint32_t *)0x46C;
-    return (uint32_t)((uint64_t)*ticks * 54925u);
-}
-uint32_t sys_time_backs;                /* (not counted: the BIOS tick goes back only at midnight) */
-uint32_t sys_time_held;                 /* (never: as sys_time_backs) */
-
-/* Short delays: each read of port 0x80 takes about a microsecond on ISA
- * timing; longer delays wait on the tick counter. */
-void sys_delay_us(uint32_t us)
-{
-    if (us >= 55000u) {
-        uint32_t start = sys_time_us();
-        while ((uint32_t)(sys_time_us() - start) < us)
-            ;
-        return;
-    }
-    while (us--)
-        (void)inp(0x80);
-}
+/* (The clock, sys_time_us and sys_delay_us: at the end, after the CPU's and GLOS's calls it uses.) */
 
 /* DPMI 0501h block allocator: simple bump arena with a free list is
  * provided by glide/src/rt for the runtime; the HAL only needs a few tables. */
@@ -453,7 +431,8 @@ int sys_wc_env(void) { return -1; }     /* (Glide's runtime: its wc setting, sys
 int sys_cache_query(uint32_t lin, uint32_t bytes) { (void)lin; (void)bytes; return -1; }    /* (DOS-GL's only) */
 void sys_wc_at_exit(void (*fn)(void)) { (void)fn; }     /* (exit_dispatch calls sys_wc_release) */
 int sys_cache_wc(uint32_t lin, uint32_t bytes) { return sys_cache_type(lin, bytes, 1); }
-int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
+/* GLOS's entry (DPMI 0A00h "GLOS", or INT 2Fh 168Ah): 1 found, -1 none (plain DOS, another host). */
+static int glos_find(void)
 {
     static const char name[] = "GLOS";
     union REGS r;
@@ -484,7 +463,12 @@ int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
             }
         }
     }
-    if (glos_found < 0) {
+    return glos_found;
+}
+
+int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
+{
+    if (glos_find() < 0) {
         sys_cache_wc_err = -1;
         return -1;
     }
@@ -495,3 +479,312 @@ int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
     }
     return sys_cache_wc_err ? -1 : 0;
 }
+
+/* ---- The clock (sys_time_us, sys_delay_us): the CPU's time-stamp counter where it has one, else the PC's timer --------
+ *
+ * Until 2026-12-16 the BIOS tick alone (0x46C, 54.9 ms steps): a wait's limit under two ticks could end at once or a
+ * tick late, and the ViRGE's flips returned before the retrace on bench C (hal/src/s3/cursor.c, b59293a). Now:
+ *   the timer (mga/pitclock.h): the BIOS tick and channel 0's count read together, 0.84 us steps, read only (never
+ *   reprogrammed: a game's own rate and mode stay), mode 3 by the read-back's OUT, never back (held over IRQ 0's
+ *   lateness, sys_time_backs);
+ *   the TSC (mga/tscclock.h, DOS-GL's clock): its rate measured once at sys_clock_start (Glide's grGlideInit) against
+ *   the timer (110-170 ms) or, in a GLOS machine, by the BIOS tick alone (0.9 s), then read alone with a look at the
+ *   BIOS tick every 2 s. Each timer reading is four port accesses (an ISA bus's microsecond each; in a GLOS machine
+ *   each a trap): the TSC's is none. Where the CPU has one and RDTSC doesn't fault: at ring 0 (DOS/4GW without a memory
+ *   manager) it can't; at ring 3 (under EMM386, GLOS, another DPMI host, any of which might set CR4.TSD) it is tried
+ *   once with #GP and #UD caught (insn_traps), as DOS-GL's port tries it.
+ * MGAGLIDE clock=pit|tsc|ticks|bios (Glide's config, sys_clock_how) as DOS-GL's DGL_CLOCK: bios is the clock as it was. */
+int sys_clock_how;
+int (*sys_clock_busy)(void);
+void (*sys_clock_changed)(void);
+uint32_t sys_time_backs;
+uint32_t sys_time_held;
+
+static struct {
+    tsc_clock c;                /* (mga/tscclock.h) */
+    pit_clock p;                /* (mga/pitclock.h) */
+    char text[96];              /* sys_clock_name's */
+} clk;
+
+extern uint64_t ow_rdtsc(void);
+#pragma aux ow_rdtsc = ".586" "rdtsc" __value [__edx __eax];
+extern unsigned ow_flags(void);
+#pragma aux ow_flags = "pushfd" "pop eax" __value [__eax];
+
+/* Channel 0's count and 0x46C (mga/pitclock.h's ow_pit_sample and ow_pit_readback_ok). How to read the timer is
+ * decided at the first reading: the BIOS tick alone with clock=bios; under GLOS the counter latch (its timers ignore
+ * the read-back); else the read-back where it gives statuses the clock knows, else the counter latch. */
+#define OW_IN40()   ((unsigned)inp(0x40))
+#define OW_OUT43(v) outp(0x43, (v))
+#define OW_TICK()   (*(volatile uint32_t *)0x46C)
+PIT_READS(ow_pit, OW_IN40, OW_OUT43, OW_TICK)
+
+static void pit_init(void)
+{
+    if (sys_clock_how == SYS_CLOCK_BIOS)
+        clk.p.how = PIT_HOW_BIOS;
+    else if (glos_find() > 0)
+        clk.p.how = PIT_HOW_LATCH;
+    else
+        clk.p.how = ow_pit_readback_ok() ? PIT_HOW_READBACK : PIT_HOW_LATCH;
+}
+
+/* A reading of the timer, not yet held (the TSC's measure: tsc_reads' pit), and the same held (the clock's). */
+static uint64_t pit_read_raw(void)
+{
+    pit_sample s;
+    if (clk.p.how == PIT_HOW_UNSET)
+        pit_init();
+    ow_pit_sample(&clk.p, &s);
+    return pit_raw(&clk.p, &s);
+}
+
+static uint64_t pit_read(void)
+{
+    uint64_t u = pit_step(&clk.p, pit_read_raw());
+    sys_time_backs = clk.p.backs;
+    sys_time_held = (uint32_t)clk.p.held;
+    return u;
+}
+
+/* The program's interrupts off: the real IF (ring 0), or the virtual IF a DPMI host keeps for a program it runs at
+ * IOPL 0 (GLOS), DPMI 0902h. 0x46C stands still then: no look at it, no measure. */
+static int clk_ints_off(void)
+{
+    union REGS r;
+    if (!(ow_flags() & 0x200u))
+        return 1;
+    memset(&r, 0, sizeof r);
+    r.w.ax = 0x0902;
+    int386(0x31, &r, &r);
+    return !r.x.cflag && r.h.al == 0;
+}
+
+static uint64_t rd_tsc(void) { return ow_rdtsc(); }
+static int rd_busy(void) { return (sys_clock_busy && sys_clock_busy()) || clk_ints_off(); }
+static void rd_said(void)
+{
+    if (sys_clock_changed)
+        sys_clock_changed();
+}
+static uint32_t rd_tick(void) { return OW_TICK(); }
+static const tsc_reads clk_reads = { rd_tsc, pit_read_raw, rd_tick, 0, 0, pit_read, rd_busy, rd_said };
+
+/* An instruction tried once with #GP and #UD caught (DPMI 0202h/0203h, the handlers as they were after): RDTSC, which a
+ * host that sets CR4.TSD makes a #GP outside ring 0 (DOS-GL's port tries it with SIGSEGV and SIGILL caught), or UD2 (a
+ * test of the catch: ow_clock_trap_check). 1 it faulted (and the program went on after its two bytes), 0 not, -1 the
+ * hooks can't be had (not tried). The handler runs on the host's stack with the host's DS: it loads ours, notes the
+ * fault, moves the fault's EIP (the DPMI frame: the host's return EIP and CS, the error code, then the fault's EIP) past
+ * the instruction and returns to the host. */
+static volatile int trap_hit;
+static void __declspec(naked) trap_skip2(void)
+{
+    _asm {
+        push    ds
+        push    eax
+        mov     ax, word ptr cs:our_ds
+        mov     ds, ax
+        mov     dword ptr trap_hit, 1
+        pop     eax
+        pop     ds
+        add     dword ptr [esp + 12], 2
+        retf
+    }
+}
+extern void ow_rdtsc_try(uint32_t *v);
+#pragma aux ow_rdtsc_try = ".586" "rdtsc" "mov [ebx], eax" __parm [__ebx] __modify [__eax __edx];
+extern void ow_ud2_try(uint32_t *v);
+#pragma aux ow_ud2_try = "db 0Fh, 0Bh" "mov [ebx], eax" __parm [__ebx] __modify [__eax];
+
+static int insn_traps(int ud2)
+{
+    far48 gp, ud;
+    volatile uint32_t v = 0;
+    our_ds = get_ds();
+    if (dpmi_get(0x0202, 0x0D, &gp) || dpmi_get(0x0202, 0x06, &ud))
+        return -1;
+    trap_hit = 0;
+    if (dpmi_set(0x0203, 0x0D, get_cs(), (uint32_t)trap_skip2) == 0 &&
+        dpmi_set(0x0203, 0x06, get_cs(), (uint32_t)trap_skip2) == 0) {
+        if (ud2)
+            ow_ud2_try((uint32_t *)&v);
+        else
+            ow_rdtsc_try((uint32_t *)&v);
+    } else {
+        trap_hit = -1;
+    }
+    dpmi_set(0x0203, 0x0D, gp.sel, gp.off);
+    dpmi_set(0x0203, 0x06, ud.sel, ud.off);
+    return trap_hit;
+}
+
+/* (OWCLOCK's test of the catch: UD2 caught and stepped over, 1.) */
+int ow_clock_trap_check(void) { return insn_traps(1); }
+
+/* CPUID says a TSC (leaf 1, EDX bit 4); a CPU without CPUID (most 486s) has none. */
+static int cpu_tsc(void)
+{
+    uint32_t r[4];
+    if (!ow_has_cpuid())
+        return 0;
+    r[0] = 1;
+    ow_cpuid(r);
+    return (int)((r[3] >> 4) & 1u);
+}
+
+/* GLOS's native machine this program runs in (SYS STAT, STAT SYSTEM: mga/tscclock.h's tsc_glos_machine), 0 for the
+ * system VM, plain DOS or another host. */
+static uint32_t glos_machine(void)
+{
+    static struct { uint32_t size, kind, buffer, room, length, count; } q;
+    static unsigned char buf[1024];     /* (room for the structure as GLOS grows it: fields only ever join its end) */
+    if (glos_find() < 0)
+        return 0;
+    memset(buf, 0, sizeof buf);
+    q.size = sizeof q, q.kind = TSC_GLOS_STAT_SYSTEM, q.buffer = (uint32_t)buf, q.room = sizeof buf;
+    q.length = q.count = 0;
+    if (glos_far(&glos_entry, TSC_GLOS_SYS_STAT, (uint32_t)&q, 0, 0) != 0)
+        return 0;
+    return tsc_glos_machine(buf, q.length);
+}
+
+static void clk_start(void)
+{
+    tsc_clock *c = &clk.c;
+    c->watch = sys_clock_how != SYS_CLOCK_TSC;
+    c->force = sys_clock_how == SYS_CLOCK_TICKS ? TSC_ROUTE_TICKS : TSC_ROUTE_PIT;
+    if (sys_clock_how == SYS_CLOCK_PIT || sys_clock_how == SYS_CLOCK_BIOS)
+        tsc_clk_to_uclock(c, &clk_reads, TSC_NM_UC_ENV);
+    else if (!cpu_tsc())
+        tsc_clk_to_uclock(c, &clk_reads, TSC_NM_UC_NONE);
+    else if (!sys_cpu_ring0() && insn_traps(0) != 0)
+        tsc_clk_to_uclock(c, &clk_reads, TSC_NM_UC_FAULTS);     /* (at ring 0 RDTSC never faults) */
+    else {
+        if ((c->machine = glos_machine()) != 0)
+            c->force = TSC_ROUTE_TICKS;     /* (a GLOS machine: its virtual PIT jitters, the quick route would only fail) */
+        if (tsc_clk_to_tsc(c, &clk_reads) != 0)
+            tsc_clk_to_uclock(c, &clk_reads, TSC_NM_UC_REFUSED);
+    }
+}
+
+/* The program's moment to measure (sys.h): once, and not while busy or with its interrupts off. */
+void sys_clock_start(void)
+{
+    if (sys_clock_how == SYS_CLOCK_BIOS)
+        clk.p.how = PIT_HOW_BIOS;       /* (also after a reading chose another way) */
+    if (clk.c.mode == TSC_CLK_START && !rd_busy()) {
+        clk_start();
+        if (clk.c.mode == TSC_CLK_TSC)
+            sys_time_held = 0;          /* (the timer's last word, if it was held) */
+    }
+}
+
+uint32_t sys_time_us(void)
+{
+    uint64_t d;
+    if (clk.c.mode == TSC_CLK_TSC && (d = ow_rdtsc() - clk.c.base_tsc) < clk.c.span)
+        return clk.c.base_us + (uint32_t)tsc_to_us(d, clk.c.mult_us);
+    if (!clk.c.hz)
+        return pit_to_us(pit_read());   /* (no TSC measured: the timer's clock) */
+    return tsc_clk_slow_us(&clk.c, &clk_reads);
+}
+
+/* Under a millisecond, reads of port 80h (an ISA bus's microsecond each); longer, the clock. A clock standing still
+ * `us` readings running has interrupts off (0x46C stopped, the timer's reading held: each reading four port accesses):
+ * the wait ends there, as the 80h reads' would. The BIOS tick alone (clock=bios): as it was, 80h reads under 55 ms. */
+void sys_delay_us(uint32_t us)
+{
+    uint32_t start, now, prev, still = 0;
+    if (us < 1000u) {
+        while (us--)
+            (void)inp(0x80);
+        return;
+    }
+    prev = start = sys_time_us();       /* (the first reading decides how the timer is read) */
+    if (clk.p.how == PIT_HOW_BIOS && clk.c.mode != TSC_CLK_TSC) {
+        if (us < 55000u) {
+            while (us--)
+                (void)inp(0x80);
+            return;
+        }
+        while ((uint32_t)(sys_time_us() - start) < us)
+            ;
+        return;
+    }
+    while ((uint32_t)((now = sys_time_us()) - start) < us) {
+        if (now != prev) {
+            prev = now;
+            still = 0;
+        } else if (++still >= us) {
+            break;
+        }
+    }
+}
+
+static void clk_add(const char *s)
+{
+    size_t n = strlen(clk.text), m = strlen(s);
+    if (m > sizeof clk.text - 1u - n)
+        m = sizeof clk.text - 1u - n;
+    memcpy(clk.text + n, s, m);
+    clk.text[n + m] = 0;
+}
+
+static void clk_add_u(uint32_t v)
+{
+    char d[12];
+    int i = (int)sizeof d - 1;
+    d[i] = 0;
+    do
+        d[--i] = (char)('0' + v % 10u);
+    while ((v /= 10u) != 0 && i > 0);
+    clk_add(d + i);
+}
+
+/* "tsc", with " (ticks)" after the tick route (" (ticks, machine 3)" in GLOS's machine 3), " (measured again)", " (not
+ * watched)" with clock=tsc, the watch's keeps; or the timer's ("pit", why not the TSC, and how it is read: "read-back,
+ * mode 3", "latch"), or "bios tick" with clock=bios. */
+const char *sys_clock_name(uint32_t *khz)
+{
+    static const char *const names[] = {
+        "tsc", "pit (clock=pit)", "pit (no TSC)", "pit (RDTSC faults)",
+        "pit (the TSC's rate not measured)", "pit (the TSC went back)", "pit (the TSC ran slow)",
+        "pit (the TSC not asked for)"
+    };
+    const tsc_clock *c = &clk.c;
+    int tsc = c->mode == TSC_CLK_TSC;
+    if (clk.p.how == PIT_HOW_UNSET)
+        (void)pit_read();               /* (how it is read: decided) */
+    if (khz)
+        *khz = tsc ? (uint32_t)((c->hz + 500u) / 1000u) : TSC_PIT_HZ / 1000u;
+    clk.text[0] = 0;
+    if (!tsc && clk.p.how == PIT_HOW_BIOS) {
+        clk_add("bios tick (clock=bios)");
+        return clk.text;
+    }
+    clk_add(names[c->mode == TSC_CLK_START ? TSC_NM_UC_NOTYET : c->name]);
+    if (tsc) {
+        if (c->route == TSC_ROUTE_TICKS)
+            clk_add(c->machine ? " (ticks, machine " : " (ticks)");
+        if (c->route == TSC_ROUTE_TICKS && c->machine) {
+            clk_add_u(c->machine);
+            clk_add(")");
+        }
+        if (c->again)
+            clk_add(" (measured again)");
+        if (!c->watch)
+            clk_add(" (not watched)");
+        if (c->kept & TSC_KEPT_REFUSED)
+            clk_add(" (kept: a measure refused)");
+        if (c->kept & TSC_KEPT_STOPPED)
+            clk_add(" (kept: the timer stood still)");
+        return clk.text;
+    }
+    clk_add(clk.p.how == PIT_HOW_READBACK ? ", read-back" : ", latch");
+    if (clk.p.how == PIT_HOW_READBACK && clk.p.mode) {
+        clk_add(", mode ");
+        clk_add_u((uint32_t)clk.p.mode);
+    }
+    return clk.text;
+}
+

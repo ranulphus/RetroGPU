@@ -163,10 +163,13 @@ __asm__(".text\n\t.skip 560, 0xCC\n\t.text");
  *
  * The limit is only for a retrace that never comes (a status that doesn't change), so it takes both the clock and
  * 2^18 reads (tens of milliseconds at any bus's read time) before it gives up. With the clock alone it ended waits
- * early where the clock is coarse: the Open Watcom build's (Glide's OVL) is the BIOS tick, 54.9 ms steps, so a 50 ms
+ * early where the clock was coarse: the Open Watcom build's (Glide's OVL) was the BIOS tick, 54.9 ms steps, so a 50 ms
  * limit came at the next tick, 0-55 ms after the start was written and often before the retrace; the flip returned
  * before the start's latch and the next frame was drawn into the buffer on screen. That was Glide's GTA replay on
- * bench C: flip_timeouts 89, 50, 39 of 295 swaps, its random black and half-drawn flashes (2026-12-15). */
+ * bench C: flip_timeouts 89, 50, 39 of 295 swaps, its random black and half-drawn flashes (2026-12-15). That clock is
+ * fine now (2026-12-16: the TSC, or on the 486 the PC's timer read with the BIOS tick, 0.84 us steps:
+ * hal/port/ow_dos4g.c); the 2^18 reads stay, harmless, against a clock that stands still or jumps (interrupts off,
+ * clock=bios). */
 MGA_COLD int virge_vsync_wait(uint32_t timeout_us)
 {
     uint32_t t0 = sys_time_us();

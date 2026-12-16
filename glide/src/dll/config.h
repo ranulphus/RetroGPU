@@ -61,6 +61,9 @@ typedef struct {
                                 * layer's half pixel (sis_bias=X,Y; set: sis_bias_set; else -3,-3), the texture
                                 * moved back */
     int  sis_bias_set;
+    int  clock;                /* the HAL's clock (mga/sys.h's SYS_CLOCK_, clock=auto|pit|tsc|ticks|bios): auto (the
+                                  default) the TSC where the CPU has one, else the PC's timer; bios the BIOS tick alone,
+                                  the clock before 2026-12-16 (hal/port/ow_dos4g.c) */
 } mg_config_t;
 
 extern mg_config_t mg_config;

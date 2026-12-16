@@ -80,8 +80,11 @@ build/host/tests/test_x87math build/host32/tests/test_x87math: hal/src/x87math.c
 # (test_tscclock: the DJGPP port's clock arithmetic, mga/tscclock.h alone; 32-bit too, as DOS does 64-bit sums)
 UNIT_test_tscclock :=
 build/host/tests/test_tscclock build/host32/tests/test_tscclock: hal/include/mga/tscclock.h
+# (test_pitclock: the Open Watcom port's timer clock, mga/pitclock.h, on a model of the 8254; 32-bit too)
+UNIT_test_pitclock :=
+build/host/tests/test_pitclock build/host32/tests/test_pitclock: hal/include/mga/pitclock.h hal/include/mga/tscclock.h
 UNIT32_TESTS := test_trap test_setupgold test_fp test_edges test_softcov test_softfmt test_softtile test_x87math \
-                test_tscclock
+                test_tscclock test_pitclock
 
 # The software core's speed by class of state (gl/docs/b2.md B2.8): 32-bit, x87, the DOS library's flags.
 SOFTBENCH_CFLAGS := -std=gnu99 -O2 -march=i586 -mtune=pentium2 -m32 -mfpmath=387 -Wall -Wextra -Werror -Ihal/include

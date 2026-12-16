@@ -102,3 +102,4 @@ The ViRGE/DX's 3D engine draws 16 bits only as RGB555 and has fewer modes than t
 | `snap=a,b,...` | Mark frames for the harness to capture (`MGL-SNAP`) |
 | `trace=1`, `trace_path`, `trace_from`, `trace_to` | Record a call trace (`docs/trace.md`) |
 | `retail=PATH` | GLTRACE.OVL only: the retail runtime to forward to |
+| `clock=auto` | The clock the runtime's waits and their limits read (`hal/port/ow_dos4g.c`): `auto` (default) the CPU's time-stamp counter where it has one, its rate measured at `grGlideInit` (110-170 ms; 0.9 s in a GLOS machine), else the PC's timer read with the BIOS tick (0.84 us steps, never reprogrammed); `pit` the timer alone; `tsc` the counter without its watch; `ticks` the counter measured by the BIOS tick alone; `bios` the BIOS tick alone (54.9 ms steps: the clock before 2026-12-16). `MGL-CLOCK` says which, and again if it changes mid-run |
