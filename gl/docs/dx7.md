@@ -377,3 +377,43 @@ own registers. `GL_DGL_hw_tnl` is offered there as on the 7500, and `DGL_TNL=0` 
   along and has the 9200 from GLOS main 64700d3a) it rose to 80.7, and to 96.2 on FW's own engine path at 400 m.
   Since 2026-12-07 (the owner's choice) the engine is on by default only where write-combining is known: DOS-GL set
   it at ring 0 or found it, or GLOS runs the program; `DGL_TNL=1` forces it (`docs/write-combining.md`).
+
+## Texture environments drawn exactly (GL_DGL_texture_env_exact, 2026-12-16)
+
+The owner's two changes of 2026-12-16, after a survey of every back end's combiner: a query that tells a program
+whether its texture environment is drawn exactly, and the combine bugs the survey found.
+
+- **The query** (gl/docs/porting.md, "Is an environment drawn exactly?"; gl/docs/backend-interface.md, the hook):
+  `glGetTexEnviv(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT, &v)` (0x1DD00, DOS-GL's own block 0x1DD00-0x1DD0F), and
+  `GL_DGL_texture_env_exact` in `GL_EXTENSIONS` on every card. Each back end answers through `env_exact`, the decision
+  its combine builder makes; the software renderer, the R300 and NV30 back ends have none (every environment exact).
+- **The Rage 128** (RetroGPU's docs/rage.md): GL_COMBINE_ARB now puts each operand on the combiner's input or factor,
+  the unused ones too (the constant colour and alpha, the vertex's and the previous alpha), so MODULATE by
+  PRIMARY_COLOR's alpha, CONSTANT, INTERPOLATE by the vertex's alpha (either order) and ADD_SIGNED x2 on the alpha are
+  exact; everything still approximated is said once, by reason, and answered 0.
+- **The TNT2 and the Savage4** (RetroGPU's docs/nvidia.md, docs/savage.md): GL 1.3's environments by the texture's
+  family (GL_ADD, GL_BLEND and on the TNT2 GL_REPLACE of alpha and intensity textures were silently wrong); their
+  environments' DGL-WARN keys apart from the clears' and the stencil's; the TNT2's ADD_SIGNED x4 said.
+- **The Radeon:** its blend's comment (A x (1 - C) + B x C, as the code has it); its hook answers 0 for dot3 at a
+  scale above 1 and the R100's DOT3_RGBA alpha. **NV10:** DOT3_RGBA with both units textured. **The Matrox:**
+  `dgl_stage_word`'s success where the combiner draws (INTERPOLATE, CONSTANT, two non-texture sources, x4 on an add,
+  GL_BLEND with a colour: 0), TEXCTL's modes elsewhere. The one-unit cards (G200/G100, Permedia 2, SiS 6326, ViRGE)
+  answer for the modes they take.
+- **Layout** (the memory's rule: new code off the hot layout). The query's code is `DGL_COLD` (`envexact.c`'s `.text`
+  empty; the back ends' hooks cold); texture.c and get.c keep their `.text` sizes (a table and two extension names
+  moved to the cold data to pay for the getters' and the `strcat`'s bytes), and the Matrox objects' too: `emit.o`'s
+  `.text` byte for byte as main's (its hook last in the file: placed beside `stage_word` it reordered GCC's output of
+  the file), `backend.o`'s the same size (the table's new field in its padding). In a linked program (t25's) every
+  symbol of the gl/ objects and the Matrox back end keeps main's address. What the other back ends' fixes add or take
+  away (the Rage 128 -928 bytes, its GL_COMBINE_ARB classifier cold; the TNT2 +320, the classic modes by family; the
+  Savage4 -224, its warnings' strings cold; the software and NV30 back ends +16 each, the table's field) moves what
+  the linker puts after them by -800 bytes: the HAL's objects (the Matrox's engine, setup and WARP code among them),
+  the `.text.hot` sections (the vertex and bind paths) and the cold code. GLQuake's speed on bench A's G400 against
+  main (alternate clean builds, two runs each, vsync off) is owed before a merge.
+- **Tests:** host `test_r128env` (166 checks), `test_tnt2env` (96: every classic word evaluated against GL 1.3's
+  table), `test_savageenv` (130), `test_buffer`'s G400 answers; `tools/regress.sh host` passed (soft conformance at 8,
+  16 and 32 bits with t86: every answer 1, eleven frames compared, worst 0.00%). Conformance t86 (eleven environments,
+  each frame drawn where the card says exact and compared with Mesa's, left out where it says 0). Loop A's G400 and
+  G450 (t86, and REGCRC against main on the environment tests) are still to run: the shared PC's emulator was taken
+  all evening. The Rage 128's, TNT2's and Savage4's new words are unproven on their cards until a fleet session runs
+  t86 and t25 there.
