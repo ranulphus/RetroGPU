@@ -1360,7 +1360,10 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * coordinates of a projective q (texgen on q, a texture matrix's last row), a program over the family's length.
  * On by default on the R500 (the X1650 Pro, athlon64 2026-12-07: FW1 451.7 fps with write-combining, 425.0 without,
  * against the CPU's 371.1) and the R400 (the X700 Pro there the same evening: FW1 529.8 uncached, 576.8 with
- * write-combining, against 392.0); the R300 family with DGL_TNL=1 until measured (the nc6000's RV350); DGL_TNL=0:
+ * write-combining, against 392.0). Off on the R300 family (DGL_TNL=1 turns it on): measured on t42pro's RV350
+ * (2026-12-16, AGP not enabled, the ring and the vertex area fetched over PCI through the AIC's GART), it lost in
+ * GLQuake (130.7 fps against the CPU's 182.6 with write-combining) and Quake 2 (59.5 against 101.0), and won only
+ * Fifth Wheel's FW1 with write-combining (189.9 against 172.3; uncached 92.1); FW1H level (105.8, 106.1). DGL_TNL=0:
  * never. */
 #define TNL_VPC 8
 #define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */

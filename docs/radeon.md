@@ -1156,7 +1156,8 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   543.9 from the system-memory area, 576.8 with write-combining, against the CPU's 392.0; FW1H 517.1 (560.0) against
   381.0; DWC 243 -> 1,296 MB/s written with a range, its read-back and engine checks clean; conformance 50/50 at 16
   bits with write-combining and the engine, at 32 uncached with the engine, and at 16 on the CPU's path. The R300
-  family (the nc6000's RV350) stays at `DGL_TNL=1` until measured.
+  family (the nc6000's RV350) stays at `DGL_TNL=1` until measured (measured on t42pro's RV350, 2026-12-16: off by
+  default, below).
 - **The R100/R200's gate:** without write-combining the engine's vertices go to the command processor's
   system-memory area (256 KB asked for by default when the frame buffer isn't known to be write-combining), and
   the engine is on wherever it has one or the other. Not the RV280 by default: DOS-GL forced to it on the P3 hung
@@ -1261,3 +1262,117 @@ Offered on the R420 and the R500 (the X700, the X1650 Pro); the R300s share the 
 - **Fifth Wheel** (its stencil-shadow branch, built on this branch: the chip found, the transform engine, real
   shadows, 32 bits with Z24S8): FW1H at HIGH with the retrace, 41.8 fps (median 16.9 ms). Built on main before this
   branch it ran at 1 fps: the chip unknown, DOS-GL drew with the software renderer.
+
+## The Mobility Radeon 9600 (RV350) on t42pro (2026-12-16)
+
+The owner's second ThinkPad T42 (t42pro: native GLOS at 192.168.1.59, the test area C:\GLOS\DGL): "add support for the
+Mobility 9600 in all aspects". The plan's RV0-RV7 (branch rv350). The nc6000's chip (above, D6) with twice the memory;
+the first RV350 on a bench, and the first AGP card of the R300 family (the X550 was PCIe).
+
+- **RV0, DPROBE:** a Pentium M 1.8 GHz (family 6, model 13), 855PM and ICH4-M. 1002:4E50 rev 00 at bus 1 device 0,
+  interrupt 11, IBM's subsystem 1014:0550; BAR0 E0000000 (the frame buffer), BAR1 I/O 3000h, BAR2 C0100000 (the
+  registers, a 32 KB aperture); AGP 2.0 (status 4F000217), its command register 00000200 (AGP not enabled: the card
+  runs as a PCI device); 64 MB (CONFIG_MEMSIZE); MC_FB_LOCATION 1FFF0000, MC_AGP_LOCATION 27FF2000 (as the nc6000's);
+  AIC_CNTL 0; the legacy CRTC (not AVIVO); the BIOS "ATI MOBILITY RADEON 9600", product GL10. VBE 2.0 with 65 modes,
+  13 sizes at 24 bits packed beside 13 at 32; the panel 1400x1050 (the modes above 1024x768 marked not on the current
+  display). ~/bench-archive/t42pro.
+- **RV1, the 2D engine:** DTWOD byte-exact at 8, 16 and 32 bits (22 of 22). At 24 bits (GMC datatype 5, RGB888, the
+  BIOS's packed modes) fills come out partly unwritten and copies hang the 2D engine (RBBM_STATUS 8802C101); DTWOD's
+  recovery brings it back (00000140) and 16 bits pass after. X.org's driver offers no 24-bit 2D on the Radeons either.
+  24 bits stay out of the device's modes (16 and 32 only, `rg/radeon.c`); GLOS was told not to offer 24 on a Radeon.
+- **RV2, the command processor through the AIC's GART** (cp.c's AGP R300 branch from D6-0, run for the first time):
+  the R300 microcode from a 64 KB ring in conventional memory, the GART's range above the frame buffer's (0x28000000,
+  MC_AGP_LOCATION moved off it and put back at the stop), FORCE_VAP's clocks forced on (SCLK_CNTL 7FFA -> A17FFA), the
+  first fetch within the check. DTWOD `16 ring` byte-exact.
+- **RV3, 3D by the R300 family's layer:** DTRI3's every scene passes first time, by register writes and through the
+  ring: the triangle (72,322 of 72,322 inside lit, none of 231,098 outside; the centroid and corners exact), depth,
+  the texture (65,536 texels exact), the environments (one and two units), blending and the alpha test, Z24S8 stencil
+  (297,123 bytes exact), fog, mipmaps and bilinear, 16-bit colour with 3D_DRAW_IMMD_2 packets. RGDEV 8/8 at 16 and 32
+  bits in a machine (the device's ring and its system-memory vertex area through the AIC's GART).
+- **DTRI3 speed=1** (20,000 triangles of 8 pixels, timed to idle):
+
+  | Way | Triangles/s | (the X550, a P4 3.06, PCIe) |
+  |---|---|---|
+  | register writes | 326,328 | 9,023 |
+  | the ring, a register packet a dword | 326,701 | 1,490,757 |
+  | the ring, 3D_DRAW_IMMD_2 | 492,684 | 5,558,644 |
+
+  The ring's packets come through the AIC's GART over PCI (AGP isn't enabled): about 2 MB of vertices in 40.6 ms,
+  48 MB/s, which looks like the PCI fetch's limit (not measured apart), where the X550 fetched over PCIe. Register
+  writes are 36 times the X550's (each after a read of the FIFO's room: a PCI read here, a PCIe round trip there).
+- **DOS-GL's conformance, main's code first** (16 bits, the CPU path): 63 drawn tests pass, 20 skip for what the R300
+  family wasn't offered, and two fail: t53 and t85, projective coordinates divided at the vertices (`proj_tex`, D10's,
+  was the R400's and R500's only).
+- **The RV350's own flag** (`RADEON_RV350` on the AGP RV350s' IDs): what t42pro proved is offered there and not on the
+  PCIe RV370/RV380, which share the core but no bench has run D1-D10 on (the X550 died first); the R400 and R500 paths
+  are unchanged. Offered on the RV350: D1's anisotropy to 16:1 and the LOD bias, D10/D10b's framebuffer objects, depth
+  textures, the border clamp, projective coordinates, packed depth and stencil, levels as targets, blits, and cube
+  maps and rectangles drawn by programs (`dgl_prog_route_tgt`). Multisampling (D3) stays the R500's.
+- **Then, everything on t42pro, in machines:**
+
+  | Run | Drawn and passing | Skipped (why) |
+  |---|---|---|
+  | 16 bits, the CPU path (`DGL_TNL=0`) | 63 + the 16 newly offered | t33, t45, t59 (no stencil), t34, t65, t74 |
+  | 32 bits, the CPU path, write-combining off | 82 of 82 | t34, t65, t74 |
+  | 16 bits, the engine (`DGL_TNL=1`), write-combining on | 79 of 79 | t33, t45, t59, t34, t65, t74 |
+  | 32 bits, the engine, write-combining off | 82 of 82 | t34, t65, t74 |
+
+  The 16 newly offered: t36, t37, t42, t51-t54, t66-t72, t81, t85. The skips: t34 the soft renderer's, t65 NPOT,
+  t74 multisampled FBOs (not offered). The manifest needed nothing new: t52_1's r300 entry (LINEAR on a compare
+  texture: the filtered depth compared) holds at 3.909% every run, as on the X700. The engine drew where asked
+  (`DGL-R300 the card's own transform draws`). (`DGL_TNL_MINV`, asked for, is the R100/R200 and NV1x back ends'; the
+  R300's reads none.)
+- **RV4, write-combining** (DWC, GLOS's `glos mtrr lfb on`: E0000000, 32 MB, then off again):
+
+  | | Uncached (GLOS's today: `unchecked-card`) | Write-combining |
+  |---|---|---|
+  | Dwords, 2 MB | 52 MB/s | 176 MB/s |
+  | 16-bit stores, 2 MB | 26 MB/s | 176 MB/s |
+  | A 640x480 16-bit frame copied in | 11.6 ms | 3.4 ms |
+  | Read back, 2 MB | 8 MB/s | 6 MB/s |
+
+  Read-back after the flush and the engine's copies of what the CPU had just written: 0 wrong either way. The HAL's
+  checked list (`mtrr.c`, `radeon/chip.c`) has it now; for GLOS's `write_combining = auto` list: 1002:4E50 (and the
+  RV350 IDs with it).
+- **RV5, Glide on the r300 back end** (unchanged; the device's double-buffered 16-bit window, flips in the stream):
+  conformance 26 of 27, most exact (worst 0.3% in t17), t22's frames missing for want of a capture device as on every
+  bench. The replays against the emulated Voodoo's frames (40 levels, 5%): GTA's 60, 150, 240 and 295 with no pixel
+  past 40 (worst 36), 44.2 fps with every swap held to the retrace (295 waits, 295 flips queued, no time-out);
+  Screamer Rally's 60, 150, 250, 300, 340 and 380 at most 0.22% past 40 (frame 250), 41.1 fps, 380 flips queued.
+  The X700's and the M7's figures, the same.
+- **RV6, games and the engine's default** (640x480 16-bit unless said, `DGL_VSYNC=0`, `DGL_STATS=1`, GLOSBench's
+  commands; the data the owner's, in C:\GLOS\DGL\GAMES; binaries linked against this branch, a9ab2fb's library):
+
+  | Run | Write-combining | CPU path (`DGL_TNL=0`) | The engine (`DGL_TNL=1`) |
+  |---|---|---|---|
+  | GLQuake demo1 | on | 182.6 fps (186 on two repeats) | 130.7 |
+  | GLQuake demo1 | off | 177.0 | 126.3 |
+  | GLQuake demo1 `-mtex` | on | 187.6 | |
+  | GLQuake demo1 1024x768 | on | 80.6 | |
+  | Quake 2 demo1 | on | 101.0 | 59.5 |
+  | Quake 2 demo1 | off | 93.9 | |
+  | FW1 (800x600x16, HIGH, `FW_ENGINE=0`: 4,791 triangles a frame) | on | 172.3 | 189.9 |
+  | FW1, the same | off | 172.3 | 92.1 |
+  | FW1, Fifth Wheel's own engine paths (far 400 m, 6,232 triangles) | on | | 171.9 |
+  | FW1H (800x600x32, real shadows, zoom 2, `FW_ENGINE=0`) | on | 106.1 | 105.8 |
+  | FW1H, Fifth Wheel's engine paths (far 400 m) | on | | 99.4 |
+  | Duke3D demo 1 (Polymost, the Atomic Edition's demos, a tic a frame) | on | 268.3 | 259.3 |
+  | Duke3D demos 2 and 3 | on | 282.6, 281.9 | |
+
+  **The engine stays off by default on the RV350** (as on the whole R300 family; `DGL_TNL=1` turns it on): it loses
+  28% in GLQuake and 41% in Quake 2, wins 10% only in FW1 with write-combining, and loses 47% there uncached (GLOS's
+  state for the card until its list has it). Most likely the bus: with AGP off the ring and the engine's vertex area
+  are fetched over PCI through the AIC's GART (DTRI3's 48 MB/s), and the engine's vertices (four floats a stream,
+  object space) are larger than the CPU path's window vertices. AGP (the 855PM's GART) would change that: not tried.
+- GLQuake's frame-200 shot (its `crc=`) differs from run to run with the same settings: two repeats differ in 1,560
+  pixels, all but four within 16 levels, in the particles; against a run an hour earlier the view itself is a little
+  off (the timedemo's view follows the real time between messages). Not a pattern of stale texels. The picture checked
+  by eye: lightmaps, textures, particles, the status bar.
+- Quake 2 says `DGL-WARN non-finite vertex` once (a primitive dropped, nanguard's), on both paths.
+- Duke's demos played to their ends, the player's place at all 80 of v1.5's checkpoints the original's (the
+  `atomic-ref.json` check of DOS-Ports' bench.sh, on each run's DUKE-HASH lines; the jobs were bench.sh's, run by hand
+  while the host was kept quiet, so its Linux-playback hash comparison is still owed).
+- **Still owed on t42pro:** the owner's watch (DCURSOR and DFLIP on the panel, a live Glide game, a DOS-GL game);
+  the panel's own modes (the RMX scaler, as the T42 M7's: GLOS's custom modes); Echoes' ECHB (its OK); AGP mode (the
+  855PM's GART, so the ring and the vertex area are fetched by AGP: the engine's default could change with it);
+  multisampling on the R300 family (D3 is the R500's); GLOS's `write_combining = auto` list (1002:4E50, above).
