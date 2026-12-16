@@ -71,6 +71,9 @@ extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for t
                                          * r300.c:1357-1366); D6 */
 #define RADEON_RV530            4096u   /* (D10b) with RADEON_R500: the RV530s (the X1650 Pro), whose occlusion counts come
                                          * from their Z pipes by FG_ZBREG_DEST (Mesa's rv530_emit_query_end_*_z) */
+#define RADEON_RV350            8192u   /* with RADEON_R300: the AGP RV350s (t42pro's Mobility 9600, a 4E50, 2026-12-16):
+                                         * what was proved there and not on the PCIe RV370/RV380 (the X550 died before
+                                         * D1-D10), so those keep the R300 family's older choices (docs/radeon.md) */
 
 /* The chips the layer drives (vendor 1002): X(device ID, RADEON_* flags, name) each, for chip.c's table and for code
  * without the layer (GLOS's kernel: rg/vramres.h). */
@@ -100,19 +103,19 @@ extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for t
     X(0x5C63, RADEON_R200 | RADEON_HAS_TCL | RADEON_TILED_Z, "Radeon Mobility 9200 (RV280)") \
     /* (the R300 family's RV350, AGP, xf86-video-ati's radeon_chipinfo_gen.h: the 9600s, and the mobility parts (M10, \
        M11) of which the nc6000's is a 4E50: its own PCI GART (AIC), not PCIe's, cp.c; D6) */ \
-    X(0x4150, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
-    X(0x4151, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
-    X(0x4152, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
-    X(0x4153, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9550 (RV350)") \
-    X(0x4154, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)") \
-    X(0x4155, RADEON_R300 | RADEON_FORCE_VAP, "Radeon 9600 (RV350)") \
-    X(0x4156, RADEON_R300 | RADEON_FORCE_VAP, "FireGL T2 (RV350)") \
-    X(0x4E50, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
-    X(0x4E51, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
-    X(0x4E52, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9500/9600 (M11, RV350)") \
-    X(0x4E53, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M10, RV350)") \
-    X(0x4E54, RADEON_R300 | RADEON_FORCE_VAP, "FireGL Mobility T2 (M10, RV350)") \
-    X(0x4E56, RADEON_R300 | RADEON_FORCE_VAP, "Radeon Mobility 9600 (M11, RV350)") \
+    X(0x4150, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon 9600 (RV350)") \
+    X(0x4151, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon 9600 (RV350)") \
+    X(0x4152, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon 9600 (RV350)") \
+    X(0x4153, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon 9550 (RV350)") \
+    X(0x4154, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "FireGL T2 (RV350)") \
+    X(0x4155, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon 9600 (RV350)") \
+    X(0x4156, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "FireGL T2 (RV350)") \
+    X(0x4E50, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E51, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E52, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon Mobility 9500/9600 (M11, RV350)") \
+    X(0x4E53, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon Mobility 9600 (M10, RV350)") \
+    X(0x4E54, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "FireGL Mobility T2 (M10, RV350)") \
+    X(0x4E56, RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350, "Radeon Mobility 9600 (M11, RV350)") \
     /* (the R300 family's PCIe RV370 and RV380, xf86-video-ati's list: bench F's X550 is a 5B63; Linux's RV380 family, \
        hence FORCE_VAP) */ \
     X(0x5B60, RADEON_R300 | RADEON_FORCE_VAP, "Radeon X300 / X550 (RV370)") \
