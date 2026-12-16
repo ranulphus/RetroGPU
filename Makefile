@@ -385,6 +385,9 @@ DJ_SRC_RRINGP := tests/rage/rringp.c build/djgpp/librage.a
 DJ_SRC_RPIO := tests/rage/rpio.c build/djgpp/librage.a
 DJ_SRC_VTWOD := tests/s3/vtwod.c tests/hal/sw2d.c build/djgpp/libs3.a
 DJ_SRC_VTRI := tests/s3/vtri.c build/djgpp/libs3.a
+# VATTACH (docs/s3.md, "The attach"): VTWOD's cases through the device GLOS's s3 module attaches (vtwod.c again, with
+# VTWOD_ATTACH).
+DJ_SRC_VATTACH := tests/s3/vtwod.c tests/hal/sw2d.c hal/src/rg/s3_attach.c build/djgpp/libs3.a
 # VFLIP (V5's W1: when the chip takes a display start, for someone watching: steady colour or black flashes).
 DJ_SRC_VFLIP := tests/s3/vflip.c build/djgpp/libs3.a
 # VWC: what the CPU's writes to the ViRGE's frame buffer cost, for GLOS's write-combining setting (as DWC's).
@@ -499,6 +502,8 @@ build/djgpp/RRINGP.EXE: tests/rage/rringp.c build/djgpp/librage.a
 build/djgpp/RPIO.EXE: tests/rage/rpio.c build/djgpp/librage.a
 build/djgpp/VTWOD.EXE: tests/s3/vtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libs3.a
 build/djgpp/VTWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/VATTACH.EXE: tests/s3/vtwod.c tests/hal/sw2d.c tests/hal/sw2d.h hal/src/rg/s3_attach.c build/djgpp/libs3.a
+build/djgpp/VATTACH.EXE: DJ_CFLAGS += -Itests/hal -DVTWOD_ATTACH
 build/djgpp/VTRI.EXE: tests/s3/vtri.c build/djgpp/libs3.a
 build/djgpp/VFLIP.EXE: tests/s3/vflip.c build/djgpp/libs3.a
 build/djgpp/VWC.EXE: tests/s3/vwc.c build/djgpp/libs3.a

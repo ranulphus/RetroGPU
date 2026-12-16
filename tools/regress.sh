@@ -106,7 +106,7 @@ loopa_pass() {
 # ---- host: builds and host tests of every part -----------------------------
 step build-platform-glide tools/dev make -s runtime runtime-prof gltrace dostests hal-ow hal-djgpp hal-host \
                                smoke-djgpp dostests-djgpp hreplay rig v86test build/djgpp/WARPTRI.EXE build/djgpp/CLOCKMON.EXE \
-                               build/djgpp/VPROBE.EXE build/djgpp/VTWOD.EXE build/djgpp/VTRI.EXE
+                               build/djgpp/VPROBE.EXE build/djgpp/VTWOD.EXE build/djgpp/VTRI.EXE build/djgpp/VATTACH.EXE
 step build-rg             make -s build/djgpp/RGDEV.EXE      # (on the host, as gl-build: GLOS's headers)
 step glide-checks          tools/dev make -s check-header check-exports check-clib
 step no-3dfx               python3 tools/ci/no_3dfx.py
@@ -115,6 +115,10 @@ step bench-check           make -s bench-check
 glos_inc=${GLOS:-$HOME/GLOS}; [ -d "$glos_inc/include/glos" ] || glos_inc=   # (test_glwin: GLOS's header, mounted)
 step tests-host            env ${glos_inc:+MGA_EXTRA_DIR=$glos_inc} tools/dev make -s tests-host ${glos_inc:+GLOS=$glos_inc}
 step hal-kernel-check      tools/dev make -s hal-kernel-check  # (the files GLOS's kernel builds, with its flags)
+# (GLOS's loadable s3 module's objects, built against GLOS's kernel headers with its flags: docs/s3.md, "The attach")
+if [ -d "${GLOS:-$HOME/GLOS}/kernel/include" ]; then
+    step kmod-s3           env MGA_EXTRA_DIR="${GLOS:-$HOME/GLOS}" tools/dev make -s kmod-s3 GLOS="${GLOS:-$HOME/GLOS}"
+else skip kmod-s3 "no GLOS checkout at ${GLOS:-$HOME/GLOS} (GLOS)"; fi
 step gl-build              make -s -C gl lib examples conform-dos
 step gl-tests-host         make -s -C gl tests-host
 step gl-layers             sh gl/tools/layers.sh
@@ -151,6 +155,9 @@ if [ "$tier" = merge ]; then
     pstep s3-vprobe          loopa_pass regress-vprobe --machine 486dx4 --card virge --exe build/djgpp/VPROBE.EXE --idle 90 --timeout 400
     pstep s3-vtwod-486       loopa_pass regress-vtwod-486 --machine 486dx4 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
     pstep s3-vtwod-p2        loopa_pass regress-vtwod-p2 --machine bf6 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
+    # (the attach GLOS's s3 module makes: VTWOD's cases through its device, at 8, 15, 16 and 24 bits)
+    pstep s3-vattach-486     loopa_pass regress-vattach-486 --machine 486dx4 --card virge --exe build/djgpp/VATTACH.EXE --idle 120 --timeout 1500
+    pstep s3-vattach-p2      loopa_pass regress-vattach-p2 --machine bf6 --card virge --exe build/djgpp/VATTACH.EXE --idle 120 --timeout 900
     pstep s3-vtri-486        loopa_pass regress-vtri-486 --machine 486dx4 --card virge --exe build/djgpp/VTRI.EXE --idle 400 --timeout 1500
     pstep s3-vtri-p2         loopa_pass regress-vtri-p2 --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
     pstep rgdev-s3-486       loopa_pass regress-rgdev-486 --machine 486dx4 --card virge --exe build/djgpp/RGDEV.EXE --idle 300 --timeout 1200
