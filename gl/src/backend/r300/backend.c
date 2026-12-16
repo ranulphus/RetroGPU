@@ -3498,6 +3498,8 @@ static void stats(dgl_be_stats *s)
 /* The Radeon device found an R300-family chip: this back end, not the R100's (context.c's backend_for). */
 int dgl_r300_wanted(void) { return (radeon.flags & RADEON_R300) != 0; }
 
+/* (No env_exact hook: the fixed function's environments become a fragment program each (GL 1.3's by the texture's
+ * family, every GL_COMBINE_ARB function and dot3, the scales), so GL_DGL_texture_env_exact answers 1 here: envexact.c) */
 const dgl_backend dgl_r300_backend = {
     .name = "r300",
     .dev = &rg_radeon_device,

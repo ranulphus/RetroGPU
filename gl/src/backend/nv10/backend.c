@@ -834,7 +834,7 @@ static void combiners(const ctex *x[2], const dgl_texenv *env[2])
             if (hw == 0 && !x[1])
                 dot_alpha = 1;
             else
-                warn_once(7, "DOT3_RGBA on the second unit: the alpha drawn by the alpha's combine");
+                warn_once(7, "DOT3_RGBA with both units textured: the alpha drawn by the alpha's combine");
         }
         combiner(&rgb, 0, hw, &cin[hw], &cout[hw]);
         combiner(&al, 1, hw, &ain[hw], &aout[hw]);
@@ -864,6 +864,17 @@ static void combiners(const ctex *x[2], const dgl_texenv *env[2])
     }
     mc(M_RC_FINAL0, f0);
     mc(M_RC_FINAL1, f1);
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): the register combiners draw every GL_COMBINE_ARB function and GL
+ * 1.3's environments (env_combines) exactly, but DOT3_RGBA with both units textured, whose alpha is then the alpha's
+ * own combine: the product reaches the alpha only through the second combiner, free while one unit draws (combiners()
+ * says so). GL's unit 1 alone is the chip's unit 0 (validate), the second combiner free too. */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texenv *e = dgl_tex_env(unit);
+    const int two = unit ? dgl_gl.texture_2d && dgl_unit_texture(0) : dgl_gl.texture_2d1 && dgl_unit_texture(1);
+    return !(e->mode == GL_COMBINE_ARB && e->combine_rgb == GL_DOT3_RGBA_ARB && two);
 }
 
 /* Fog: the mode, the colour, and the coefficients that make GL's factor from the eye distance (DCFOG's model). */
@@ -2136,6 +2147,7 @@ int dgl_nv10_wanted(void)
 
 const dgl_backend dgl_nv10_backend = {
     .name = "nv10",
+    .env_exact = env_exact,
     .dev = &rg_tnt2_device,
     .caps = caps,
     .install = install,

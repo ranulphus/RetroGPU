@@ -120,6 +120,16 @@ const DGLStats *dglGetStats(void);
 unsigned long long dglTimeNS(void);
 const char *dglClockSource(unsigned long *khz);
 
+/* GL_DGL_texture_env_exact (in GL_EXTENSIONS on every card; its token in <GL/glext.h>): whether a texture environment
+   is drawn exactly here. glGetTexEnviv(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT, &v) (or glGetTexEnvfv) gives 1 where
+   this back end and card draw the active unit's environment, as now set, exactly as GL defines it, and 0 where they
+   draw an approximation of it (the one a DGL-WARN line names, once a run). The answer covers that unit's mode, combine
+   functions, sources, operands, scales and colour, with the texture bound to it (its base format; RGBA with none),
+   and the other unit as it is (enabled or not, and its environment: some cards' two units share one constant colour
+   or pass scales on); so set both units, then ask. Blending, fog and the alpha test are not part of it (a card may
+   approximate those on their own). A program asks before it draws and, where the answer is 0, picks a form the card
+   draws exactly, or a simpler look. Each card's answers: gl/docs/porting.md, "Is an environment drawn exactly?". */
+
 /* The address of a GL function by name: every GL 1.1 function and the
    extension functions DOS-GL implements; NULL for anything else. Whether an
    extension may be used is still decided by glGetString(GL_EXTENSIONS). (v1.1) */

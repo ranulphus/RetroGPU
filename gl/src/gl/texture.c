@@ -800,8 +800,10 @@ static int one_of(GLenum x, const GLenum *set)
             return 1;
     return 0;
 }
-static const GLenum combine_rgb_funcs[] = { GL_REPLACE, GL_MODULATE, GL_ADD, GL_ADD_SIGNED_ARB, GL_INTERPOLATE_ARB,
-                                            GL_SUBTRACT_ARB, 0 };
+/* (combine_rgb_funcs with the cold data: GL_DGL_texture_env_exact's getters grew this file's .text by as much, so the
+ * code after it keeps its places: gl/docs/backend-interface.md) */
+static const GLenum combine_rgb_funcs[] MGA_COLD_DATA = { GL_REPLACE, GL_MODULATE, GL_ADD, GL_ADD_SIGNED_ARB,
+                                                          GL_INTERPOLATE_ARB, GL_SUBTRACT_ARB, 0 };
 static const GLenum combine_srcs[] = { GL_TEXTURE, GL_CONSTANT_ARB, GL_PRIMARY_COLOR_ARB, GL_PREVIOUS_ARB, 0 };
 static const GLenum rgb_operands[] = { GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 0 };
 static const GLenum alpha_operands[] = { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 0 };
@@ -966,7 +968,7 @@ void APIENTRY glGetTexEnvfv(GLenum target, GLenum pname, GLfloat *v)
     if (filter_control(target, pname, v)) return;
     if (target != GL_TEXTURE_ENV) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (pname == GL_TEXTURE_ENV_COLOR) for (i = 0; i < 4; i++) v[i] = cur_env.color[i];
-    else if (!env_value(&cur_env, pname, v)) dgl_gl_error(GL_INVALID_ENUM);
+    else if (!env_value(&cur_env, pname, v) && !dgl_env_exact_value(pname, v)) dgl_gl_error(GL_INVALID_ENUM);
 }
 
 void APIENTRY glGetTexEnviv(GLenum target, GLenum pname, GLint *v)
@@ -976,7 +978,7 @@ void APIENTRY glGetTexEnviv(GLenum target, GLenum pname, GLint *v)
     if (filter_control(target, pname, &f)) { if (pname == GL_TEXTURE_LOD_BIAS_EXT) v[0] = (GLint)f; return; }
     if (target != GL_TEXTURE_ENV) { dgl_gl_error(GL_INVALID_ENUM); return; }
     if (pname == GL_TEXTURE_ENV_COLOR) for (i = 0; i < 4; i++) v[i] = (GLint)(cur_env.color[i] * 2147483647.0);
-    else if (env_value(&cur_env, pname, &f)) v[0] = (GLint)f;
+    else if (env_value(&cur_env, pname, &f) || dgl_env_exact_value(pname, &f)) v[0] = (GLint)f;
     else dgl_gl_error(GL_INVALID_ENUM);
 }
 
