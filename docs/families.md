@@ -20,6 +20,12 @@ NVIDIA stays one device and one HAL layer (the FIFO, the objects, 2D and the dis
 the TNT-era back ends were `tnt2` and are `riva`. A conformance class is a back end's (`nv11` and `nv30` beside it),
 so the TNT2's class is `riva`, not `nvidia`.
 
+**A family is a group of generations that share a programming model** (the owner, 2026-12-16). With loadable
+drivers a PC loads only its own family's code, so families split where the hardware's model changes, not by vendor
+alone. `nvidia` is TNT to GeForce 7 (NV4 to NV4x: one FIFO and object model); NVIDIA's G80 (GeForce 8000) to Kepler
+will be a family of its own, `cuda` (unified shaders, channels and PGRAPH contexts), when it comes. Intel's GMAs will
+split the same way: gen 3 (GMA 900/950), gen 4 (GMA X3100, 4500MHD), and gen 5-7.5 later.
+
 **Chip-level names stay.** Functions, symbols, files and log prefixes that name a chip keep their names:
 `hal/src/nvidia/tnt2.c`, `tnt2_*` and the NV arch fields, `hal/src/3dlabs/*.c` with `pm2_*` and DGL-PM2,
 `sis6326_*`, `virge_*`, `r128_*`, `rg_virge_device` and the other devices' and back ends' symbols, the tests'
