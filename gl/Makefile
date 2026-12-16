@@ -260,7 +260,7 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe r128env tnt2env savageenv
 # (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
 UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
 build/host/test_virgebe: src/backend/s3/backend.c $(MGAHAL)/hal/include/s3/virge.h
@@ -271,6 +271,14 @@ build/host/test_pm2be: src/backend/3dlabs/backend.c $(MGAHAL)/hal/include/3dlabs
 build/host/pm2town: tests/unit/pm2town.c src/backend/3dlabs/backend.c src/backend/mga/vram.c $(MGAHAL)/hal/include/3dlabs/tri.h
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) -O2 -o $@ tests/unit/pm2town.c src/backend/mga/vram.c -lm
+# (r128env, tnt2env, savageenv: the Rage 128's, TNT2's and Savage4's texture environments and GL_DGL_texture_env_exact's
+# answers; each test includes its back end, linked with --gc-sections, so only what the environments' code reaches
+# needs a stub)
+build/host/test_r128env: src/backend/rage/backend.c
+build/host/test_tnt2env: src/backend/riva/backend.c
+build/host/test_savageenv: src/backend/savage/backend.c
+build/host/test_r128env build/host/test_tnt2env build/host/test_savageenv: \
+    HOST_CFLAGS += -ffunction-sections -fdata-sections -Wl,--gc-sections
 UNIT_cpurate := src/dgl/cpurate.c
 # (clockstart: DOS-GL's clock measured at init, outside GLOS's GPU lock; clock.c reads GLOS's header for its checks)
 UNIT_clockstart := src/dgl/clock.c src/dgl/glos.c

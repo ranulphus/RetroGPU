@@ -85,7 +85,7 @@ typedef struct {
 
 static unsigned stamp;
 static uint32_t tris, lines_, points_;
-static int warned[16];
+static int warned[32];              /* (warn_once's keys: 0-12, the environments' from W_ENV, 16) */
 
 static void warn_once(int k, const char *what)
 {
@@ -465,14 +465,36 @@ static uint32_t unit_ctrl(const dgl_texture *t, const stex *x, int u)
            (uint32_t)(mip ? x->levels - 1 : 0) << 12 | wrap_of(t->wrap_s) << 16 | wrap_of(t->wrap_t) << 18 | TC_XPR;
 }
 
+/* What a unit's environment draws approximately (SX_EXACT: nothing), each said once (warn_once's keys from W_ENV) */
+enum { SX_EXACT, SX_OTHER_TEX, SX_SIGNED_A, SX_INTERP_COLOUR, SX_INTERP_AINV, SX_SCALE0, SX_BLEND_COLOUR, SX_CONST2,
+       SX_N };
+enum { W_ENV = 16 };
+/* (the reasons with the cold data, as the hooks are: DJGPP keeps a string in its object's .text) */
+static const char sx_why_1[] MGA_COLD_DATA =
+    "a combine argument from the other unit's texture: this unit's drawn";
+static const char sx_why_2[] MGA_COLD_DATA =
+    "GL_ADD_SIGNED_ARB on alpha drawn as GL_ADD (the alpha has no bias)";
+static const char sx_why_3[] MGA_COLD_DATA =
+    "GL_INTERPOLATE_ARB by a colour: by its alpha";
+static const char sx_why_4[] MGA_COLD_DATA =
+    "GL_INTERPOLATE_ARB's alpha by one minus an alpha: by the alpha";
+static const char sx_why_5[] MGA_COLD_DATA =
+    "a GL_COMBINE_ARB scale on unit 0 under unit 1: applied to the final result (the chip scales only that)";
+static const char sx_why_6[] MGA_COLD_DATA =
+    "GL_BLEND on unit 1, or on unit 0 with two textures: drawn as with a black environment colour";
+static const char sx_why_7[] MGA_COLD_DATA =
+    "two different texture environment colours (one constant for both stages): unit 0's for both";
+static const char *const sx_why[SX_N] MGA_COLD_DATA = { NULL, sx_why_1, sx_why_2, sx_why_3, sx_why_4, sx_why_5,
+    sx_why_6, sx_why_7 };
+
 /* GL_COMBINE_ARB's arguments: a source as arg1 (s1) or arg2 (s2) codes, and its operand's copy-alpha and invert */
-static int src1(int unit, GLenum src)
+static int src1(int unit, GLenum src, int *why)
 {
     switch (src) {
     case GL_TEXTURE: return S1_TEX;
     case GL_TEXTURE0_ARB: case GL_TEXTURE1_ARB:
-        if ((int)(src - GL_TEXTURE0_ARB) != unit)
-            warn_once(4, "a combine argument from the other unit's texture: this unit's drawn");
+        if ((int)(src - GL_TEXTURE0_ARB) != unit && !*why)
+            *why = SX_OTHER_TEX;
         return S1_TEX;
     case GL_CONSTANT_ARB: return S1_CONST;
     case GL_PRIMARY_COLOR_ARB: return S1_DIFF;
@@ -480,13 +502,13 @@ static int src1(int unit, GLenum src)
     }
 }
 
-static int src2(int unit, GLenum src)
+static int src2(int unit, GLenum src, int *why)
 {
     switch (src) {
     case GL_TEXTURE: return S2_TEX;
     case GL_TEXTURE0_ARB: case GL_TEXTURE1_ARB:
-        if ((int)(src - GL_TEXTURE0_ARB) != unit)
-            warn_once(4, "a combine argument from the other unit's texture: this unit's drawn");
+        if ((int)(src - GL_TEXTURE0_ARB) != unit && !*why)
+            *why = SX_OTHER_TEX;
         return S2_TEX;
     case GL_CONSTANT_ARB: return S2_CONST;
     case GL_PRIMARY_COLOR_ARB: return S2_DIFF;
@@ -506,10 +528,12 @@ static int src_alphasel(int unit, GLenum src)       /* (an alpha as a lerp's fac
 
 static int shift_of(float scale) { return scale >= 3.0f ? 2 : scale >= 1.5f ? 1 : 0; }
 
-/* One function's words for the colour (colour 1) or alpha part: TexBlendCtrl's bits and TexCtrl's */
-static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GLenum *op, uint32_t *tb, uint32_t *tc)
+/* One function's words for the colour (colour 1) or alpha part: TexBlendCtrl's bits and TexCtrl's; *why what it
+ * draws approximately (unchanged when exact) */
+static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GLenum *op, uint32_t *tb, uint32_t *tc,
+                    int *why)
 {
-    const int a1 = src1(unit, src[0]), a2 = src2(unit, src[1]);
+    const int a1 = src1(unit, src[0], why), a2 = src2(unit, src[1], why);
     const int alpha0 = op[0] == GL_SRC_ALPHA || op[0] == GL_ONE_MINUS_SRC_ALPHA;
     const int inv0 = op[0] == GL_ONE_MINUS_SRC_COLOR || op[0] == GL_ONE_MINUS_SRC_ALPHA;
     const int alpha1 = op[1] == GL_SRC_ALPHA || op[1] == GL_ONE_MINUS_SRC_ALPHA;
@@ -534,21 +558,21 @@ static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GL
         if (fn == GL_ADD_SIGNED_ARB) {
             if (colour)
                 b |= TB_BIAS;
-            else
-                warn_once(5, "GL_ADD_SIGNED_ARB on alpha drawn as GL_ADD (the alpha has no bias)");
+            else if (!*why)
+                *why = SX_SIGNED_A;
         }
         break;
     case GL_INTERPOLATE_ARB: {
         /* a0 a2 + a1 (1 - a2) by the stage's lerp, a2 an alpha (its source's): a colour a2 can't be */
         const int sel = src_alphasel(unit, src[2]);
-        if (colour && (op[2] == GL_SRC_COLOR || op[2] == GL_ONE_MINUS_SRC_COLOR))
-            warn_once(6, "GL_INTERPOLATE_ARB by a colour: by its alpha");
+        if (colour && (op[2] == GL_SRC_COLOR || op[2] == GL_ONE_MINUS_SRC_COLOR) && !*why)
+            *why = SX_INTERP_COLOUR;
         b |= colour ? TB_BLEND | TB_ADD_A2 : TB_ABLEND | TB_AADD_A2;
         if (op[2] == GL_ONE_MINUS_SRC_ALPHA || op[2] == GL_ONE_MINUS_SRC_COLOR) {
             if (colour)
                 b |= TB_INVALPHA;       /* (the lerp's alpha inverted: SCOMB sweep 6) */
-            else
-                warn_once(7, "GL_INTERPOLATE_ARB's alpha by one minus an alpha: by the alpha");
+            else if (!*why)
+                *why = SX_INTERP_AINV;
         }
         c |= colour ? TC_CBLENDSEL(sel) : TC_ABLENDSEL(sel);
         break;
@@ -560,51 +584,167 @@ static void comb_fn(int unit, int colour, GLenum fn, const GLenum *src, const GL
     *tb |= b, *tc |= c;
 }
 
-/* A unit's stage for GL's environment e on its texture (x: NULL untextured): TexBlendCtrl and TexCtrl's combiner
- * bits. unit: the hardware unit (its "stage before": the diffuse colour on unit 0). */
-static void stage_words(int unit, const stex *x, const dgl_texenv *e, uint32_t *tb, uint32_t *tc)
+/* The texture families GL's environments treat differently (OpenGL 1.3's table 3.24, as the Radeon's back end has
+ * them): RGB and luminance (no alpha in the copy), alpha (no colour: its copy's white), intensity, the rest */
+enum { FAM_RGBA, FAM_RGB, FAM_ALPHA, FAM_INTENSITY };
+
+static int family_of(const dgl_texture *t)
+{
+    switch (t ? t->level[0].ifc : DGL_IF_RGBA) {
+    case DGL_IF_RGB: case DGL_IF_LUMINANCE: return FAM_RGB;
+    case DGL_IF_ALPHA: return FAM_ALPHA;
+    case DGL_IF_INTENSITY: return FAM_INTENSITY;
+    default: return FAM_RGBA;
+    }
+}
+
+/* A unit's stage for GL's environment e on a texture of a family (on: textured): TexBlendCtrl and TexCtrl's combiner
+ * bits; what it draws approximately (SX_EXACT: nothing). unit: the hardware unit (its "stage before": the diffuse
+ * colour on unit 0). GL_BLEND is stages' (one or two stages, by what else is drawn). */
+static int stage_words(int unit, int on, const dgl_texenv *e, int family, uint32_t *tb, uint32_t *tc)
 {
     const int P1 = unit ? S1_PREV : S1_DIFF, P2 = unit ? S2_PREV : S2_DIFF;
+    int why = SX_EXACT;
     *tc = 0;
-    if (!x) {
+    if (!on) {
         *tb = TB_A1(P1) | TB_MOD2(2) | TB_AA1(P1) | TB_AMOD2(2);
-        return;
+        return why;
     }
     switch (e->mode) {
     case GL_REPLACE:                    /* C = Ct (Cf for GL_ALPHA), A = At (Af without alpha) */
-        *tb = TB_A1(x->has_colour ? S1_TEX : P1) | TB_MOD2(2) | TB_AA1(x->has_alpha ? S1_TEX : P1) | TB_AMOD2(2);
+        *tb = TB_A1(family != FAM_ALPHA ? S1_TEX : P1) | TB_MOD2(2) | TB_AA1(family != FAM_RGB ? S1_TEX : P1) |
+              TB_AMOD2(2);
         break;
     case GL_DECAL:                      /* C = Cf (1 - At) + Ct At, A = Af */
         *tb = TB_A1(S1_TEX) | TB_A2(P2) | TB_BLEND | TB_ADD_A2 | TB_AA1(P1) | TB_AMOD2(2);
         *tc = TC_CBLENDSEL(0);
         break;
-    case GL_ADD:                        /* C = Cf + Ct, A = Af At */
-        *tb = TB_A1(S1_TEX) | TB_MOD2(2) | TB_A2(P2) | TB_ADD_A2 | TB_AA1(S1_TEX) | TB_AA2(P2) | TB_AMOD2(0);
+    case GL_ADD:                        /* C = Cf + Ct (Cf for alpha), A = Af At (Af + At for intensity) */
+        *tb = (family == FAM_ALPHA ? TB_A1(P1) | TB_MOD2(2) : TB_A1(S1_TEX) | TB_MOD2(2) | TB_A2(P2) | TB_ADD_A2) |
+              (family == FAM_INTENSITY ? TB_AA1(S1_TEX) | TB_AMOD2(2) | TB_AA2(P2) | TB_AADD_A2
+                                       : TB_AA1(S1_TEX) | TB_AA2(P2) | TB_AMOD2(0));
         break;
     case GL_COMBINE_ARB: {
         uint32_t b = 0, c = 0;
-        comb_fn(unit, 1, e->combine_rgb, e->src_rgb, e->op_rgb, &b, &c);
-        comb_fn(unit, 0, e->combine_alpha, e->src_alpha, e->op_alpha, &b, &c);
-        *tb = b, *tc = c;               /* (the scales: validate's, on the final result) */
+        comb_fn(unit, 1, e->combine_rgb, e->src_rgb, e->op_rgb, &b, &c, &why);
+        comb_fn(unit, 0, e->combine_alpha, e->src_alpha, e->op_alpha, &b, &c, &why);
+        *tb = b, *tc = c;               /* (the scales: stages', on the final result) */
         break;
     }
-    default:                            /* GL_MODULATE (GL_BLEND is validate's: two stages) */
+    default:                            /* GL_MODULATE (GL_BLEND's alpha texture: C = Cf, A = Af At, as this) */
         *tb = TB_A1(S1_TEX) | TB_A2(P2) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(P2) | TB_AMOD2(0);
         break;
     }
+    return why;
 }
 
-static int uses_const(const dgl_texenv *e)
+static int uses_const(const dgl_texenv *e, int family)
 {
     int i;
     if (e->mode == GL_BLEND)
-        return 1;
+        return family != FAM_ALPHA;
     if (e->mode != GL_COMBINE_ARB)
         return 0;
     for (i = 0; i < 3; i++)
         if (e->src_rgb[i] == GL_CONSTANT_ARB || e->src_alpha[i] == GL_CONSTANT_ARB)
             return 1;
     return 0;
+}
+
+/* Both hardware units' stages (on0, on1: textured; GL's unit 1 alone is unit 0's, e0 its environment) for the
+ * environments: their TexBlendCtrl and TexCtrl bits, GL_BLEND on unit 0 alone by Mesa's two stages (blend_two: unit
+ * 1's stage then reads unit 0's texture), the scales on the final result, the one constant colour; why0 and why1
+ * what each draws approximately. validate's and the env_exact hook's. */
+typedef struct { uint32_t tb0, tc0, tb1, tc1, colour; int blend_two, why0, why1; } sstages;
+
+static void stages(int on0, int on1, const dgl_texenv *e0, const dgl_texenv *e1, int fam0, int fam1, sstages *s)
+{
+    const int k0 = on0 && uses_const(e0, fam0), k1 = on1 && uses_const(e1, fam1);
+    const dgl_texenv *ce = k1 && !k0 ? e1 : e0;
+    int cs = 0, as = 0;
+    /* GL_BLEND on unit 0 alone: Mesa's two stages (unit 1's stage multiplies by unit 0's texel: mod2 3) */
+    s->blend_two = on0 && !on1 && e0->mode == GL_BLEND && fam0 != FAM_ALPHA;
+    s->why0 = stage_words(0, on0, e0, fam0, &s->tb0, &s->tc0);
+    s->why1 = stage_words(1, on1, e1, fam1, &s->tb1, &s->tc1);
+    if (on0 && e0->mode == GL_BLEND && fam0 != FAM_ALPHA) {
+        if (s->blend_two) {
+            /* C = Cf (1 - Ct) + Cc Ct: stage 0 Cf x (1 - Ct) (arg1 inverted), stage 1 Cc x Ct + that; A = Af At */
+            s->tb0 = TB_A1(S1_TEX) | TB_A2(S2_DIFF) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(S2_DIFF) | TB_AMOD2(0);
+            s->tc0 = TC_A1INV;
+            s->tb1 = TB_A1(S1_CONST) | TB_MOD2(3) | TB_A2(S2_PREV) | TB_ADD_A2 | TB_AA1(S1_PREV) | TB_AMOD2(2);
+            s->tc1 = 0;
+        } else {
+            /* (unit 1 taken: one stage, Cf (1 - Ct), exact with a black environment colour: GLQuake's) */
+            s->tb0 = TB_A1(S1_TEX) | TB_A2(S2_DIFF) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(S2_DIFF) | TB_AMOD2(0);
+            s->tc0 = TC_A1INV;
+            if (e0->color[0] != 0 || e0->color[1] != 0 || e0->color[2] != 0)
+                s->why0 = SX_BLEND_COLOUR;
+        }
+        if (fam0 == FAM_INTENSITY) {    /* (A = Af (1 - It) + Ac It: stage 0's alpha the lerp by the texel's) */
+            s->tb0 = (s->tb0 & ~(TB_AA1(3) | TB_AA2(7) | TB_AMOD2(3))) | TB_AA1(S1_CONST) | TB_AA2(S2_DIFF) |
+                     TB_ABLEND | TB_AADD_A2;
+            s->tc0 |= TC_ABLENDSEL(0);
+        }
+    }
+    if (on1 && e1->mode == GL_BLEND && fam1 != FAM_ALPHA) {
+        /* Cp (1 - Ct) + Cc Ct, A = Ap At: one stage, exact with a black environment colour (GLQuake's lightmaps;
+         * Mesa's "hack for GLQuake"); an intensity texture's alpha the lerp, Ap (1 - It) + Ac It */
+        s->tb1 = TB_A1(S1_TEX) | TB_A2(S2_PREV) | TB_MOD2(0) |
+                 (fam1 == FAM_INTENSITY ? TB_AA1(S1_CONST) | TB_AA2(S2_PREV) | TB_ABLEND | TB_AADD_A2
+                                        : TB_AA1(S1_TEX) | TB_AA2(S2_PREV) | TB_AMOD2(0));
+        s->tc1 = TC_A1INV | (fam1 == FAM_INTENSITY ? TC_ABLENDSEL(0) : 0u);
+        if (e1->color[0] != 0 || e1->color[1] != 0 || e1->color[2] != 0)
+            s->why1 = SX_BLEND_COLOUR;
+    }
+    if (!on1 && !s->blend_two)
+        s->tb1 = SAVAGE_TBC_NOTEXMAP1;
+    if (!on0 && !s->blend_two)
+        s->tb0 = SAVAGE_TBC_NOTEXMAP;
+    /* GL_COMBINE_ARB's scales: the last stage's on the final colour (TexBlendCtrl0) and alpha (1); unit 0's under
+     * unit 1 scales the final result too (exact only where nothing after it clamps or doesn't pass it on: said) */
+    if (on0 && e0->mode == GL_COMBINE_ARB)
+        cs += shift_of(e0->rgb_scale), as += shift_of(e0->alpha_scale);
+    if (on1 && e1->mode == GL_COMBINE_ARB)
+        cs += shift_of(e1->rgb_scale), as += shift_of(e1->alpha_scale);
+    if (on0 && on1 && e0->mode == GL_COMBINE_ARB && (shift_of(e0->rgb_scale) || shift_of(e0->alpha_scale)) &&
+        !s->why0)
+        s->why0 = SX_SCALE0;
+    s->tb0 = (s->tb0 & ~TB_SHIFT(3)) | TB_SHIFT(cs > 2 ? 2 : cs);
+    s->tb1 = (s->tb1 & ~TB_SHIFT(3)) | TB_SHIFT(as > 2 ? 2 : as);
+    /* (one constant for both stages: unit 0's when both read one) */
+    s->colour = ub(ce->color[3]) << 24 | ub(ce->color[0]) << 16 | ub(ce->color[1]) << 8 | ub(ce->color[2]);
+    if (k0 && k1 && memcmp(e0->color, e1->color, sizeof e0->color) && !s->why1)
+        s->why1 = SX_CONST2;
+}
+
+/* What the stages draw approximately, each thing said once (out of line and cold: validate's rare path) */
+static DGL_COLD void env_warn(int why0, int why1)
+{
+    if (why0)
+        warn_once(W_ENV + why0, sx_why[why0]);
+    if (why1)
+        warn_once(W_ENV + why1, sx_why[why1]);
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): GL unit `unit`'s environment as validate would draw it now, on
+ * the hardware unit it would take (GL's unit 1 alone: unit 0), with what the other unit's stage does to it. */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t0 = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
+    const dgl_texture *t1 = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
+    sstages s;
+    if (unit ? !t1 : !t0) {                     /* (asked of a unit off: as if on) */
+        if (unit)
+            t1 = dgl_unit_texture(1);
+        else
+            t0 = dgl_unit_texture(0);
+    }
+    if (unit && !t0) {                          /* (unit 1 alone: hardware unit 0's) */
+        stages(1, 0, dgl_tex_env(1), dgl_tex_env(1), family_of(t1), FAM_RGBA, &s);
+        return s.why0 == SX_EXACT;
+    }
+    stages(1, unit || t1, dgl_tex_env(0), dgl_tex_env(1), family_of(t0), family_of(t1), &s);
+    return (unit ? s.why1 : s.why0) == SX_EXACT;
 }
 
 static stex *cur_x0, *cur_x1;
@@ -617,8 +757,9 @@ static void validate(void)
     dgl_texture *h0, *h1;               /* the textures in hardware units 0 and 1 */
     const dgl_texenv *e0, *e1;
     stex *x0, *x1;
-    uint32_t dlc, zb, d0, d1, desc, tb0, tb1, tc0, tc1;
-    int c[4], blend_two, at;
+    uint32_t dlc, zb, d0, d1, desc;
+    sstages st;
+    int c[4], at;
     GLenum at_func;
     GLfloat at_ref;
     if (valid_ok && t0 == valid_tex && t1 == valid_tex1 && !(t0 && (t0->dirty || t0->level[0].idx)) &&
@@ -643,85 +784,39 @@ static void validate(void)
     if (h1 && !x1)
         unit1_from = -1;
     cur_x0 = x0, cur_x1 = x1;
-    /* GL_BLEND on unit 0 alone: Mesa's two stages (unit 1's stage multiplies by unit 0's texel: mod2 3) */
-    blend_two = x0 && !x1 && e0->mode == GL_BLEND;
-    stage_words(0, x0, e0, &tb0, &tc0);
-    stage_words(1, x1, e1, &tb1, &tc1);
-    if (x0 && e0->mode == GL_BLEND) {
-        if (blend_two) {
-            /* C = Cf (1 - Ct) + Cc Ct: stage 0 Cf x (1 - Ct) (arg1 inverted), stage 1 Cc x Ct + that; A = Af At */
-            tb0 = TB_A1(S1_TEX) | TB_A2(S2_DIFF) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(S2_DIFF) | TB_AMOD2(0);
-            tc0 = TC_A1INV;
-            tb1 = TB_A1(S1_CONST) | TB_MOD2(3) | TB_A2(S2_PREV) | TB_ADD_A2 | TB_AA1(S1_PREV) | TB_AMOD2(2);
-            tc1 = 0;
-        } else {
-            /* (unit 1 taken: one stage, Cf (1 - Ct), exact with a black environment colour: GLQuake's) */
-            tb0 = TB_A1(S1_TEX) | TB_A2(S2_DIFF) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(S2_DIFF) | TB_AMOD2(0);
-            tc0 = TC_A1INV;
-            if (e0->color[0] != 0 || e0->color[1] != 0 || e0->color[2] != 0)
-                warn_once(10, "GL_BLEND with two textures: drawn as with a black environment colour");
-        }
-    }
-    if (x1 && e1->mode == GL_BLEND) {
-        /* Cp (1 - Ct) + Cc Ct, A = Ap At: one stage, exact with a black environment colour (GLQuake's lightmaps;
-         * Mesa's "hack for GLQuake") */
-        tb1 = TB_A1(S1_TEX) | TB_A2(S2_PREV) | TB_MOD2(0) | TB_AA1(S1_TEX) | TB_AA2(S2_PREV) | TB_AMOD2(0);
-        tc1 = TC_A1INV;
-        if (e1->color[0] != 0 || e1->color[1] != 0 || e1->color[2] != 0)
-            warn_once(10, "GL_BLEND on unit 1: drawn as with a black environment colour");
-    }
+    stages(x0 != NULL, x1 != NULL, e0, e1, family_of(h0), family_of(h1), &st);
+    if (__builtin_expect(st.why0 | st.why1, 0))
+        env_warn(st.why0, st.why1);
     {   /* the units' registers */
         uint32_t ctrl0 = SAVAGE_TEXCTRL_OFF, ctrl1 = SAVAGE_TEXCTRL_OFF;
         desc = 3u << 29;
         if (x0) {
             const int u = unit0_from;
-            ctrl0 = unit_ctrl(h0, x0, u) | tc0;
+            ctrl0 = unit_ctrl(h0, x0, u) | st.tc0;
             desc |= (uint32_t)x0->lw | (uint32_t)x0->lh << 4 | x0->tft << 8 | 1u << 25;
             SAVAGE_3D(SAVAGE_R_TEXADDR0) = x0->off | 2u;
             shift_s = h0->wrap_s == GL_REPEAT, shift_t = h0->wrap_t == GL_REPEAT;
         } else
             shift_s = shift_t = 0;
         if (x1) {
-            ctrl1 = unit_ctrl(h1, x1, 1) | tc1;
+            ctrl1 = unit_ctrl(h1, x1, 1) | st.tc1;
             desc |= ((uint32_t)x1->lw | (uint32_t)x1->lh << 4 | x1->tft << 8) << 12 | 1u << 26 | 1u << 24;
             SAVAGE_3D(SAVAGE_R_TEXADDR1) = x1->off | 2u;
             shift_s1 = h1->wrap_s == GL_REPEAT, shift_t1 = h1->wrap_t == GL_REPEAT;
         } else {
             shift_s1 = shift_t1 = 0;
-            if (blend_two) {            /* (unit 1's stage on, its unit reading unit 0's texture: Mesa's) */
+            if (st.blend_two) {         /* (unit 1's stage on, its unit reading unit 0's texture: Mesa's) */
                 ctrl1 = (ctrl0 & 0x000FFFFFu) | TC_XPR;
                 desc |= (desc & 0xFFFu) << 12 | 1u << 26 | 1u << 24;
                 SAVAGE_3D(SAVAGE_R_TEXADDR1) = x0->off | 2u;
-            } else
-                tb1 = SAVAGE_TBC_NOTEXMAP1;
-        }
-        if (!x0 && !blend_two)
-            tb0 = SAVAGE_TBC_NOTEXMAP;
-        {   /* GL_COMBINE_ARB's scales: the last stage's on the final colour (TexBlendCtrl0) and alpha (1); a scale on
-             * unit 0 under unit 1 scales the final result too (exact where unit 1 is linear in the previous) */
-            int cs = 0, as = 0;
-            if (x0 && e0->mode == GL_COMBINE_ARB)
-                cs += shift_of(e0->rgb_scale), as += shift_of(e0->alpha_scale);
-            if (x1 && e1->mode == GL_COMBINE_ARB)
-                cs += shift_of(e1->rgb_scale), as += shift_of(e1->alpha_scale);
-            if (x0 && x1 && e0->mode == GL_COMBINE_ARB && e1->mode == GL_COMBINE_ARB &&
-                (shift_of(e0->rgb_scale) || shift_of(e0->alpha_scale)))
-                warn_once(8, "a scale on unit 0 under unit 1: applied to the final result");
-            tb0 = (tb0 & ~TB_SHIFT(3)) | TB_SHIFT(cs > 2 ? 2 : cs);
-            tb1 = (tb1 & ~TB_SHIFT(3)) | TB_SHIFT(as > 2 ? 2 : as);
+            }
         }
         SAVAGE_3D(SAVAGE_R_TEXCTRL0) = ctrl0;
         SAVAGE_3D(SAVAGE_R_TEXCTRL1) = ctrl1;
-        SAVAGE_3D(SAVAGE_R_TEXBLEND0) = tb0;
-        SAVAGE_3D(SAVAGE_R_TEXBLEND1) = tb1;
+        SAVAGE_3D(SAVAGE_R_TEXBLEND0) = st.tb0;
+        SAVAGE_3D(SAVAGE_R_TEXBLEND1) = st.tb1;
         SAVAGE_3D(SAVAGE_R_TEXDESCR) = desc;
-        {   /* (one constant for both stages: unit 0's when both read one) */
-            const dgl_texenv *ce = x1 && uses_const(e1) && !(x0 && uses_const(e0)) ? e1 : e0;
-            if (x0 && x1 && uses_const(e0) && uses_const(e1) && memcmp(e0->color, e1->color, sizeof e0->color))
-                warn_once(11, "two different texture environment colours: unit 0's for both");
-            SAVAGE_3D(SAVAGE_R_TEXBLENDCOLOR) = ub(ce->color[3]) << 24 | ub(ce->color[0]) << 16 |
-                                                ub(ce->color[1]) << 8 | ub(ce->color[2]);
-        }
+        SAVAGE_3D(SAVAGE_R_TEXBLENDCOLOR) = st.colour;
     }
     /* Blending, writes, the alpha test's Z, flushes */
     dlc = SAVAGE_DLC_FLUSH_DEST | SAVAGE_DLC_FLUSH_Z;
@@ -789,7 +884,7 @@ static void validate(void)
     SAVAGE_3D(SAVAGE_R_FOGCTRL) = fogging ? 1u << 28 | 1u << 29 | ub(dgl_gl.fog_color[0]) << 16 |
                                             ub(dgl_gl.fog_color[1]) << 8 | ub(dgl_gl.fog_color[2]) : 0u;
     skip_now = (fogging ? 0u : SAVAGE_SKIP_C1) | (x0 ? 0u : SAVAGE_SKIP_ST0) | (x1 ? 0u : SAVAGE_SKIP_ST1);
-    if (blend_two)
+    if (st.blend_two)
         skip_now &= ~SAVAGE_SKIP_ST1;   /* (unit 1 reads unit 0's texture at unit 0's coordinates) */
     savage_3d_skip(skip_now);
     dgl_gl.dirty &= ~(DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG | DGL_DIRTY_CLIP);
@@ -1228,6 +1323,7 @@ static void stats(dgl_be_stats *s)
 
 const dgl_backend dgl_savage_backend = {
     .name = "savage",
+    .env_exact = env_exact,
     .dev = &rg_savage_device,
     .caps = caps,
     .install = install,
