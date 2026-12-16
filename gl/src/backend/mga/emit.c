@@ -1995,9 +1995,11 @@ void dgl_mga_clear(GLbitfield mask)
  * DGL_COMBINER=1, or an environment TEXCTL's modulate and replace can't do: dgl_env_needs_combiner): exact where
  * dgl_stage_word makes its stage word, else GL_MODULATE (stage_word above says so): GL_INTERPOLATE_ARB,
  * GL_CONSTANT_ARB, two sources other than the texture, x4 on an add, GL_BLEND with a colour. Otherwise, and on the
- * G200 and G100 (one unit, no combiner), TEXCTL's modulate or replace draw it: GL_MODULATE, GL_REPLACE and GL_DECAL of
- * an RGB texture exact; GL_REPLACE of a GL_ALPHA texture draws its texels' white, not the fragment's colour; GL_DECAL
- * of a texture with alpha by the G200's decal blend (the G100 draws its texel); GL_BLEND as GL_MODULATE (said there).
+ * G200 and G100 (one unit, no combiner), TEXCTL's modulate or replace draw it, the alpha the modulated one or the
+ * texel's (ALPHACTRL's alphasel): GL_MODULATE exact; GL_REPLACE only of a texture with colour and alpha (an alpha
+ * texture's colour is its texels' white, an RGB or luminance texture's alpha its 1: GL takes the fragment's; 86Box's
+ * TW16 texel has alpha 255 too); GL_DECAL never (the texel's alpha, GL's the fragment's; of a texture with alpha the
+ * G200's decal blend mixes the colour right, the G100 draws the texel); GL_BLEND as GL_MODULATE (said there).
  * DGL_COLD, no constants, and last in the file: nothing of it in this file's .text, and GCC's order of the functions
  * before it as it was (one placed beside stage_word moved them), so the drawing code keeps its places. */
 DGL_COLD int dgl_mga_env_exact(int unit)
@@ -2015,11 +2017,7 @@ DGL_COLD int dgl_mga_env_exact(int unit)
                                            : dgl_gl.texture_2d1 && dgl_unit_texture(1));
     if (mga.has_dual_tex && (two || force_combiner || dgl_env_needs_combiner(env, t)))
         return dgl_stage_word(unit, e, t, &w);
-    if (env == GL_MODULATE)
-        return 1;
     if (env == GL_REPLACE)
-        return t->level[0].ifc != DGL_IF_ALPHA;
-    if (env == GL_DECAL)
-        return !dgl_env_needs_combiner(env, t) || mga.has_decalblend;
-    return 0;
+        return t->level[0].ifc != DGL_IF_ALPHA && t->level[0].ifc != DGL_IF_RGB && t->level[0].ifc != DGL_IF_LUMINANCE;
+    return env == GL_MODULATE;
 }
