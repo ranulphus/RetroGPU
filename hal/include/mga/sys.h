@@ -92,7 +92,8 @@ void     sys_delay_us(uint32_t us);
 /* The same clock in nanoseconds, 64 bits (DOS-GL's dglTimeNS: SDL's timer), and what it reads, with its rate in kHz
  * (the DJGPP port: "tsc", the CPU's time-stamp counter measured against the PIT at sys_clock_start, "tsc (ticks)"
  * measured by the BIOS tick where the PIT jitters, or "uclock ..." with the reason: mga/tscclock.h;
- * DGL_CLOCK=uclock|tsc|ticks). The ports DOS-GL runs on: DJGPP, Linux, the host. */
+ * DGL_CLOCK=uclock|tsc|ticks). The ports DOS-GL runs on: DJGPP, Linux, the host; Open Watcom's sys_clock_name too ("tsc",
+ * or "pit ..." its timer's: hal/port/ow_dos4g.c), not sys_time_ns. */
 uint64_t sys_time_ns(void);
 const char *sys_clock_name(uint32_t *khz);
 /* The clock's counter measured now, once (the DJGPP port: its rate, 110 ms to 2.4 s; the others' clocks need no
@@ -100,6 +101,12 @@ const char *sys_clock_name(uint32_t *khz);
  * then, and in a program that never asks, the clock is uclock()'s: a reading never measures, as a program's first
  * may be inside a lock nothing may hold up (GLOS's GPU lock: its watchdog ends the app after 500 ms). */
 void sys_clock_start(void);
+/* The Open Watcom port's clock (Glide's MGAGLIDE clock=, set before sys_clock_start; DOS-GL's DJGPP port reads
+ * DGL_CLOCK): SYS_CLOCK_AUTO the TSC where there is one, else the PC's timer (mga/pitclock.h); SYS_CLOCK_PIT the timer;
+ * SYS_CLOCK_TSC the TSC, not watched; SYS_CLOCK_TICKS the TSC measured by the BIOS tick alone; SYS_CLOCK_BIOS the BIOS
+ * tick alone (54.9 ms steps: the port's clock before 2026-12-16). The other ports have none. */
+enum { SYS_CLOCK_AUTO, SYS_CLOCK_PIT, SYS_CLOCK_TSC, SYS_CLOCK_TICKS, SYS_CLOCK_BIOS };
+extern int sys_clock_how;
 /* Set by a layer holding such a lock (DOS-GL: GLOS's GPU lock in use, rg_lock): while it returns nonzero neither
  * sys_clock_start nor the port's watch measures. */
 extern int (*sys_clock_busy)(void);
@@ -107,7 +114,8 @@ extern int (*sys_clock_busy)(void);
  * outside such a lock (the DJGPP port's watch: the TSC measured again, kept, or taken back from a uclock() that
  * stopped; sys_clock_name says which). */
 extern void (*sys_clock_changed)(void);
-extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock) */
+extern uint32_t sys_time_backs; /* times the port's clock read behind its last reading and was held (DJGPP's uclock,
+                                   Open Watcom's timer: IRQ 0 late after the count wrapped) */
 extern uint32_t sys_time_held;  /* nonzero while it is held (the last reading): times read then are behind */
 
 /* Fault and exit hooks. The fault hook runs for divide error, invalid

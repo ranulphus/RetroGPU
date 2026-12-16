@@ -103,6 +103,7 @@ uint64_t sys_time_ns(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
+int sys_clock_how;                      /* (Glide's clock setting: the Open Watcom port's alone) */
 int (*sys_clock_busy)(void);             /* (nothing to measure here) */
 void (*sys_clock_changed)(void);        /* (nor anything to tell) */
 void sys_clock_start(void) {}

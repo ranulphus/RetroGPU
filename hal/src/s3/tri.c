@@ -73,13 +73,20 @@ static uint32_t fog_rgb;
 
 static const int texel_bytes[3] = { 4, 2, 2 };  /* ARGB8888, ARGB4444, ARGB1555 */
 
+/* The FIFO's room for n writes. The clock only once there is a wait: four of these a triangle, and without a TSC (the
+ * 486s) a clock reading is the PC's timer, four port accesses, each a trap in a GLOS machine (Glide's GTA replay read
+ * the clock 914 times a frame here, of its 1,427 a frame, when every call read it; once there was a wait, none: the
+ * FIFO had room, 2026-12-16). */
 static void fifo_wait(int n)
 {
     int po = PROF_SWITCH(PROF_FIFO);            /* (the profiling builds': time waiting for the engine's room) */
-    uint32_t t0 = sys_time_us();
-    while ((int)((RD(VIRGE_SUBSYS_STAT) >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK) < n &&
-           sys_time_us() - t0 < 200000)
-        ;
+    uint32_t t0;
+    if ((int)((RD(VIRGE_SUBSYS_STAT) >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK) < n) {
+        t0 = sys_time_us();
+        while ((int)((RD(VIRGE_SUBSYS_STAT) >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK) < n &&
+               sys_time_us() - t0 < 200000)
+            ;
+    }
     PROF_BACK(po);
 }
 

@@ -3,6 +3,7 @@
  *     SET MGAGLIDE=log=3 exit_after=600 snap=60,300 trace=1
  * Later sources override earlier ones; every option is logged. */
 #include "dll/config.h"
+#include "mga/sys.h"
 #include "rt/rt.h"
 #include <string.h>
 
@@ -54,6 +55,17 @@ static void set_opt(const char *key, const char *val)
     else if (!strcmp(key, "savage_dma")) mg_config.savage_dma = to_int(val);
     else if (!strcmp(key, "savage_kick")) mg_config.savage_kick = to_int(val);
     else if (!strcmp(key, "wc")) mg_config.wc = to_int(val);
+    else if (!strcmp(key, "clock")) {
+        if (!strcmp(val, "auto")) mg_config.clock = SYS_CLOCK_AUTO;
+        else if (!strcmp(val, "pit")) mg_config.clock = SYS_CLOCK_PIT;
+        else if (!strcmp(val, "tsc")) mg_config.clock = SYS_CLOCK_TSC;
+        else if (!strcmp(val, "ticks")) mg_config.clock = SYS_CLOCK_TICKS;
+        else if (!strcmp(val, "bios")) mg_config.clock = SYS_CLOCK_BIOS;
+        else {
+            mg_log(MG_LOG_WARN, "config: clock=%s: auto, pit, tsc, ticks or bios", val);
+            return;
+        }
+    }
     else if (!strcmp(key, "pm2_mclk")) mg_config.pm2_mclk = to_int(val);
     else if (!strcmp(key, "pm2_pitch")) mg_config.pm2_pitch = to_int(val);
     else if (!strcmp(key, "lfb_read")) mg_config.lfb_read = to_int(val);
