@@ -1451,3 +1451,165 @@ the ring (`DGL_RADEON_VAREA=0`: 18 locks). Glide asks for no area and was unaffe
 - **Plain DOS** (no Radeon in 86Box: by construction and `test_vds`): without a memory manager nothing changes (no
   VDS: linear addresses, no locks); under EMM386 or QEMM conventional memory is normally mapped as it is (contiguous),
   so the block takes one 8103h lock where it took one a page, and the other ways remain where it isn't.
+
+## The attach (GLOS's desktop through its loadable radeon module, 2026-12-17)
+
+GLOS's desktop draws through a family's 2D engine, the family's code a loadable kernel module (GLOS's
+`docs/v1/desktop-2d-plan.md` and `loadable-drivers-plan.md`, K5): GLOS sets the mode, the module's start says by PCI
+ids whether the card is its family's, and its attach puts the engine on GLOS's screen. The ViRGE's was the first
+(docs/s3.md, "The attach"), the Permedia 2's the second (docs/3dlabs.md); the Radeon's is the third, for every chip the
+layer drives (R100: RV100, RV200, M7; R200: RV280; R300: RV350, RV370, RV380; R400: RV410; R500: RV530), proven on
+t42pro's Mobility 9600 (RV350), the rest by review.
+
+- **The API** (`hal/include/rg/radeon_dev.h`, `hal/src/rg/radeon_attach.c`): `const rg_device *rg_radeon_attach(const
+  rg_attach *a)`, `void rg_radeon_detach(void)`, `int rg_radeon_pci_match(unsigned vendor, unsigned device)` (1002 and
+  every ID of `radeon.h`'s `RADEON_CHIP_LIST`, by ids alone: not the cards' second functions, 4E70 and the like) and
+  `const char *rg_radeon_attach_why(void)`, as the s3's. Beside them the surface rule, `int rg_radeon_pitch_ok(uint32_t
+  pitch_bytes, uint32_t bpp)` and `uint32_t rg_radeon_pitch_bytes(uint32_t width, uint32_t bpp)` (the smallest pitch of
+  the rule holding `width` pixels), and `void rg_radeon_attach_skips(uint32_t *calls, uint32_t *targets)` (below).
+- **What it does:** no BIOS, no mode set, no PCI configuration written, no VGA register, no PLL (the RV100's 5 ms after
+  each PLL access never arises), no reset (GLOS's settle, `rg/settle.h`, owns those: a write into a full FIFO holds the
+  PCI bus). The card is the Radeon whose BAR 0 holds `phys`, the nearest at or below it of the layer's chips (class
+  0300, function 0, buses 0-7), found by configuration reads; its registers (BAR 2's first 32 KB: the RV350's whole
+  register window, and every register the attach and the 2D touch lies below it) mapped through the port's
+  `sys_map_phys`; the frame buffer isn't (below). Reads only, then: the registers answering, the memory (the caller's
+  figure, else CONFIG_MEMSIZE), the screen inside the CPU's window (CONFIG_APER_SIZE) and the memory, the command
+  processor off (CP_CSQ_CNTL's mode 0: a program's ring would race the register writes), the engine idle within 100 ms
+  (RBBM_STATUS: its FIFO's 64 entries free, not active; bounded by a count of reads too). Only then is the layer the
+  attach's: MC_FB_LOCATION's start read (the R500's through MC_IND), and the 2D engine's state for the screen written
+  as `radeon_set_mode`'s second half leaves it (`chip.c`'s `engine_init`: X.org's RADEONEngineInit and -Restore)
+  without its soft reset: the R300 family's tiling, pipes and 2D cache mode, the default pitch-and-offset, host data
+  little-endian, the widest scissors, the colours, every plane written (16 writes at most into a FIFO found empty),
+  then a sync. `rg_radeon_detach` syncs, hides the cursor if its hooks showed it and unmaps (the cursor's page first:
+  GLOS's kernel takes back only its last device mapping); safe twice, and an attach detaches the one before.
+- **The chip's address space:** the 2D engine addresses memory as MC_FB_LOCATION's start plus a card offset (t42pro's
+  BIOS leaves 1FFF0000: the engine's memory at 0; athlon64's X1650 has it at C0000000). The attach takes the screen's
+  card offset as `phys` less BAR 0 and adds it to every surface's offset; `engine2d.c`'s pitch-and-offset word puts the
+  chip's address of the offset's kilobyte in it and the part below 1 KB in x, as whole pixels.
+- **The rule for every surface** (the pitch-and-offset word; the widest scissors, DEFAULT_SC_*_MAX 8191): its pitch a
+  multiple of 64 bytes, at most 255 x 64 = 16320 (`rg_radeon_pitch_ok`); its first pixel a whole pixel from the card's
+  memory's start, inside it; x (with the pixels the offset's part below 1 KB adds) plus the width, and y plus the
+  height, at most 8191; 8, 16 or 32 bits. The attach refuses a screen that breaks it. The hooks can't refuse, so a
+  target that breaks it turns the drawing hooks off until the next good one, each call skipped and counted
+  (`rg_radeon_attach_skips`; nothing drawn, never anywhere else); so is a copy whose source breaks it. A caller that
+  keeps to the rule (GLOS's rgdesk with the limits below) has none. **1400x1050's VBE pitches (2800 bytes at 16 bits,
+  5600 at 32) and 800x600x8's (800) aren't multiples of 64**: on those modes the CPU draws, unless GLOS sets a pitch of
+  the rule (VBE 4F06, or its own modes: 1408 pixels, `rg_radeon_pitch_bytes`).
+- **Depths:** 8, 16 and 32 bits, each proven on t42pro's RV350 by DTWOD and RATTACH (below). **24 is refused**, with
+  its reason: the engine's packed RGB888 draws fills partly unwritten and hangs on copies (RV1, above); X.org offers
+  none. **15 is refused** too: the engine's ARGB1555 is the layer's (`radeon_set_target`), but no run has checked it.
+- **Refused:** 24, 15 or another depth; a screen past 8191 x 8191 or x; a pitch short of the width, not a multiple of
+  64 or past 16320; no Radeon of the layer's on PCI, or none whose BAR 0 holds the screen; the first pixel not a whole
+  pixel from the memory's start; memory decoding off or no register BAR; the registers' mapping refused or reading all
+  ones; the screen past the CPU's window or the memory; the command processor on; the engine busy for 100 ms, or not
+  idle after its state. Each with its reason (`rg_radeon_attach_why`), each leaving nothing mapped.
+- **The device it gives:** `target`, `clip`, `fill`, `copy`, `copy_from`, `image`, `mono`, `cursor_load`,
+  `cursor_colours`, `cursor_show`, `cursor_move`, `idle`, `sync`, `caps`, `info`, `surface` (the screen as
+  `RG_SURF_FRONT`); the rest NULL. Offsets count from `phys`, as the s3's. **Flags: `RG_DEV_IMAGE_SCREEN_ONLY`** (4u,
+  new in `rg/device.h`): images are the CPU's, as the layer's `radeon_image` (the engine idle, the rows written, the
+  write-combining buffers out, the last dword read back, the destination cache flushed), through the caller's mapping
+  of the screen (`rg_attach.fb`, its pitch x height bytes: GLOS maps no more, and its kernel has 40 MB of device
+  mappings for everything); an image into any other surface draws nothing, counted. GLOS's rgdesk gives the device only
+  surfaces inside the screen, so it never meets the gap. The engine is waited for before an image only when it was
+  given work since the last wait, and the flush after the CPU's writes waits for the next engine work or sync (GLOS's
+  `gfx_image` sends a row of 256 pixels at a time). Transparent mono is the engine's MONO_FG_LA, byte-exact in DTWOD
+  on every family since RD1: no `RG_DEV_NO_MONO_TRANSPARENT`. A picture wider than the layer's 2048 goes in strips.
+- **Copies between two surfaces that overlap** (two of one screen, as GLOS's windows are: the layer's `copy_from`
+  copies left to right and top down, right only for two surfaces apart): the attach puts the two rectangles in one
+  frame of their pitch, its rows starting at the one's first column or the other's (whichever holds both rectangles'
+  rows whole and doesn't start before the memory), and copies within it, the layer then choosing the direction. Two
+  rectangles whose rows no frame holds (interleaved: not two of one screen) are skipped and counted. t42pro found the
+  frame's first form wrong: the screen onto itself with the destination in the memory's first row and the source to
+  its right needs the destination's columns (RATTACH seed=7, `copy-from screen 556,66 -> 470,-7`).
+- **The cursor** (64x64, 2 bits a pixel; colours 0xRRGGBB; moved by its top left corner, up to 63 pixels off the top
+  or the left): the CRTC's on R100 to R400 (`cursor.c`'s sequences: the AND and XOR masks 8 bytes each a row, CUR_OFFSET
+  the image's card offset and 16 bytes a row more for each row cut off the top, CUR_CLR0/1, CRTC_GEN_CNTL's CUR_EN),
+  its 1 KB image at the caller's offset (1 KB aligned, inside the CPU's window, outside the screen); AVIVO's D1 cursor
+  on the R500 (by review only: a 64x64 ARGB image at the top of the CPU's window, 16 KB, which GLOS's vramres already
+  keeps off its lending; the caller's offset unused; its registers written directly, so the detach hides it even with
+  the engine dead). The attach maps the image's page (4 KB, or 16 KB) through the port, keeps it until a load
+  elsewhere or the detach, and writes the image through it. `cursor.c` itself isn't in the module (its image goes
+  through `radeon.fb`, which the attach doesn't map).
+- **The module** (`make kmod-radeon`, `build/kmod/radeon.o`): `hal/src/rg/radeon_attach.c` and the layer's `chip.c`
+  and `engine2d.c`, with `hal/src/radeon/nocp.c` in place of `cp.c` and `tri.c` (the command processor never running,
+  no 3D drawn: DOS memory, VDS, the GART, the microcode and FPU code stay out), each with GLOS's kernel flags, combined
+  with `ld -m elf_i386 -r -S`. 21,601 bytes of code, 5,505 of read-only data, 12 of data, 1,632 of bss (28.1 KB);
+  R_386_32 and R_386_PC32 relocations alone. Its undefined names: `memcmp memcpy memset sys_delay_us sys_dos_alloc
+  sys_inb sys_inl sys_map_phys sys_outl sys_real_ptr sys_rm_int sys_time_us sys_unmap_phys sys_wc_fb`, every one in
+  GLOS's K5 `kernel/kexports.list` (the BIOS's and the frame buffer's are `chip.c`'s find, map and mode code, which the
+  attach never calls). Two of the layer's paths are left out of GLOS's builds (`MGA_GLOS`): `chip.c`'s TSC timing of
+  the R500's mode 3 (a 64-bit division, libgcc's `__udivdi3`, which modules can't have) and `engine2d.c`'s R200 ring
+  path for mono (the command processor's, and its 16 KB packet buffer). DOS-GL's and Glide's objects are unchanged:
+  `chip.o` and `engine2d.o` compile byte for byte as before. The host tier builds the module.
+- **Host:** `test_radeon_attach` (the PCI ids, the pitch rule, every refusal and that each leaves nothing mapped and
+  writes no PCI configuration; a model of the 2D engine's fills, copies in DP_CNTL's direction and MONO_FG_LA host
+  data, the pitch-and-offset words read back through MC_FB_LOCATION, and of the card's memory, which is also the
+  caller's mapping; the drawing through the hooks alone at 8, 16 and 32 bits with the screen at the memory's start and
+  192 KB + 256 bytes in, MC_FB_LOCATION at 0 and at 20000000, the RV100's and the R500's (MC_IND's C0000000) against
+  `sw2d.c`, a window inside the screen for overlapping copies, the screen onto itself from its corners and t42pro's
+  first-row case, a picture wider than 2048, targets the engine can't address and images off the screen skipped and
+  counted, the program's state the attach must set (a write mask, small scissors, big-endian host data), the legacy and
+  AVIVO cursors, the detach). `RA_SEED=N` runs another sequence, `RA_EACH=1` names the first operation that differs.
+- **RATTACH** (`tests/radeon/dtwod.c` built with `DTWOD_ATTACH`, as VATTACH is VTWOD; GLOS's window mark, so it runs in
+  the system VM): the mode set as GLOS sets one (the BIOS's VBE mode and nothing of the layer's), the engine's 2D state
+  then left as a program might leave it (DP_WRITE_MASK 00FF00FF, the default scissor at 100,100, the scissors at
+  5,5-50,50, host data big-endian, the pitch-and-offsets elsewhere, the R300 2D cache not flushing itself), the test's
+  register mapping let go, the screen attached by its address, pitch and depth alone, DTWOD's cases through the hooks
+  alone against `sw2d.c` with a window inside the screen at its pitch (overlapping copies both ways) and a picture
+  2100 wide; images into the surfaces off the screen counted as the device's to skip (a skip it wasn't owed is named
+  at once, `RATTACH-OP`); then a target of a 600-pixel pitch and an image off the screen (skipped, counted, nothing
+  drawn), at 16 bits the cursor's hooks (CUR_OFFSET, the position and offset registers, CRTC_GEN_CNTL, the colours and
+  the image's 1 KB read back, then moved off the top left), and the detach (idle, unmapped, the cursor hidden). At 32
+  bits the screen is 192 KB and 256 bytes in (`phys` E0030100: the offset's part below 1 KB in x). First, ten screens it
+  must refuse. `RATTACH [8] [16] [32] [ops=N] [seed=N] [each] [base=MB] [size=WxH]`.
+- **Found on the card:** DP_WRITE_MASK reads back 0 on the RV350 whatever was written, and DP_DATATYPE's host
+  byte-order bit doesn't read back (its low bits follow the GMC's datatype): RATTACH's first run took them for unset.
+  They are checked by the drawing instead (a write mask or big-endian host data left would spoil fills and mono).
+  And GLOS's DPMI maps a physical range at one linear address however often it's asked: the attach's map of the
+  cursor's page was the test's frame buffer mapping again, and its unmap took the whole of it (the next depth's first
+  write faulted at E0030100). RATTACH maps its frame buffer again after the cursor's case; GLOS's kernel
+  (`mm_dev_map`) gives each mapping its own addresses, so the module doesn't meet it.
+
+**On t42pro (the Mobility 9600, 1002:4E50, GLOS API 2.35, `--direct`, 2026-12-17):**
+
+| Job | Result |
+|---|---|
+| `DTWOD 8 16 32` (the layer, before the attach) | 22 of 22: every case byte-exact at 8, 16 and 32 bits |
+| `RATTACH` (first run) | the attach at every depth, then its own check failed: DP_WRITE_MASK and DP_DATATYPE's byte order read back as unset (they don't read back: below) |
+| `RATTACH` (second) | 8 and 16 bits all PASS, the cursor too; then a page fault writing the 32-bit screen (GLOS's DPMI and the cursor's mapping: below) |
+| `RATTACH seed=7 ops=1500` | 36 of 37: mixed-8 FAIL, one copy skipped that wasn't owed (`RATTACH-OP 8 bits, on screen: copy-from screen 556,66 -> 470,-7 82x104 SKIPPED`: the overlap's frame, fixed) |
+| `RATTACH` (the final build) | 37 of 37: refuse; 8, 16 and 32 bits each mode, attach, fill, copy, copy-from, mono, image, mixed, bad-target, image-off, detach; cursor-16; engine-idle |
+| `RATTACH size=1024x768` | 37 of 37 (pitches 1024, 2048 and 4096; the cursor's image at 280000) |
+| `RATTACH 16 32 size=800x600` | 26 of 26 (pitches 1600 and 3200; 800x600x8's 800 isn't the rule's) |
+| `RATTACH seed=7 ops=1500` | 37 of 37 |
+| `RATTACH seed=3 ops=1500 size=1024x768` | 37 of 37 |
+
+Each run: the 2D state as a program might leave it before every attach (DP_WRITE_MASK 00FF00FF, the default scissor at
+100,100, big-endian host data) and the attach's own set fixing it (the cases byte-exact); CP_CSQ_CNTL 0 and
+RBBM_STATUS 00000140 (idle) at every attach and after every detach; MC_FB_LOCATION's start 0; the images into the
+surfaces off the screen each skipped and counted as owed (8 to 73 a mixed case); the cursor's registers and image
+read back exactly (CUR_OFFSET the image's card offset, 21 rows on, 16 bytes each, after a move to -10,-20; CUR_EN
+clear after every detach). Logs: `out/bench/t42pro/{dtwod,rattach*}-*/`, kept in
+`~/bench-archive/t42pro/rattach-2026-12-17/`.
+
+- **What GLOS's glue needs** (its `kernel/gfx/radeon_kmod.c`, the s3's twin; `GFX_KMODS += radeon:N` and
+  `KMOD_RADEON_SRCS` as this Makefile's, built with `-DMGA_GLOS=1`): start by `rg_radeon_pci_match` over class 03
+  cards; attach copying `gfx_attach` across field for field (bpp 8, 16 or 32 attach; 15 and 24 are refused with a
+  reason; vram_bytes 0 is fine); detach. Its `gfx_mod` limits: **align 1024** (rgdesk then moves each surface's start
+  back to its kilobyte, so the engine's x is rgdesk's x and coord_max holds), **pitch_mult 64, pitch_max 16320,
+  coord_max 8191**. The screen's own pitch must be a multiple of 64 bytes (`rg_radeon_pitch_bytes` for GLOS's own
+  modes; 1400x1050 by VBE isn't). The cursor: 1 KB of the card's memory outside the screen, 1 KB aligned and inside
+  the CPU's window (R100 to R400), the offset counted from the screen's first pixel; the R500's needs nothing (vramres
+  keeps its place). A `sync` of -1 means the engine stopped (`radeon_dead`: every later hook draws nothing): rgdesk
+  should detach and let the CPU draw until the next mode set (the settle resets the engine). Per family: nothing for
+  the R100s (no PLL is touched); the R300 and R400 the same; the R500's display is AVIVO (the cursor is D1's) and its
+  memory map MC_IND's (index 4, the RV530's: the only R500s the layer knows).
+- **What a watched desktop session needs:** the owner watching GLOS's desktop drawn through the module on t42pro
+  (RATTACH reads the card's memory back, never the panel: the cursor's picture and the display start are unwatched);
+  GLOS's glue and pack entry; and, with a DOS-GL program in a window, the command processor stopped whenever the
+  desktop takes the engine back (the hooks write registers directly and the attach refuses only at its start: settle's
+  `radeon_quiet`; DOS-GL's resync, `win_radeon.c`, starts its ring again when it gets the engine back), and a detach
+  and attach again after any settle that reset the engine (the 2D state is written at the attach alone).
+- **Owed:** the R100, R200, R400 and R500 families by review only (DTWOD proves their 2D engines; the attach's state
+  and address space on them are the layer's own, but no RATTACH has run there); the R500's AVIVO cursor through the
+  hooks; 15 bits (DTWOD has no 15-bit case); the owner's watch above.

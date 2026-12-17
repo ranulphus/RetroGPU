@@ -74,7 +74,8 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 -include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
 .PHONY: hal-kernel-check
 
-# GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md and docs/3dlabs.md, "The attach"):
+# GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md, docs/3dlabs.md and docs/radeon.md,
+# "The attach"):
 # a family's attach and its layer's 2D files (no 3D: FPU code; no mode code: GLOS sets its modes itself), built as GLOS
 # builds a module (its Makefile's KCFLAGS, -DMGA_GLOS=1 as its HAL rule has, -fno-common; ld -r -S) against its kernel's
 # headers (GLOS: its checkout), into build/kmod/<family>.o. `make kmod-<family>` also says its size and what it needs of
@@ -87,10 +88,14 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 #   DMA refused in the kernel: VDS refuses, the FIFO's writes instead), width.c, engine2d.c and cursor.c.
 #   3dlabs-modes: the same with the layer's mode code (mode.c, mclk.c): GLOS's own modes on the Permedia 2, whose BIOS
 #   has no linear mode (pm2_own_set; docs/3dlabs.md, "The attach"), should GLOS take them from the module.
+#   radeon: the attach (hal/src/rg/radeon_attach.c) and the Radeon layer's chip.c and engine2d.c, with nocp.c in place
+#   of cp.c and tri.c (the command processor never running, no 3D: DOS memory, VDS, the GART and FPU code stay out;
+#   docs/radeon.md, "The attach"). Not cursor.c: the attach's cursor writes its image through its own small mapping.
 KMOD_EXPORTS_LIST ?= $(GLOS)/kernel/kexports.list
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
 KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
                     hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
+KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
 KMOD_KERNEL_EXPORTS := memcpy memset memcmp memmove strlen strcmp strncmp strncpy snprintf hal_div64 hal_timing_dmt \
                        vds_present vds_lock vds_unlock vds_lock_pages vds_unlock_pages vds_lock_life vds_exit
 KMOD_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
@@ -111,8 +116,11 @@ KMOD_3DLABS_MODES_SRCS := $(KMOD_3DLABS_SRCS) hal/src/3dlabs/mode.c hal/src/3dla
 build/kmod/3dlabs-modes.o: $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.o)
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
+build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/%.o)
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.d) $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.d) \
-         build/kmod/obj/hal/port/glos.d
+         $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/%.d) build/kmod/obj/hal/port/glos.d
 # (kmod_check,FAMILY: build/kmod/FAMILY.o's size, its undefined names, each checked against the kernel's exports)
 define kmod_check
 	@size build/kmod/$(1).o
@@ -133,7 +141,9 @@ kmod-3dlabs: build/kmod/3dlabs.o build/kmod/obj/hal/port/glos.o
 	$(call kmod_check,3dlabs)
 kmod-3dlabs-modes: build/kmod/3dlabs-modes.o build/kmod/obj/hal/port/glos.o
 	$(call kmod_check,3dlabs-modes)
-.PHONY: kmod-s3 kmod-3dlabs kmod-3dlabs-modes
+kmod-radeon: build/kmod/radeon.o build/kmod/obj/hal/port/glos.o
+	$(call kmod_check,radeon)
+.PHONY: kmod-s3 kmod-3dlabs kmod-3dlabs-modes kmod-radeon
 
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
@@ -329,7 +339,7 @@ DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
-            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
+            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE RATTACH.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -379,6 +389,9 @@ DJ_SRC_RPROBE := tests/rage/rprobe.c
 DJ_SRC_DPROBE := tests/radeon/dprobe.c
 # DTWOD (RD1: the 2D engine against sw2d.c at 8, 16 and 32 bits) and DFLIP (when the start is taken, watched).
 DJ_SRC_DTWOD := tests/radeon/dtwod.c tests/hal/sw2d.c build/djgpp/libradeon.a
+# RATTACH (docs/radeon.md, "The attach"): DTWOD's cases through the device GLOS's radeon module attaches (dtwod.c again,
+# with DTWOD_ATTACH), at 8, 16 and 32 bits.
+DJ_SRC_RATTACH := tests/radeon/dtwod.c tests/hal/sw2d.c hal/src/rg/radeon_attach.c build/djgpp/libradeon.a
 DJ_SRC_DFLIP := tests/radeon/dflip.c build/djgpp/libradeon.a
 DJ_SRC_DMEM := tests/radeon/dmem.c build/djgpp/libradeon.a
 DJ_SRC_DCOPY := tests/radeon/dcopy.c build/djgpp/libradeon.a
@@ -513,6 +526,9 @@ build/djgpp/RPROBE.EXE: tests/rage/rprobe.c
 build/djgpp/DPROBE.EXE: tests/radeon/dprobe.c
 build/djgpp/DTWOD.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libradeon.a
 build/djgpp/DTWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/RATTACH.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h hal/src/rg/radeon_attach.c \
+                         hal/include/rg/radeon_dev.h hal/include/rg/device.h build/djgpp/libradeon.a
+build/djgpp/RATTACH.EXE: DJ_CFLAGS += -Itests/hal -DDTWOD_ATTACH
 build/djgpp/DFLIP.EXE: tests/radeon/dflip.c build/djgpp/libradeon.a
 build/djgpp/DMEM.EXE: tests/radeon/dmem.c build/djgpp/libradeon.a
 build/djgpp/DCOPY.EXE: tests/radeon/dcopy.c build/djgpp/libradeon.a

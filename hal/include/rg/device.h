@@ -199,6 +199,10 @@ void rg_choose_reset(void);             /* (the unit tests': the stop forgotten)
 #define RG_DEV_BY_NAME 1u           /* chosen only when named (DGL_DEVICE): the memory device */
 /* Known gaps in a device's 2D, one flag each (callers draw those cases on the CPU): */
 #define RG_DEV_NO_MONO_TRANSPARENT 2u   /* the engine's transparent mono expansion isn't to be trusted (X.org's MONO_TRANS_BUG on the ViRGEs): callers draw clear-bit mono on the CPU */
+/* image() writes by the CPU through the caller's mapping of the attached screen (rg_attach.fb: its pitch x height
+ * bytes from phys) and draws nothing into any other surface, each such call counted (the Radeon's attach, which maps
+ * none of the card's memory itself): callers put pixels elsewhere in the card's memory their own way */
+#define RG_DEV_IMAGE_SCREEN_ONLY 4u
 
 /* A GLOS window the program presents itself (the windowed-GL plan, "the app presents its own frames", 2026-12-12; W0:
  * the hooks, not yet called on a card): at each swap the program asks GLOS for the window's visible rectangles and the

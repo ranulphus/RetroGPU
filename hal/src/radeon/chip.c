@@ -494,7 +494,9 @@ void radeon_mark_dead(uint32_t reason)
 static void mode3_timed(sys_rmregs *r)
 {
     const uint32_t t0 = sys_time_us();
-#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+    /* (not in GLOS's kernel, MGA_GLOS: the TSC's 64-bit division is libgcc's __udivdi3, which its loadable modules
+       can't have; the radeon module never sets a mode) */
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(MGA_GLOS)
     uint32_t lo, hi, lo1, hi1;
     __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
     sys_rm_int(0x10, r);

@@ -374,6 +374,7 @@ void radeon_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
     total = dwords * h;
     po = pitch_offset(t_off, t_pitch, &xa);
     settle();
+#if !defined(MGA_GLOS)  /* (GLOS's kernel has no command processor, nocp.c: nor this path's 16 KB packet) */
     if ((radeon.flags & RADEON_R200) && radeon_cp_running()) {
         /* (the R200 plan's R2-2) The R200's microcode takes no HOST_DATA register writes in type-0 packets (DTWOD's
          * colour expansion through the ring stopped the engine): CNTL_HOSTDATA_BLT packets instead, the DRM's and
@@ -416,6 +417,7 @@ void radeon_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
         (void)n, (void)total, (void)j;
         return;
     }
+#endif
     fifo_wait(6);
     eng_wr(RADEON_DP_GUI_MASTER_CNTL, master(RADEON_GMC_BRUSH_NONE | RADEON_GMC_SRC_DATATYPE_MONO_FG_LA |
                                             RADEON_GMC_BYTE_MSB_TO_LSB | RADEON_ROP3_S | RADEON_DP_SRC_SOURCE_HOST_DATA));

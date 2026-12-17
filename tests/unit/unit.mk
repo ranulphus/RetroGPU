@@ -51,6 +51,13 @@ UNIT_CFLAGS_test_pm2_attach := -Itests/hal
 build/host/tests/test_pm2_attach: hal/src/rg/3dlabs_attach.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
                                   tests/unit/pm2model.h hal/include/rg/3dlabs_dev.h hal/include/rg/device.h \
                                   hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h
+# (test_radeon_attach includes GLOS's radeon module's attach, engine2d.c and nocp.c, on a model of the 2D engine's
+# fills, copies and mono host data, a model of the card's PCI configuration and registers, against sw2d.c)
+UNIT_test_radeon_attach := tests/hal/sw2d.c
+UNIT_CFLAGS_test_radeon_attach := -Itests/hal
+build/host/tests/test_radeon_attach: hal/src/rg/radeon_attach.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c \
+                                     hal/include/rg/radeon_dev.h hal/include/rg/device.h hal/include/radeon/radeon.h \
+                                     hal/include/radeon/regs_radeon.h
 # (test_pm2_tri likewise includes fifo.c, mode.c, engine2d.c, tri.c and tex.c, on its model of the Delta's stores)
 UNIT_test_pm2_tri := hal/src/mode/timing.c hal/src/3dlabs/wait.c hal/src/3dlabs/width.c
 # (test_pm2_mclk includes mclk.c itself, on its model of Count, the memory clock's PLL, MemConfig and BootAddress)

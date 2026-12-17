@@ -107,7 +107,7 @@ loopa_pass() {
 step build-platform-glide tools/dev make -s runtime runtime-prof gltrace dostests hal-ow hal-djgpp hal-host \
                                smoke-djgpp dostests-djgpp hreplay rig v86test build/djgpp/WARPTRI.EXE build/djgpp/CLOCKMON.EXE \
                                build/djgpp/VPROBE.EXE build/djgpp/VTWOD.EXE build/djgpp/VTRI.EXE build/djgpp/VMODE24.EXE build/djgpp/VATTACH.EXE \
-                               build/djgpp/PATTACH.EXE
+                               build/djgpp/PATTACH.EXE build/djgpp/DTWOD.EXE build/djgpp/RATTACH.EXE
 step build-rg             make -s build/djgpp/RGDEV.EXE      # (on the host, as gl-build: GLOS's headers)
 step glide-checks          tools/dev make -s check-header check-exports check-clib
 step no-3dfx               python3 tools/ci/no_3dfx.py
@@ -116,13 +116,15 @@ step bench-check           make -s bench-check
 glos_inc=${GLOS:-$HOME/GLOS}; [ -d "$glos_inc/include/glos" ] || glos_inc=   # (test_glwin: GLOS's header, mounted)
 step tests-host            env ${glos_inc:+MGA_EXTRA_DIR=$glos_inc} tools/dev make -s tests-host ${glos_inc:+GLOS=$glos_inc}
 step hal-kernel-check      tools/dev make -s hal-kernel-check  # (the files GLOS's kernel builds, with its flags)
-# (GLOS's loadable s3 and 3dlabs modules' objects, built against GLOS's kernel headers with its flags: docs/s3.md and
-# docs/3dlabs.md, "The attach")
+# (GLOS's loadable s3, 3dlabs and radeon modules' objects, built against GLOS's kernel headers with its flags: docs/s3.md,
+# docs/3dlabs.md and docs/radeon.md, "The attach")
 if [ -d "${GLOS:-$HOME/GLOS}/kernel/include" ]; then
     step kmod-s3           env MGA_EXTRA_DIR="${GLOS:-$HOME/GLOS}" tools/dev make -s kmod-s3 GLOS="${GLOS:-$HOME/GLOS}"
     step kmod-3dlabs       env MGA_EXTRA_DIR="${GLOS:-$HOME/GLOS}" tools/dev make -s kmod-3dlabs kmod-3dlabs-modes \
                                GLOS="${GLOS:-$HOME/GLOS}"
-else skip kmod-s3 "no GLOS checkout at ${GLOS:-$HOME/GLOS} (GLOS)"; skip kmod-3dlabs "no GLOS checkout"; fi
+    step kmod-radeon       env MGA_EXTRA_DIR="${GLOS:-$HOME/GLOS}" tools/dev make -s kmod-radeon GLOS="${GLOS:-$HOME/GLOS}"
+else skip kmod-s3 "no GLOS checkout at ${GLOS:-$HOME/GLOS} (GLOS)"; skip kmod-3dlabs "no GLOS checkout"
+     skip kmod-radeon "no GLOS checkout"; fi
 step gl-build              make -s -C gl lib examples conform-dos
 step gl-tests-host         make -s -C gl tests-host
 step gl-layers             sh gl/tools/layers.sh
