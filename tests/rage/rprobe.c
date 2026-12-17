@@ -8,12 +8,16 @@
  * Reads only, with one exception: the PLL registers are read through CLOCK_CNTL_INDEX (an index write selects one,
  * with the write-enable bit clear), and the index the BIOS left there is put back at the end.
  *
- * Lines: RPROBE-PCI, RPROBE-AGP, RPROBE-REG, RPROBE-MEM, RPROBE-CRTC, RPROBE-PLL, RPROBE-BIOS, RPROBE-VBE,
- * RPROBE-MODE; tests "pci", "regs", "bios", "vbe". Register offsets and the memory and BIOS readings are X.org's
- * xf86-video-r128 driver's (MIT: r128_reg.h, r128_driver.c), printed raw beside each reading for R0 to confirm. */
+ * Lines: RPROBE-PCI, RPROBE-AGP, RPROBE-REG, RPROBE-MEM, RPROBE-CRTC, RPROBE-PLL, RPROBE-BIOS, RPROBE-CLK,
+ * RPROBE-CLK-REG, RPROBE-VBE, RPROBE-MODE; tests "pci", "regs", "bios", "vbe". Register offsets and the memory and
+ * BIOS readings are X.org's xf86-video-r128 driver's (MIT: r128_reg.h, r128_driver.c), printed raw beside each
+ * reading for R0 to confirm.
+ * RPROBE-CLK (the fleet session's clock reader, rage/clk.h): XCLK and the pixel clock in MHz from the PLL registers
+ * read for RPROBE-PLL, at the BIOS's reference, beside the BIOS's own XCLK. */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
+#include "rage/clk.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -97,6 +101,32 @@ static uint32_t rd_pll(int idx)
 {
     ((volatile uint8_t *)mmio)[R128_CLOCK_CNTL_INDEX] = (uint8_t)(idx & 0x3F);
     return rd(R128_CLOCK_CNTL_DATA);
+}
+
+static uint32_t plls[0x20];                    /* (RPROBE-PLL's readings, for RPROBE-CLK) */
+
+static unsigned long mhz_i(uint32_t khz) { return (unsigned long)(khz / 1000u); }
+static unsigned long mhz_f(uint32_t khz) { return (unsigned long)(khz % 1000u); }
+
+/* RPROBE-CLK: XCLK (X_MPLL_REF_FB_DIV 0x0A, XCLK_CNTL 0x0D) and the pixel clock (PPLL_REF_DIV 0x03, the PPLL_DIV the
+ * clock index selected, its bits 9:8) at the BIOS's reference (29.50 MHz when its PLL block can't be read: X.Org's
+ * default), beside the BIOS's XCLK; MCLK_CNTL (0x0F) raw. */
+static void clk_line(const uint8_t *rom, uint32_t len, uint32_t idx)
+{
+    struct r128_clk_bios b;
+    const int have = r128_clk_bios(rom, len, &b) == 0 && b.ref_10khz;
+    const uint32_t ref = have ? b.ref_10khz : 2950u, sel = (idx >> 8) & 3u;
+    const uint32_t xclk = r128_clk_xclk_khz(plls[0x0A], plls[0x0D], ref);
+    const uint32_t pclk = r128_clk_pclk_khz(plls[0x03], plls[0x04 + sel], ref);
+    hx_log("RPROBE-CLK xclk_mhz=%lu.%03lu pclk_mhz=%lu.%03lu bios_xclk_mhz=%lu.%03lu ref_mhz=%lu.%02lu ref_from=%s",
+           mhz_i(xclk), mhz_f(xclk), mhz_i(pclk), mhz_f(pclk), mhz_i(have ? b.xclk_10khz * 10u : 0u),
+           mhz_f(have ? b.xclk_10khz * 10u : 0u), (unsigned long)(ref / 100u), (unsigned long)(ref % 100u),
+           have ? "bios" : "default");
+    hx_log("RPROBE-CLK-REG x_mpll_ref_fb_div=%08lx xclk_cntl=%08lx nx=%lu m=%lu post=%u ppll_ref_div=%08lx "
+           "ppll_div_sel=%lu ppll_div=%08lx mclk_cntl=%08lx", (unsigned long)plls[0x0A], (unsigned long)plls[0x0D],
+           (unsigned long)((plls[0x0A] >> 8) & 0xFFu), (unsigned long)(plls[0x0A] & 0xFFu),
+           r128_clk_xclk_post(plls[0x0D]), (unsigned long)plls[0x03], (unsigned long)sel,
+           (unsigned long)plls[0x04 + sel], (unsigned long)plls[0x0F]);
 }
 
 static unsigned rom16(const uint8_t *rom, unsigned off) { return (unsigned)(rom[off] | (rom[off + 1] << 8)); }
@@ -191,10 +221,16 @@ int main(int argc, char **argv)
            (unsigned long)rd(R128_CRTC_PITCH));
     idx_was = rd(R128_CLOCK_CNTL_INDEX);
     {
-        char line[400];
+        /* (two lines of 16: one of 32 overran this buffer, and the log's 299 characters dropped 16-1f) */
+        char line[300];
         int len = sprintf(line, "RPROBE-PLL index_was=%08lx", (unsigned long)idx_was);
-        for (i = 0; i < 0x20; i++)
-            len += sprintf(line + len, " %02x=%08lx", i, (unsigned long)rd_pll(i));
+        for (i = 0; i < 0x20; i++) {
+            if (i == 0x10) {
+                hx_log("%s", line);
+                len = sprintf(line, "RPROBE-PLL");
+            }
+            len += sprintf(line + len, " %02x=%08lx", i, (unsigned long)(plls[i] = rd_pll(i)));
+        }
         hx_log("%s", line);
     }
     ((volatile uint8_t *)mmio)[R128_CLOCK_CNTL_INDEX] = (uint8_t)(idx_was & 0xFF);
@@ -232,6 +268,7 @@ int main(int argc, char **argv)
                    rom16(rom, pll + 0x08), rom16(rom, pll + 0x0E), rom16(rom, pll + 0x10), rom32(rom, pll + 0x12),
                    rom32(rom, pll + 0x16));
         hx_test("bios", ati, "ATI signature in the video BIOS");
+        clk_line(rom, sig ? rom[2] * 512u : 0u, idx_was);
     }
 
     /* VBE: version, names, memory, and every mode the BIOS lists. */

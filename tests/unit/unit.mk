@@ -51,6 +51,8 @@ build/host/tests/test_pm2_mclk: hal/src/3dlabs/mclk.c hal/include/3dlabs/pm2.h h
 build/host/tests/test_pm2_tri: hal/src/3dlabs/fifo.c hal/src/3dlabs/mode.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/tri.c \
                                hal/src/3dlabs/tex.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h hal/include/3dlabs/tri.h
 UNIT_test_rgdev := hal/src/rg/device.c hal/src/rg/log.c
+# (the fleet session's clock readers' arithmetic, each family's against its source's formula)
+UNIT_test_clk := hal/src/s3/clk.c hal/src/savage/clk.c hal/src/rage/clk.c hal/src/radeon/clk.c
 UNIT_test_tribuf := hal/src/rg/tribuf.c
 # (the SiS 6326 layer's 2D and cursor image against a model of its engine: the layer's registers go to the test)
 UNIT_test_sis6326 := hal/src/sis/engine2d.c hal/src/sis/queue.c hal/src/sis/cursor.c tests/hal/sw2d.c
