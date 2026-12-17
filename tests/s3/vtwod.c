@@ -7,13 +7,32 @@
  * Then, at 16 bits, the hardware cursor and the display start, read from the
  * emulated monitor (86Box's unit tester).
  *
- *   VTWOD [8] [16] [ops=N]
+ *   VTWOD [8] [16] [24] [ops=N]
  *
  * HX-TEST lines: map, mode-BPP, fill-BPP, copy-BPP, copy-from-BPP, mono-BPP,
- * image-BPP, mixed-BPP, cursor, cursor-edge, start, start-high. */
+ * image-BPP, mixed-BPP, cursor, cursor-edge, start, start-high.
+ *
+ * Built again with VTWOD_ATTACH as VATTACH (docs/s3.md, "The attach"): the attach GLOS's s3 module makes
+ * (rg_s3_attach, hal/src/rg/s3_attach.c) checked the same way. The mode set as GLOS sets one (the BIOS's, the linear
+ * window opened, nothing else: new MMIO turned off again, which the attach must turn on itself), the screen attached
+ * by its address, pitch and depth alone (the card's memory left to the attach's own measure), every drawing through
+ * the rg_device it returns (target, clip, fill, copy, copy_from, image, mono, sync), surfaces' offsets counted from
+ * the screen's first pixel; then detached, CR53 as it was before. At 15 bits too (GLOS's 555 desktops: the device's
+ * bpp 15), and at 24 as VTWOD 24 (a 24-bit screen off the 16-bit mode's where the BIOS has no 24-bit mode: an
+ * attach whose screen isn't at the card's memory's start). No cursor or display start (the attach has neither yet).
+ *
+ *   VATTACH [8] [15] [16] [24] [ops=N]       (none: all four)
+ *
+ * HX-TEST lines: map, refuse, then for each depth mode-BPP, attach-BPP, fill-BPP ... mixed-BPP, detach-BPP. */
 #include "hx.h"
 #include "sw2d.h"
 #include "s3/virge.h"
+#ifdef VTWOD_ATTACH
+#include "rg/device.h"
+#include "rg/s3_dev.h"
+#include "s3/regs_virge.h"
+#include "mga/sys.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,10 +49,73 @@ typedef struct {
 
 static uint8_t *shadow;         /* VRAM [0, used) as it should be */
 static uint32_t used;
-static int bpp, bpp_b;
+static int bpp, bpp_b;          /* the engine's and the model's depth (16 for 15-bit pixels) */
+static int bits_px;             /* the pixels' (15, 16: a 555 or 565 screen; else bpp) */
 static surface scr, s1, s2;
 static unsigned seed = 1;
 static int nops = 300;
+static unsigned mono_n, mono_clear;     /* mono pictures drawn this depth, transparent ones among them */
+static volatile uint8_t *vram;  /* the card's memory as the CPU reads it */
+
+#ifdef VTWOD_ATTACH
+static const rg_device *dev;
+static uint32_t dev_base;       /* the attached screen's offset in VRAM: the device's offsets count from it */
+static unsigned mono_skipped;   /* transparent ones left out (a device with RG_DEV_NO_MONO_TRANSPARENT) */
+
+static rg_surface rg_of(const surface *t)
+{
+    rg_surface r;
+    r.off = t->off - dev_base;
+    r.pitch_bytes = t->pitch_b;
+    r.bpp = bits_px;
+    r.width = t->w;
+    r.height = t->h;
+    return r;
+}
+#endif
+
+/* The drawing, through the layer (VTWOD) or the attached device's hooks alone (VATTACH). */
+static void d_target(const surface *t, int cx0, int cy0, int cx1, int cy1)
+{
+#ifdef VTWOD_ATTACH
+    rg_surface r = rg_of(t);
+    dev->target(&r);
+    dev->clip(cx0, cy0, cx1, cy1);
+#else
+    virge_set_target(t->off, t->pitch_b, bpp);
+    virge_set_clip(cx0, cy0, cx1, cy1);
+#endif
+}
+
+static int d_sync(uint32_t us)
+{
+#ifdef VTWOD_ATTACH
+    (void)us;
+    return dev->sync();
+#else
+    return virge_sync(us);
+#endif
+}
+
+#ifdef VTWOD_ATTACH
+#define D_FILL(x, y, w, h, v)            dev->fill(x, y, w, h, v)
+#define D_COPY(sx, sy, dx, dy, w, h)     dev->copy(sx, sy, dx, dy, w, h)
+#define D_IMAGE(x, y, w, h, px, stride)  dev->image(x, y, w, h, px, stride)
+#else
+#define D_FILL(x, y, w, h, v)            virge_fill(x, y, w, h, v)
+#define D_COPY(sx, sy, dx, dy, w, h)     virge_copy(sx, sy, dx, dy, w, h)
+#define D_IMAGE(x, y, w, h, px, stride)  virge_image(x, y, w, h, px, stride)
+#endif
+
+static void d_copy_from(const surface *from, int sx, int sy, int dx, int dy, int w, int h)
+{
+#ifdef VTWOD_ATTACH
+    rg_surface r = rg_of(from);
+    dev->copy_from(&r, sx, sy, dx, dy, w, h);
+#else
+    virge_copy_from(from->off, from->pitch_b, sx, sy, dx, dy, w, h);
+#endif
+}
 
 static unsigned rnd(unsigned n)
 {
@@ -46,13 +128,12 @@ static int rint_(int lo, int hi) { return lo + (int)rnd((unsigned)(hi - lo + 1))
 static uint32_t rpix(void)
 {
     uint32_t v = (rnd(65536) << 16) ^ rnd(65536);
-    return bpp == 16 ? v & 0xFFFF : v & 0xFF;
+    return bpp == 24 ? v & 0xFFFFFF : bits_px == 15 ? v & 0x7FFF : bpp == 16 ? v & 0xFFFF : v & 0xFF;
 }
 
 static void target(surface *t, int cx0, int cy0, int cx1, int cy1)
 {
-    virge_set_target(t->off, t->pitch_b, bpp);
-    virge_set_clip(cx0, cy0, cx1, cy1);
+    d_target(t, cx0, cy0, cx1, cy1);
     t->s.cx0 = cx0, t->s.cy0 = cy0, t->s.cx1 = cx1, t->s.cy1 = cy1;
 }
 
@@ -70,7 +151,7 @@ static int differs(const surface *t, char *why)
 {
     int y, x;
     for (y = 0; y < t->h; y++) {
-        const uint8_t *a = (const uint8_t *)virge.fb + t->off + (long)y * t->pitch_b, *b = shadow + t->off + (long)y * t->pitch_b;
+        const uint8_t *a = (const uint8_t *)vram + t->off + (long)y * t->pitch_b, *b = shadow + t->off + (long)y * t->pitch_b;
         if (memcmp(a, b, (size_t)(t->w * bpp_b)) == 0)
             continue;
         for (x = 0; x < t->w && !memcmp(a + x * bpp_b, b + x * bpp_b, (size_t)bpp_b); x++)
@@ -78,7 +159,7 @@ static int differs(const surface *t, char *why)
         {
             sw_surf v = t->s;
             uint32_t want = sw_get(&v, x, y);
-            v.mem = (uint8_t *)virge.fb + t->off;
+            v.mem = (uint8_t *)vram + t->off;
             sprintf(why, "%s at %d,%d: %0*lx, want %0*lx", t->name, x, y, bpp_b * 2, (unsigned long)sw_get(&v, x, y),
                     bpp_b * 2, (unsigned long)want);
         }
@@ -91,24 +172,24 @@ static int check(const char *name)
 {
     char why[160] = "";
     int bad;
-    if (virge_sync(2000000) < 0) {
+    if (d_sync(2000000) < 0) {
         hx_test(name, 0, "the engine never went idle");
         return 0;
     }
     bad = differs(&scr, why) || differs(&s1, why) || differs(&s2, why);
     hx_test(name, !bad, "%s", bad ? why : "same");
     if (bad)                                    /* the next case starts from what the card has */
-        memcpy(shadow, (const void *)virge.fb, used);
+        memcpy(shadow, (const void *)vram, used);
     return !bad;
 }
 
-static void name_of(char *out, const char *what) { sprintf(out, "%s-%d", what, bpp); }
+static void name_of(char *out, const char *what) { sprintf(out, "%s-%d", what, bits_px); }
 
 static void do_fill(surface *t)
 {
     int x = rint_(-20, t->w), y = rint_(-20, t->h), w = rint_(1, 200), h = rint_(1, 150);
     uint32_t v = rpix();
-    virge_fill(x, y, w, h, v);
+    D_FILL(x, y, w, h, v);
     sw_fill(&t->s, x, y, w, h, v);
 }
 
@@ -121,7 +202,7 @@ static void do_copy(surface *t)
     } else {
         dx = rint_(-10, t->w - 1), dy = rint_(-10, t->h - 1);
     }
-    virge_copy(sx, sy, dx, dy, w, h);
+    D_COPY(sx, sy, dx, dy, w, h);
     sw_copy(&t->s, dx, dy, &t->s, sx, sy, w, h);
 }
 
@@ -129,7 +210,7 @@ static void do_copy_from(surface *t, surface *from)
 {
     int w = rint_(1, from->w), h = rint_(1, from->h);
     int sx = rint_(0, from->w - w), sy = rint_(0, from->h - h), dx = rint_(-10, t->w - 1), dy = rint_(-10, t->h - 1);
-    virge_copy_from(from->off, from->pitch_b, sx, sy, dx, dy, w, h);
+    d_copy_from(from, sx, sy, dx, dy, w, h);
     sw_copy(&t->s, dx, dy, &from->s, sx, sy, w, h);
 }
 
@@ -147,7 +228,17 @@ static void do_mono(surface *t, int w, int h)
     for (i = 0; i < stride * h; i++)
         bits[i] = (uint8_t)rnd(256);
     x = rint_(-20, t->w - 1), y = rint_(-20, t->h - 1);
+    mono_n++;
+    mono_clear += flags != 0;
+#ifdef VTWOD_ATTACH
+    if (flags && (dev->flags & RG_DEV_NO_MONO_TRANSPARENT)) {
+        mono_skipped++;                         /* (the caller's CPU draws these: not the device's to check) */
+        return;
+    }
+    dev->mono(x, y, w, h, bits, stride, fg, bg, flags ? RG_MONO_TRANSPARENT : 0);
+#else
     virge_mono(x, y, w, h, bits, stride, fg, bg, flags);
+#endif
     sw_mono(&t->s, x, y, w, h, bits, stride, fg, bg, flags & VIRGE_MONO_TRANSPARENT);
 }
 
@@ -161,7 +252,7 @@ static void do_image(surface *t, int w, int h)
     for (i = 0; i < w * h * bpp_b; i++)
         px[i] = (uint8_t)rnd(256);
     x = rint_(-20, t->w - 1), y = rint_(-20, t->h - 1);
-    virge_image(x, y, w, h, px, w * bpp_b);
+    D_IMAGE(x, y, w, h, px, w * bpp_b);
     sw_image(&t->s, x, y, w, h, px, w * bpp_b);
     free(px);
 }
@@ -187,13 +278,13 @@ static void depth_cases(void)
         do_copy(t);
     }
     target(&scr, 0, 0, SW, SH);                 /* the whole screen a line up, a line down, a column each way */
-    virge_copy(0, 1, 0, 0, SW, SH - 1);
+    D_COPY(0, 1, 0, 0, SW, SH - 1);
     sw_copy(&scr.s, 0, 0, &scr.s, 0, 1, SW, SH - 1);
-    virge_copy(0, 0, 0, 1, SW, SH - 1);
+    D_COPY(0, 0, 0, 1, SW, SH - 1);
     sw_copy(&scr.s, 0, 1, &scr.s, 0, 0, SW, SH - 1);
-    virge_copy(1, 0, 0, 0, SW - 1, SH);
+    D_COPY(1, 0, 0, 0, SW - 1, SH);
     sw_copy(&scr.s, 0, 0, &scr.s, 1, 0, SW - 1, SH);
-    virge_copy(0, 0, 1, 0, SW - 1, SH);
+    D_COPY(0, 0, 1, 0, SW - 1, SH);
     sw_copy(&scr.s, 1, 0, &scr.s, 0, 0, SW - 1, SH);
     check(n);
 
@@ -206,6 +297,7 @@ static void depth_cases(void)
     check(n);
 
     name_of(n, "mono");
+    mono_n = mono_clear = 0;
     for (i = 0; i < 40; i++) {
         surface *t = ts[i % 3];
         random_clip(t);
@@ -214,6 +306,7 @@ static void depth_cases(void)
     target(&scr, 0, 0, SW, SH);
     do_mono(&scr, 600, 300);
     check(n);
+    hx_stat("%s: %u pictures, %u transparent", n, mono_n, mono_clear);
 
     name_of(n, "image");
     for (i = 0; i < 30; i++) {
@@ -226,6 +319,7 @@ static void depth_cases(void)
     check(n);
 
     name_of(n, "mixed");
+    mono_n = mono_clear = 0;
     for (i = 0; i < nops; i++) {
         surface *t = ts[rnd(3)];
         random_clip(t);
@@ -242,8 +336,10 @@ static void depth_cases(void)
             do_image(t, 0, 0);
     }
     check(n);
+    hx_stat("%s: %u mono pictures, %u transparent", n, mono_n, mono_clear);
 }
 
+#ifndef VTWOD_ATTACH
 /* ---- the cursor and the display start, from the emulated monitor */
 
 static uint8_t *grab(int x, int y, int w, int h)
@@ -368,6 +464,7 @@ static void start_case(const char *name, uint32_t at)
     virge_vsync_wait(200000);
     virge_set_start(0);
 }
+#endif
 
 static void place(surface *t, const char *name, uint32_t off, int w, int h, int pitch_px)
 {
@@ -379,60 +476,218 @@ static void place(surface *t, const char *name, uint32_t off, int w, int h, int 
     t->s.bpp = bpp;
 }
 
+#ifdef VTWOD_ATTACH
+/* The card as the test found it (the attach finds its own: virge is the attach's from then on). */
+static uint32_t card_bar0, card_vram;
+static volatile uint8_t *card_fb;
+
+static void ports_unlock(void)
+{
+    virge_cr_write(VIRGE_CR_LOCK1, 0x48);
+    virge_cr_write(VIRGE_CR_LOCK2, 0xA5);
+}
+
+/* The screen at scr attached as GLOS attaches its desktop: new MMIO off first (a BIOS's or GLOS's own mode set may
+   leave it so), the card's memory left to the attach's own measure. 0, or -1 (the depth's cases not run). */
+static int attach_screen(uint8_t *cr53_was)
+{
+    char n[32];
+    rg_attach a;
+    rg_caps c;
+    rg_info inf;
+    ports_unlock();
+    *cr53_was = (uint8_t)(virge_cr_read(VIRGE_CR_MMIO) & ~0x08);
+    virge_cr_write(VIRGE_CR_MMIO, *cr53_was);
+    memset(&a, 0, sizeof a);
+    a.size = sizeof a;
+    a.phys = card_bar0 + scr.off;
+    a.fb = (void *)(card_fb + scr.off);
+    a.pitch_bytes = (uint32_t)scr.pitch_b;
+    a.width = SW;
+    a.height = SH;
+    a.bpp = (uint32_t)bits_px;
+    a.vram_bytes = 0;
+    dev_base = scr.off;
+    name_of(n, "attach");
+    if (!(dev = rg_s3_attach(&a))) {
+        hx_test(n, 0, "refused: %s", rg_s3_attach_why());
+        return -1;
+    }
+    dev->caps(&c);
+    dev->info(&inf);
+    if (c.vram_bytes != card_vram || !dev->target || !dev->clip || !dev->fill || !dev->copy || !dev->copy_from ||
+        !dev->image || !dev->mono || !dev->sync || !(virge_cr_read(VIRGE_CR_MMIO) & 0x08)) {
+        hx_test(n, 0, "%s, %lu KB by CR36 (VBE: %lu), hooks %d%d%d%d%d%d%d%d, CR53 %02x", inf.chip_name,
+                (unsigned long)(c.vram_bytes >> 10), (unsigned long)(card_vram >> 10), !!dev->target, !!dev->clip,
+                !!dev->fill, !!dev->copy, !!dev->copy_from, !!dev->image, !!dev->mono, !!dev->sync,
+                virge_cr_read(VIRGE_CR_MMIO));
+        rg_s3_detach();
+        return -1;
+    }
+    hx_test(n, 1, "%s %04x rev %02x, at %08lx (+%lu), pitch %d, %lu KB by CR36, flags %x", inf.chip_name,
+            inf.device_id, inf.revision, (unsigned long)a.phys, (unsigned long)dev_base, scr.pitch_b,
+            (unsigned long)(c.vram_bytes >> 10), dev->flags);
+    return 0;
+}
+
+static void detach_screen(uint8_t cr53_was)
+{
+    char n[32];
+    int idle = dev->idle(), mapped;
+    uint8_t cr53;
+    rg_s3_detach();
+    rg_s3_detach();                             /* (safe twice) */
+    mapped = virge.mmio != 0;
+    ports_unlock();
+    cr53 = virge_cr_read(VIRGE_CR_MMIO);
+    name_of(n, "detach");
+    hx_test(n, idle && !mapped && cr53 == cr53_was, "idle %d, mapped %d, CR53 %02x (before the attach %02x)%s%s",
+            idle, mapped, cr53, cr53_was, mono_skipped ? ", transparent mono skipped: " : "",
+            mono_skipped ? "RG_DEV_NO_MONO_TRANSPARENT" : "");
+    dev = 0;
+}
+
+/* Screens the attach must refuse, before any is attached. */
+static void refusals(void)
+{
+    static const struct { uint32_t off, pitch, bpp; const char *what; } bad[] = {
+        { 0, 2560, 32, "32 bits" },
+        { 0, 1284, 16, "a pitch not of 8 bytes" },
+        { 0, 4096, 8, "a pitch past 4088" },
+        { 4, 1280, 16, "a screen not 8-byte aligned" },
+        { 0x1000000u, 1280, 16, "an address outside the card's memory" },
+    };
+    rg_attach a;
+    unsigned i;
+    char why[200] = "";
+    int ok = 1;
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        memset(&a, 0, sizeof a);
+        a.size = sizeof a;
+        a.phys = card_bar0 + bad[i].off;
+        a.fb = (void *)card_fb;
+        a.pitch_bytes = bad[i].pitch;
+        a.width = SW, a.height = SH, a.bpp = bad[i].bpp;
+        if (rg_s3_attach(&a)) {
+            sprintf(why, "%s attached", bad[i].what);
+            rg_s3_detach();
+            ok = 0;
+            break;
+        }
+        hx_stat("refused %s: %s", bad[i].what, rg_s3_attach_why());
+    }
+    hx_test("refuse", ok, "%s", ok ? "32 bits, pitches, alignment, an address elsewhere" : why);
+}
+#endif
+
 static int depth(int b)
 {
     virge_mode m;
     char n[32];
     uint32_t off;
-    bpp = b, bpp_b = b / 8;
+    bits_px = b;
+    bpp = b == 15 ? 16 : b, bpp_b = bpp / 8;
+    uint32_t scr_off = 0;
+    int scr_pitch_px;
+#ifdef VTWOD_ATTACH
+    uint8_t cr53_was;
+#endif
     name_of(n, "mode");
-    if (virge_find_mode(SW, SH, b, &m) < 0 || virge_set_mode(&m) < 0) {
+    if (virge_find_mode(SW, SH, b, &m) == 0 && virge_set_mode(&m) == 0) {
+        hx_test(n, 1, "mode %03x, pitch %u", m.mode, m.pitch_bytes);
+        off = (uint32_t)m.pitch_bytes * SH;
+        scr_pitch_px = m.pitch_bytes / bpp_b;
+    } else if (b == 24 && virge_find_mode(SW, SH, 16, &m) == 0 && virge_set_mode(&m) == 0) {
+        /* No 24-bit packed mode in this BIOS's list (86Box's 86C375/385 ROM offers 32-bit true colour only),
+         * so the engine's 24-bit format is checked on surfaces off screen, the 16-bit mode showing: the
+         * "screen" surface a 640x480 24-bit one after it. */
+        scr_off = ((uint32_t)m.pitch_bytes * SH + 7) & ~7u;
+        scr_pitch_px = SW;
+        off = scr_off + (uint32_t)SW * 3u * SH;
+        hx_test(n, 1, "no %dx%dx24 VBE mode: 24-bit surfaces off screen under mode %03x", SW, SH, m.mode);
+    } else {
         hx_test(n, 0, "no %dx%dx%d mode", SW, SH, b);
         return 0;
     }
-    hx_test(n, 1, "mode %03x, pitch %u", m.mode, m.pitch_bytes);
     /* The screen, then two surfaces of other pitches off it. */
-    off = (uint32_t)m.pitch_bytes * SH;
     used = off + 400u * 1024u;
-    place(&scr, "screen", 0, SW, SH, m.pitch_bytes / bpp_b);
+    place(&scr, "screen", scr_off, SW, SH, scr_pitch_px);
     place(&s1, "s1", off, 300, 200, 328);
     place(&s2, "s2", (off + 328u * bpp_b * 200 + 7) & ~7u, 500, 120, 520);
-    memset((void *)virge.fb, 0, used);
+    memset((void *)vram, 0, used);
     memset(shadow, 0, used);
+#ifdef VTWOD_ATTACH
+    if (attach_screen(&cr53_was) != 0)
+        return 0;
+    mono_skipped = 0;
+    depth_cases();
+    detach_screen(cr53_was);
+#else
     depth_cases();
     if (b == 16 && hx_ut_present()) {
         cursor_cases();
         start_case("start", (used + 4095) & ~4095u);           /* past 1 MB: CR69's bits */
         start_case("start-high", 3u << 20);                    /* bit 19 of the 4-byte units */
     }
+#endif
     return 1;
 }
 
 int main(int argc, char **argv)
 {
-    int i, d8 = 0, d16 = 0;
-    hx_init(argc, argv, "vtwod");
+    int i, d8 = 0, d15 = 0, d16 = 0, d24 = 0;
+#ifdef VTWOD_ATTACH
+    hx_init(1, argv, "vattach");                /* (its own arguments only: 8, 15, 16, 24, ops=N; hx refuses others) */
+#else
+    hx_init(1, argv, "vtwod");                  /* (its own arguments only: 8, 16, 24, ops=N; hx refuses others) */
+#endif
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "8")) d8 = 1;
+        else if (!strcmp(argv[i], "15")) d15 = 1;     /* (a 555 screen: the engine's 16-bit format, GLOS's bpp 15) */
         else if (!strcmp(argv[i], "16")) d16 = 1;
+        else if (!strcmp(argv[i], "24")) d24 = 1;     /* (24 packed: asked for by name, as GLOS's 24-bit desktop needs) */
         else if (!strncmp(argv[i], "ops=", 4)) nops = atoi(argv[i] + 4);
     }
-    if (!d8 && !d16)
+#ifdef VTWOD_ATTACH
+    if (!d8 && !d15 && !d16 && !d24)
+        d8 = d15 = d16 = d24 = 1;
+    /* The card found and its memory mapped as GLOS has them (the PCI scan, the BIOS's memory figure; the test's own
+       mapping of the frame buffer), not the layer's virge_map: the attach maps its registers itself. */
+    if (virge_find() < 0 || !(card_fb = (volatile uint8_t *)sys_map_phys(virge.bar0, virge.vram_bytes))) {
+        hx_test("map", 0, "no ViRGE/DX mapped");
+        hx_done(1);
+    }
+    card_bar0 = virge.bar0, card_vram = virge.vram_bytes, vram = card_fb;
+#else
+    if (!d8 && !d16 && !d24)
         d8 = d16 = 1;
     if (virge_find() < 0 || virge_map() < 0) {
         hx_test("map", 0, "no ViRGE/DX mapped");
         hx_done(1);
     }
+    vram = virge.fb;
+#endif
     hx_test("map", 1, "ViRGE %04x rev %02x at %08x, %u KB", virge.device_id, virge.revision, (unsigned)virge.bar0,
             (unsigned)(virge.vram_bytes >> 10));
     shadow = malloc(2u << 20);
     if (!shadow)
         hx_done(1);
+#ifdef VTWOD_ATTACH
+    refusals();
+#endif
     if (d8)
         depth(8);
+    if (d15)
+        depth(15);
     if (d16)
         depth(16);
+    if (d24)
+        depth(24);
     virge_text_mode();
+#ifdef VTWOD_ATTACH
+    sys_unmap_phys(card_fb, card_vram);
+#else
     virge_unmap();
+#endif
     hx_done(hx_failures() ? 1 : 0);
 }

@@ -11,6 +11,36 @@
 #define VIRGE_IMAGE_PORT    0x0000u     /* image data transfers, 32 KB (dword writes) */
 #define VIRGE_IMAGE_PORT_SZ 0x8000u
 
+/* The streams processor (data book section 18; X.Org's s3virge (MIT) names them the same, its S3VInitSTREAMS the
+ * values at 24 bits) and the memory interface's FIFO and time-outs (the MIU, MMPR0-3 there): GLOS's own 24-bit
+ * packed modes (s3/mode.h's virge_mode_set24). Window coordinates are 11 bits each, x in 26-16, y in 10-0. */
+#define VIRGE_PS_CTRL       0x8180u     /* primary stream: 26-24 its pixel format */
+#define   VIRGE_PS_RGB24        (6u << 24)  /* 8.8.8, packed */
+#define VIRGE_CKEY_CTRL     0x8184u
+#define VIRGE_SS_CTRL       0x8190u     /* secondary stream (the overlay): 26-24 its format */
+#define VIRGE_CKEY_UPPER    0x8194u
+#define VIRGE_SS_STRETCH    0x8198u
+#define VIRGE_BLEND_CTRL    0x81A0u     /* 26-24: 1 the primary stream over the secondary */
+#define VIRGE_PS_FBADDR0    0x81C0u     /* the primary stream's first byte in VRAM (21-0; 8-byte aligned here) */
+#define VIRGE_PS_FBADDR1    0x81C4u
+#define VIRGE_PS_STRIDE     0x81C8u     /* bytes a line, 11-0 */
+#define VIRGE_DBUF_CTRL     0x81CCu     /* bit 0: the primary stream from FBADDR1 */
+#define VIRGE_SS_FBADDR0    0x81D0u
+#define VIRGE_SS_FBADDR1    0x81D4u
+#define VIRGE_SS_STRIDE     0x81D8u
+#define VIRGE_OPAQUE_CTRL   0x81DCu
+#define VIRGE_K1_VSCALE     0x81E0u
+#define VIRGE_K2_VSCALE     0x81E4u
+#define VIRGE_DDA_VERT      0x81E8u
+#define VIRGE_PS_START      0x81F0u     /* the primary stream's window: x + 1, y + 1 */
+#define VIRGE_PS_SIZE       0x81F4u     /* ... width - 1, height */
+#define VIRGE_SS_START      0x81F8u
+#define VIRGE_SS_SIZE       0x81FCu
+#define VIRGE_FIFO_CTRL     0x8200u     /* MMPR0: the display FIFO's slots (X.Org: C000h at 24 bits, streams on) */
+#define VIRGE_MIU_CTRL      0x8204u     /* MMPR1 */
+#define VIRGE_STREAMS_TMO   0x8208u     /* MMPR2 */
+#define VIRGE_MISC_TMO      0x820Cu     /* MMPR3 */
+
 /* Subsystem status (read) and advanced function control. */
 #define VIRGE_SUBSYS_STAT   0x8504u
 #define   VIRGE_STAT_FIFO_SHIFT 8       /* bits 12-8: S3d FIFO slots free, 0-16 */

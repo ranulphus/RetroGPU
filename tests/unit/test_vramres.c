@@ -13,6 +13,8 @@
 #include "radeon/regs_radeon.h"
 #include "rage/regs_r128.h"
 #include "savage/regs_savage.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 #include "3dlabs/regs_pm2.h"
 #include "mga/regs_mga.h"
 #include <stdint.h>
@@ -376,7 +378,45 @@ static void test_settle_savage(void)
     fresh();
     REG(SAVAGE_ALT_STATUS_WORD0) = 0x00000020u;
     CHECK_EQ(rg_engine_settle(0x5333, 0x8A22, regs, NULL), RG_SETTLE_DEAD);
-    CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_settle(0x5333, 0x5631, regs, NULL), RG_SETTLE_UNKNOWN);    /* (the first ViRGE: not the layer's) */
+}
+
+/* The ViRGE/DX and the Trio3D: idle, drained, CR66's reset (the engine idle once its bit 1 has been pulsed), dead */
+#define VIRGE_ST_IDLE (VIRGE_STAT_IDLE | (uint32_t)VIRGE_FIFO_SLOTS << VIRGE_STAT_FIFO_SHIFT)
+static void virge_go_idle(void) { REG(VIRGE_SUBSYS_STAT) = VIRGE_ST_IDLE; }
+static int virge_pulsed;
+static void virge_watch(void)
+{
+    if (cr[0x66] & 0x02)
+        virge_pulsed = 1;
+    else if (virge_pulsed == 1)
+        virge_pulsed = 2, virge_go_idle();          /* (idle once the bit is back down) */
+}
+static void test_settle_virge(void)
+{
+    fresh();
+    memset(cr, 0, sizeof cr);
+    REG(VIRGE_SUBSYS_STAT) = VIRGE_ST_IDLE;
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, bus_master), RG_SETTLE_IDLE);
+    REG(VIRGE_SUBSYS_STAT) = VIRGE_STAT_IDLE | 3u << VIRGE_STAT_FIFO_SHIFT;   /* (idle, its FIFO not yet empty) */
+    idle_at = clock_us + 5000, become_idle = virge_go_idle;
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8904, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK(cr[0x66] == 0 && bm_n == 0);
+    fresh();
+    cr[0x66] = 0x01;
+    virge_pulsed = 0, on_tick = virge_watch;
+    REG(VIRGE_SUBSYS_STAT) = 0x1000u;               /* (busy, FIFO full) */
+    REG(VIRGE_BLT_SRC_BASE) = 0x1234, REG(VIRGE_BLT_DEST_BASE) = 0x5678, REG(VIRGE_BLT_MONO_PAT0) = 0;
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(virge_pulsed == 2 && cr[0x66] == 0x01 && cr[0x38] == 0x48 && cr[0x39] == 0xA5 && bm_n == 0);
+    CHECK(REG(VIRGE_BLT_SRC_BASE) == 0 && REG(VIRGE_BLT_DEST_BASE) == 0);
+    CHECK(REG(VIRGE_BLT_MONO_PAT0) == 0xFFFFFFFFu && REG(VIRGE_BLT_MONO_PAT1) == 0xFFFFFFFFu);
+    fresh();
+    cr[0x66] = 0x01;
+    REG(VIRGE_SUBSYS_STAT) = 0x1000u;
+    REG(VIRGE_BLT_SRC_BASE) = 0x1234;
+    CHECK_EQ(rg_engine_settle(0x5333, 0x8A01, regs, NULL), RG_SETTLE_DEAD);
+    CHECK(cr[0x66] == 0x01 && REG(VIRGE_BLT_SRC_BASE) == 0x1234);   /* (nothing more written to a dead engine) */
 }
 
 /* The Permedia 2 (3dlabs/regs_pm2.h's region 0). The model's soft reset: a written ResetStatus (a marker, bit 0, kept
@@ -606,6 +646,7 @@ int unit_main(void)
     test_settle_radeon();
     test_settle_r128();
     test_settle_savage();
+    test_settle_virge();
     test_settle_pm2();
     test_settle_mga();
     free((void *)regs);
