@@ -34,6 +34,12 @@ and every GL_RENDERER string ("DOS-GL on Riva TNT2 M64", "DOS-GL on S3 ViRGE/DX"
 Loop A's emulated card stays `--card virge` (it names the card 86Box emulates, as `vbe` is its Trio64): its class is
 `s3`, and `make conform CARD=s3` runs on it.
 
+**GLOS's loadable graphics modules are by family too** (GLOS's desktop-2d and loadable-drivers plans): each
+family's 2D attach to GLOS's screen (`rg_attach` in `hal/include/rg/device.h`: no BIOS, no mode set, no PCI writes)
+and the objects it needs, built with GLOS's kernel flags into one relocatable object (`make kmod-<family>`). The s3
+family's is the first (`rg_s3_attach`, `make kmod-s3`: docs/s3.md, "The attach"). A device's known 2D gaps are
+flags in its `rg_device.flags`, one each (`RG_DEV_NO_MONO_TRANSPARENT`), for the caller to draw those cases on the CPU.
+
 ## Paths, old and new
 
 | Old | New |
