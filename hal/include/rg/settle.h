@@ -24,7 +24,9 @@
  * off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is (the Permedia 2: DEAD leaves
  * it off, a DMA transfer still counted). The Permedia 2's soft reset keeps the display's registers as the program left
  * them (as pm2_soft_reset does) but leaves MemConfig and BootAddress at the chip's reset values (259fffff, 31h on the
- * CT6610): after a RESET the caller writes the BIOS's back, with the memory clock they go with. */
+ * CT6610): after a RESET the caller writes the BIOS's back, with the memory clock they go with. The ViRGE/DX and /GX
+ * and the Trio3D (5333:8A01, 8904): mmio is the new MMIO (the window + 16 MB, 64 KB, as rg_s3_attach maps it); a
+ * RESET is CR66's engine reset, the display untouched (streams, CR33 and CR90/91 stay GLOS's mode's). */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
 #endif

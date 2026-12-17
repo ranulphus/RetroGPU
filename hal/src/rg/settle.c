@@ -20,6 +20,8 @@
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
 #include "3dlabs/regs_pm2.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
 
 #define DRAIN_US    100000u             /* the wait for work already queued to finish */
 #define DRAIN_POLLS 400000u             /* ... bounded by reads too (each a bus cycle, ~0.3-1 us), whatever the clock */
@@ -444,6 +446,46 @@ static int pm2_settle(volatile uint32_t *r, void (*bus_master)(int on))
     return RG_SETTLE_DEAD;                  /* (bus mastering left off) */
 }
 
+/* ---- The ViRGE/DX and /GX, the Trio3D (5333:8A01, 8904): the S3d engine ------------------------------------------- */
+
+/* virge_sync's test: the S3d engine idle and its FIFO empty (SUBSYS_STAT bit 13, bits 12-8 all 16 slots free) */
+static int virge_idle_regs(const volatile uint32_t *r, int arg)
+{
+    uint32_t st = R(VIRGE_SUBSYS_STAT);
+    (void)arg;
+    return (st & VIRGE_STAT_IDLE) && ((st >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK) >= VIRGE_FIFO_SLOTS;
+}
+
+/* s3/mode.c's engine_reset (X.Org's S3VGEReset): CR66 bit 1 pulsed, 10 ms each side, up to three times until idle
+   and empty; then the bases 0 and the mono pattern solid, as the layer's 2D expects them (engine2d.c's fills draw
+   through it). The S3 keys opened first (CR38 48h, CR39 A5h; the card is the VGA, as savage_settle's). The ViRGE has
+   no command processor or DMA of its own here: nothing queued outlives its FIFO. */
+static int virge_settle(volatile uint32_t *r)
+{
+    uint8_t cr66;
+    int k, ok = 0;
+    if (virge_idle_regs(r, 0))
+        return RG_SETTLE_IDLE;
+    if (wait_idle(r, 0, virge_idle_regs, DRAIN_US))
+        return RG_SETTLE_DRAINED;
+    savage_cr(0x38, 0x48);
+    savage_cr(0x39, 0xA5);
+    cr66 = savage_cr_get(0x66);
+    for (k = 0; k < 3 && !ok; k++) {
+        sys_delay_us(10000u);
+        savage_cr(0x66, (uint8_t)(cr66 | 0x02));
+        sys_delay_us(10000u);
+        savage_cr(0x66, (uint8_t)(cr66 & ~0x02));
+        sys_delay_us(10000u);
+        ok = wait_idle(r, 0, virge_idle_regs, 10000u);
+    }
+    if (!ok)
+        return RG_SETTLE_DEAD;
+    R(VIRGE_BLT_SRC_BASE) = 0, R(VIRGE_BLT_DEST_BASE) = 0;
+    R(VIRGE_BLT_MONO_PAT0) = ~0u, R(VIRGE_BLT_MONO_PAT1) = ~0u;
+    return RG_SETTLE_RESET;
+}
+
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on))
@@ -476,6 +518,8 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
 #undef CHIP_FLAGS
         return RG_SETTLE_UNKNOWN;
     case 0x5333u:
+        if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D)
+            return virge_settle(r);
         return device == SAVAGE_PCI_SAVAGE4 ? savage_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
     case PM2_PCI_VENDOR_TI:
         return device == PM2_PCI_TVP4020 ? pm2_settle(r, bus_master) : RG_SETTLE_UNKNOWN;
