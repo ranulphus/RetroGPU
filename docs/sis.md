@@ -1721,6 +1721,20 @@ GLOS's desktop at 640x480x16 left the P3 without a network twice: on 2026-12-15,
   (0600h: IRQ 9 and 10 level), after 4F01h, after 4F02h with BX = 4111h, and after mode 3: 0600h each time.
 - **What GLOS owes:** the line's state when the CMI8738 starts on a line shared with the network card. This is GLOS's
   interrupt sharing and audio code, not this layer's.
+- **The two can't be separated on this board.** The onboard CMI8738 is wired to the same PCI interrupt as slot 3, the
+  only slot the Rhine works in. Changing the slot's IRQ in the BIOS moved both cards together to IRQ 11.
+- **With the CMI8738 off** (the owner, in the BIOS setup), the Rhine is alone at 00:12.0 on IRQ 9, the ALi OHCI on
+  IRQ 10, and the ELCR still 0600h. GLOS's desktop then ran clean on the SiS 6326 (2026-12-17, 935c5ecc, COM1 and
+  pings logged):
+  - mode 111h;
+  - the demonstration's windows;
+  - `glos desk bench 20`: 185.8 ms a frame with effects off, 265.9 ms on;
+  - `glos display off`;
+  - no ping lost in 698.
+
+  Those frames are CPU writes to an uncached frame buffer: this kernel leaves the card's write-combining off
+  (`GLOS-MTRR wc skip card=1039:6326`, an "unchecked card" until GLOS main's 692ec0c3). SISWC measured a full frame
+  at 66.6 ms without write-combining and 17.0 ms with it. The 2D attach's engine would draw the rest.
 
 For GLOS's 2D attach on this card (the `sis` family), from SI0-SI6 above:
 
