@@ -91,8 +91,10 @@
 #define   PM2_CURSOR_64           0x40u
 #define PM2_DAC_COLOR_MODE      0x18u
 #define   PM2_CM_CI8              0x00u
+#define   PM2_CM_RGBA5551         0x04u         /* (X.Org's at depth 15) */
 #define   PM2_CM_RGB565           0x06u
 #define   PM2_CM_RGBA8888         0x08u
+#define   PM2_CM_RGB888           0x09u         /* packed 24 bits (TI HRM 3.6.14; X.Org's at 24 bits a pixel) */
 #define   PM2_CM_GUI              0x10u         /* the GP's pixels (0: the SVGA's) */
 #define   PM2_CM_RGB              0x20u         /* red in the high bits (0: BGR) */
 #define   PM2_CM_TRUECOLOR        0x80u         /* the components through the palette (X sets it above 8 bits) */
@@ -182,7 +184,7 @@
 #define PM2_FB_WRITE_MODE       PM2_TAG(0x157)
 #define PM2_FB_HARD_WRITE_MASK  PM2_TAG(0x158)
 #define PM2_FB_BLOCK_COLOR      PM2_TAG(0x159)  /* raw, an 8-bit value in each byte, a 16-bit in both halves */
-#define PM2_FB_READ_PIXEL       PM2_TAG(0x15A)  /* 0 8 bits, 1 16, 2 32 */
+#define PM2_FB_READ_PIXEL       PM2_TAG(0x15A)  /* 0 8 bits, 1 16, 2 32, 4 24 (TI's TVP4020 addition) */
 #define PM2_FILTER_MODE         PM2_TAG(0x180)
 #define   PM2_FILTER_PASS_SYNC    0x00000400u
 #define PM2_STATISTIC_MODE      PM2_TAG(0x181)

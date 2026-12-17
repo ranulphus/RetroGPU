@@ -110,7 +110,10 @@ void pm2_gr_write(uint8_t index, uint8_t value) { gr[index] = value; }
 static int syncs;
 int pm2_sync(uint32_t timeout_us) { (void)timeout_us; syncs++; return pm2_dead ? -1 : 0; }
 int pm2_fifo_wait(unsigned n) { (void)n; return pm2_dead ? -1 : 0; }
-void pm2_engine_init(void) { engine_inits++; }
+/* (mode.c's pm2_engine_init: engine2d.c's state, its target, the ErrorFlags read) */
+void pm2_engine_state(uint32_t pp, int bpp) { (void)pp, (void)bpp; engine_inits++; }
+int pm2_set_target(uint32_t off, int pitch_bytes, int bpp) { (void)off, (void)pitch_bytes, (void)bpp; return 0; }
+uint32_t pm2_error_flags(int clear) { (void)clear; return 0; }
 void pm2_set_clip(int x0, int y0, int x1, int y1) { (void)x0, (void)y0, (void)x1, (void)y1; }
 static int clear_w, clear_h, clear_blank;
 void pm2_fill(int x, int y, int w, int h, uint32_t value)
@@ -160,6 +163,7 @@ void pm2_dma_stop(void) {}
 void pm2_dma_reset(void) {}
 uint32_t pm2_bios_mem_config, pm2_bios_boot;
 int pm2_bios_mem_known;
+#include "../../hal/src/3dlabs/width.c"          /* (its table checked here) */
 #include "../../hal/src/3dlabs/mode.c"
 
 static int pos(uint32_t v)                      /* the first place v was written, or -1 */
@@ -366,6 +370,59 @@ static void test_others(void)
     CHECK_EQ(m.hb_end * 2, 256);
 }
 
+/* 15 bits (X.Org's depth 15: RGBA5551, the 16-bit timing) and 24 packed (RGB888; X.Org's Shiftbpp: a value's pixels
+   x 3 / 4, halved with Data64: x 3 / 8; ScreenStride the line's bytes / 8) */
+static void test_15_24(void)
+{
+    struct pm2_mode m;
+    const char *why = NULL;
+    CHECK_EQ(pm2_mode_plan(640, 480, 15, 60, 4u << 20, &m, &why), 0);
+    CHECK_EQ(m.px_per_unit, 4);
+    CHECK_EQ(m.htotal, 199);
+    CHECK_EQ(m.hb_end, 40);
+    CHECK_EQ(m.hs_start, 4);
+    CHECK_EQ(m.hs_end, 28);
+    CHECK_EQ(m.pitch_bytes, 1280);
+    CHECK_EQ(m.screen_stride, 160);
+    CHECK_EQ(m.video_control, 0x10029);
+    CHECK_EQ(m.colour_mode, 0xB4);              /* (TrueColor, RGB, GUI, 5551) */
+    CHECK_EQ(pm2_mode_plan(640, 480, 24, 60, 4u << 20, &m, &why), 0);
+    CHECK_EQ(m.px_per_unit, 0);
+    CHECK_EQ(m.htotal, 299);                    /* (800 x 3 / 8 - 1) */
+    CHECK_EQ(m.hg_end, 60);
+    CHECK_EQ(m.hb_end, 60);                     /* (160 x 3 / 8) */
+    CHECK_EQ(m.hs_start, 6);                    /* (16 x 3 / 8) */
+    CHECK_EQ(m.hs_end, 42);                     /* (112 x 3 / 8) */
+    CHECK_EQ(m.vtotal, 524);
+    CHECK_EQ(m.vb_end, 45);
+    CHECK_EQ(m.pitch_px, 640);
+    CHECK_EQ(m.pitch_bytes, 1920);
+    CHECK_EQ(m.screen_stride, 240);
+    CHECK_EQ(m.fb_bytes, 921600);
+    CHECK_EQ(m.video_control, 0x10029);
+    CHECK_EQ(m.colour_mode, 0xB9);              /* (TrueColor, RGB, GUI, packed 888) */
+    CHECK_EQ(m.pll.m, 197);                     /* (the same clock as at 8 bits) */
+    CHECK_EQ(pm2_mode_plan(800, 600, 24, 60, 4u << 20, &m, &why), 0);
+    CHECK_EQ(m.htotal, 395);                    /* (1056 x 3 / 8 - 1) */
+    CHECK_EQ(m.hb_end, 96);
+    CHECK_EQ(m.hs_start, 15);
+    CHECK_EQ(m.hs_end, 63);
+    CHECK_EQ(m.pitch_bytes, 2400);
+    CHECK_EQ(m.screen_stride, 300);
+    CHECK_EQ(pm2_mode_plan(1024, 768, 24, 60, 4u << 20, &m, &why), 0);
+    CHECK_EQ(m.htotal, 503);                    /* (1344 x 3 / 8 - 1) */
+    CHECK_EQ(m.hb_end, 120);
+    CHECK_EQ(m.hs_start, 9);
+    CHECK_EQ(m.hs_end, 60);
+    CHECK_EQ(m.pitch_bytes, 3072);
+    CHECK_EQ(m.screen_stride, 384);
+    CHECK_EQ(m.fb_bytes, 2359296u);
+    CHECK_EQ(pm2_mode_plan(1280, 1024, 24, 60, 4u << 20, &m, &why), 0);    /* (3.75 MB: true colour that 32 bits has
+                                                                              no room for) */
+    CHECK_EQ(m.htotal, 632);                    /* (1688 x 3 / 8 - 1) */
+    CHECK_EQ(m.fb_bytes, 3932160u);
+}
+
 static void test_limits(void)
 {
     struct pm2_mode m;
@@ -374,11 +431,18 @@ static void test_limits(void)
     CHECK_EQ(pm2_mode_plan(1280, 1024, 32, 60, 4u << 20, &m, &why), -1);   /* (5 MB) */
     CHECK(why && *why);
     CHECK_EQ(pm2_mode_plan(1280, 1024, 16, 60, 4u << 20, &m, &why), 0);    /* (2.5 MB; 108 MHz) */
-    CHECK_EQ(pm2_mode_plan(640, 480, 24, 60, 4u << 20, &m, &why), -1);
+    CHECK_EQ(pm2_mode_plan(640, 480, 12, 60, 4u << 20, &m, &why), -1);
+    CHECK_EQ(pm2_mode_plan(1600, 1200, 24, 60, 8u << 20, &m, &why), 0);    /* (162 MHz, 5.5 MB: past 4 MB, in 8) */
+    CHECK_EQ(pm2_mode_plan(1600, 1200, 24, 60, 4u << 20, &m, &why), -1);
     CHECK_EQ(pm2_mode_plan(640, 480, 8, 61, 4u << 20, &m, &why), -1);      /* (no such DMT mode) */
     CHECK_EQ(hal_timing_dmt(640, 480, 60, 0, &t), 0);
     t.h_front = 18, t.h_back = 46;                                         /* (not whole units) */
     CHECK_EQ(pm2_mode_compute(&t, 8, 4u << 20, &m, &why), -1);
+    /* (24 bits: three bytes a pixel in 8-byte units, so every horizontal value a multiple of 8 pixels) */
+    CHECK_EQ(hal_timing_dmt(640, 480, 60, 0, &t), 0);
+    t.h_front = 20, t.h_back = 44;                                         /* (whole at 16 bits, not at 24) */
+    CHECK_EQ(pm2_mode_compute(&t, 16, 4u << 20, &m, &why), 0);
+    CHECK_EQ(pm2_mode_compute(&t, 24, 4u << 20, &m, &why), -1);
     CHECK_EQ(hal_timing_dmt(640, 480, 60, 0, &t), 0);
     t.flags |= HAL_T_INTERLACE;
     CHECK_EQ(pm2_mode_compute(&t, 8, 4u << 20, &m, &why), -1);
@@ -674,6 +738,63 @@ static void test_set_restore(void)
     CHECK(step_pos("switch") < 0);              /* (stopped before the hand-over) */
 }
 
+/* GLOS's own modes (pm2_own_set): pm2_set_mode's writes from a hal_timing, the pitch TI's width or refused, no copy of
+   video memory, no BIOS call when the PLL doesn't lock; a second set straight after keeps the state found; the VGA
+   showing again (GLOS's guard and BIOS) makes the next set read it afresh; the layer's restore after an own set calls
+   the BIOS's mode without 80h (no copy: memory cleared, the fonts loaded) */
+static void test_own(void)
+{
+    struct hal_timing t;
+    uint32_t khz = 0;
+    const char *why = NULL;
+    card();
+    CHECK_EQ(pm2_in_mode(), 0);
+    CHECK_EQ(hal_timing_dmt(640, 480, 60, 0, &t), 0);
+    CHECK_EQ(pm2_own_set(&t, 24, 600, &khz, &why), -1);   /* (600: not TI's width for 640) */
+    CHECK(why && strstr(why, "TI's table") != NULL);
+    CHECK_EQ(pm2_in_mode(), 0);
+    engine_inits = 0;
+    CHECK_EQ(pm2_own_set(&t, 24, 640, &khz, &why), 0);
+    CHECK_EQ(pm2_in_mode(), 1);
+    CHECK_EQ(khz, 25184u);                      /* (X's integer kHz for M 197 N 14 P 3) */
+    CHECK_EQ(pm2_vram_saved, 0u);
+    CHECK_EQ(engine_inits, 1);
+    CHECK_EQ(dac[PM2_DAC_COLOR_MODE], 0xB9);
+    CHECK_EQ(r0[PM2_R0_HTOTAL >> 2], 299u);
+    CHECK_EQ(r0[PM2_R0_SCREEN_STRIDE >> 2], 240u);
+    CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x04);
+    CHECK_EQ(pm2_current()->pitch_bytes, 1920u);
+    CHECK_EQ(hal_timing_dmt(800, 600, 60, 0, &t), 0);  /* (another own mode straight after: no text between) */
+    CHECK_EQ(pm2_own_set(&t, 16, 800, &khz, &why), 0);
+    CHECK_EQ(r0[PM2_R0_SCREEN_STRIDE >> 2], 200u);
+    bios_ax = 0;
+    pm2_text_mode_ex(1);
+    CHECK_EQ(bios_ax, 0x0003);                  /* (no 80h: nothing kept to write back) */
+    CHECK_EQ(pm2_in_mode(), 0);
+    CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x26);
+    CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
+    /* GLOS's own way back (its guard, then its BIOS: not the layer's restore), then another own mode */
+    CHECK_EQ(pm2_own_set(&t, 16, 800, &khz, &why), 0);
+    r0[PM2_R0_CHIP_CONFIG >> 2] = 0x26, sr[PM2_SR_VGA_CONTROL] = 0x4B;
+    CHECK_EQ(pm2_own_set(&t, 8, 800, &khz, &why), 0);
+    CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x04);
+    bios_ax = 0;
+    pm2_text_mode_ex(0);
+    CHECK_EQ(bios_ax, 0u);
+    CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x26);
+    /* a PLL that never locks: everything put back, no BIOS call */
+    card();
+    bios_ax = 0;
+    pll_locks = 0;
+    CHECK_EQ(pm2_own_set(&t, 16, 800, &khz, &why), -1);
+    pll_locks = 1;
+    CHECK(why && strstr(why, "PLL") != NULL);
+    CHECK_EQ(bios_ax, 0u);
+    CHECK_EQ(pm2_in_mode(), 0);
+    CHECK_EQ(r0[PM2_R0_CHIP_CONFIG >> 2], 0x26);
+    CHECK_EQ(sr[PM2_SR_VGA_CONTROL], 0x4B);
+}
+
 /* wait.c: no clock read in the first 256 polls, then one every 64; a jump forward (IRQ 0's ticks caught up) doesn't
    end a wait before its polls are done; a real time-out does end it */
 static void test_wait_clock(void)
@@ -722,9 +843,11 @@ int unit_main(void)
     test_pll();
     test_640();
     test_others();
+    test_15_24();
     test_limits();
     test_lists();
     test_set_restore();
+    test_own();
     test_wait_clock();
     return 0;
 }

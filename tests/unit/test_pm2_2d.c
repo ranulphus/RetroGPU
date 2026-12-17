@@ -4,8 +4,10 @@
  * clipped by PackedDataLimits to pixels, its source the destination's pixel + FBSourceOffset - the relative offset,
  * the scan's direction by IncreaseX/IncreaseY, block fills from FBBlockColor, flat ones from ConstantColor, a mask
  * word a scanline (bit 0 leftmost) against ConstantColor, host data a pixel a word. It checks the layer's own sums
- * (the clip's trimming, the offsets, the words, the counts) at 8, 16 and 32 bits in every way it has; whether the
- * chip reads its registers so is the card's to say (PM2TWOD). */
+ * (the clip's trimming, the offsets, the words, the counts) at 8, 16, 24 and 32 bits in every way it has; whether the
+ * chip reads its registers so is the card's to say (PM2TWOD, PATTACH). At 24 bits (FBReadPixel 4, three bytes a
+ * pixel) the model refuses what TI says the chip can't: a block fill of a colour whose three bytes differ, a packed
+ * copy. */
 #include "unit.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,158 +17,7 @@
 #include "mga/sys.h"
 #include "sw2d.h"
 
-#define VRAM (4u << 20)
-static uint8_t *vram;
-
-/* ---- The model */
-static struct {
-    uint32_t wbase, rmode, rpixel, soff, pdl, dda, cc, bc, rast, origin, size;
-    int mode;                           /* 0 idle, 1 waiting for mask words, 2 for host data */
-    int x0, y0, w, h, row, col, i;
-    uint32_t reg;
-} g;
-static int bad_writes;
-
-static int bpb(void) { return g.rpixel == 0 ? 1 : g.rpixel == 1 ? 2 : 4; }
-static unsigned width(void)
-{
-    unsigned k, s = 0;
-    for (k = 0; k < 3; k++) {
-        const unsigned p = (g.rmode >> (3 * k)) & 7u;
-        s += p ? 16u << p : 0u;
-    }
-    return s;
-}
-static void put(uint32_t a, uint32_t v)
-{
-    int k;
-    for (k = 0; k < bpb(); k++)
-        if (a * (uint32_t)bpb() + (uint32_t)k < VRAM)
-            vram[a * (uint32_t)bpb() + (uint32_t)k] = (uint8_t)(v >> (8 * k));
-}
-static uint32_t get(uint32_t a)
-{
-    uint32_t v = 0;
-    int k;
-    for (k = 0; k < bpb(); k++)
-        v |= (uint32_t)vram[(a * (uint32_t)bpb() + (uint32_t)k) % VRAM] << (8 * k);
-    return v;
-}
-static int32_t sext(uint32_t v, int bits) { return (int32_t)(v << (32 - bits)) >> (32 - bits); }
-static uint32_t at(int x, int y) { return g.wbase + (uint32_t)(y * (int)width() + x); }
-
-static void render(uint32_t v)
-{
-    const int x0 = (int)(g.origin & 0xFFF), y0 = (int)((g.origin >> 16) & 0xFFF);
-    const int w = (int)(g.size & 0xFFF), h = (int)((g.size >> 16) & 0xFFF);
-    int xx, yy, k;
-    if ((v & 0xC0u) != PM2_RENDER_RECTANGLE)
-        bad_writes++;
-    if (v & (PM2_RENDER_SYNC_ON_MASK | PM2_RENDER_SYNC_ON_HOST)) {
-        g.mode = (v & PM2_RENDER_SYNC_ON_MASK) ? 1 : 2;
-        g.x0 = x0, g.y0 = y0, g.w = w, g.h = h, g.row = g.col = g.i = 0;
-        if (g.mode == 1 && !(g.rast & PM2_RM_MASK_EACH_LINE))
-            bad_writes++;
-        if (!w || !h)
-            g.mode = 0;
-        return;
-    }
-    if (v & PM2_RENDER_FAST_FILL) {
-        for (yy = 0; yy < h; yy++)
-            for (xx = 0; xx < w; xx++)
-                put(at(x0 + xx, y0 + yy), g.bc);
-        return;
-    }
-    if (g.rmode & PM2_FBRM_READ_SOURCE) {
-        const int incx = (v & PM2_RENDER_INC_X) != 0, incy = (v & PM2_RENDER_INC_Y) != 0;
-        const int32_t off = sext(g.soff, 24);
-        if (g.rmode & PM2_FBRM_PACKED) {
-            const int ppw = 4 / bpb(), rel = sext(g.pdl >> 29, 3);
-            const int xl = (int)((g.pdl >> 16) & 0xFFF), xr = (int)(g.pdl & 0xFFF);
-            int X;
-            for (yy = incy ? 0 : h - 1; incy ? yy < h : yy >= 0; yy += incy ? 1 : -1)
-                for (X = incx ? 0 : w - 1; incx ? X < w : X >= 0; X += incx ? 1 : -1)
-                    for (k = incx ? 0 : ppw - 1; incx ? k < ppw : k >= 0; k += incx ? 1 : -1) {
-                        const int x = (x0 + X) * ppw + k;
-                        uint32_t d;
-                        if (x < xl || x >= xr)
-                            continue;
-                        d = at(x, y0 + yy);
-                        put(d, get((uint32_t)((int32_t)d + off - rel)));
-                    }
-        } else
-            for (yy = incy ? 0 : h - 1; incy ? yy < h : yy >= 0; yy += incy ? 1 : -1)
-                for (xx = incx ? 0 : w - 1; incx ? xx < w : xx >= 0; xx += incx ? 1 : -1) {
-                    const uint32_t d = at(x0 + xx, y0 + yy);
-                    put(d, get((uint32_t)((int32_t)d + off)));
-                }
-        return;
-    }
-    if (g.dda & 1u) {
-        for (yy = 0; yy < h; yy++)
-            for (xx = 0; xx < w; xx++)
-                put(at(x0 + xx, y0 + yy), g.cc);
-        return;
-    }
-    bad_writes++;
-}
-
-static void mask_word(uint32_t v)
-{
-    const int nw = (g.w + 31) / 32;
-    int b;
-    if (g.mode != 1) {
-        bad_writes++;
-        return;
-    }
-    for (b = 0; b < 32; b++) {
-        const int x = g.col * 32 + b;
-        int set = (int)((v >> b) & 1u);
-        if (x >= g.w)
-            break;
-        if (g.rast & PM2_RM_INVERT_MASK)
-            set = !set;
-        if (set)
-            put(at(g.x0 + x, g.y0 + g.row), g.cc);
-    }
-    if (++g.col == nw && (g.col = 0, ++g.row == g.h))
-        g.mode = 0;
-}
-
-static void host_word(uint32_t v)
-{
-    if (g.mode != 2 || (g.reg == PM2_COLOR && (g.dda & 1u))) {
-        bad_writes++;
-        return;
-    }
-    put(at(g.x0 + g.i % g.w, g.y0 + g.i / g.w), v);
-    if (++g.i == g.w * g.h)
-        g.mode = 0;
-}
-
-static uint32_t pm2_rd(uint32_t off) { return off == PM2_R0_IN_FIFO_SPACE ? 256u : 0u; }
-static void pm2_wr(uint32_t off, uint32_t v)
-{
-    if (g.mode && off != PM2_BITMASK_PATTERN && off != PM2_COLOR && off != PM2_FB_SOURCE_DATA)
-        bad_writes++;                           /* (a register between a primitive and its data) */
-    g.reg = off;
-    switch (off) {
-    case PM2_FB_WINDOW_BASE: g.wbase = v; break;
-    case PM2_FB_READ_MODE: g.rmode = v; break;
-    case PM2_FB_READ_PIXEL: g.rpixel = v; break;
-    case PM2_FB_SOURCE_OFFSET: g.soff = v; break;
-    case PM2_PACKED_DATA_LIMITS: g.pdl = v; break;
-    case PM2_COLOR_DDA_MODE: g.dda = v; break;
-    case PM2_CONSTANT_COLOR: g.cc = v; break;
-    case PM2_FB_BLOCK_COLOR: g.bc = v; break;
-    case PM2_RASTERIZER_MODE: g.rast = v; break;
-    case PM2_RECTANGLE_ORIGIN: g.origin = v; break;
-    case PM2_RECTANGLE_SIZE: g.size = v; break;
-    case PM2_RENDER: render(v); break;
-    case PM2_BITMASK_PATTERN: mask_word(v); break;
-    case PM2_COLOR: case PM2_FB_SOURCE_DATA: host_word(v); break;
-    }
-}
+#include "pm2model.h"
 
 /* ---- What the layer calls besides */
 pm2_chip pm2;
@@ -232,7 +83,9 @@ static int rint_(int lo, int hi) { return lo + (int)rnd((unsigned)(hi - lo + 1))
 static uint32_t rpix(void)
 {
     uint32_t v = (rnd(65536) << 16) ^ rnd(65536);
-    return bpp == 8 ? v & 0xFF : bpp == 16 ? v & 0xFFFF : v;
+    if (bpp == 24 && rnd(4) == 0)               /* (a grey: the block fill's case at 24 bits) */
+        return (v & 0xFFu) * 0x010101u;
+    return bpp == 8 ? v & 0xFF : bpp == 16 ? v & 0xFFFF : bpp == 24 ? v & 0xFFFFFF : v;
 }
 
 static void target(surface *t)
@@ -348,17 +201,29 @@ static void depth(int b, int flat, int packed, int src)
 
 int unit_main(void)
 {
-    static const int depths[3] = { 8, 16, 32 };
+    static const int depths[4] = { 8, 16, 24, 32 };
     int d, v;
     vram = calloc(1, VRAM), shadow = calloc(1, VRAM);
     pm2.r0 = (volatile uint32_t *)vram;
-    for (d = 0; d < 3; d++)
+    for (d = 0; d < 4; d++)
         for (v = 0; v < 4; v++)                 /* (the defaults; flat fills; plain copies; FBSourceData) */
             depth(depths[d], v == 1, v != 2, v == 3);
     /* the refusals */
     CHECK_EQ(pm2_set_target(4, 1280, 16), -1);  /* (not a multiple of 8) */
     CHECK_EQ(pm2_set_target(0, 1200, 16), -1);  /* (600: no such width) */
-    CHECK_EQ(pm2_set_target(0, 640, 24), -1);
+    CHECK_EQ(pm2_set_target(0, 640, 24), -1);   /* (not whole pixels) */
+    CHECK_EQ(pm2_set_target(8, 1920, 24), -1);  /* (not a whole pixel from the memory's start) */
+    CHECK_EQ(pm2_set_target(24, 1920, 24), 0);
+    CHECK_EQ(pm2_set_target(0, 1280, 15), -1);  /* (the engine's 15 is 16: the caller's to say) */
     CHECK_EQ(pm2_copy_from(4, 640, 0, 0, 0, 0, 1, 1), -1);
+    CHECK_EQ(pm2_copy_from(8, 960, 0, 0, 0, 0, 1, 1), -1);
+    CHECK_EQ(pm2_engine_init_at(0, 1920, 24), 0);
+    CHECK_EQ(g.rpixel, 4);
+    CHECK_EQ(g.wbase, 0);
+    CHECK_EQ(pm2_engine_init_at(0x30000, 1600, 16), 0);
+    CHECK_EQ(g.rpixel, 1);
+    CHECK_EQ(g.wbase, 0x18000);
+    CHECK_EQ(g.rmode, 0x065);                   /* (800: PP 5 4 1) */
+    CHECK_EQ(pm2_engine_init_at(0, 1200, 16), -1);
     return 0;
 }

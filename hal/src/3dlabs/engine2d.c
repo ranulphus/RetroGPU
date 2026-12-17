@@ -11,7 +11,12 @@
  * Addresses: every buffer is base + y x W + x in pixels, W one of TI's table's widths (FBReadMode's PP0-PP2), the
  * base FBWindowBase; a copy's source FBSourceOffset pixels away (source - destination, 24 bits, X.Org's Permedia 1
  * and GLINT TX/MX paths). A source of another width goes a row at a time (TI: such bitmaps copy as scanlines). The
- * clip trims everything on the host: the chip gets no negative coordinates and no scissor. */
+ * clip trims everything on the host: the chip gets no negative coordinates and no scissor.
+ *
+ * 24 bits a pixel (packed, three bytes; TI's TVP4020 addition, FBReadPixel 4: "all pixel operations are available at
+ * this size except block fills", which only a colour of three equal bytes, a grey, may use - TI PRM F5.8, 5.10.2):
+ * fills by block writes for greys, else a flat colour; copies a pixel at a time (X.Org's at 24 bits; no packed ones);
+ * images and mono as at the other depths, the value's low three bytes. */
 #include "3dlabs/pm2.h"
 #include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
@@ -32,22 +37,24 @@ static uint32_t xy(int x, int y) { return ((uint32_t)y & 0xFFFu) << 16 | ((uint3
 
 static uint32_t rep(uint32_t v)
 {
-    return t_bpp == 8 ? (v & 0xFFu) * 0x01010101u : t_bpp == 16 ? (v & 0xFFFFu) * 0x00010001u : v;
+    return t_bpp == 8 ? (v & 0xFFu) * 0x01010101u : t_bpp == 16 ? (v & 0xFFFFu) * 0x00010001u
+                      : t_bpp == 24 ? v & 0xFFFFFFu : v;
 }
 
-/* n words into one register, as the FIFO has room (every wait bounded): 0, or -1 */
+/* FBReadPixel's pixel size (TI: 0 8 bits, 1 16, 2 32, 4 24) */
+static uint32_t read_pixel(int bpp) { return bpp == 8 ? 0u : bpp == 16 ? 1u : bpp == 24 ? 4u : 2u; }
+
+/* n words into one register, as the FIFO has room (every wait bounded): 0, or -1. Each run's room reserved through
+   pm2_fifo_wait, which remembers the room it read (fifo.c, c189cd9): a stream that read InFIFOSpace itself and wrote
+   the FIFO full left that figure stale, and the next writes went into a full FIFO and were lost (PATTACH on bench E,
+   2026-12-17: mono's second pass at 15 and 16 bits, ErrorFlags bit 0). With the input DMA on, the buffer's room. */
+#define STREAM_RUN 16u                    /* (write_pairs' run: the room reserved a run at a time) */
 static int stream(uint32_t reg, const uint32_t *d, long n)
 {
     while (n > 0) {
-        uint32_t room = pm2_rd(PM2_R0_IN_FIFO_SPACE), k;
-        if (pm2_dead)
+        uint32_t k = n < (long)STREAM_RUN ? (uint32_t)n : STREAM_RUN;
+        if (pm2_fifo_wait(k) < 0)
             return -1;
-        if (!room) {
-            if (pm2_fifo_wait(1) < 0)
-                return -1;
-            room = 1;
-        }
-        k = (long)room < n ? room : (uint32_t)n;
         n -= (long)k;
         while (k--)
             pm2_wr(reg, *d++);
@@ -69,16 +76,11 @@ static void write_pairs(const uint32_t (*p)[2], int n)
 
 /* X.Org's Permedia2InitializeEngine, the registers TI's table lists for the Permedia 2 (not GLINT's RouterMode,
    AntialiasMode or AlphaTestMode), with the localbuffer's writes off and NetBSD's ScreenSize (the screen scissor
-   is off anyway) */
-void pm2_engine_init(void)
+   is off anyway), for buffers whose width's PP fields are pp at bpp (8, 16, 24 or 32) */
+void pm2_engine_state(uint32_t pp, int bpp)
 {
-    const struct pm2_mode *m = pm2_current();
-    uint32_t pp = 0;
-    int bpp = m ? (int)m->bpp : 8;
     uint32_t r[48][2];
     int n = 0;
-    if (m)
-        pp = m->pp;
 #define R(reg, v) (r[n][0] = (reg), r[n][1] = (v), n++)
     R(PM2_SCISSOR_MODE, 0);
     R(PM2_FB_WRITE_MODE, 1);
@@ -113,8 +115,8 @@ void pm2_engine_init(void)
     R(PM2_LB_WINDOW_BASE, 0);
     R(PM2_LB_WRITE_MODE, 0);
     R(PM2_SCREEN_SIZE, 0x0FFF0FFFu);
-    R(PM2_FB_READ_PIXEL, bpp == 8 ? 0u : bpp == 16 ? 1u : 2u);
-    R(PM2_TEXTURE_MAP_FORMAT, pp | (bpp == 16 ? 1u << 19 : bpp == 32 ? 2u << 19 : 0u));
+    R(PM2_FB_READ_PIXEL, read_pixel(bpp));
+    R(PM2_TEXTURE_MAP_FORMAT, pp | (bpp == 16 ? 1u << 19 : bpp >= 24 ? 2u << 19 : 0u));   /* (X.Org's at 24: 2) */
     R(PM2_FB_READ_MODE, pp);
     R(PM2_RECTANGLE_SIZE, 0);
     R(PM2_RECTANGLE_ORIGIN, 0);
@@ -127,17 +129,28 @@ void pm2_engine_init(void)
 #undef R
     write_pairs((const uint32_t (*)[2])r, n);
     block_known = 0;
-    if (m)
-        (void)pm2_set_target(0, (int)m->pitch_bytes, (int)m->bpp);
-    (void)pm2_sync(1000000u);
+}
+
+int pm2_engine_init_at(uint32_t off, int pitch_bytes, int bpp)
+{
+    uint32_t pp;
+    const int bpb = bpp / 8;
+    if ((bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) || pitch_bytes <= 0 || pitch_bytes % bpb
+        || (int)pm2_width_pp((unsigned)(pitch_bytes / bpb), &pp) != pitch_bytes / bpb)
+        return -1;
+    pm2_engine_state(pp, bpp);
+    if (pm2_set_target(off, pitch_bytes, bpp) < 0 || pm2_sync(1000000u) < 0)
+        return -1;
     (void)pm2_error_flags(1);
+    return 0;
 }
 
 int pm2_set_target(uint32_t off, int pitch_bytes, int bpp)
 {
     uint32_t pp;
     int bpb = bpp / 8, px;
-    if ((bpp != 8 && bpp != 16 && bpp != 32) || (off & 7u) || pitch_bytes <= 0 || pitch_bytes % bpb)
+    if ((bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) || (off & 7u) || off % (uint32_t)bpb || pitch_bytes <= 0
+        || pitch_bytes % bpb)
         return -1;
     px = pitch_bytes / bpb;
     if ((int)pm2_width_pp((unsigned)px, &pp) != px || pm2_fifo_wait(3) < 0)
@@ -145,7 +158,7 @@ int pm2_set_target(uint32_t off, int pitch_bytes, int bpp)
     t_base = off / (uint32_t)bpb, t_pp = pp, t_pitch_px = px;
     t_bpp = bpp, t_bpb = bpb, t_shift = bpp == 8 ? 2 : bpp == 16 ? 1 : 0;
     pm2_wr(PM2_FB_WINDOW_BASE, t_base);
-    pm2_wr(PM2_FB_READ_PIXEL, bpp == 8 ? 0u : bpp == 16 ? 1u : 2u);
+    pm2_wr(PM2_FB_READ_PIXEL, read_pixel(bpp));
     pm2_wr(PM2_FB_READ_MODE, pp);
     c_x0 = c_y0 = 0, c_x1 = c_y1 = 2047;
     return 0;
@@ -174,11 +187,17 @@ static int trim(int *x, int *y, int *w, int *h, int *dx, int *dy)
 
 void pm2_fill(int x, int y, int w, int h, uint32_t value)
 {
-    const uint32_t c = rep(value);
-    int dx, dy;
+    uint32_t c = rep(value);
+    int dx, dy, flat = fill_flat;
     if (w <= 0 || h <= 0 || !trim(&x, &y, &w, &h, &dx, &dy))
         return;
-    if (!fill_flat) {                   /* (SGRAM's block writes: 32 pixels at a time, partial blocks the chip's) */
+    if (t_bpp == 24) {                  /* (block writes only for a grey, its byte in each of FBBlockColor's) */
+        if ((c & 0xFFu) * 0x010101u == c)
+            c = (c & 0xFFu) * 0x01010101u;
+        else
+            flat = 1;
+    }
+    if (!flat) {                        /* (SGRAM's block writes: 32 pixels at a time, partial blocks the chip's) */
         if (pm2_fifo_wait(6) < 0)
             return;
         pm2_wr(PM2_FB_READ_MODE, t_pp);
@@ -216,7 +235,8 @@ static int32_t src_offset(uint32_t sbase, int spitch, int sx, int sy, int dx, in
 static void copy_core(uint32_t sbase, int spitch, int sx, int sy, int dx, int dy, int w, int h)
 {
     const int same = sbase == t_base && spitch == t_pitch_px, a = (1 << t_shift) - 1;
-    const int packed = !copy_plain && t_bpp < 32 && (int32_t)(sbase - t_base) % (a + 1) == 0 && spitch % (a + 1) == 0;
+    const int packed = !copy_plain && t_bpp <= 16 && (int32_t)(sbase - t_base) % (a + 1) == 0
+                       && spitch % (a + 1) == 0;
     const int one = spitch == t_pitch_px;       /* (one rectangle; else one a row) */
     uint32_t dir = PM2_RENDER_INC_X | PM2_RENDER_INC_Y;
     int ox = dx, oy = dy, tx, ty, j;
@@ -262,7 +282,7 @@ void pm2_copy(int sx, int sy, int dx, int dy, int w, int h)
 
 int pm2_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx, int dy, int w, int h)
 {
-    if ((src_off & 7u) || src_pitch_bytes <= 0 || src_pitch_bytes % t_bpb)
+    if ((src_off & 7u) || src_off % (uint32_t)t_bpb || src_pitch_bytes <= 0 || src_pitch_bytes % t_bpb)
         return -1;
     copy_core(src_off / (uint32_t)t_bpb, src_pitch_bytes / t_bpb, sx, sy, dx, dy, w, h);
     return 0;
@@ -343,9 +363,10 @@ void pm2_image(int x, int y, int w, int h, const void *px, int stride)
         const uint8_t *src = (const uint8_t *)px + (long)(dy + r) * stride + (long)dx * t_bpb;
         for (i = 0; i < w; i++)
             row[i] = rep(t_bpp == 8 ? src[i] : t_bpp == 16 ? (uint32_t)(src[2 * i] | src[2 * i + 1] << 8)
-                                                            : (uint32_t)src[4 * i] | (uint32_t)src[4 * i + 1] << 8
-                                                              | (uint32_t)src[4 * i + 2] << 16
-                                                              | (uint32_t)src[4 * i + 3] << 24);
+                         : t_bpp == 24 ? (uint32_t)src[3 * i] | (uint32_t)src[3 * i + 1] << 8
+                                         | (uint32_t)src[3 * i + 2] << 16
+                                       : (uint32_t)src[4 * i] | (uint32_t)src[4 * i + 1] << 8
+                                         | (uint32_t)src[4 * i + 2] << 16 | (uint32_t)src[4 * i + 3] << 24);
         if (stream(reg, row, w) < 0)
             return;
     }

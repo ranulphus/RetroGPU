@@ -73,16 +73,18 @@ static void print_plan(const struct pm2_mode *m)
     say("PM2MODE-PLL checks: clock %lu kHz within %u-%u; N %u in 2-14; M %u in 2-255; P %u in 0-3; VCO within "
         "%u-%u kHz; error %ld ppm within %u", (unsigned long)t->pclk_khz, PM2_VCO_MIN_KHZ >> 3, PM2_DCLK_MAX_KHZ,
         m->pll.n, m->pll.m, m->pll.p, PM2_VCO_MIN_KHZ, PM2_VCO_MAX_KHZ, (long)m->pll.err_ppm, PM2_PLL_MAX_PPM);
-    say("PM2MODE-VTG units of %u pixels (%s): HTotal=%lu HgEnd=%lu HbEnd=%lu HsStart=%lu HsEnd=%lu VTotal=%lu "
+    say("PM2MODE-VTG units of %s pixels (%s): HTotal=%lu HgEnd=%lu HbEnd=%lu HsStart=%lu HsEnd=%lu VTotal=%lu "
         "VbEnd=%lu VsStart=%lu VsEnd=%lu ScreenStride=%lu (8-byte units) ScreenBase=0 VideoControl=%08lx",
-        m->px_per_unit, m->bpp == 8 ? "32-bit" : "64-bit, Data64", (unsigned long)m->htotal,
+        m->px_per_unit == 4 ? "4" : m->px_per_unit == 2 ? "2" : "8/3", m->bpp == 8 ? "32-bit" : "64-bit, Data64",
+        (unsigned long)m->htotal,
         (unsigned long)m->hg_end, (unsigned long)m->hb_end, (unsigned long)m->hs_start, (unsigned long)m->hs_end,
         (unsigned long)m->vtotal, (unsigned long)m->vb_end, (unsigned long)m->vs_start, (unsigned long)m->vs_end,
         (unsigned long)m->screen_stride, (unsigned long)m->video_control);
     say("PM2MODE-DAC colour_mode=%02x misc_control=%02x mode_control=%02x; the line %u pixels (%u bytes, PP %03lx), "
         "the frame %lu bytes; palette: %s", m->colour_mode, m->misc_control, m->mode_control, m->pitch_px,
         m->pitch_bytes, (unsigned long)m->pp, (unsigned long)m->fb_bytes,
-        m->bpp == 8 ? "RGB 3:3:2" : m->bpp == 16 ? "5 and 6 bits spread to 8" : "even (a ramp)");
+        m->bpp == 8 ? "RGB 3:3:2" : m->bpp == 16 ? "5 and 6 bits spread to 8" : m->bpp == 15 ? "5 bits spread to 8"
+        : "even (a ramp)");
 }
 
 static void print_writes(const char *tag, const struct pm2_write *w, int n)
@@ -112,17 +114,21 @@ static uint32_t colour(unsigned bpp, unsigned r, unsigned g, unsigned b)
 {
     if (bpp == 8)
         return (r & 0xE0u) | ((g & 0xE0u) >> 3) | (b >> 6);
+    if (bpp == 15)
+        return ((r & 0xF8u) << 7) | ((g & 0xF8u) << 2) | (b >> 3);
     if (bpp == 16)
         return ((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3);
-    return r << 16 | g << 8 | b;
+    return r << 16 | g << 8 | b;                /* (24: the same three bytes, packed) */
 }
 
 static void put(uint8_t *row, unsigned bpp, unsigned x, uint32_t v)
 {
     if (bpp == 8)
         row[x] = (uint8_t)v;
-    else if (bpp == 16)
+    else if (bpp == 15 || bpp == 16)
         row[2 * x] = (uint8_t)v, row[2 * x + 1] = (uint8_t)(v >> 8);
+    else if (bpp == 24)
+        row[3 * x] = (uint8_t)v, row[3 * x + 1] = (uint8_t)(v >> 8), row[3 * x + 2] = (uint8_t)(v >> 16);
     else
         memcpy(row + 4 * x, &v, 4);
 }
@@ -162,14 +168,15 @@ static int read_back(const struct pm2_mode *m, char *why, size_t n)
 {
     static const unsigned px[][2] = { { 0, 0 }, { 1, 1 }, { 40, 100 }, { 120, 100 }, { 200, 200 }, { 300, 50 },
                                       { 400, 300 }, { 500, 200 }, { 600, 400 }, { 639, 479 }, { 320, 470 } };
-    const unsigned b = m->bpp / 8u;
+    const unsigned b = (m->bpp + 7u) / 8u;
     unsigned i;
     for (i = 0; i < sizeof px / sizeof px[0]; i++) {
         const unsigned x = px[i][0] * m->width / 640u, y = px[i][1] * m->height / 480u;
         const volatile uint8_t *p = pm2.fb + y * m->pitch_bytes + x * b;
         const uint32_t got = b == 1 ? p[0] : b == 2 ? (uint32_t)(p[0] | p[1] << 8)
-                                                    : (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16
-                                                      | (uint32_t)p[3] << 24;
+                             : b == 3 ? (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16
+                                      : (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16
+                                        | (uint32_t)p[3] << 24;
         const uint32_t want = pixel_at(m, x, y);
         if (got != want) {
             snprintf(why, n, "at %u,%u: %08lx, want %08lx", x, y, (unsigned long)got, (unsigned long)want);

@@ -175,7 +175,7 @@ void     pm2_fence_advance(pm2_fences *f, uint32_t d, uint32_t now_us);
 
 /* ---- mode.c: modes through the timing generator, the pixel PLL and the RAMDAC */
 
-/* The widths every buffer is addressed at (TI's table of partial products, PP0-PP2 summing 16 << PPn): the
+/* The widths every buffer is addressed at (TI's table of partial products, PP0-PP2 summing 16 << PPn; width.c): the
    smallest at least px, its PP0-PP2 field (FBReadMode, LBReadMode, TextureMapFormat) in *pp; 0 above 2048 */
 unsigned pm2_width_pp(unsigned px, uint32_t *pp);
 
@@ -270,20 +270,23 @@ struct pm2_mode {
     unsigned pitch_px, pitch_bytes; /* the line's width: TI's table's, at least the width */
     uint32_t pp;                    /* its PP0-PP2 */
     uint32_t fb_bytes;              /* pitch_bytes x height */
-    unsigned px_per_unit;           /* pixels a timing unit: 4 (8 bits, 32-bit units; 16 bits, 64-bit), 2 (32 bits) */
+    unsigned px_per_unit;           /* pixels a timing unit: 4 (8 bits, 32-bit units; 15 and 16 bits, 64-bit), 2 (32
+                                       bits); 0 at 24 (8/3: three bytes a pixel in 64-bit units) */
     struct pm2_pll pll;
     uint32_t screen_stride, htotal, hg_end, hb_end, hs_start, hs_end, vtotal, vb_end, vs_start, vs_end;
     uint32_t video_control;
     uint8_t colour_mode, misc_control, mode_control;
 };
-/* 0, or -1 with *why: bpp 8, 16 or 32; no interlace or double scan; the horizontal timing in whole units; every
-   value within its 11 bits; the frame within the memory; the PLL's ranges */
+/* 0, or -1 with *why: bpp 8, 15 (RGBA5551), 16 (565), 24 (packed 888) or 32; no interlace or double scan; the
+   horizontal timing in whole units (at 24 bits multiples of 8 pixels); every value within its 11 bits; the frame
+   within the memory; the PLL's ranges */
 int  pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_bytes, struct pm2_mode *out,
                       const char **why);
 /* DMT's timing for w x h at hz (60 the one watched first), then pm2_mode_compute */
 int  pm2_mode_plan(unsigned w, unsigned h, unsigned bpp, unsigned hz, uint32_t vram_bytes, struct pm2_mode *out,
                    const char **why);
-/* The palette a mode loads: 8 bits RGB 3:3:2, 16 bits the 5- and 6-bit components spread to 8, 32 bits even */
+/* The palette a mode loads: 8 bits RGB 3:3:2, 16 bits the 5- and 6-bit components spread to 8, 15 bits the 5-bit
+   ones, 24 and 32 bits even */
 void pm2_mode_palette(unsigned bpp, uint8_t rgb[768]);
 
 /* What the card holds before a mode set, all of it put back at pm2_text_mode */
@@ -333,6 +336,15 @@ int  pm2_restore_writes(const struct pm2_state *found, int bios, struct pm2_writ
    2D engine's state (pm2_engine_init), the screen cleared black by the engine, and the RAMDAC's output back on.
    found: the state a caller read and printed (NULL: read now). 0, or -1. */
 int  pm2_set_mode(unsigned w, unsigned h, unsigned bpp);
+/* GLOS's own modes (its own.c; docs/3dlabs.md, "The attach"): t at bpp (8, 15, 16, 24, 32) with lines pitch_px wide,
+   which must be TI's width for t's (pm2_width_pp(t->h_active)), set by pm2_set_mode_ex's writes on a card pm2_find and
+   pm2_map found and mapped (reads only), without its copy of video memory or any BIOS call; a later set that finds the
+   VGA showing again reads the state found afresh. The screen at offset 0 of the frame buffer (pm2.fb_phys, BAR2),
+   pitch_px x its bytes a pixel apart (pm2_current()->pitch_bytes); the display start pm2_set_start. *pclk_khz the clock
+   the PLL gives. 0, or -1 with *why. Back to text: GLOS's guard and BIOS, or pm2_text_mode_ex(0) and then its BIOS's
+   mode set (memory cleared: its fonts) */
+int  pm2_own_set(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, uint32_t *pclk_khz, const char **why);
+extern const char *pm2_set_why;     /* (why pm2_set_mode_ex last refused) */
 /* pm2_keep_blank 1: the mode set leaves the RAMDAC's output off (DACPowerDown) for the caller to turn on with its first
    frame (the device: nothing stale shown while a program opens, 2026-12-13); pm2_blank turns it off or on. */
 extern int pm2_keep_blank;
@@ -382,9 +394,18 @@ void pm2_line_sample(uint32_t us, struct pm2_lines *out);
 /* ---- engine2d.c: 2D through the rectangle primitive, with the ViRGE layer's meaning (s3/virge.h): a target in
    video memory, a clip (inclusive-exclusive) trimming everything drawn (here, before anything is sent: the chip
    gets no negative coordinates), colours pixel values of the target's format; mono rows stride bytes apart, the
-   leftmost pixel in bit 7 of a row's first byte. Every buffer's width is one of TI's table's (pm2_width_pp). */
-void pm2_engine_init(void);         /* every unit 2D leaves alone off, the screen the target (pm2_set_mode does) */
-/* off a multiple of 8, pitch_bytes / (bpp / 8) one of the table's widths, bpp 8, 16 or 32: 0, or -1 */
+   leftmost pixel in bit 7 of a row's first byte. Every buffer's width is one of TI's table's (pm2_width_pp). At 24
+   bits (packed): fills by block writes only for greys (TI), else flat; copies never packed. */
+/* The 2D state: every unit 2D leaves alone off, buffers of the width whose PP fields are pp, bpp 8, 16, 24 or 32 */
+void pm2_engine_state(uint32_t pp, int bpp);
+/* (mode.c) that state for the mode up, the screen the target, a Sync (pm2_set_mode does) */
+void pm2_engine_init(void);
+/* The same for a screen someone else set (rg_3dlabs_attach): the 2D state for buffers pitch_bytes / (bpp / 8) pixels
+   wide, the target the one at off, then a Sync. 0, or -1 (not a width of TI's table, a target refused, the engine
+   stopped) */
+int  pm2_engine_init_at(uint32_t off, int pitch_bytes, int bpp);
+/* off a multiple of 8 and of a pixel's bytes, pitch_bytes / (bpp / 8) one of the table's widths, bpp 8, 16, 24 or
+   32: 0, or -1 */
 int  pm2_set_target(uint32_t off, int pitch_bytes, int bpp);
 void pm2_set_clip(int x0, int y0, int x1, int y1);
 void pm2_fill(int x, int y, int w, int h, uint32_t value);

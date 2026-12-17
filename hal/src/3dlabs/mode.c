@@ -3,7 +3,8 @@
  * and colour mode, VideoControl and the hand-over from the VGA are written here, as X.Org's xf86-video-glint 1.2.9
  * does (pm2_dac.c: Permedia2Init's values, PM2DAC_CalculateMNPCForClock's search, Permedia2Save/Restore's
  * registers; MIT/X11), with VESA DMT's timings (hal/src/mode/timing.c). The units and fields are checked against
- * TI's TVP4020 references (its worked 640x480x16 and 800x600x32 values; facts only).
+ * TI's TVP4020 references (its worked 640x480x16 and 800x600x32 values; facts only). Depths: 8, 15 (RGBA5551), 16,
+ * 24 (packed 888: three bytes a pixel, the horizontal values in 64-bit units of 8/3 pixels) and 32, as X.Org's.
  *
  * The hand-over: X turns the SVGA subsystem off by ChipConfig (bits 1 and 5 cleared); TI's SR05 bit 3 gives the
  * screen to the GP's timing generator as well. Both are done, SR05 first (the VGA's ports work only while it is on),
@@ -14,28 +15,7 @@
 #include "mga/sys.h"
 #include <string.h>
 
-/* ---- Widths (TI's Programmer's Reference, appendix C: every buffer is base + y x W + x, W the sum of three
-   partial products 16 << PPn, PPn 0 adding nothing) */
-static const struct { uint16_t w; uint8_t pp0, pp1, pp2; } widths[] = {
-    { 32, 1, 0, 0 },   { 64, 1, 1, 0 },   { 96, 1, 1, 1 },   { 128, 2, 1, 1 },  { 160, 2, 2, 1 },  { 192, 2, 2, 2 },
-    { 224, 3, 2, 1 },  { 256, 3, 2, 2 },  { 288, 3, 3, 1 },  { 320, 3, 3, 2 },  { 384, 3, 3, 3 },  { 416, 4, 3, 1 },
-    { 448, 4, 3, 2 },  { 512, 4, 3, 3 },  { 544, 4, 4, 1 },  { 576, 4, 4, 2 },  { 640, 4, 4, 3 },  { 768, 4, 4, 4 },
-    { 800, 5, 4, 1 },  { 832, 5, 4, 2 },  { 896, 5, 4, 3 },  { 1024, 5, 4, 4 }, { 1056, 5, 5, 1 }, { 1088, 5, 5, 2 },
-    { 1152, 5, 5, 3 }, { 1280, 5, 5, 4 }, { 1536, 5, 5, 5 }, { 1568, 6, 5, 1 }, { 1600, 6, 5, 2 }, { 1664, 6, 5, 3 },
-    { 1792, 6, 5, 4 }, { 2048, 6, 5, 5 },
-};
-
-unsigned pm2_width_pp(unsigned px, uint32_t *pp)
-{
-    unsigned i;
-    for (i = 0; i < sizeof widths / sizeof widths[0]; i++)
-        if (widths[i].w >= px) {
-            if (pp)
-                *pp = (uint32_t)widths[i].pp0 | (uint32_t)widths[i].pp1 << 3 | (uint32_t)widths[i].pp2 << 6;
-            return widths[i].w;
-        }
-    return 0;
-}
+/* (the widths, TI's table of partial products: width.c's pm2_width_pp) */
 
 /* ---- The pixel PLL */
 uint32_t pm2_pll_hz(uint8_t m, uint8_t n, uint8_t p)
@@ -85,13 +65,15 @@ int pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_byt
                      const char **why)
 {
     const char *dummy;
-    uint32_t ht, vt, blank, hss, hse, u;
+    uint32_t ht, vt, blank, hss, hse;
+    /* (bytes a pixel; a timing unit's bytes: 4 at 8 bits, 8 above with VideoControl's Data64) */
+    const uint32_t bpb = bpp == 8 ? 1u : bpp <= 16 ? 2u : bpp == 24 ? 3u : 4u, ub = bpp > 8 ? 8u : 4u;
     if (!why)
         why = &dummy;
     *why = "";
     memset(out, 0, sizeof *out);
-    if (bpp != 8 && bpp != 16 && bpp != 32)
-        return *why = "bpp: 8, 16 or 32", -1;
+    if (bpp != 8 && bpp != 15 && bpp != 16 && bpp != 24 && bpp != 32)
+        return *why = "bpp: 8, 15, 16, 24 or 32", -1;
     if (t->flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN))
         return *why = "interlaced and double-scanned modes are not set", -1;
     if (!t->h_active || !t->v_active || t->h_active > 2048 || t->v_active > 2048)
@@ -100,17 +82,22 @@ int pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_byt
         return *why = "VsStart is the front porch less 1: a porch of a line at least", -1;
     out->width = t->h_active, out->height = t->v_active, out->bpp = bpp, out->t = *t;
     out->hz = (hal_timing_mhz(t) + 500u) / 1000u;
-    /* (X's Shiftbpp to 32-bit units, then halved above 8 bits with VideoControl's Data64: 4 pixels a unit at 8 and
-       16 bits, 2 at 32) */
-    u = out->px_per_unit = bpp == 32 ? 2u : 4u;
+    /* (X's Shiftbpp to 32-bit units, then halved above 8 bits with VideoControl's Data64: 4 pixels a unit at 8, 15 and
+       16 bits, 2 at 32; at 24, three bytes a pixel, 8/3 (X: value x 3 >> 2, halved), so every horizontal value a
+       multiple of 8 pixels there - DMT's 640, 800 and 1024 timings are) */
+    out->px_per_unit = bpp == 24 ? 0u : ub / bpb;   /* (24: not a whole number) */
+#define UNITS(v) ((v) * bpb / ub)
+#define WHOLE(v) ((v) * bpb % ub == 0)
     ht = hal_timing_htotal(t), vt = hal_timing_vtotal(t);
     blank = ht - t->h_active, hss = t->h_front, hse = (uint32_t)t->h_front + t->h_sync;
-    if (ht % u || blank % u || hss % u || hse % u)
+    if (!WHOLE(ht) || !WHOLE(blank) || !WHOLE(hss) || !WHOLE(hse))
         return *why = "the horizontal timing is not in whole units of the timing generator", -1;
-    out->htotal = ht / u - 1u;
-    out->hb_end = out->hg_end = blank / u;      /* (X writes the blank's value to HgEnd too; TI's examples agree) */
-    out->hs_start = hss / u;
-    out->hs_end = hse / u;
+    out->htotal = UNITS(ht) - 1u;
+    out->hb_end = out->hg_end = UNITS(blank);   /* (X writes the blank's value to HgEnd too; TI's examples agree) */
+    out->hs_start = UNITS(hss);
+    out->hs_end = UNITS(hse);
+#undef UNITS
+#undef WHOLE
     out->vtotal = vt - 1u;
     out->vb_end = vt - t->v_active;
     out->vs_start = (uint32_t)t->v_front - 1u;
@@ -120,7 +107,7 @@ int pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_byt
     out->pitch_px = pm2_width_pp(t->h_active, &out->pp);
     if (!out->pitch_px)
         return *why = "no width in TI's table", -1;
-    out->pitch_bytes = out->pitch_px * (bpp / 8u);
+    out->pitch_bytes = out->pitch_px * bpb;
     out->screen_stride = out->pitch_bytes / 8u;
     out->fb_bytes = out->pitch_bytes * out->height;
     if (out->fb_bytes > vram_bytes)
@@ -133,8 +120,10 @@ int pm2_mode_compute(const struct hal_timing *t, unsigned bpp, uint32_t vram_byt
     out->misc_control = (uint8_t)(PM2_MC_PALETTE_8BIT | ((t->flags & HAL_T_HPOS) ? 0 : PM2_MC_HSYNC_INVERT)
                                   | ((t->flags & HAL_T_VPOS) ? 0 : PM2_MC_VSYNC_INVERT));
     out->mode_control = 0;
-    out->colour_mode = (uint8_t)(PM2_CM_RGB | PM2_CM_GUI | (bpp == 8 ? PM2_CM_CI8 : bpp == 16 ?
-                                 PM2_CM_RGB565 | PM2_CM_TRUECOLOR : PM2_CM_RGBA8888 | PM2_CM_TRUECOLOR));
+    /* (X.Org's Permedia2Init: 5551 at depth 15, packed 888 at 24, TrueColor above 8 bits) */
+    out->colour_mode = (uint8_t)(PM2_CM_RGB | PM2_CM_GUI | (bpp == 8 ? PM2_CM_CI8 : (bpp == 15 ? PM2_CM_RGBA5551
+                                 : bpp == 16 ? PM2_CM_RGB565 : bpp == 24 ? PM2_CM_RGB888 : PM2_CM_RGBA8888)
+                                 | PM2_CM_TRUECOLOR));
     return 0;
 }
 
@@ -161,6 +150,8 @@ void pm2_mode_palette(unsigned bpp, uint8_t rgb[768])
             e[2] = (uint8_t)((i & 3u) * 255u / 3u);
         else if (bpp == 16)
             e[0] = e[2] = (uint8_t)((i >> 3) * 255u / 31u), e[1] = (uint8_t)((i >> 2) * 255u / 63u);
+        else if (bpp == 15)
+            e[0] = e[1] = e[2] = (uint8_t)((i >> 3) * 255u / 31u);
         else
             e[0] = e[1] = e[2] = (uint8_t)i;
     }
@@ -349,9 +340,12 @@ int pm2_restore_writes(const struct pm2_state *s, int bios, struct pm2_write *w,
         "BypassWriteMask: every bit writable by the CPU (TI's reset value is undefined; it reads the memory's data path "
         "on the CT6610, 07xxh text cells, so not put back as read)");
     ADD(PM2_W_R0, PM2_R0_DAC_WRITE_ADDR, s->dac_write_addr, "RAMDAC write address (the VGA DAC's index)");
-    if (bios) {
+    if (bios) {                                 /* (memory kept only when it was saved: else the BIOS clears it and loads
+                                                   the text mode's fonts again, which the mode's pixels overwrote) */
         ADD(PM2_W_STEP, 0, 0, "bios");
-        ADD(PM2_W_BIOS, 0, 0x0080u | s->bios_mode, "INT 10h AH=00h, the BIOS's mode | 80h (memory kept)");
+        ADD(PM2_W_BIOS, 0, (pm2_vram_saved ? 0x0080u : 0u) | s->bios_mode, pm2_vram_saved ?
+            "INT 10h AH=00h, the BIOS's mode | 80h (memory kept)" : "INT 10h AH=00h, the BIOS's mode (no copy of "
+            "video memory: cleared, the fonts loaded)");
     }
     ADD(PM2_W_STEP, 0, 0, "unblank");
     ADD(PM2_W_DAC_MASK, PM2_DAC_MISC_CONTROL, PM2_MC_DAC_POWER_DOWN << 8 | (s->misc_control & PM2_MC_DAC_POWER_DOWN),
@@ -366,6 +360,8 @@ static int in_mode, have_found;
 static struct pm2_mode cur;
 static uint8_t *vram_copy;
 uint32_t pm2_vram_saved;
+const char *pm2_set_why = "";
+static int own_set;                             /* (pm2_own_set's: no video memory kept, no BIOS call) */
 uint32_t pm2_lock_us = 0xFFFFFFFFu;
 struct pm2_close_state pm2_close;
 uint8_t pm2_bios_misc;
@@ -490,6 +486,19 @@ static int run(const struct pm2_write *w, int from, int to, int stop_unlocked)
 
 int pm2_in_mode(void) { return in_mode; }
 const struct pm2_mode *pm2_current(void) { return in_mode ? &cur : NULL; }
+
+/* The 2D engine's state for the mode up (engine2d.c's, X.Org's Permedia2InitializeEngine), its screen the target, a
+   Sync; with no mode, the state at 8 bits and width PP 0, no target */
+void pm2_engine_init(void)
+{
+    const struct pm2_mode *m = pm2_current();
+    const int bpp = m ? (m->bpp == 15 ? 16 : (int)m->bpp) : 8;      /* (15 bits: the engine's 16-bit pixels) */
+    pm2_engine_state(m ? m->pp : 0u, bpp);
+    if (m)
+        (void)pm2_set_target(0, (int)m->pitch_bytes, bpp);
+    (void)pm2_sync(1000000u);
+    (void)pm2_error_flags(1);
+}
 const struct pm2_state *pm2_found(void) { return have_found ? &found : NULL; }
 
 /* (a copy each time a mode is set from the state found; the buffer kept for the next) */
@@ -516,18 +525,19 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
 {
     struct pm2_write w[PM2_MAX_WRITES];
     int n;
+    pm2_set_why = "";
     if (!pm2.r0 || !pm2.fb || !m || !m->bpp)
-        return -1;
+        return pm2_set_why = "the card not mapped (pm2_find, pm2_map) or no mode", -1;
     if (!in_mode) {
         uint8_t was, seen;
         if (!pm2_vga_on()) {                    /* (left in a mode by a killed program: "found" would be its mode) */
             trace("vga-off: ChipConfig's VGA bit clear at the first mode set (a program killed in a mode?)",
                   pm2_chip_config(), 0);
-            return -1;
+            return pm2_set_why = "ChipConfig's VGA bit clear at the first set: the card left in a mode", -1;
         }
         if (!pm2_ports_real(&was, &seen)) {     /* (a GLOS machine's virtual VGA: SR05 would go to a fake) */
             trace("ports-virtual: port 3C8h's write didn't reach the RAMDAC (region 0 before, after)", was, seen);
-            return -1;
+            return pm2_set_why = "the VGA's ports aren't the card's (a GLOS machine's virtual VGA)", -1;
         }
         if (f)
             found = *f;
@@ -538,16 +548,19 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
             trace("aperture-two-standard", found.aperture_two, 0);
             pm2_wr(PM2_R0_APERTURE_TWO, 0);
         }
-        keep_vram();
+        if (own_set)
+            pm2_vram_saved = 0;
+        else
+            keep_vram();
     }
     n = pm2_mode_writes(m, &found, w, PM2_MAX_WRITES);
     if (n < 0)
-        return -1;
+        return pm2_set_why = "the list of writes too long", -1;
     in_mode = 1;                                /* (from the first write on, pm2_text_mode puts things back) */
     cur = *m;
     if (run(w, 0, n, 1) < 0) {
-        pm2_text_mode_ex(1);
-        return -1;
+        pm2_text_mode_ex(!own_set);
+        return pm2_set_why = "the pixel PLL didn't lock within 100 ms: everything put back", -1;
     }
     trace("engine", 0, 0);
     pm2_engine_init();
@@ -564,6 +577,8 @@ int pm2_set_mode_ex(const struct pm2_mode *m, const struct pm2_state *f)
         trace("unblank", 0, 0);
         pm2_dac_write(PM2_DAC_MISC_CONTROL, m->misc_control);
     }
+    if (pm2_dead)
+        pm2_set_why = "the engine stopped (a Sync ran out) after the mode was set";
     return pm2_dead ? -1 : 0;
 }
 
@@ -577,6 +592,37 @@ void pm2_blank(int on)
     v = pm2_dac_read(PM2_DAC_MISC_CONTROL);
     pm2_dac_write(PM2_DAC_MISC_CONTROL, (uint8_t)(on ? v | PM2_MC_DAC_POWER_DOWN : v & ~PM2_MC_DAC_POWER_DOWN));
     trace(on ? "blank" : "unblank", v, pm2_dac_read(PM2_DAC_MISC_CONTROL));
+}
+
+/* GLOS's own modes (its own.c: the Tualatin's BIOS has no linear mode, VBELIST 2026-12-17). The writes are
+   pm2_set_mode_ex's (proven by PM2MODE, PM2TWOD, PATTACH and DOS-GL's device on bench E), without what a DOS program's
+   return to text needs: no copy of video memory, no BIOS call (a PLL that doesn't lock: everything put back but the
+   BIOS's mode, GLOS's to set). The state found is read again at a set that finds the VGA showing (a text mode set
+   since, by GLOS's guard and its BIOS). */
+int pm2_own_set(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, uint32_t *pclk_khz, const char **why)
+{
+    static struct pm2_mode m;
+    const char *dummy;
+    int r;
+    if (!why)
+        why = &dummy;
+    *why = "";
+    if (!pm2.r0 || !pm2.fb)
+        return *why = "the card not mapped (pm2_find, pm2_map)", -1;
+    if (pm2_mode_compute(t, bpp, pm2.vram_bytes, &m, why) < 0)
+        return -1;
+    if (pitch_px != m.pitch_px)
+        return *why = "the pitch not the width of TI's table for the mode's width (pm2_width_pp)", -1;
+    if (in_mode && pm2_vga_on())
+        in_mode = 0;
+    own_set = 1;
+    r = pm2_set_mode_ex(&m, NULL);
+    own_set = 0;
+    if (r < 0)
+        *why = pm2_set_why;
+    else if (pclk_khz)
+        *pclk_khz = m.pll.khz;
+    return r;
 }
 
 int pm2_set_mode(unsigned w, unsigned h, unsigned bpp)

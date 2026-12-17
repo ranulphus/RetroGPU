@@ -1,8 +1,13 @@
 /* 3dlabs_dev.h - the Permedia 2 device's open context (hal/src/rg/3dlabs.c), for drawing back ends on the Permedia 2 layer
- * (DOS-GL's gl/src/backend/3dlabs, PM4; Glide's, PM5), as rg/sis_dev.h is the SiS 6326 one's. */
+ * (DOS-GL's gl/src/backend/3dlabs, PM4; Glide's, PM5), as rg/sis_dev.h is the SiS 6326 one's; and the Permedia 2's 2D
+ * attached to a screen someone else set (hal/src/rg/3dlabs_attach.c: GLOS's desktop, its loadable 3dlabs module;
+ * docs/3dlabs.md, "The attach"), as rg/s3_dev.h's rg_s3_attach is the ViRGE's. */
 #ifndef RG_PM2_DEV_H
 #define RG_PM2_DEV_H
 #include <stdint.h>
+
+struct rg_attach;
+struct rg_device;
 
 /* In the card's 4 MB: colour buffers A at 0 and B after it (B 0 when single buffered), the localbuffer (z_off; Z16,
  * or Z15 and a one-bit stencil in bit 15, at the colour buffers' pitch in pixels: the same PP), each 4 KB aligned;
@@ -26,5 +31,28 @@ uint32_t rg_pm2_color_off(int front);   /* the colour buffer shown (1) or hidden
    3D state again and drops its textures (their copies needn't have survived); -1: the reset didn't bring it back.
    (bench E 2026-12-14: PM2FILL's heat runs came back from every stop this way) */
 int rg_pm2_recover(void);
+
+/* 3dlabs_attach.c. rg_3dlabs_pci_match: 1 for the cards the attach drives (104C:3D07, TI's TVP4020; 3D3D:0007, 3Dlabs'
+ * own Permedia 2; not the Permedia 2v), by their PCI ids alone (a module's start). rg_3dlabs_attach: the Permedia 2's 2D
+ * on the screen `a` describes (rg/device.h's rg_attach; the card the one whose BAR2 or BAR1 aperture, 8 MB each, holds
+ * a->phys; 8, 15, 16, 24 (packed) or 32 bits; the pitch a width of TI's table in pixels - rg_3dlabs_pitch_ok; at most
+ * 2048 x 2048), or NULL with rg_3dlabs_attach_why() saying why. Attached again, the first is detached. While attached
+ * the layer's globals (hal/src/3dlabs: pm2, its FIFO's and 2D's state) are the attach's. rg_3dlabs_detach: the engine
+ * idle (a Sync), the hardware cursor hidden if the device showed it, region 0's mapping gone; safe twice. */
+int rg_3dlabs_pci_match(unsigned vendor, unsigned device);
+const struct rg_device *rg_3dlabs_attach(const struct rg_attach *a);
+void rg_3dlabs_detach(void);
+const char *rg_3dlabs_attach_why(void);
+/* The engine's surface rule (TI's table of partial products: every buffer's width W in pixels is one of 32 sums of
+ * three of 0, 32, 64, ..., 1024, from 32 to 2048): rg_3dlabs_pitch_ok 1 when pitch_bytes is W pixels of bpp (8, 15,
+ * 16, 24, 32) for such a W, so the device's target takes it; rg_3dlabs_pitch_bytes: the smallest such pitch in bytes
+ * holding width pixels (0: wider than 2048), for a caller laying out its screen or a surface in the card's memory. */
+int rg_3dlabs_pitch_ok(uint32_t pitch_bytes, uint32_t bpp);
+uint32_t rg_3dlabs_pitch_bytes(uint32_t width, uint32_t bpp);
+/* What the device's hooks skipped since the attach: drawing calls while the target was one the engine can't address
+ * (rg_3dlabs_pitch_ok's rule, a first pixel not 8-byte aligned or not a whole pixel from the card's memory's start, past
+ * its memory: the hooks can't refuse, so they draw nothing then) and the targets so refused. 0 and 0 when the caller
+ * keeps to the rule. */
+void rg_3dlabs_attach_skips(uint32_t *calls, uint32_t *targets);
 
 #endif

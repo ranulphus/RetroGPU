@@ -36,15 +36,23 @@ build/host/tests/test_r128_mode: hal/src/rage/mode.c hal/include/rage/mode.h
 # tools/nv40ctx; its loops compare signed with unsigned)
 UNIT_test_nv40ctx := tools/nv40ctx/ctxnv40.c hal/src/nvidia/ctxnv40.c
 UNIT_CFLAGS_test_nv40ctx := -Itools/nv40ctx -Wno-sign-compare
-# (test_pm2_mode includes hal/src/3dlabs/mode.c itself, its card of registers the test's)
+# (test_pm2_mode includes hal/src/3dlabs/mode.c and width.c itself, its card of registers the test's)
 UNIT_test_pm2_mode := hal/src/mode/timing.c hal/src/3dlabs/wait.c
-build/host/tests/test_pm2_mode: hal/src/3dlabs/mode.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h hal/include/3dlabs/tri.h
+build/host/tests/test_pm2_mode: hal/src/3dlabs/mode.c hal/src/3dlabs/width.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h hal/include/3dlabs/tri.h
 # (test_pm2_2d likewise includes mode.c and engine2d.c, on its model of the rectangle primitive, against sw2d.c)
-UNIT_test_pm2_2d := hal/src/mode/timing.c tests/hal/sw2d.c hal/src/3dlabs/wait.c
+UNIT_test_pm2_2d := hal/src/mode/timing.c tests/hal/sw2d.c hal/src/3dlabs/wait.c hal/src/3dlabs/width.c
 UNIT_CFLAGS_test_pm2_2d := -Itests/hal
-build/host/tests/test_pm2_2d: hal/src/3dlabs/mode.c hal/src/3dlabs/engine2d.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h
+build/host/tests/test_pm2_2d: hal/src/3dlabs/mode.c hal/src/3dlabs/engine2d.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h \
+                              tests/unit/pm2model.h
+# (test_pm2_attach includes GLOS's 3dlabs module's attach, engine2d.c and cursor.c, on test_pm2_2d's model of the
+# rectangle primitive (pm2model.h), a model of the card's PCI configuration and region 0, against sw2d.c)
+UNIT_test_pm2_attach := tests/hal/sw2d.c hal/src/3dlabs/wait.c hal/src/3dlabs/width.c
+UNIT_CFLAGS_test_pm2_attach := -Itests/hal
+build/host/tests/test_pm2_attach: hal/src/rg/3dlabs_attach.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
+                                  tests/unit/pm2model.h hal/include/rg/3dlabs_dev.h hal/include/rg/device.h \
+                                  hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h
 # (test_pm2_tri likewise includes fifo.c, mode.c, engine2d.c, tri.c and tex.c, on its model of the Delta's stores)
-UNIT_test_pm2_tri := hal/src/mode/timing.c hal/src/3dlabs/wait.c
+UNIT_test_pm2_tri := hal/src/mode/timing.c hal/src/3dlabs/wait.c hal/src/3dlabs/width.c
 # (test_pm2_mclk includes mclk.c itself, on its model of Count, the memory clock's PLL, MemConfig and BootAddress)
 UNIT_test_pm2_mclk := hal/src/mode/timing.c
 build/host/tests/test_pm2_mclk: hal/src/3dlabs/mclk.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h

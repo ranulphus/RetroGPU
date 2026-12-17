@@ -110,7 +110,8 @@ static uint32_t by_frames(uint32_t us)
     if (!frames)
         frames = 1;
     if ((uint64_t)ht * vt * frames * 1000u > 0xFFFFFFFFu)
-        frames = (uint32_t)(0xFFFFFFFFu / ((uint64_t)ht * vt * 1000u));
+        frames = 0xFFFFFFFFu / (ht * vt * 1000u);   /* (32 bits: ht x vt is 4,000,000 at most; no libgcc division
+                                                   in GLOS's kernel) */
     if (!frames)
         return 0;
     prev = pm2_rd(PM2_R0_LINE_COUNT) & 0x7FFu;

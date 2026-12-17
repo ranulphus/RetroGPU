@@ -932,8 +932,38 @@ static void test_fence_pace(void)
     (void)frames;
 }
 
+/* 2D's pictures and images (engine2d.c's stream of BitMaskPattern or Color words) keep to fifo.c's room as the rest
+   does: a write past the room last read and reserved is an overrun (PATTACH on bench E, 2026-12-17: mono at 15 and 16
+   bits lost its second pass's writes, ErrorFlags bit 0, since the room was remembered, c189cd9) */
+static void test_2d_room(void)
+{
+    static uint8_t bits[(600 / 8) * 300], px[640 * 2 * 100];
+    int i, k;
+    setup();
+    small_room = 1;
+    overruns = 0;
+    pm2_fifo_forget();
+    for (i = 0; i < (int)sizeof bits; i++)
+        bits[i] = (uint8_t)rnd(256);
+    for (i = 0; i < (int)sizeof px; i++)
+        px[i] = (uint8_t)rnd(256);
+    for (k = 0; k < 3; k++) {
+        const int bpp = k == 0 ? 8 : k == 1 ? 16 : 24;
+        CHECK_EQ(pm2_set_target(0, 640 * (bpp / 8), bpp), 0);
+        pm2_set_clip(0, 0, 640, 480);
+        pm2_mono(10, 20, 600, 300, bits, 600 / 8, 0x1234, 0x5678, 0);         /* (opaque: two passes) */
+        pm2_fill(0, 0, 50, 50, 0x42);
+        pm2_mono(3, 7, 600, 300, bits, 600 / 8, 0x1234, 0, PM2_MONO_TRANSPARENT);
+        pm2_image(0, 0, 640 * 2 / (bpp / 8) / 2, 100, px, 640);
+        pm2_fill(0, 0, 50, 50, 0x43);
+        CHECK_EQ(pm2_sync(100000u), 0);
+    }
+    CHECK_EQ(overruns, 0);
+}
+
 int unit_main(void)
 {
+    test_2d_room();
     test_fence_pace();
     test_fence_counts();
     test_stream();

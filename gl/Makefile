@@ -66,7 +66,8 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/savage/chip.c src/savage/bci.c src/savage/cursor.c src/savage/engine2d.c src/savage/tri.c \
               src/savage/tex.c src/rg/savage.c \
               src/3dlabs/chip.c src/3dlabs/wait.c src/3dlabs/fifo.c src/3dlabs/mode.c src/3dlabs/engine2d.c src/3dlabs/cursor.c \
-              src/3dlabs/tri.c src/3dlabs/tex.c src/3dlabs/mclk.c src/3dlabs/dma.c src/mode/timing.c src/rg/3dlabs.c \
+              src/3dlabs/tri.c src/3dlabs/tex.c src/3dlabs/mclk.c src/3dlabs/dma.c src/3dlabs/width.c src/mode/timing.c \
+              src/rg/3dlabs.c \
               src/sis/chip.c src/sis/queue.c src/sis/engine2d.c src/sis/cursor.c src/sis/tri.c \
               src/sis/tex.c src/sis/recover.c src/rg/sis.c \
               src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_nvidia.c \

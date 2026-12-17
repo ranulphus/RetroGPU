@@ -227,7 +227,7 @@ against `sw2d.c`: it checks the layer's own arithmetic, not the chip.
 | Probe | Arguments | What |
 |---|---|---|
 | `PM2MODE` | `WxHxBPP[@HZ] [dry] [secs=N] [nobios]`, e.g. `PM2MODE 640x480x8 dry`, then `PM2MODE 640x480x8` | prints the state found (with clocks A-C as read back and which clock A the restore will write), the DMT timing, the PLL and its checks, the timing generator's and the RAMDAC's values, every write of the set and of the restore; `dry` stops there. Otherwise sets the mode, checks the lock and LineCount against the mode's frame (100 ms), draws eight bars (white, yellow, cyan, green, magenta, red, blue, black), a grey ramp along the bottom quarter and a 1-pixel white border by the CPU, reads some pixels back, holds them `secs` (5) seconds, restores and compares |
-| `PM2TWOD` | `[8] [16] [32] [ops=N] [seed=N]` | STWOD's twin at 640x480: fills (block, flat), copies (packed, plain), copies from three off-screen surfaces (widths 320, 512, 320), mono, images (Color, FBSourceData), mixed; byte for byte against `sw2d.c`, ErrorFlags after each |
+| `PM2TWOD` | `[8] [15] [16] [24] [32] [ops=N] [seed=N]` | STWOD's twin at 640x480: fills (block, flat), copies (packed, plain), copies from three off-screen surfaces (widths 320, 512, 320), mono, images (Color, FBSourceData), mixed; byte for byte against `sw2d.c`, ErrorFlags after each (15 and 24 since 2026-12-17: "The attach") |
 | `PM2FLIP` | `[secs=N]` | SFLIP's four phases at 640x480x16: ScreenBase then BypassPending waited out (blue), ScreenBase in the blank (green), SuspendUntilFrameBlank then GPPending (red), ScreenBase with no wait (white: the control, black flashes expected); how long pending stays set |
 | `PM2CURS` | `[secs=N] [bpp=8\|16\|32]` | SCURSOR's arrow over grey bars, round a circle, black and white then red and green, then two seconds at -10,-20 |
 
@@ -2339,3 +2339,148 @@ The owner found the live Screamer Rally slow, and the replay agreed: sr-389 at 2
 - `MGL-PROF`'s line is cut at ~250 characters, so the profile's later stages (`lfbsync`, `lfbwb`) were lost after
   frame 50; frame 50's `lfb` alone settled it.
 
+
+## The attach (GLOS's desktop through its loadable 3dlabs module, 2026-12-17)
+
+GLOS's desktop draws through a family's 2D engine, the family's code a loadable kernel module (GLOS's
+`docs/v1/desktop-2d-plan.md` and `loadable-drivers-plan.md`, K5): GLOS sets the mode, the module's start says by PCI
+ids whether the card is its family's, and its attach puts the engine on GLOS's screen. The ViRGE's was the first
+(docs/s3.md, "The attach"); the Permedia 2's follows it. Its BIOS has no linear mode at all (PM0, and VBELIST below),
+so every desktop on the Tualatin is one of GLOS's own modes, set with this layer's mode code.
+
+- **The API** (`hal/include/rg/3dlabs_dev.h`, `hal/src/rg/3dlabs_attach.c`):
+  `const rg_device *rg_3dlabs_attach(const rg_attach *a)`, `void rg_3dlabs_detach(void)`,
+  `int rg_3dlabs_pci_match(unsigned vendor, unsigned device)` (104C:3D07, TI's TVP4020; 3D3D:0007, 3Dlabs' own; not the
+  Permedia 2v, 3D3D:0009) and `const char *rg_3dlabs_attach_why(void)`, as the s3's. Beside them the engine's surface
+  rule: `int rg_3dlabs_pitch_ok(uint32_t pitch_bytes, uint32_t bpp)` and `uint32_t rg_3dlabs_pitch_bytes(uint32_t
+  width, uint32_t bpp)` (the smallest pitch of the rule holding `width` pixels: for GLOS's own modes and for surfaces in
+  the card's memory), and `void rg_3dlabs_attach_skips(uint32_t *calls, uint32_t *targets)` (below). The input is
+  `rg_attach` (`hal/include/rg/device.h`), GLOS's `struct gfx_attach` field for field.
+- **What it does:** no BIOS, no mode set, no PCI configuration written, no VGA register touched; the RAMDAC only
+  through the cursor's hooks. The card is the Permedia 2 whose BAR2 aperture (the frame buffer X.Org and the layer use)
+  or BAR1 aperture (8 MB each, the same memory) holds `phys`, found by configuration reads (buses 0-7, function 0);
+  its memory the caller's figure, else MemConfig's banks (X.Org's: 2 MB each). Region 0 (BAR0, its first 64 KB) is
+  mapped through the port's `sys_map_phys`; the frame buffer isn't (the attach never touches its pixels). Reads only,
+  then: no reset under way, region 0 answering, the aperture holding the screen the standard view (ApertureOne or Two
+  bits 0-9 clear: no byte swap, packed 16-bit, SVGA or ROM access, so that the CPU's pixels are the engine's), and the
+  engine idle within 100 ms by the settle's look (`settle.c`: DMACount 0, InFIFOSpace at least 256, FIFODiscon's
+  graphics-processor-active bit clear). Only then is the layer the attach's: a Sync (100 ms), and the 2D state for the
+  screen (`pm2_engine_init_at`: X.Org's Permedia2InitializeEngine at the screen's width and depth), the screen the
+  target. `rg_3dlabs_detach` syncs, hides the cursor if its hooks showed it and unmaps; safe twice, and an attach
+  detaches the one before.
+- **The rule for every surface** (the engine addresses buffers as base + y x W + x pixels, W from TI's table of
+  partial products, `width.c`): its pitch W pixels of its depth for a W of the table (32 widths from 32 to 2048, among
+  them 640, 800, 1024, 1152, 1280, 1600, 2048; not 1200, 1360, 1366, 1400, 1440, 1680 or 1920), its first pixel 8-byte
+  aligned and a whole pixel from the card's memory's start (at 24 bits a multiple of 3 too: 24 bytes), inside the
+  memory, at most 2048 x 2048. The attach refuses a screen that breaks it. The hooks can't refuse, so a target that
+  breaks it turns the drawing hooks off until the next good target, each call skipped and counted
+  (`rg_3dlabs_attach_skips`; nothing drawn, never anywhere else). A source for `copy_from` may have any pitch of whole
+  pixels (another width than the target's goes a row at a time); its depth must be the target's.
+- **Refused:** a depth other than 8, 15, 16, 24 or 32; a screen past 2048 x 2048; a pitch not of whole pixels, short of
+  the width or not of the table; a first pixel not 8-byte aligned or (24 bits) not a whole pixel in; an address in no
+  Permedia 2's aperture; memory decoding off; region 0's map refused or reading all ones; a soft reset under way; the
+  screen past the card's memory; an aperture not the standard view; the engine busy for 100 ms or not answering a
+  Sync. Each with its reason (`rg_3dlabs_attach_why`), each leaving nothing mapped.
+- **The device it gives:** `target`, `clip`, `fill`, `copy`, `copy_from`, `image`, `mono`, `cursor_load`,
+  `cursor_colours`, `cursor_show`, `cursor_move`, `idle`, `sync`, `caps`, `info`, `surface` (the screen as
+  `RG_SURF_FRONT`); the rest NULL. Offsets count from `phys`, as the s3's. The cursor is the RAMDAC's own (PM2CURS's:
+  its image in the RAMDAC, `cursor_load`'s offset unused), so it costs the attach nothing in the card's memory.
+  **Flags: none** (`rg_device.flags` 0): no known partial gap. Transparent mono is the layer's one pass of the
+  foreground through the mask, byte-exact since PM1 and here; 24 bits draws every operation (below).
+- **15 bits:** the engine's 16-bit pixels; values as GLOS packs them (555). The layer's mode code now sets 15-bit modes
+  too (RGBA5551, X.Org's depth 15).
+- **24 bits (packed):** TI's TVP4020 added a 24-bit pixel to the Permedia's (FBReadPixel 4): "all pixel operations are
+  available at this size except block fills", which the memory allows only for a colour of three equal bytes (TI PRM
+  F5.8 and 5.10.2). X.Org's glint driver runs the Permedia 2 at 24 bits with fills, copies and bitmaps. The layer at 24
+  bits: fills by block writes for greys (black, white, the Classic theme's C0C0C0: the common desktop fills) and by a
+  flat colour otherwise; copies a pixel at a time, never packed; images and mono as at the other depths, the value's
+  low three bytes. Its modes: RGB888 (RAMDAC colour mode 9) with the horizontal timing in 64-bit units of 8/3 pixels
+  (X.Org's Shiftbpp: x 3 / 8), so every horizontal value a multiple of 8 pixels (DMT's 640, 800, 1024 and 1280 are);
+  640x480, 800x600, 1024x768 and 1280x1024 fit the 4 MB (the last 3.75 MB: true colour that 32 bits has no room for).
+- **One layer fix found here:** `engine2d.c`'s `stream()` (mono's mask words, images' pixels) read InFIFOSpace itself
+  and wrote the FIFO full, while `fifo.c` remembers the room it last read (c189cd9, 2026-12-13, after PM2TWOD's last
+  card run): the next `pm2_fifo_wait` trusted the stale figure and its writes went into a full FIFO and were lost. On
+  bench E, PATTACH's first run: mono-15 and mono-16 FAIL, the opaque 600x300 picture's background pass missing,
+  ErrorFlags bit 0. Now each run of 16 words is reserved through `pm2_fifo_wait` (with the input DMA, the buffer's
+  room), and `test_pm2_tri` streams pictures and images on its FIFO model (2354 overruns before the fix, 0 after).
+  DOS-GL's and Glide's devices draw mono and images through the same code.
+- **The module** (`make kmod-3dlabs`, `build/kmod/3dlabs.o`): `hal/src/rg/3dlabs_attach.c` and the layer's `chip.c`,
+  `wait.c`, `fifo.c`, `dma.c`, `width.c`, `engine2d.c` and `cursor.c` (not `mode.c` or `mclk.c`: GLOS sets its modes;
+  not `tri.c`, `tex.c`: the 3D, FPU code), each with GLOS's kernel flags, combined with `ld -m elf_i386 -r -S`.
+  18,737 bytes of code, 2,637 of read-only data, 36 of data, 336 of bss (21.7 KB); R_386_32 and R_386_PC32 relocations
+  alone. Its undefined names: `hal_div64 memset snprintf sys_alloc sys_delay_us sys_dos_alloc sys_dos_free sys_free
+  sys_inb sys_inl sys_map_phys sys_outb sys_outl sys_time_us sys_unmap_phys vds_lock vds_present vds_unlock`, every
+  one in GLOS's K5 `kernel/kexports.list` (the input DMA's start is never called: VDS refuses in GLOS's kernel, and the
+  FIFO's writes are the only way). The table of widths moved out of `mode.c` into `width.c` for it, and
+  `pm2_engine_init` (the mode's 2D state) into `mode.c`, beside `engine2d.c`'s `pm2_engine_state` and
+  `pm2_engine_init_at`. `make kmod-3dlabs-modes` builds the same with `mode.c` and `mclk.c` (GLOS's own modes from the
+  module, below): 37,342 bytes of code, 7,103 of read-only data, 47 of data, 3,664 of bss (48 KB); beyond the 2D
+  module's names it needs `hal_timing_dmt memcmp memcpy strcmp strlen strncpy sys_real_ptr sys_rm_int`, all exported
+  (`mclk.c`'s one 64-bit division, libgcc's `__udivdi3`, made 32-bit: its operands are bounded). The host tier builds
+  all three.
+- **Host:** `test_pm2_attach` (the PCI ids, the rule, every refusal and that each leaves nothing mapped, the drawing
+  through the hooks alone at 8, 15, 16, 24 and 32 bits at the memory's start and 192 KB in, through both apertures,
+  against `sw2d.c`, bad targets skipped and counted, the cursor hidden by the detach, no PCI write); `test_pm2_2d` at
+  24 bits (its model refuses a block fill of a non-grey and a packed copy there); `test_pm2_mode`'s 15- and 24-bit
+  modes.
+- **PATTACH** (`tests/3dlabs/pm2twod.c` built with `PM2TWOD_ATTACH`, as VATTACH is VTWOD): the mode set as GLOS will
+  set its own (the layer's mode code; no BIOS), the test's own mapping of region 0 let go, the screen attached by its
+  address, pitch and depth alone (the memory left to MemConfig), PM2TWOD's cases through the hooks alone with the
+  defaults (block fills, packed copies, the Color register); at 15, 24 and 32 bits the screen 192 KB in, at 32 through
+  BAR1. Then a target the engine can't address, the cursor's hooks (at 16: the RAMDAC read back) and the detach.
+  First, nine screens it must refuse.
+
+**On bench E (the Tualatin, GLOS API 2.31, `--direct`, 2026-12-17):**
+
+| Job | Result |
+|---|---|
+| `PATTACH` (the first) | 54 of 56: mono-15 and mono-16 FAIL, ErrorFlags 1 (the stream fix above) |
+| `PATTACH` | 56 of 56: refuse; 8, 15, 16, 24 and 32 bits each mode, attach, fill, copy, copy-from, mono, image, mixed, bad-target, detach; cursor-16; engine-idle, restore |
+| `PATTACH seed=7 ops=1500` | 56 of 56 |
+| `PATTACH own` (every mode by `pm2_own_set`, below) | 56 of 56; no video memory kept, the BIOS's text mode at the end without 80h, the restore exact |
+| `PATTACH own size=1024x768 8 15 16 24` | 47 of 47 (pitches 1024, 2048, 2048 and 3072 bytes; 64.98 MHz) |
+| `PM2TWOD 8 15 16 24 32` | 54 of 54: every way at every depth, FBSourceData images and flat fills at 24 too |
+| `PM2MODE 640x480x24`, `640x480x15`, `1024x768x24` (secs=3) | PASS: the PLL locked in ~1 ms, LineCount's frame 16,677 us for the mode's 16,683 (1024x768: 16,671 for 16,665), 11 CPU pixels read back, the restore exact. Not watched: the picture itself is the owner's to see |
+| GLOS's `VBELIST` | "Creative Graphics Blaster Exxtreme", VBE 2.0, 4096 KB, 2 modes: 640x400x8 and 640x480x8, no linear window. bpp24=0 bpp32=0 bpp16=0 bpp15=0 bpp8=2 |
+
+Logs: `out/bench/tualatin/{pattach-1,pattach-2,pattach-3,pm2twod-24,pm2mode-*,vbelist}-*/files/`.
+
+- **The 24-bit answer:** the engine draws 24 packed (TI's reference, X.Org's driver, and PATTACH and PM2TWOD byte-exact
+  at 24 on the card), and the modes exist as GLOS's own (the layer sets them: no VBE mode at any depth but 8). So
+  24-bit desktops can be offered on the Tualatin once GLOS's own modes set them, the owner having seen one (the
+  monitor's picture at 24 bits isn't checked by any readback).
+- **What GLOS's glue needs** (its `kernel/gfx/3dlabs_kmod.c`, the s3's twin): start by `rg_3dlabs_pci_match` over
+  class 03 cards; attach copying `gfx_attach` across field for field (bpp 8, 15, 16, 24, 32 as GLOS has them;
+  vram_bytes 0 is fine); detach. Its `gfx_mod` limits: align 8, coord_max 2048, and a pitch rule `pitch_mult`/
+  `pitch_max` can't say: set both to the screen's pitch at the attach (its `ops` then not const), so rgdesk gives the
+  engine only surfaces of the screen's pitch, or grow `gfx_mod` at its end with a `pitch_ok` hook pointing at
+  `rg_3dlabs_pitch_ok` once windows' pixels live in the card's memory (and lay those out at `rg_3dlabs_pitch_bytes`
+  pitches). Its own modes: pitches from the same table (`pm2_mode_compute` gives them). A `sync` of -1 means the engine
+  stopped (`pm2_dead`): every later hook draws nothing, so rgdesk should detach and let the CPU draw until the next
+  mode set (the settle, `rg_engine_settle`, can reset the engine). Region 0 is then mapped twice in the kernel (GLOS's
+  `display.c` keeps its own 32 KB for its guard): the port's `sys_unmap_phys` must free only the attach's mapping.
+- **GLOS's own modes** (`pm2_own_set`, `hal/src/3dlabs/mode.c`; GLOS's own.c calls each family's compute-then-set,
+  as `virge_crtc_compute` and `virge_mode_set`): `int pm2_own_set(const struct hal_timing *t, unsigned bpp, unsigned
+  pitch_px, uint32_t *pclk_khz, const char **why)`. Any timing `pm2_mode_compute` takes: 8, 15, 16, 24 and 32 bits, no
+  interlace or double scan (so no zoom), the horizontal values whole units (4 pixels; 2 at 32 bits; 8 at 24), each
+  within 11 bits, the pixel clock 13.75-230 MHz within 0.5% of the PLL's, the frame within the card's memory; the
+  pitch must be TI's width for the mode's width (`pm2_width_pp(t->h_active)`: GLOS's `own_pitch_px` for the family).
+  The writes are `pm2_set_mode_ex`'s, the same list every probe and DOS-GL's device set modes with on bench E since
+  PM1 (the timing generator, pixel PLL A and its lock, the RAMDAC's colour mode, misc control and palette, VideoControl,
+  SR05 and ChipConfig handing the screen from the SVGA to the timing generator; the 2D engine's state; the screen
+  cleared black), without what a DOS program's return to text needs: no copy of video memory (`pm2_set_mode_ex`
+  allocates 4 MB for it), no BIOS call (a PLL that doesn't lock: everything put back but the BIOS's mode, GLOS's to
+  set). A set that finds the VGA showing again (GLOS's guard and BIOS brought a text mode back) reads the state found
+  afresh. It needs from GLOS: the card found and mapped by `pm2_find` and `pm2_map` (PCI configuration reads only:
+  memory decoding as the BIOS leaves it; region 0's first 64 KB and BAR2's `vram_bytes`), the VGA's real ports (3C4h/
+  3C5h for SR05, 3CEh/3CFh, 3C8h for the check that they reach the card), no PCI configuration write, no BIOS call, no
+  saved VGA state but its own guard (display.c's snapshot and `pm2_settle`, which already puts back the layer's modes
+  after DOS-GL's programs) and its BIOS mode set to return to text; or the layer's `pm2_text_mode_ex(0)` and then the
+  BIOS's mode (memory cleared: the fonts load again). After the set: the frame buffer is BAR2 (`pm2.fb_phys`; GLOS's
+  PCI scan has it), the screen at its offset 0, `pm2_current()->pitch_bytes` apart (`pitch_px` x its bytes a pixel),
+  the display start `pm2_set_start` (8-byte units, taken at the blank), the card's memory `pm2.vram_bytes`: GLOS's
+  `gfx_attach` from those. Where the code lives is GLOS's choice: its image (own.c's HAL files, as `s3/mode.c` is,
+  with `chip.c`, `wait.c`, `fifo.c`, `dma.c`, `width.c`, `engine2d.c`, `mclk.c` beside `mode.c`: the layer's own
+  copy of `pm2`, apart from the module's) or the module (`kmod-3dlabs-modes`, reached through `gfx_mod`).
+- **Owed:** GLOS's own.c family for the Permedia 2 on `pm2_own_set`, the glue and the module in GLOS's pack, then a
+  watched desktop session on the Tualatin.

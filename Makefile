@@ -32,7 +32,7 @@ HAL_OW_RG  := hal/src/rg/log.c hal/src/rg/nvidia.c hal/src/rg/tribuf.c hal/src/n
               hal/src/savage/engine2d.c hal/src/savage/tri.c hal/src/savage/tex.c \
               hal/src/rg/3dlabs.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c hal/src/3dlabs/mode.c \
               hal/src/3dlabs/mclk.c hal/src/3dlabs/dma.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c hal/src/3dlabs/tri.c \
-              hal/src/3dlabs/tex.c hal/src/mode/timing.c \
+              hal/src/3dlabs/tex.c hal/src/3dlabs/width.c hal/src/mode/timing.c \
               hal/src/rg/sis.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
               hal/src/sis/cursor.c hal/src/sis/tri.c hal/src/sis/tex.c hal/src/sis/recover.c
 HAL_OW     := $(HAL_COMMON) $(HAL_OW_RG) hal/port/ow_dos4g.c hal/src/mtrr.c hal/src/mtrr_fb.c
@@ -74,16 +74,25 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 -include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
 .PHONY: hal-kernel-check
 
-# GLOS's loadable s3 module, RetroGPU's half (docs/s3.md, "The attach"): the attach (hal/src/rg/s3_attach.c) and the
-# ViRGE layer's chip.c, cursor.c and engine2d.c (not tri.c, the 3D: FPU code), built as GLOS builds a module (its
-# Makefile's KCFLAGS, -DMGA_GLOS=1 as its HAL rule has, -fno-common; ld -r -S) against its kernel's headers (GLOS: its
-# checkout), into build/kmod/s3.o. `make kmod-s3` also says its size and what it needs of the kernel (nm -u), and fails
-# on a name the kernel doesn't export to modules: its list (GLOS's kernel/kexports.list, KMOD_EXPORTS_LIST) where the
-# checkout has one, else the port's names (hal/port/glos.c, built here with the same flags) and the exports GLOS gives
-# the HAL beside them (KMOD_KERNEL_EXPORTS).
+# GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md and docs/3dlabs.md, "The attach"):
+# a family's attach and its layer's 2D files (no 3D: FPU code; no mode code: GLOS sets its modes itself), built as GLOS
+# builds a module (its Makefile's KCFLAGS, -DMGA_GLOS=1 as its HAL rule has, -fno-common; ld -r -S) against its kernel's
+# headers (GLOS: its checkout), into build/kmod/<family>.o. `make kmod-<family>` also says its size and what it needs of
+# the kernel (nm -u), and fails on a name the kernel doesn't export to modules: its list (GLOS's kernel/kexports.list,
+# KMOD_EXPORTS_LIST) where the checkout has one, else the port's names (hal/port/glos.c, built here with the same
+# flags) and the exports GLOS gives the HAL beside them (KMOD_KERNEL_EXPORTS: the C library's, the mode helpers, VDS's
+# refusals - GLOS's kernel/gfx/vdsrefuse.c).
+#   s3: the attach (hal/src/rg/s3_attach.c) and the ViRGE layer's chip.c, cursor.c and engine2d.c.
+#   3dlabs: the attach (hal/src/rg/3dlabs_attach.c) and the Permedia 2 layer's chip.c, wait.c, fifo.c, dma.c (its
+#   DMA refused in the kernel: VDS refuses, the FIFO's writes instead), width.c, engine2d.c and cursor.c.
+#   3dlabs-modes: the same with the layer's mode code (mode.c, mclk.c): GLOS's own modes on the Permedia 2, whose BIOS
+#   has no linear mode (pm2_own_set; docs/3dlabs.md, "The attach"), should GLOS take them from the module.
 KMOD_EXPORTS_LIST ?= $(GLOS)/kernel/kexports.list
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
-KMOD_KERNEL_EXPORTS := memcpy memset memcmp memmove strlen strcmp strncmp snprintf hal_div64 hal_timing_dmt
+KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
+                    hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
+KMOD_KERNEL_EXPORTS := memcpy memset memcmp memmove strlen strcmp strncmp strncpy snprintf hal_div64 hal_timing_dmt \
+                       vds_present vds_lock vds_unlock vds_lock_pages vds_unlock_pages vds_lock_life vds_exit
 KMOD_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
               -fno-delete-null-pointer-checks -mgeneral-regs-only -O2 -g -Wall -Wextra -Werror -nostdinc \
               -I$(GLOS)/include -I$(GLOS)/kernel/include -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) \
@@ -95,20 +104,36 @@ build/kmod/obj/%.o: %.c
 build/kmod/s3.o: $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.o)
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
--include $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.d) build/kmod/obj/hal/port/glos.d
-kmod-s3: build/kmod/s3.o build/kmod/obj/hal/port/glos.o
-	@size $<
-	@nm -u $< | awk '{print $$2}' > build/kmod/s3.undef
+build/kmod/3dlabs.o: $(KMOD_3DLABS_SRCS:%.c=build/kmod/obj/%.o)
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+KMOD_3DLABS_MODES_SRCS := $(KMOD_3DLABS_SRCS) hal/src/3dlabs/mode.c hal/src/3dlabs/mclk.c
+build/kmod/3dlabs-modes.o: $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.o)
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.d) $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.d) \
+         build/kmod/obj/hal/port/glos.d
+# (kmod_check,FAMILY: build/kmod/FAMILY.o's size, its undefined names, each checked against the kernel's exports)
+define kmod_check
+	@size build/kmod/$(1).o
+	@nm -u build/kmod/$(1).o | awk '{print $$2}' > build/kmod/$(1).undef
 	@if [ -f "$(KMOD_EXPORTS_LIST)" ]; then sed -e 's/#.*//' -e '/^[[:space:]]*$$/d' "$(KMOD_EXPORTS_LIST)" | \
 	  awk '{print $$1}' > build/kmod/port.def; what="$(KMOD_EXPORTS_LIST)"; else \
 	  { nm -g --defined-only build/kmod/obj/hal/port/glos.o | awk '{print $$3}'; \
 	    for s in $(KMOD_KERNEL_EXPORTS); do echo $$s; done; } > build/kmod/port.def; \
 	  what="the port's names (hal/port/glos.c) and KMOD_KERNEL_EXPORTS"; fi; \
-	  echo "kmod-s3: undefined: $$(tr '\n' ' ' < build/kmod/s3.undef)"; \
-	  bad=; for s in $$(cat build/kmod/s3.undef); do grep -qx "$$s" build/kmod/port.def || bad="$$bad $$s"; done; \
-	  if [ -n "$$bad" ]; then echo "kmod-s3: not exported by the kernel ($$what):$$bad"; exit 1; fi; \
-	  echo "kmod-s3: every one exported ($$what)"
-.PHONY: kmod-s3
+	  echo "kmod-$(1): undefined: $$(tr '\n' ' ' < build/kmod/$(1).undef)"; \
+	  bad=; for s in $$(cat build/kmod/$(1).undef); do grep -qx "$$s" build/kmod/port.def || bad="$$bad $$s"; done; \
+	  if [ -n "$$bad" ]; then echo "kmod-$(1): not exported by the kernel ($$what):$$bad"; exit 1; fi; \
+	  echo "kmod-$(1): every one exported ($$what)"
+endef
+kmod-s3: build/kmod/s3.o build/kmod/obj/hal/port/glos.o
+	$(call kmod_check,s3)
+kmod-3dlabs: build/kmod/3dlabs.o build/kmod/obj/hal/port/glos.o
+	$(call kmod_check,3dlabs)
+kmod-3dlabs-modes: build/kmod/3dlabs-modes.o build/kmod/obj/hal/port/glos.o
+	$(call kmod_check,3dlabs-modes)
+.PHONY: kmod-s3 kmod-3dlabs kmod-3dlabs-modes
 
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
@@ -247,12 +272,15 @@ DJ_SRC_PM2PROBE := tests/3dlabs/pm2probe.c
 # timings printed first; dry prints only), PM2TWOD (its 2D against sw2d.c at 8/16/32 bits), PM2FLIP and PM2CURS
 # (watched).
 3DLABS_SRCS := hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c hal/src/3dlabs/mode.c hal/src/3dlabs/mclk.c hal/src/3dlabs/dma.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
-               hal/src/3dlabs/tri.c hal/src/3dlabs/tex.c hal/src/mode/timing.c
+               hal/src/3dlabs/tri.c hal/src/3dlabs/tex.c hal/src/3dlabs/width.c hal/src/mode/timing.c
 build/djgpp/lib3dlabs.a: $(3DLABS_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_PM2MODE := tests/3dlabs/pm2mode.c build/djgpp/lib3dlabs.a
 DJ_SRC_PM2TWOD := tests/3dlabs/pm2twod.c tests/hal/sw2d.c build/djgpp/lib3dlabs.a
+# PATTACH (docs/3dlabs.md, "The attach"): PM2TWOD's cases through the device GLOS's 3dlabs module attaches (pm2twod.c
+# again, with PM2TWOD_ATTACH), at 8, 15, 16, 24 and 32 bits.
+DJ_SRC_PATTACH := tests/3dlabs/pm2twod.c tests/hal/sw2d.c hal/src/rg/3dlabs_attach.c build/djgpp/lib3dlabs.a
 DJ_SRC_PM2FLIP := tests/3dlabs/pm2flip.c build/djgpp/lib3dlabs.a
 DJ_SRC_PM2CURS := tests/3dlabs/pm2curs.c build/djgpp/lib3dlabs.a
 # PM2: 3D by register writes through the Delta unit (3dlabs/tri.h). PM2TRI0 (one Gouraud triangle, Z, one textured; the
@@ -299,7 +327,7 @@ DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # GLOS's system VM with the card's own ports (tests/3dlabs/pm2util.h, tests/sis/sisrun.c, sisprobe.c,
 # tests/rg/rgdev.c). `make glw-check` builds them and checks each carries it (the string, its NUL and version 1: the
 # mark itself, not a message naming it).
-GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
+GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
             SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
 .PHONY: glw-check
@@ -433,6 +461,9 @@ build/djgpp/PM2PROBE.EXE: tests/3dlabs/pm2probe.c
 build/djgpp/PM2MODE.EXE: tests/3dlabs/pm2mode.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TWOD.EXE: tests/3dlabs/pm2twod.c tests/3dlabs/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/PATTACH.EXE: tests/3dlabs/pm2twod.c tests/3dlabs/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h \
+                         hal/src/rg/3dlabs_attach.c hal/include/rg/3dlabs_dev.h build/djgpp/lib3dlabs.a
+build/djgpp/PATTACH.EXE: DJ_CFLAGS += -Itests/hal -DPM2TWOD_ATTACH
 build/djgpp/PM2FLIP.EXE: tests/3dlabs/pm2flip.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2CURS.EXE: tests/3dlabs/pm2curs.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TRI0.EXE: tests/3dlabs/pm2tri0.c tests/3dlabs/pm2ref.c tests/3dlabs/pm2ref.h tests/3dlabs/pm23d.h tests/3dlabs/pm2util.h \

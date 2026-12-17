@@ -37,8 +37,12 @@ Loop A's emulated card stays `--card virge` (it names the card 86Box emulates, a
 **GLOS's loadable graphics modules are by family too** (GLOS's desktop-2d and loadable-drivers plans): each
 family's 2D attach to GLOS's screen (`rg_attach` in `hal/include/rg/device.h`: no BIOS, no mode set, no PCI writes)
 and the objects it needs, built with GLOS's kernel flags into one relocatable object (`make kmod-<family>`). The s3
-family's is the first (`rg_s3_attach`, `make kmod-s3`: docs/s3.md, "The attach"). A device's known 2D gaps are
-flags in its `rg_device.flags`, one each (`RG_DEV_NO_MONO_TRANSPARENT`), for the caller to draw those cases on the CPU.
+family's is the first (`rg_s3_attach`, `make kmod-s3`: docs/s3.md, "The attach"); the 3dlabs family's the second
+(`rg_3dlabs_attach`, `make kmod-3dlabs`, at 8, 15, 16, 24 and 32 bits: docs/3dlabs.md, "The attach"), with
+`make kmod-3dlabs-modes` for GLOS's own modes on the Permedia 2 (`pm2_own_set`: its BIOS has no linear mode). A
+device's known 2D gaps are flags in its `rg_device.flags`, one each (`RG_DEV_NO_MONO_TRANSPARENT`), for the caller
+to draw those cases on the CPU; a family's surface rules that GLOS's `gfx_mod` limits can't say are the family's own
+calls (the Permedia 2's pitches from TI's table: `rg_3dlabs_pitch_ok`).
 
 ## Paths, old and new
 

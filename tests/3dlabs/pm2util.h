@@ -170,7 +170,8 @@ static void pm2u_end(int bios)
     int n;
     if (pm2_in_mode()) {
         say("%s-STEP restore (blank: the engine checked, video memory, the clock and RAMDAC, the timing, the VGA, "
-            "then %s; unblank)", pm2u_name, bios ? "the BIOS's own mode number | 80h" : "no BIOS call");
+            "then %s; unblank)", pm2u_name, !bios ? "no BIOS call" : pm2_vram_saved ? "the BIOS's own mode number | 80h"
+            : "the BIOS's own mode number (no copy of video memory kept: cleared, the fonts loaded)");
         pm2_text_mode_ex(bios);
         n = pm2_restore_mismatches(why, sizeof why);
         check("engine-idle", pm2_close.idle, "at the restore: %s; InFIFOSpace %lu (idle %lu), FIFODiscon %08lx, "
