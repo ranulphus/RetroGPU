@@ -63,6 +63,10 @@ void mga_pci_write32(int bus, int dev, int fn, int reg, uint32_t v)
         case 0xB0: mask = 0x80u; break;         /* (AGPCTRL: the GTLB) */
         case 0xB4: mask = 0x3Fu; break;         /* (APSIZE) */
         case 0xB8: mask = 0xFFFFF000u; break;   /* (ATTBASE) */
+        case 0xC8:                              /* (ERRSTS: write 1 to clear; ERRCMD above it, R/W) */
+            old = get(c, reg);
+            put(c, reg, ((old & 0xFFFFu) & ~(v & 0xFFFFu)) | (v & 0xFFFF0000u));
+            return;
         default: CHECK(!"a write to another of the bridge's registers"); return;
         }
     } else if (c == card) {
@@ -350,6 +354,53 @@ static void commands(void)
     CHECK_EQ(writes, 0);
 }
 
+/* The direct way's OOGF (t42pro, 2026-12-17: ERRSTS 0010 after the direct runs): cleared at agp_off when it was clear
+ * at agp_on, ERRCMD kept; left when it was set already; not touched for the GART's way; a machine's write refused */
+static void oogf(void)
+{
+    agp_state s;
+    agp_mode m;
+    const char *why = NULL;
+    int i, wrote;
+    reset(W_ALL);
+    put(host, 0xC8, 0x00040000u);               /* (ERRCMD 0004: as a BIOS might) */
+    agp_begin(&s, 1, 0, 0, &why);
+    agp_choose(&s.b, get(card, 0x5C), get(card, 0), get(card, 0x2C), 0, 0, &m);
+    s.direct = 1;
+    CHECK_EQ(agp_on(&s, &m, &why), 0);
+    put(host, 0xC8, get(host, 0xC8) | 0x10u);  /* (the fetches outside the aperture) */
+    agp_off(&s);
+    CHECK_EQ(get(host, 0xC8), 0x00040000u);    /* (OOGF clear, ERRCMD as it was) */
+
+    reset(W_ALL);
+    put(host, 0xC8, 0x00000010u);               /* (set before: today's sticky bit) */
+    agp_begin(&s, 1, 0, 0, &why);
+    s.direct = 1;
+    CHECK_EQ(agp_on(&s, &m, &why), 0);
+    log_n = 0;
+    agp_off(&s);
+    for (i = 0, wrote = 0; i < log_n; i++)
+        wrote |= wlog[i].reg == 0xC8;
+    CHECK(!wrote);
+    CHECK_EQ(get(host, 0xC8), 0x00000010u);
+
+    reset(W_ALL);                               /* (the GART's way: not its business) */
+    agp_begin(&s, 1, 0, 0, &why);
+    CHECK_EQ(agp_on(&s, &m, &why), 0);
+    put(host, 0xC8, 0x00000010u);
+    agp_off(&s);
+    CHECK_EQ(get(host, 0xC8), 0x00000010u);
+
+    reset(W_MACHINE);                           /* (a machine: the write dropped, the bit stays) */
+    agp_begin(&s, 1, 0, 0, &why);
+    s.direct = 1;
+    CHECK_EQ(agp_on(&s, &m, &why), 0);
+    put(host, 0xC8, 0x00000010u);
+    agp_off(&s);
+    CHECK_EQ(get(host, 0xC8), 0x00000010u);
+    CHECK_EQ(get(host, 0xA8), 0x00000000u);
+}
+
 static void direct(void)
 {
     agp_bridge b;
@@ -389,6 +440,7 @@ int unit_main(void)
     choosing();
     gart();
     commands();
+    oogf();
     direct();
     return 0;
 }

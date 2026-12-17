@@ -257,6 +257,7 @@ void agp_gart_off(agp_state *s)
 
 int agp_on(agp_state *s, const agp_mode *m, const char **why)
 {
+    s->errsts0 = s->b.gart == AGP_GART_I8XX ? (uint16_t)mga_pci_read32(BR, I8XX_ERR_DW) : 0u;
     s->bridge_cmd0 = mga_pci_read32(BR, s->b.cap + 8);
     s->card_cmd0 = mga_pci_read32(s->cbus, s->cdev, s->cfn, s->ccap + 8);
     if (s->bridge_cmd0 & AGP_ENABLE) {
@@ -295,6 +296,13 @@ void agp_off(agp_state *s)
     mga_pci_write32(s->cbus, s->cdev, s->cfn, s->ccap + 8, s->card_cmd0);
     mga_pci_write32(BR, s->b.cap + 8, s->bridge_cmd0);
     s->agp_on = 0;
+    /* (the direct way's AGP cycles outside the aperture set OOGF, the datasheet's 4.5.2: a status bit, write 1 to
+     * clear; cleared only when it was clear before, ERRCMD written back as read, the other flags 0 (no effect)) */
+    if (s->direct && s->b.gart == AGP_GART_I8XX && !(s->errsts0 & 0x10u)) {
+        const uint32_t v = mga_pci_read32(BR, I8XX_ERR_DW);
+        if (v & 0x10u)
+            mga_pci_write32(BR, I8XX_ERR_DW, (v & 0xFFFF0000u) | 0x10u);
+    }
 }
 
 int agp_direct_ok(const agp_bridge *b, const uint32_t *phys, int pages, const char **why)

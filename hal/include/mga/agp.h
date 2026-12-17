@@ -92,6 +92,9 @@ typedef struct {
     uint8_t ccap;                       /* its AGP capability */
     uint32_t bridge_cmd0, card_cmd0;    /* the commands as found */
     uint32_t bridge_cmd_read, card_cmd_read;    /* ... and as read back after agp_on's writes (a refusal's why) */
+    int direct;                         /* (the caller's) AGP cycles outside the aperture: agp_off clears the OOGF they
+                                           set (ERRSTS bit 4, write 1), if it was clear when AGP came on */
+    uint16_t errsts0;                   /* ERRSTS when AGP came on (the 845 class's) */
     int agp_on;
     uint32_t apbase0, attbase0, agpctrl0, apsize_dw0, agpm_dw0;     /* the GART's registers as found (the dwords
                                                                        holding APSIZE and AGPM) */
@@ -111,7 +114,8 @@ void agp_gart_off(agp_state *s);        /* every GART register as it was */
  * the full-screen machine with the card or the system VM's, and while another has it): -1 with *why, both as found. */
 int agp_on(agp_state *s, const agp_mode *m, const char **why);
 void agp_off(agp_state *s);             /* the card's command, then the bridge's, as found (the card quiet first: the
-                                           caller's) */
+                                           caller's); then, for the direct way, the OOGF it set cleared (a machine's
+                                           write is refused: GLOS logs it, the bit stays) */
 /* Direct fetches (no GART: AGP cycles to the pages' own addresses, datasheet 4.5.2) allowed for these pages: one run,
  * below the top of memory and outside A0000h-FFFFFh, and no SERR enabled for an access outside the aperture. 0, or
  * -1 with *why. */

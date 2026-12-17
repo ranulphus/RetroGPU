@@ -11,6 +11,8 @@
  * writes, then the ring with a register packet a dword, then the ring with 3D_DRAW_IMMD_2 packets; the last drawing
  * checked. Lines DTRI3-SPEED; HX-TEST speed.
  *
+ * crc=1: the screen's CRC-32 after the scene (DTRI3-CRC), to compare one way's picture with another's.
+ *
  * agp=1 (or agp=gart), agp=direct (docs/radeon.md's AGP part, t42pro's RV350): the command processor's ring fetched by AGP
  * when it starts (speed=1's ring ways, ring=KB's scenes): through the host bridge's GART, or straight to the ring's own
  * addresses; agprate=N at most N x (else X.org's quirk for the pair, or the fastest both have), sba=1 sideband. Refused
@@ -113,6 +115,24 @@ static uint32_t px(int x, int y, int pitch)
 static void cp_log(const char *stage, uint32_t a, uint32_t b)
 {
     hx_log("DTRI3-CP %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
+
+/* crc=1: the screen's 640x480 (its bytes a row, the pitch's padding not) as a CRC-32, after the scene: the same
+ * picture by AGP and by PCI reads the same (docs/radeon.md's AGP part) */
+static int crc_on;
+static void frame_crc(int pitch, const char *what)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    int x, y, k, row = W * (bpp16 ? 2 : 4);
+    for (y = 0; y < H; y++) {
+        const volatile uint8_t *p = radeon.fb + draw_off + (uint32_t)y * (uint32_t)pitch;
+        for (x = 0; x < row; x++) {
+            c ^= p[x];
+            for (k = 0; k < 8; k++)
+                c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+    }
+    hx_log("DTRI3-CRC %s %08lx", what, (unsigned long)(c ^ 0xFFFFFFFFu));
 }
 
 /* (agp=) After the ring started: how the chip fetches it */
@@ -926,6 +946,8 @@ int main(int argc, char **argv)
             radeon_cp_agp_rate = atoi(argv[i] + 8);
         else if (!strcmp(argv[i], "sba=1"))
             radeon_cp_agp_sba = 1;
+        else if (!strcmp(argv[i], "crc=1"))
+            crc_on = 1;
         else if (!strncmp(argv[i], "mip=", 4))
             mip = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "fog=", 4))
@@ -995,6 +1017,9 @@ int main(int argc, char **argv)
             hx_done(1);
         }
         hx_test("idle", 1, "idle after the draws");
+        if (crc_on)
+            frame_crc(pitch, speed ? "speed" : mip ? "mip" : fog ? "fog" : sten ? "stencil" : blend ? "blend"
+                             : envs == 2 ? "env2" : envs ? "env" : tex ? "tex" : "depth");
         if (hold > 0)
             sys_delay_us((uint32_t)hold * 1000000u);
         radeon_cp_stop();
@@ -1028,6 +1053,8 @@ int main(int argc, char **argv)
     }
     hx_log("DTRI3-STATUS after rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
     hx_test("idle", 1, "idle after the draw");
+    if (crc_on)
+        frame_crc(pitch, "triangle");
 
     area = edge(0, 1, vx[2], vy[2]);
     for (y = 0; y < H; y++)

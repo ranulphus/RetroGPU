@@ -302,6 +302,7 @@ static MGA_COLD int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t t
     } else {
         if (agp_direct_ok(&agp_st.b, blk_phys + 1, blk_pages - 1, &why) != 0)
             return agp_fail(agp, why);
+        agp_st.direct = 1;                              /* (agp_off clears the OOGF its cycles set) */
         agp_bus_base = blk_phys[1] & ~(AGP_APERTURE_BYTES - 1u);
         *rb_chip = gart + (blk_phys[1] - agp_bus_base);
         *va_chip = *rb_chip + bytes + 4096u;            /* (past the spare page, as the block lies) */
