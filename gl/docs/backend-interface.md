@@ -407,6 +407,28 @@ GL_EXT_packed_pixels.
 Tested by t84 and the unit test `test_pixpack` (every value of the 8- and 16-bit types, the Matrox's 16-bit formats
 and truncation exhaustively).
 
+### Whether an environment is drawn exactly (GL_DGL_texture_env_exact, 2026-12-16)
+
+`env_exact(unit)`, at the table's end (every other field keeps its place): 1 where the back end draws GL unit `unit`'s
+environment as now set exactly, 0 where it draws an approximation, which it says once in a DGL-WARN line when it draws
+it. It is the decision the back end's combine builder makes, not a copy of its rules: the Matrox's `dgl_stage_word`
+(combine.c) where validation takes the combiner, the Rage 128's `env_words`, the TNT2's `stage_words`, the Savage4's
+`stages`, the SiS 6326's `env_of`, called with nothing written to the card; the Radeon's and the NV10's state their
+one dot3 rule each beside the code that warns. It reads `dgl_tex_env(unit)`, the texture bound to the unit (its base
+format; RGBA with none) and the other unit's state (both units share one constant colour on the Rage 128, TNT2 and
+Savage4; the Savage4 scales unit 0's result where unit 1 finishes; GL's unit 1 alone is the chip's unit 0 on several).
+NULL: every environment GL defines is exact (the software renderer; the R300 and NV30 back ends, which make a fragment
+program of each). The front end's `envexact.c` answers `glGetTexEnv[if]v(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT)`
+for the active unit (gl/docs/porting.md has the cards' answers).
+
+- **Cold, and the Matrox's code in place.** The hooks are `DGL_COLD` with no constants; `envexact.c` too, its one
+  string with the cold data (`MGA_COLD_DATA`), so its object's `.text` is empty. texture.c's getters grew by a call
+  each: `combine_rgb_funcs` (read by glTexEnv's validation only) went to the cold data, so the file's `.text` keeps
+  its size and everything after it its address. get.c's `strcat` was paid for the same way (`GL_EXT_fog_coord`'s and
+  `GL_DGL_hw_tnl`'s names to the cold data). The Matrox table's new field fits the padding its object's `.text` had,
+  and `emit.c`'s hook is `DGL_COLD`: the Matrox objects' `.text` are byte for byte as before (checked with `nm` and
+  `objdump` against main: gl/docs/dx7.md, "Texture environments drawn exactly").
+
 ### What stays the GL layer's
 
 - State and its dirty groups (`dgl_gl`), matrices, lighting, vertex arrays and buffers.

@@ -179,13 +179,17 @@ static int dxt_format(const dgl_texture *t, int n, int *opaque)
          : f == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT ? TX_DXT23 : TX_DXT45;
 }
 
+/* The rows an upload converts before they go (send_blocks, send_rows: one upload at a time; radeon_upload copies them
+ * into the ring): the heap's, made with the back end's tables. */
+#define UP_BYTES 65536u
+static uint32_t *up;
+
 /* A DXT level's blocks to its place at off, each row of blocks padded to dxt_row: through the command stream when
  * the command processor runs, else written by the CPU with the engine idle (as send_rows). */
 static void send_blocks(const dgl_level *l, uint32_t off, int dt)
 {
-    static uint32_t up[16384];          /* 64 KB */
     const uint32_t stride = dxt_row(l, dt), src = (uint32_t)((l->w + 3) / 4) * (dt == TX_DXT1 ? 8u : 16u);
-    const int rows = (l->h + 3) / 4, per = (int)(sizeof up / stride), stream = radeon_cp_running();
+    const int rows = (l->h + 3) / 4, per = (int)(UP_BYTES / stride), stream = radeon_cp_running();
     int y, j;
     if (!stream)
         radeon_sync(1000000);
@@ -212,9 +216,8 @@ static void send_blocks(const dgl_level *l, uint32_t off, int dt)
 static void send_rows(const dgl_texture *t, const dgl_level *l, const dgl_palette *pal, uint32_t off, int y0, int y1,
                       int dt, int cpp)
 {
-    static uint32_t up[16384];          /* 64 KB */
     uint32_t stride = row_bytes(l, cpp);
-    int per = (int)(sizeof up / stride), y, k, stream = radeon_cp_running();
+    int per = (int)(UP_BYTES / stride), y, k, stream = radeon_cp_running();
     (void)t;
     if (!stream)
         radeon_sync(1000000);
@@ -523,7 +526,7 @@ static void scissor(int draw, int *c)
 
 /* ---- The texture environments on the combiner ---------------------------------------------------------------- */
 
-/* A unit computes A x B + C (or with half taken off, or A x B - C, or the blend B x (1 - C) + A x C), each argument
+/* A unit computes A x B + C (or with half taken off, or A x B - C, or the blend A x (1 - C) + B x C), each argument
  * one of the sources or its complement, the result scaled by 1, 2 or 4. An argument here: a source and GL's
  * operand (0 the colour, 1 its complement, 2 the alpha, 3 its complement; for the alpha's combine 0 and 1). */
 enum { S_ZERO, S_ONE, S_TEX, S_CONST, S_PRIMARY, S_PREVIOUS };
@@ -561,6 +564,14 @@ static uint32_t alpha_arg(const carg *g, int hw_unit, int first)
     }
     (void)hw_unit;
     return v | inv << 15;
+}
+
+/* Dot3 as GL has it: the chip's dot3 at its own x4 is GL's at a scale of 1 (no more: combine_word says so), and
+ * DOT3_RGBA's product in the alpha too only on the R200 (its dot-alpha bit; the R100's alpha is its own combine's:
+ * dot3_alpha says so) */
+static inline int dot3_exact(GLenum fn, float scale)
+{
+    return scale == 1.0f && (fn != GL_DOT3_RGBA_ARB || (radeon.flags & RADEON_R200));
 }
 
 /* The register word for a combine: Mesa's forms (radeonUpdateTextureEnv's step 2). arg() gives slot A's value and
@@ -738,6 +749,16 @@ static __attribute__((noinline)) void cube_words(const rtex *x, int hw)
         (uint32_t)x->lw << RADEON_FACE_WIDTH_2_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_2_SHIFT |
         (uint32_t)x->lw << RADEON_FACE_WIDTH_3_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_3_SHIFT |
         (uint32_t)x->lw << RADEON_FACE_WIDTH_4_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_4_SHIFT;
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): every GL_COMBINE_ARB function has its own form here (and GL 1.3's
+ * environments by the texture's family: env_combines), all exact but for dot3's (dot3_exact) */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texenv *e = dgl_tex_env(unit);
+    if (e->mode != GL_COMBINE_ARB || (e->combine_rgb != GL_DOT3_RGB_ARB && e->combine_rgb != GL_DOT3_RGBA_ARB))
+        return 1;
+    return dot3_exact(e->combine_rgb, e->rgb_scale);
 }
 
 /* (validate's dot3 case out of line too) */
@@ -1623,7 +1644,8 @@ static int tnl_stride(int dwords)
  * the indices renumbered. Echoes' and Fifth Wheel's draws often name a few of a chunk's vertices (6 indices over 145,
  * 9 over 298): writing the whole range cost the CPU several times the vertices the CPU's own path transforms
  * (Fifth Wheel's FW1 ran 17% slower with T&L). tnl_stamp marks a vertex met in this draw (tnl_gen). */
-static uint16_t tnl_remap[65536], tnl_order[65536], tnl_stamp[65536];
+#define TNL_N 65536
+static uint16_t *tnl_remap, *tnl_order, *tnl_stamp;   /* TNL_N each: the heap's, made with the back end's tables */
 static uint16_t tnl_gen;
 static int tnl_box_on;                  /* (the window box gathered only while DGL_TNL_MINPX is on) */
 static int tnl_box_want;                /* (the box gathered for this draw: DGL_TNL_MINPX, or fog's test below) */
@@ -1851,9 +1873,10 @@ static int tnl_pack(volatile uint32_t *dst, GLint vmin, const uint16_t *map, int
 {
     dgl_vin v;
     int i, k;
+    const uint16_t *const order = map ? tnl_order : NULL;   /* (read once: the loop calls out) */
     for (i = 0; i < nv; i++, dst += stride) {
         union { float f; uint32_t u; } c;
-        dgl_vertex_of(vmin + (map ? tnl_order[i] : i), &v);
+        dgl_vertex_of(vmin + (order ? order[i] : i), &v);
         if (m0 && pairs)
             tex_affine(m0, v.tex, dgl_gl.texr_used ? v.texr[0] : 0.0f);
         if (m1 && pairs > 1)
@@ -1912,8 +1935,9 @@ typedef struct {
     float cur[13], m0[16], m1[16];
     int dwords, stride, pairs, lit, swap, has_m0, has_m1, texr_used;
 } vkey;
-static struct { vkey k; uint32_t off, nv; int live, w1, next; float lo[3], hi[3]; } vc[VC_SLOTS];
-static int vc_head[VC_HASH];            /* each chain's first entry + 1 (0: none) */
+static struct { vkey k; uint32_t off, nv; int live, w1, next; float lo[3], hi[3]; } *vc;   /* VC_SLOTS: the heap's,
+                                         made with the back end's tables (416 KB) */
+static int *vc_head;                    /* VC_HASH: each chain's first entry + 1 (0: none) */
 static uint32_t vc_block, vc_used, vc_bytes, heap_bytes;  /* (vc_bytes: the area's size, by the heap's, at its making) */
 static int vc_mode = -1, vc_count;      /* (entries made since the area was last emptied) */
 
@@ -2016,7 +2040,7 @@ static uint32_t vc_get(const vkey *k, GLint vmax, int stride, int pairs, int lit
         /* (full: everything kept goes, once the engine has drawn from it) */
         if (radeon_sync(1000000) != 0)
             return 0;
-        memset(vc_head, 0, sizeof vc_head);
+        memset(vc_head, 0, VC_HASH * sizeof *vc_head);
         vc_used = 0, vc_count = 0;
     }
     slot = vc_count++;
@@ -2259,17 +2283,19 @@ static int rb_tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first
     if (cached)                         /* (kept in video memory: the indices as they are, from vertex 0) */
         vmin = 0, nv = vmax + 1;
     else if (idx && nv > count) {            /* (fewer indices than vertices in the range: write only those named) */
+        uint16_t *const stamp = tnl_stamp, *const remap = tnl_remap, *const order = tnl_order, gen;
         int nu = 0;
         if (!++tnl_gen) {
-            memset(tnl_stamp, 0, sizeof tnl_stamp);
+            memset(stamp, 0, TNL_N * sizeof *stamp);
             tnl_gen = 1;
         }
+        gen = tnl_gen;                  /* (a local: the stores through the tables could be tnl_gen's, as statics not) */
         for (i = 0; i < count; i++) {
             int r = idx[i] - vmin;
-            if (tnl_stamp[r] != tnl_gen)
-                tnl_stamp[r] = tnl_gen, tnl_remap[r] = (uint16_t)nu, tnl_order[nu++] = (uint16_t)r;
+            if (stamp[r] != gen)
+                stamp[r] = gen, remap[r] = (uint16_t)nu, order[nu++] = (uint16_t)r;
         }
-        map = tnl_remap;
+        map = remap;
         nv = nu;
     }
     {   /* (a draw of fewer than DGL_TNL_MINV vertices, 8 by default, through the CPU's path: the engine's cost a draw
@@ -2742,7 +2768,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     vb_block = 0, vb_used = 0, tnl_mvp_ok = 0, lt_known = 0, fog_known = 0, mv_known = 0;
     tg_known[0] = tg_known[1] = 0, ucp_known = 0;
     vc_block = 0, vc_used = 0, vc_count = 0, vc_bytes = 0;
-    memset(vc_head, 0, sizeof vc_head);   /* (a new context: the vertex area and the engine's state anew) */
+    memset(vc_head, 0, VC_HASH * sizeof *vc_head);  /* (a new context: the vertex area and the engine's state anew) */
     va_used = 0, va_half = 0, va_fence[0] = va_fence[1] = 0;
     r200_tcl_index_mem = 0, r200_tcl_index_bytes = 0;     /* (the heap anew: the R200's index ring with it) */
     r200_tcl_index_sys = NULL;                  /* (D6: set again at the next engine draw, from the system area) */
@@ -2782,8 +2808,27 @@ static void stats(dgl_be_stats *s)
     s->mem_used = dgl_vram_used();
 }
 
+/* The big tables, made at the first context and kept (dgl_backend.tables): the vertex cache's entries and chains, the
+ * sparse draws' renumbering, the uploads' rows (1 MB as statics, in every program's image whatever its card). */
+static DGL_COLD int tables(void)
+{
+    void *a, *b, *c, *d;
+    if (vc)
+        return 0;
+    a = calloc(VC_SLOTS, sizeof *vc), b = calloc(VC_HASH, sizeof *vc_head);
+    c = calloc(3u * TNL_N, sizeof *tnl_stamp), d = malloc(UP_BYTES);
+    if (!a || !b || !c || !d) {
+        free(a), free(b), free(c), free(d);
+        return -1;
+    }
+    vc = a, vc_head = b, up = d;
+    tnl_stamp = c, tnl_remap = tnl_stamp + TNL_N, tnl_order = tnl_remap + TNL_N;
+    return 0;
+}
+
 const dgl_backend dgl_radeon_backend = {
     .name = "radeon",
+    .env_exact = env_exact,
     .dev = &rg_radeon_device,
     .caps = caps,
     .install = install,
@@ -2795,4 +2840,5 @@ const dgl_backend dgl_radeon_backend = {
     .tex_reset = tex_reset,
     .tex_change = NULL,
     .stats = stats,
+    .tables = tables,
 };

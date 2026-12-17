@@ -443,31 +443,52 @@ static int min_of(GLenum f, int levels)
 
 static int wrap_of(GLenum w) { return w == GL_REPEAT ? SIS_WRAP_REPEAT : SIS_WRAP_CLAMP; }  /* (GL_CLAMP as EDGE) */
 
-/* GL's environment on the copy's format: the chip's mode (and the texture colour it uses) */
-static int env_of(const dgl_texenv *e, const xtex *x, uint32_t *cr)
+/* GL's environment on the copy's format (its base format ifc, the chip's fmt): the chip's mode (and the texture
+ * colour it uses); *why the warning key of what it draws approximately (0: exact). validate's and the env_exact
+ * hook's. */
+static int env_of(const dgl_texenv *e, int ifc, int fmt, uint32_t *cr, int *why)
 {
-    const int lum = x->fmt == SIS_TEX_L8 || x->fmt == SIS_TEX_AL88;
+    const int lum = fmt == SIS_TEX_L8 || fmt == SIS_TEX_AL88;
     *cr = 0xFFFFFFu;
+    *why = 0;
     switch (e->mode) {
     case GL_REPLACE:
         /* (C = Ct, A = At, the pixel's alpha for formats without: TTXBLAMD 0; a GL_ALPHA texture keeps Cf) */
-        return x->ifc == DGL_IF_ALPHA ? SIS_ENV_RAW(1, 0) : SIS_ENV_REPLACE;
+        return ifc == DGL_IF_ALPHA ? SIS_ENV_RAW(1, 0) : SIS_ENV_REPLACE;
     case GL_DECAL:
         return SIS_ENV_DECAL;
     case GL_BLEND:
         if (lum) {                      /* C = Cf (1 - L) + Cc L; A = Af (luminance), Af At (luminance-alpha) */
             *cr = ub(e->color[0]) << 16 | ub(e->color[1]) << 8 | ub(e->color[2]);
-            return SIS_ENV_RAW(4, x->fmt == SIS_TEX_AL88 ? 2 : 0);
+            return SIS_ENV_RAW(4, fmt == SIS_TEX_AL88 ? 2 : 0);
         }
-        if (x->ifc != DGL_IF_ALPHA)     /* (GL_ALPHA's BLEND is MODULATE's: C = Cf, A = Af At) */
-            warn_once(3, "GL_BLEND of a colour texture drawn as GL_MODULATE (the chip blends only luminance)");
+        if (ifc != DGL_IF_ALPHA)        /* (GL_ALPHA's BLEND is MODULATE's: C = Cf, A = Af At) */
+            *why = 3;
         return SIS_ENV_MODULATE;
     case GL_MODULATE:
         return SIS_ENV_MODULATE;
     default:
-        warn_once(4, "GL_ADD (or GL_COMBINE) drawn as GL_MODULATE (the SiS 6326 has neither)");
+        *why = 4;
         return SIS_ENV_MODULATE;
     }
+}
+
+static const char *const env_why[5] = {
+    NULL, NULL, NULL, "GL_BLEND of a colour texture drawn as GL_MODULATE (the chip blends only luminance)",
+    "GL_ADD (or GL_COMBINE) drawn as GL_MODULATE (the SiS 6326 has neither)",
+};
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): the one unit's environment on the bound texture's copy as it
+ * would be made (chip_format), env_of's decision */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t = dgl_unit_texture(unit);
+    const dgl_level rgba = { 0 };
+    const dgl_level *l = t ? &t->level[0] : &rgba;       /* (none: as RGBA, DGL_IF_RGBA) */
+    uint32_t cr;
+    int why;
+    (void)env_of(dgl_tex_env(unit), l->ifc, chip_format(l), &cr, &why);
+    return !why;
 }
 
 static void validate(void)
@@ -503,7 +524,10 @@ static void validate(void)
         tx.mag_linear = t0->mag_filter == GL_LINEAR;
         tx.min_filter = min_of(t0->min_filter, x0->levels);
         tx.wrap_u = wrap_of(t0->wrap_s), tx.wrap_v = wrap_of(t0->wrap_t);
-        tx.env = env_of(dgl_tex_env(0), x0, &cr);
+        int why;
+        tx.env = env_of(dgl_tex_env(0), x0->ifc, x0->fmt, &cr, &why);
+        if (why)
+            warn_once(why, env_why[why]);
         tx.persp = 1;
         sis_3d_tex_colour(cr);
         sis_3d_texture(&tx);
@@ -1157,6 +1181,7 @@ static void stats(dgl_be_stats *s)
 
 const dgl_backend dgl_sis6326_backend = {
     .name = "sis",
+    .env_exact = env_exact,
     .dev = &rg_sis6326_device,
     .caps = caps,
     .install = install,

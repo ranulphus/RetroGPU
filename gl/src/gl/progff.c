@@ -8,6 +8,7 @@
 #include "gl_prog.h"
 #include "mga/x87math.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- Constants ------------------------------------------------------------------------------------------------ */
@@ -607,7 +608,8 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
 /* ---- The cache ------------------------------------------------------------------------------------------------ */
 
 #define FFV_ENTRIES 4
-static dgl_ffv_entry ffv[FFV_ENTRIES];
+static dgl_ffv_entry *ffv;              /* (FFV_ENTRIES, allocated at the first use as progfff.c's: programs' cards and
+                                           the soft renderer's programs only; 148 KB as a static, in every image) */
 static unsigned ffv_used[FFV_ENTRIES], ffv_clock, ffv_serial;
 static int ffv_live[FFV_ENTRIES];
 unsigned long dgl_ffv_built;            /* (DGL-TNLSTAT: the programs made, each a new serial: a card's compile) */
@@ -616,6 +618,8 @@ const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
 {
     dgl_ffv_key k;
     int i, victim = 0;
+    if (!ffv && !(ffv = (dgl_ffv_entry *)calloc(FFV_ENTRIES, sizeof *ffv)))
+        return NULL;
     dgl_ffv_key_make(&k);
     for (i = 0; i < FFV_ENTRIES; i++)
         if (ffv_live[i] && !memcmp(&ffv[i].key, &k, sizeof k))

@@ -1159,7 +1159,8 @@ the RV410 alike), with its own CP microcode and more pipes. The plan (XR0-XR4): 
   family (the nc6000's RV350) stays at `DGL_TNL=1` until measured (measured on t42pro's RV350, 2026-12-16: off by
   default, below).
 - **The R100/R200's gate:** without write-combining the engine's vertices go to the command processor's
-  system-memory area (256 KB asked for by default when the frame buffer isn't known to be write-combining), and
+  system-memory area (256 KB asked for by default when the frame buffer isn't known to be write-combining; not on an
+  R300-family chip whose engine is off, since 2026-12-17: "The command processor in GLOS's machines" below), and
   the engine is on wherever it has one or the other. Not the RV280 by default: DOS-GL forced to it on the P3 hung
   the engine in Fifth Wheel's first frames (a power cycle), though DTCL2 drew exactly with its vertices and its
   index ring in that area (`va=64`, `ixs`): the cause is open, so it keeps the write-combining gate.
@@ -1376,3 +1377,77 @@ the first RV350 on a bench, and the first AGP card of the R300 family (the X550 
   the panel's own modes (the RMX scaler, as the T42 M7's: GLOS's custom modes); Echoes' ECHB (its OK); AGP mode (the
   855PM's GART, so the ring and the vertex area are fetched by AGP: the engine's default could change with it);
   multisampling on the R300 family (D3 is the R500's); GLOS's `write_combining = auto` list (1002:4E50, above).
+
+## The command processor in GLOS's machines (t42pro's RV350, 2026-12-17)
+
+Fifth Wheel's gloss profile on t42pro (2026-12-16) found every Radeon DOS-GL program that asks for the vertex area
+drawing by plain register writes whenever it ran in a GLOS machine: `DGL-RADEON no command processor`. In a machine
+VDS is present and the card's memory isn't write-combining, so `rg/radeon.c` asked for the 64 KB ring and a 256 KB
+vertex area, and `cp.c` locked the block a page at a time (`vds_lock_pages`): 82 locks for the GART's entries, where
+GLOS gives a machine 32 in all (`kernel/vm/vds.h`, `VDS_LOCKS`; the 33rd lock answers 03h). VDS refused the ring's
+pages (`DGL_RADEON_CPTRACE`), and the program drew without it: FW3H's couple 42.9 fps by register writes, 247.5 with
+the ring (`DGL_RADEON_VAREA=0`: 18 locks). Glide asks for no area and was unaffected.
+
+- **`vds_lock_map`** (`hal/src/vds.c`): a region's pages in as few of VDS's locks as it allows, each page's physical
+  address for a GART: the whole region at once (8103h, one lock where it is contiguous physically: plain DOS's
+  conventional memory under EMM386 or QEMM, a GLOS machine's one run of frames), else VDS's scatter/gather (8105h,
+  one lock, its runs listed in the EDDS; 8106h gives it back), else its runs one by one (8103h each, the run VDS's
+  answer to the rest: 01h and the bytes that are contiguous), else a lock a page (`vds_lock_pages`, as before).
+  Without VDS (plain DOS without a memory manager, GLOS's system VM) nothing is locked and each page's address is its
+  linear one, as before. `test_vds` runs it on models of the hosts: none, EMM386's conventional memory, a GLOS
+  machine in one run and in pieces (32 locks), a host without 8105h that says how much is contiguous, and one that
+  says nothing.
+- **`radeon_cp_init`** locks its block that way; VDS refusing the whole, the vertex area is halved, then dropped,
+  before the ring is given up. `DGL-RADEON dma 2/3 vds one/1 ...` says the way and the locks, and the area asked for
+  (`asked 256 KB`). `DGL_RADEON_CPTRACE=1` logs `radeon_cp_init`'s steps (DGL-CPTRACE).
+- **No vertex area by default on an R300-family chip whose engine is off** (the R300 and the RV3xx: `DGL_TNL=1`
+  turns the engine on there, D6 and t42pro's RV6): nothing else reads it. `DGL_TNL=1` or `DGL_RADEON_VAREA=n` asks
+  for it as before. The R400 and R500 families, whose engine is on, and the R100s with the engine keep it.
+- **On t42pro, in a machine** (FWHEEL.EXE started by its bare name after a CD): the block in one lock (`vds one/1`),
+  the ring up, the first fetch done, with no area (the default), with `DGL_RADEON_VAREA=256` (82 pages, one lock) and
+  with `DGL_TNL=1` (the engine's vertices from the area: `DGL-R300 the engine's vertices from memory (system
+  memory)`, FW's autopilot 300 frames, no hang).
+- **Two smaller costs from the same profile:**
+  - `r300tri.c` keeps what the chip has of the layout (`r300_layout_vec`'s vector count) and of the fixed function's
+    fragment program (`r300_fprog`'s stages, the layout's fog, the fog's mode), and sends neither again while
+    unchanged: the back end's full validate sent both every time, 47 of its about 81 register writes with one unit
+    (the layout's 34, the program's 13). Their waits for the engine are still sent. Every other function there that
+    writes the layout's registers (`r300_3d_init`, `r300_tri0_state`, `r300_tex0`, the engine's `r300_tcl_on`,
+    `_streams` and `_load`) or the unit's program and `TX_ENABLE` (`r300_fprog_env`, `_load`, `_glide`,
+    `r300_tx_enable`) forgets it. The R400 and R500 paths share it.
+  - `vertex.c`'s generated texture coordinates are made for unit 1 only when it draws (2D, cube map or rectangle on)
+    or a fragment program reads them: Fifth Wheel's gloss (unit 0's sphere map alone) ran unit 1's matrix and a
+    divide a vertex. Unit 1's coordinates are left as given otherwise (`test_progff` checks it). GLQuake's path (no
+    generation) and `dgl_transform`'s own code are unchanged; the branch's .text grows 1,440 bytes before the hot
+    block (`.text.hot`), which moves as one (QDOSDGL's 1,091 functions from there all at +1,440: 16 bytes past a
+    64-byte line).
+- **Fifth Wheel's FW3H on t42pro, in a machine** (`-nosound -novsync -fixed -job 6:0:0 -autojob -highlights -detail
+  high -dbtest FW3H`, 640x480 16-bit, `DGL_VSYNC=0`; frames a second for the coupling, the town and the dock; each
+  build twice where two are given, the same to 0.05; draws a frame FW-STAT's average): FW before its gloss
+  (6c9d55a), with it (74c5b3e), and its branch glossfast (6a00c44: the reflection's coordinates made by the game, a
+  draw a mesh):
+
+  | FW | main, no CP (12-16) | main, CP (`DGL_RADEON_VAREA=0`) | this branch (CP) | this branch, `DGL_RADEON_RING=0` | draws |
+  |---|---|---|---|---|---|
+  | 6c9d55a | 43.41 / 26.98 / 49.14 | 249.19 / 179.07 / 235.77 | 254.35 / 182.80 / 242.90 | | 40 |
+  | 74c5b3e | 38.09 / 24.54 / 46.94 | 229.78 / 167.46 / 232.17 | 235.07 / 169.78 / 234.65 | 39.10 / 25.08 / 48.94 | 45 |
+  | 6a00c44 | | | 223.51 / 165.06 / 232.41 | 36.30 / 23.99 / 47.37 | 40 |
+
+  The ring, now on by default in a machine: 4.9 to 6.9 times the frames. The two smaller fixes: +1.1 to +3.0% with
+  the ring (main's library with the ring against this branch's, FW's same builds). The gloss with the ring: +0.32 ms
+  a frame coupling, +0.42 town, +0.15 dock; glossfast +0.54, +0.59 and +0.19 (slower than the gloss as merged, with
+  the ring and without it).
+- **GLQuake demo1** (DOS-Ports' QDOSDGL linked against each library, GLOS Bench's Q1D1 arguments: 640x480 16-bit,
+  `DGL_VSYNC=0`; in a machine, no write-combining there): main 29.74 fps (twice; the timedemo's own 29.10 and
+  29.12), drawing by register writes; this branch 181.96 and 181.92 (158.25 and 160.87), through the ring.
+- **DOS-GL's conformance, 16 bits:** in machines (`run.py --bench t42pro --in-machine`, new: each test started by
+  `COMMAND /C`), every test with the ring and its block in one lock (`vds one/1`): 63 pass, 20 skip (t33, t45, t59: no
+  stencil at 16 bits; t34 the soft renderer's; t65 NPOT; t74; the 14 D1/D10 tests the RV350 isn't offered on main),
+  t53 and t85 fail, every frame's count of wrong pixels the system VM's. In GLOS's system VM (no VDS; how the
+  conformance had run on t42pro before, though started by bare names: GLOS keeps a RUN.BAT that starts a DOS-GL
+  program beside it in the system VM, `shsess.c`'s `batch_runs_glos`): 63 pass, 20 skip, t53 and t85 fail. The two
+  fail on main the same, to the pixel (83,679; 54,798 and 20,688 off): projective coordinates divided at the vertices,
+  `proj_tex` being the R400's and R500's (the rv350 branch offers it to the RV350).
+- **Plain DOS** (no Radeon in 86Box: by construction and `test_vds`): without a memory manager nothing changes (no
+  VDS: linear addresses, no locks); under EMM386 or QEMM conventional memory is normally mapped as it is (contiguous),
+  so the block takes one 8103h lock where it took one a page, and the other ways remain where it isn't.

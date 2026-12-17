@@ -184,15 +184,21 @@ static __attribute__((noinline)) void tex_generated(const dgl_vin *in, dgl_cvtx 
     float c0[4] = { in->tex[0], in->tex[1], dgl_gl.texr_used ? in->texr[0] : 0.0f, 1 },
           c1[4] = { in->tex1[0], in->tex1[1], dgl_gl.texr_used ? in->texr[1] : 0.0f, 1 };
     float pe[4], ne[3];
+    /* (unit 1 drawing nothing, and no fragment program to read its set: neither generated nor through its matrix, its
+     * coordinates left as given; Fifth Wheel's gloss, unit 0's sphere map alone, ran unit 1's matrix and a divide a
+     * vertex, 2026-12-16) */
+    const int units = dgl_gl.texture_2d1 | dgl_gl.texture_cube[1] | dgl_gl.texture_rect[1] | dgl_gl.fp_enabled ? 2 : 1;
     int k, u;
     for (k = 0; k < 4; k++)
         pe[k] = mv[k] * p[0] + mv[4 + k] * p[1] + mv[8 + k] * p[2] + mv[12 + k] * p[3];
     dgl_eye_normal(dgl_gl.nrm_used ? in->nrm : dgl_gl.cur_normal, ne);
     if (dgl_gl.texgen_on[0])
         dgl_texgen_vertex(0, in, pe, ne, c0);
-    if (dgl_gl.texgen_on[1])
+    if (dgl_gl.texgen_on[1] && units == 2)
         dgl_texgen_vertex(1, in, pe, ne, c1);
-    for (u = 0; u < 2; u++) {
+    if (units == 1)
+        o->s1 = c1[0], o->t1 = c1[1], o->tr1 = c1[2], o->q1 = 1.0f;
+    for (u = 0; u < units; u++) {
         const float *c = u ? c1 : c0, *t = u ? dgl_gl.tex1.stack[dgl_gl.tex1.depth - 1].m
                                              : dgl_gl.tex.stack[dgl_gl.tex.depth - 1].m;
         float q = t[3] * c[0] + t[7] * c[1] + t[11] * c[2] + t[15] * c[3], s, tt, r, iq;

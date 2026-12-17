@@ -52,6 +52,10 @@ def tests_available():
 
 PRE = []                                            # --pre: RUN.BAT lines for every test
 SYSVM = False                                       # --sysvm: bench jobs in GLOS's system VM (glos run)
+# --in-machine: each test started by COMMAND /C, so that GLOS runs the job in a machine of its own: a RUN.BAT that
+# starts a DOS-GL program (its EXE's mark) beside it is the system VM's whole (GLOS's shsess.c, batch_runs_glos), so
+# the tests ran there, without VDS, though started by their bare names (t42pro, 2026-12-17)
+IN_MACHINE = False
 MGA = MGAHAL
 MACHINE = None                                      # --machine: Loop A's board (None: run.py's default, bf6)
 MEM = None                                          # --mem: its memory in MB (None: run.py's default)
@@ -116,7 +120,8 @@ def run_bench(test, pc, out):
     k = BENCH_SLOW.get(pc, 1)
     cmd = [sys.executable, os.path.join(MGA, "tools", "bench", "run.py"), "--pc", pc, "--name", "conform-" + test,
            "--file", exe, "--timeout", str(240 * k), "--idle", str(90 * k)] + (["--sysvm"] if SYSVM else [])
-    for line in PRE + MANIFEST.get(test, {}).get("pre", []) + [os.path.basename(exe)]:
+    for line in PRE + MANIFEST.get(test, {}).get("pre", []) + [("COMMAND /C " if IN_MACHINE else "") +
+                                                                  os.path.basename(exe)]:
         cmd += ["--cmd", line]
     log = subprocess.run(cmd, cwd=MGA, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
     jobs = sorted(glob.glob(os.path.join(MGA, "out", "bench", pc, "conform-%s-*" % test)), key=os.path.getmtime)
@@ -254,6 +259,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("LOOPA_JOBS", "4")))
     ap.add_argument("--pre", action="append", default=[], help="RUN.BAT line before every test (SET DGL_...)")
     ap.add_argument("--sysvm", action="store_true", help="with --bench: each job in GLOS's system VM (run.py --sysvm)")
+    ap.add_argument("--in-machine", action="store_true",
+                    help="with --bench: each test in a GLOS machine (started by COMMAND /C: GLOS keeps a batch that "
+                         "starts a DOS-GL program in its system VM)")
     ap.add_argument("--bench", metavar="PC", help="run on this bench PC (on the host; references from --refs)")
     ap.add_argument("--refs", action="store_true", help="only make the Mesa references (in the dev container)")
     ap.add_argument("--soft", action="store_true", help="the software renderer natively (the Linux builds, in memory)")
@@ -290,8 +298,9 @@ def main():
         SOFT_BPP = a.bpp
         a.card = "soft" if a.bpp == 16 else "soft%d" % a.bpp
     PRE.extend(a.pre)
-    global SYSVM
+    global SYSVM, IN_MACHINE
     SYSVM = a.sysvm
+    IN_MACHINE = a.in_machine
     tests = a.tests or tests_available()
     if a.refs:
         for t in tests:

@@ -1091,6 +1091,8 @@ static void stats(dgl_be_stats *s)
     s->tris = soft_count.tris;
 }
 
+/* (No env_exact hook: the rasteriser's combiner computes every environment GL defines (env_stage: GL 1.3's by the
+ * texture's family, every GL_COMBINE_ARB function and dot3), so GL_DGL_texture_env_exact answers 1 here: envexact.c) */
 const dgl_backend dgl_soft_backend = {
     .name = "soft",
     .dev = &rg_mem_device,

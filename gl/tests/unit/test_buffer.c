@@ -97,6 +97,18 @@ static void combine_words(void)
     e.combine_rgb = GL_ADD;
     e.rgb_scale = 4.0f;                            /* the adder doubles at most */
     CHECK(!dgl_stage_word(0, &e, &rgba, &w));
+    /* GL_DGL_texture_env_exact's answers on the G400 family are these refusals (emit.c's dgl_mga_env_exact): the
+     * texture by the vertex's alpha (ARG2's alpha of the diffuse: exact), and GLOS Bench's boats' INTERPOLATE by it
+     * (refused) */
+    e = env_default();
+    e.src_rgb[1] = GL_PRIMARY_COLOR_ARB;
+    e.op_rgb[1] = GL_SRC_ALPHA;
+    CHECK(dgl_stage_word(0, &e, &rgba, &w) && (w & 0x6007FFu) == (0x600000u | 0x80u));
+    CHECK(dgl_stage_word(1, &e, &rgba, &w) && (w & 0x6007FFu) == (0x600000u | 0x80u));
+    e = env_default();
+    e.combine_rgb = GL_INTERPOLATE_ARB;
+    e.src_rgb[2] = GL_PRIMARY_COLOR_ARB;
+    CHECK(!dgl_stage_word(1, &e, &rgb, &w));
 }
 
 void unit_run(void)

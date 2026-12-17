@@ -294,6 +294,10 @@ void APIENTRY glGetBooleanv(GLenum p, GLboolean *out)
         out[i] = v[i] != 0.0;
 }
 
+/* (two names with the cold data, as GL_DGL_texture_env_exact's is: this file's .text keeps its size with that one's
+ * strcat, and the code after it its places: gl/docs/backend-interface.md) */
+static const char fog_coord_ext[] MGA_COLD_DATA = "GL_EXT_fog_coord ", hw_tnl_ext[] MGA_COLD_DATA = "GL_DGL_hw_tnl ";
+
 /* Every name ends in a space, as programs that search for "NAME " expect. Buffer objects and draw_range_elements
  * everywhere (buffer.c); multitexture and texture_env_combine where there are two texture units (the combiners);
  * the rest as the card's caps say (dgl_get_caps). Built again when the back end or device changes. */
@@ -322,7 +326,7 @@ static const char *extensions(void)
         if (c.rect)
             strcat(buf, "GL_ARB_texture_rectangle GL_EXT_texture_rectangle GL_NV_texture_rectangle ");
         if (c.hw_tnl)
-            strcat(buf, "GL_DGL_hw_tnl ");
+            strcat(buf, hw_tnl_ext);
         if (c.max_anisotropy > 1.0f)
             strcat(buf, "GL_EXT_texture_filter_anisotropic ");
         if (c.max_lod_bias > 0.0f)
@@ -358,7 +362,8 @@ static const char *extensions(void)
         if (c.occlusion_query)
             strcat(buf, "GL_ARB_occlusion_query ");
         if (c.fog_coord)                        /* (where the back end fogs from dgl_cvtx.eye_d: fogcoord.c) */
-            strcat(buf, "GL_EXT_fog_coord ");
+            strcat(buf, fog_coord_ext);
+        strcat(buf, dgl_env_exact_ext);         /* (every back end answers: envexact.c) */
         be = dgl_be, dev = dgl_dev;
     }
     return buf;

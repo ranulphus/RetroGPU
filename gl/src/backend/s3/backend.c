@@ -1604,8 +1604,29 @@ static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
     }
 }
 
+/* GL_DGL_texture_env_exact (backend.h's env_exact): the one unit's environment as validate draws it. MODULATE and
+ * REPLACE exact (an alpha texture's REPLACE as MODULATE by its white texels); DECAL of a texture with alpha in two
+ * passes, exact, but the texel alone where blending, fog or the alpha test needs the one pass (validate's decal2, as
+ * far as it can be told before drawing: a texture whose texels are all opaque is exact anyway); GL_BLEND as MODULATE
+ * by the texel's inverted copy, exact for a black environment colour and a texture with colour (an alpha texture's
+ * white copy inverts to black; an intensity texture's alpha modulated, not blended). */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t = dgl_unit_texture(unit);
+    const dgl_texenv *e = dgl_tex_env(unit);
+    const int ifc = t ? t->level[0].ifc : DGL_IF_RGBA;
+    const int keeps_alpha = ifc != DGL_IF_RGB && ifc != DGL_IF_LUMINANCE;
+    if (e->mode == GL_DECAL)
+        return !keeps_alpha || !(dgl_gl.blend || dgl_gl.fog || (dgl_gl.alpha_test && dgl_gl.alpha_func != GL_ALWAYS));
+    if (e->mode == GL_BLEND)
+        return e->color[0] == 0 && e->color[1] == 0 && e->color[2] == 0 && ifc != DGL_IF_ALPHA &&
+               ifc != DGL_IF_INTENSITY;
+    return e->mode == GL_MODULATE || e->mode == GL_REPLACE;
+}
+
 const dgl_backend dgl_virge_backend = {
     .name = "s3",
+    .env_exact = env_exact,
     .dev = &rg_virge_device,
     .caps = caps,
     .install = install,

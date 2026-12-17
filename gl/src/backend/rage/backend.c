@@ -48,7 +48,7 @@ typedef struct {
 
 static unsigned stamp;
 static uint32_t tris, lines_, points_;
-static int warned[12];
+static int warned[32];              /* (warn_once's keys: 1-9, the environments' from W_ENV, 10) */
 
 static void warn_once(int k, const char *what)
 {
@@ -385,68 +385,212 @@ static void scissor(int draw, int *c)
     if (c[3] < c[1]) c[3] = c[1];
 }
 
-/* The combiner's words (regs_r128.h): a function, the colour factor, the input; the same for alpha. */
+/* ---- The texture environments on the combiner -------------------------------------------------------------------
+ * A unit's word (PRIM_/SEC_TEX_COMBINE_CNTL_C, regs_r128.h; the values Mesa's r128_reg.h names) is a function of two
+ * operands for the colour and two for the alpha. The input: unit 0's the vertex's (interpolated) colour or alpha,
+ * unit 1's the first unit's result or its alpha, or on either the constant colour or its alpha (one register for both
+ * units); never inverted. The factor: the unit's texel, the texel's alpha or the constant colour, each or one less it;
+ * the alpha's: the texel's alpha or one less. The functions: DIS (the texel), COPY_INP (the input), MODULATE x1, x2,
+ * x4 (input x factor), ADD (input + factor), ADD_SIGNED and its x2 (less a half), BLEND_TEXTURE and BLEND_VERTEX (the
+ * input (1 - a) + the factor a, by the texel's or the vertex's alpha) and the Pro's blend by the texel's colour
+ * (MODULATE2X with FCN_MSB: GL_BLEND's); the alpha's the first seven. So GL_COMBINE_ARB's REPLACE, MODULATE (x2, x4),
+ * ADD, ADD_SIGNED (x2) and INTERPOLATE by the texel's alpha or colour or the vertex's alpha are exact wherever one
+ * operand is a factor and the other an input, which env_words works out; everything else is drawn as near as the
+ * combiner goes and said once (rx_why). Silicon (the P3's Rage 128 Pro, conformance and Glide's t13) has drawn the
+ * texel as the factor, its inverse and alpha, the vertex's colour and the first unit's result as the input, DIS,
+ * COPY_INP, MODULATE, ADD, BLEND_TEXTURE, BLEND_VERTEX (on unit 0) and the Pro's blend; the constant and the alpha as
+ * the input, the constant as MODULATE's and ADD's factor, BLEND_VERTEX on unit 1 and alpha's ADD_SIGNED2X are Mesa's
+ * fields, not yet seen on the card (docs/rage.md). */
 #define CC(fn, factor) ((uint32_t)(fn) | (uint32_t)(factor) << R128_COLOR_FACTOR_SHIFT)
 #define AC(fn, factor) ((uint32_t)(fn) << R128_COMB_ALPHA_SHIFT | (uint32_t)(factor) << R128_ALPHA_FACTOR_SHIFT)
 enum { CF_CONST = 0, CF_NCONST = 1, CF_TEX = 4, CF_NTEX = 5, CF_TEXA = 6, CF_NTEXA = 7 };
 enum { AF_TEXA = 6, AF_NTEXA = 7 };
+enum { IN_CONST = 2, IN_CONSTA = 3, IN_VERT = 4, IN_VERTA = 5, IN_PREV = 8, IN_PREVA = 9 };     /* INPUT_FACTOR */
+enum { IA_CONST = 1, IA_VERT = 2, IA_PREV = 4 };                                                /* INP_FACTOR_A */
 #define C_DIS      CC(R128_COMB_DIS, CF_TEX)                /* C = Ct */
 #define C_COPY     CC(R128_COMB_COPY_INP, CF_TEX)           /* C = Cf */
 #define C_MOD      CC(R128_COMB_MODULATE, CF_TEX)           /* C = Cf Ct */
 #define C_ADD      CC(R128_COMB_ADD, CF_TEX)                /* C = Cf + Ct */
 #define C_DECAL    CC(R128_COMB_BLEND_TEXTURE, CF_TEX)      /* C = Cf (1 - At) + Ct At */
 #define C_BLEND    (CC(R128_COMB_MODULATE2X, CF_CONST) | R128_COMB_FCN_MSB)   /* C = Cf (1 - Ct) + Cc Ct (Pro) */
+#define F_BLEND_TEXCOLOUR (R128_COMB_MODULATE2X | 16)       /* (that blend: the function with FCN_MSB) */
 #define A_DIS      AC(R128_COMB_DIS, AF_TEXA)               /* A = At */
 #define A_COPY     AC(R128_COMB_COPY_INP, AF_TEXA)          /* A = Af */
 #define A_MOD      AC(R128_COMB_MODULATE, AF_TEXA)          /* A = Af At */
 #define A_ADD      AC(R128_COMB_ADD, AF_TEXA)               /* A = Af + At */
 
-/* GL_COMBINE_ARB's function to one of the chip's (an argument order of texture, then the previous or primary
- * colour; ONE_MINUS operands on the texture by the inverse factor), or a near one, said once. */
-static uint32_t combine_fn(GLenum fn, const GLenum *src, const GLenum *op, float scale, int alpha)
+/* What a unit's environment draws approximately (RX_EXACT nothing), each said once (warn_once's keys from W_ENV) */
+enum { RX_EXACT, RX_FN, RX_ALPHA_FN, RX_SCALE, RX_ARGS, RX_TEXOP, RX_PRIMARY1, RX_NOTPRO, RX_BLEND_I, RX_CONST2, RX_N };
+enum { W_ENV = 10 };                    /* (warned[]'s: W_ENV + RX_N within it) */
+/* (the reasons with the cold data, as the hooks are: DJGPP keeps a string in its object's .text) */
+static const char rx_why_1[] MGA_COLD_DATA =
+    "a GL_COMBINE_ARB colour function the combiner lacks (SUBTRACT; INTERPOLATE but by the texel's alpha or colour "
+    "or the vertex's alpha): drawn as GL_MODULATE, or by the texel's or the vertex's alpha";
+static const char rx_why_2[] MGA_COLD_DATA =
+    "a GL_COMBINE_ARB alpha function the combiner lacks (SUBTRACT, INTERPOLATE): drawn as GL_MODULATE";
+static const char rx_why_3[] MGA_COLD_DATA =
+    "a GL_COMBINE_ARB scale the function lacks (REPLACE's, ADD's and INTERPOLATE's 2 and 4, ADD_SIGNED's 4): "
+    "drawn without it (ADD_SIGNED at 2)";
+static const char rx_why_4[] MGA_COLD_DATA =
+    "GL_COMBINE_ARB arguments the combiner can't pair (the texel, its alpha or the constant colour, inverted or not, "
+    "with the vertex's, the first unit's or the constant colour or alpha, not inverted): drawn with the texel and the "
+    "unit's own input";
+static const char rx_why_5[] MGA_COLD_DATA =
+    "GL_COMBINE_ARB's REPLACE of the texel's alpha or one less the texel: drawn as the texel";
+static const char rx_why_6[] MGA_COLD_DATA =
+    "GL_PRIMARY_COLOR_ARB on unit 1 (its input is the first unit's result): drawn as GL_PREVIOUS_ARB";
+static const char rx_why_7[] MGA_COLD_DATA =
+    "a blend by the texel's colour (GL_BLEND, or INTERPOLATE by it) on a Rage 128 before the Pro: the Pro's drawn";
+static const char rx_why_8[] MGA_COLD_DATA =
+    "GL_BLEND with an intensity texture: its alpha modulated, not blended";
+static const char rx_why_9[] MGA_COLD_DATA =
+    "two different texture environment colours (one constant colour on the chip): unit 0's for both";
+static const char *const rx_why[RX_N] MGA_COLD_DATA = { NULL, rx_why_1, rx_why_2, rx_why_3, rx_why_4, rx_why_5,
+    rx_why_6, rx_why_7, rx_why_8, rx_why_9 };
+
+/* A Rage 128 Pro (PA-PX) or Pro Ultra (TF-TU, the Pro's chip; X.org's list): the blend by the texel's colour */
+static int pro(void)
 {
-    int tex0 = src[0] == GL_TEXTURE || src[0] == GL_TEXTURE0_ARB || src[0] == GL_TEXTURE1_ARB;
-    int inv = alpha ? op[tex0 ? 0 : 1] == GL_ONE_MINUS_SRC_ALPHA
-                    : op[tex0 ? 0 : 1] == GL_ONE_MINUS_SRC_COLOR || op[tex0 ? 0 : 1] == GL_ONE_MINUS_SRC_ALPHA;
-    int texa = !alpha && (op[tex0 ? 0 : 1] == GL_SRC_ALPHA || op[tex0 ? 0 : 1] == GL_ONE_MINUS_SRC_ALPHA);
-    uint32_t factor = alpha ? (inv ? AF_NTEXA : AF_TEXA) : texa ? (inv ? CF_NTEXA : CF_TEXA) : (inv ? CF_NTEX : CF_TEX);
-    uint32_t f;
-    switch (fn) {
-    case GL_REPLACE:
-        f = tex0 ? R128_COMB_DIS : R128_COMB_COPY_INP;
-        break;
-    case GL_MODULATE:
-        f = scale >= 3.0f ? R128_COMB_MODULATE4X : scale >= 1.5f ? R128_COMB_MODULATE2X : R128_COMB_MODULATE;
-        break;
-    case GL_ADD:
-        f = R128_COMB_ADD;
-        break;
-    case GL_ADD_SIGNED_ARB:
-        f = scale >= 1.5f ? R128_COMB_ADD_SIGNED2X : R128_COMB_ADD_SIGNED;
-        break;
-    case GL_INTERPOLATE_ARB:            /* (by the texel's alpha: DECAL's form; else the vertex's) */
-        f = (src[2] == GL_TEXTURE || src[2] == GL_TEXTURE0_ARB || src[2] == GL_TEXTURE1_ARB)
-            ? R128_COMB_BLEND_TEXTURE : R128_COMB_BLEND_VERTEX;
-        break;
-    default:
-        warn_once(6, "a GL_COMBINE_ARB function the Rage 128's combiner lacks: drawn as GL_MODULATE");
-        f = R128_COMB_MODULATE;
-        break;
-    }
-    if (fn != GL_REPLACE && fn != GL_INTERPOLATE_ARB && !tex0 && !(src[1] == GL_TEXTURE ||
-                                                                   src[1] == GL_TEXTURE0_ARB || src[1] == GL_TEXTURE1_ARB))
-        warn_once(7, "a GL_COMBINE_ARB function without the texture: drawn with it");
-    if (f == R128_COMB_ADD_SIGNED2X && alpha)
-        f = R128_COMB_ADD_SIGNED;       /* (no 2x for alpha's add signed in the field's four bits: 14 fits) */
-    return alpha ? AC(f, factor) : CC(f, factor);
+    const unsigned id = r128.device_id;
+    return (id >= 0x5040 && id <= 0x507F) || (id >= 0x5446 && id <= 0x5455);
 }
 
-/* A unit's combine word (Mesa's r128UpdateTextureEnv, by the texture's family), with its input: the vertex's
- * colour for unit 0, the first unit's result for unit 1. */
-static uint32_t env_words(int unit, const dgl_texenv *e, int family)
+/* An operand as the combiner can take it on the chip's unit hw: as the input (in: INPUT_FACTOR's value for the colour,
+ * INP_FACTOR_A's for the alpha) or as the factor (fac: COLOR_FACTOR's or ALPHA_FACTOR's), -1 where it can't; k_*: that
+ * reads the constant colour. GL_PRIMARY_COLOR_ARB on unit 1: the first unit's result, prim1 said. */
+typedef struct { int in, fac, k_in, k_fac, prim1; } rop;
+
+static DGL_COLD rop operand(int hw, GLenum src, GLenum op, int alpha)
 {
-    uint32_t w = unit ? (8u << R128_INPUT_FACTOR_SHIFT | 4u << R128_INP_FACTOR_A_SHIFT)
-                      : (4u << R128_INPUT_FACTOR_SHIFT | 2u << R128_INP_FACTOR_A_SHIFT);
+    const int a = alpha || op == GL_SRC_ALPHA || op == GL_ONE_MINUS_SRC_ALPHA;
+    const int inv = op == GL_ONE_MINUS_SRC_COLOR || op == GL_ONE_MINUS_SRC_ALPHA;
+    rop r = { -1, -1, 0, 0, 0 };
+    if (src == GL_TEXTURE)
+        r.fac = alpha ? (inv ? AF_NTEXA : AF_TEXA) : a ? (inv ? CF_NTEXA : CF_TEXA) : (inv ? CF_NTEX : CF_TEX);
+    else if (src == GL_CONSTANT_ARB) {
+        if (!inv)
+            r.in = alpha ? IA_CONST : a ? IN_CONSTA : IN_CONST, r.k_in = 1;
+        if (!a)
+            r.fac = inv ? CF_NCONST : CF_CONST, r.k_fac = 1;
+    } else if (!inv) {                  /* (GL_PREVIOUS_ARB: unit 0's the vertex's) */
+        r.prim1 = hw && src == GL_PRIMARY_COLOR_ARB;
+        r.in = hw ? (alpha ? IA_PREV : a ? IN_PREVA : IN_PREV) : (alpha ? IA_VERT : a ? IN_VERTA : IN_VERT);
+    }
+    return r;
+}
+
+/* One combine (the colour's, or the alpha's) on the chip's unit hw: its function, factor and input, *k whether it reads
+ * the constant colour. RX_EXACT where that is GL's; else why not, and the nearest: without the scale, or (as before
+ * DOS-GL knew which were exact) the texture operand as the factor and the unit's own input. Cold, as operand: only
+ * GL_COMBINE_ARB's validation runs them, after all other code (no constant, no jump table in this object's .text). */
+static DGL_COLD int comb_fn(int hw, int alpha, GLenum fn, const GLenum *src, const GLenum *op, float scale,
+                            unsigned *f, unsigned *fac, unsigned *in, int *k)
+{
+    const int sc = (int)scale, s2 = sc >= 2, s4 = sc >= 4;      /* (1, 2 or 4: no float constant in .text) */
+    const rop *x = NULL, *y = NULL;     /* the factor's operand, the input's */
+    rop a[3];
+    int i, why = RX_EXACT;
+    for (i = 0; i < 3; i++)
+        a[i] = operand(hw, src[i], op[i], alpha);
+    *k = 0;
+    *in = hw ? (alpha ? IA_PREV : IN_PREV) : (alpha ? IA_VERT : IN_VERT);
+    *fac = alpha ? AF_TEXA : CF_TEX;
+    for (i = 0; i < (fn == GL_REPLACE ? 1 : 2); i++)
+        if (src[i] == GL_TEXTURE) {     /* (the nearest's factor) */
+            *fac = (unsigned)a[i].fac;
+            break;
+        }
+    switch (fn) {
+    case GL_REPLACE:
+        if (src[0] == GL_TEXTURE) {
+            *f = R128_COMB_DIS;
+            if (*fac != (alpha ? AF_TEXA : CF_TEX))
+                why = RX_TEXOP;
+        } else {
+            *f = R128_COMB_COPY_INP;
+            y = &a[0];
+        }
+        if (s2)
+            why = why ? why : RX_SCALE;
+        break;
+    case GL_MODULATE:
+    case GL_ADD:
+    case GL_ADD_SIGNED_ARB:             /* (each the same in either order: one operand the factor, the other the input) */
+        if (a[0].fac >= 0 && a[1].in >= 0)
+            x = &a[0], y = &a[1];
+        else if (a[1].fac >= 0 && a[0].in >= 0)
+            x = &a[1], y = &a[0];
+        else
+            why = RX_ARGS;
+        if (fn == GL_MODULATE)
+            *f = s4 ? R128_COMB_MODULATE4X : s2 ? R128_COMB_MODULATE2X : R128_COMB_MODULATE;
+        else if (fn == GL_ADD) {
+            *f = R128_COMB_ADD;
+            if (s2 && !why)
+                why = RX_SCALE;
+        } else {
+            *f = s2 ? R128_COMB_ADD_SIGNED2X : R128_COMB_ADD_SIGNED;
+            if (s4 && !why)
+                why = RX_SCALE;
+        }
+        break;
+    case GL_INTERPOLATE_ARB: {
+        /* a0 a2 + a1 (1 - a2): the factor a0, the input a1 (swapped for one less the weight), the weight the texel's
+         * alpha (BLEND_TEXTURE), the texel's colour (the Pro's blend) or the vertex's alpha (BLEND_VERTEX: unit 0's
+         * GL_PREVIOUS_ARB is the vertex's too) */
+        const int winv = op[2] == GL_ONE_MINUS_SRC_COLOR || op[2] == GL_ONE_MINUS_SRC_ALPHA;
+        const int wa = alpha || op[2] == GL_SRC_ALPHA || op[2] == GL_ONE_MINUS_SRC_ALPHA;
+        if (alpha) {
+            *f = R128_COMB_MODULATE;
+            why = RX_ALPHA_FN;
+            break;
+        }
+        if (src[2] == GL_TEXTURE && wa)
+            *f = R128_COMB_BLEND_TEXTURE;
+        else if (src[2] == GL_TEXTURE) {
+            *f = F_BLEND_TEXCOLOUR;
+            why = pro() ? RX_EXACT : RX_NOTPRO;
+        } else if (wa && (src[2] == GL_PRIMARY_COLOR_ARB || (src[2] == GL_PREVIOUS_ARB && !hw)))
+            *f = R128_COMB_BLEND_VERTEX;
+        else {
+            *f = R128_COMB_BLEND_VERTEX;
+            why = RX_FN;
+        }
+        x = &a[winv ? 1 : 0], y = &a[winv ? 0 : 1];
+        if (x->fac < 0 || y->in < 0) {
+            x = y = NULL;
+            why = why ? why : RX_ARGS;
+        }
+        if (s2)
+            why = why ? why : RX_SCALE;
+        break;
+    }
+    default:                            /* GL_SUBTRACT_ARB */
+        *f = R128_COMB_MODULATE;
+        why = alpha ? RX_ALPHA_FN : RX_FN;
+        break;
+    }
+    if (x)
+        *fac = (unsigned)x->fac, *k |= x->k_fac;
+    if (y) {
+        if (y->in >= 0)
+            *in = (unsigned)y->in, *k |= y->k_in;
+        else if (!why)
+            why = RX_ARGS;              /* (REPLACE of one less the vertex's, the first unit's or the constant) */
+        if (y->prim1 && !why)
+            why = RX_PRIMARY1;
+    }
+    return why;
+}
+
+/* A unit's combine word on the chip's unit hw (Mesa's r128UpdateTextureEnv by the texture's family; GL_COMBINE_ARB
+ * as above), its input the vertex's colour on unit 0 and the first unit's result on unit 1. *why: what it draws
+ * approximately (RX_*, the colour's first); *k: it reads the constant colour. validate's and the env_exact hook's. */
+static uint32_t env_words(int hw, const dgl_texenv *e, int family, int *why, int *k)
+{
+    uint32_t w = hw ? ((uint32_t)IN_PREV << R128_INPUT_FACTOR_SHIFT | (uint32_t)IA_PREV << R128_INP_FACTOR_A_SHIFT)
+                    : ((uint32_t)IN_VERT << R128_INPUT_FACTOR_SHIFT | (uint32_t)IA_VERT << R128_INP_FACTOR_A_SHIFT);
+    *why = RX_EXACT, *k = 0;
     switch (e->mode) {
     case GL_REPLACE:
         w |= family == FAM_RGB ? C_DIS | A_COPY : family == FAM_ALPHA ? C_COPY | A_DIS : C_DIS | A_DIS;
@@ -459,19 +603,70 @@ static uint32_t env_words(int unit, const dgl_texenv *e, int family)
            : family == FAM_INTENSITY ? C_ADD | A_ADD : C_ADD | A_MOD;
         break;
     case GL_BLEND:
-        if (family == FAM_INTENSITY)
-            warn_once(8, "GL_BLEND with an intensity texture: its alpha modulated, not blended");
         w |= family == FAM_RGB ? C_BLEND | A_COPY : family == FAM_ALPHA ? C_COPY | A_MOD : C_BLEND | A_MOD;
+        *k = family != FAM_ALPHA;
+        *why = *k && !pro() ? RX_NOTPRO : family == FAM_INTENSITY ? RX_BLEND_I : RX_EXACT;
         break;
-    case GL_COMBINE_ARB:
-        w |= combine_fn(e->combine_rgb, e->src_rgb, e->op_rgb, e->rgb_scale, 0) |
-             combine_fn(e->combine_alpha, e->src_alpha, e->op_alpha, e->alpha_scale, 1);
+    case GL_COMBINE_ARB: {
+        unsigned cf, cfac, cin, af, afac, ain;
+        int kc, ka, wa;
+        *why = comb_fn(hw, 0, e->combine_rgb, e->src_rgb, e->op_rgb, e->rgb_scale, &cf, &cfac, &cin, &kc);
+        wa = comb_fn(hw, 1, e->combine_alpha, e->src_alpha, e->op_alpha, e->alpha_scale, &af, &afac, &ain, &ka);
+        *why = *why ? *why : wa;
+        *k = kc | ka;
+        w = (cf & 15u) | (cf & 16u ? R128_COMB_FCN_MSB : 0u) | cfac << R128_COLOR_FACTOR_SHIFT |
+            cin << R128_INPUT_FACTOR_SHIFT | af << R128_COMB_ALPHA_SHIFT | afac << R128_ALPHA_FACTOR_SHIFT |
+            ain << R128_INP_FACTOR_A_SHIFT;
         break;
+    }
     default:                            /* GL_MODULATE */
         w |= family == FAM_RGB ? C_MOD | A_COPY : family == FAM_ALPHA ? C_COPY | A_MOD : C_MOD | A_MOD;
         break;
     }
     return w;
+}
+
+/* One constant colour for both units: the one that reads it, unit 0's when both do. Whether the second unit's is then
+ * lost (both read one, their colours differ). */
+static int const_lost(int k0, int k1, const dgl_texenv *e0, const dgl_texenv *e1)
+{
+    return k0 && k1 && memcmp(e0->color, e1->color, sizeof e0->color) != 0;
+}
+
+/* What the units draw approximately, each thing said once (out of line and cold: validate's rare path) */
+static DGL_COLD void env_warn(int why0, int why1)
+{
+    if (why0)
+        warn_once(W_ENV + why0, rx_why[why0]);
+    if (why1)
+        warn_once(W_ENV + why1, rx_why[why1]);
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): GL unit `unit`'s environment as validate would draw it now, on the
+ * chip's unit it would take (unit 1 alone: unit 0), with the constant colour the other unit may hold. */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t[2];
+    int family[2], why[2] = { RX_EXACT, RX_EXACT }, k[2] = { 0, 0 }, u, cpp;
+    t[0] = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
+    t[1] = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
+    if (!t[unit])
+        t[unit] = dgl_unit_texture(unit);       /* (asked of a unit off: as if on) */
+    for (u = 0; u < 2; u++) {
+        family[u] = FAM_RGBA;
+        if (t[u])
+            (void)chip_format(&t[u]->level[0], &cpp, &family[u]);
+    }
+    if (unit && !t[0]) {                        /* (unit 1 alone: on the chip's unit 0) */
+        (void)env_words(0, dgl_tex_env(1), family[1], &why[1], &k[1]);
+        return why[1] == RX_EXACT;
+    }
+    for (u = 0; u < 2; u++)
+        if (u == unit || t[u])
+            (void)env_words(u, dgl_tex_env(u), family[u], &why[u], &k[u]);
+    if (unit && !why[1] && const_lost(k[0], k[1], dgl_tex_env(0), dgl_tex_env(1)))
+        why[1] = RX_CONST2;
+    return why[unit] == RX_EXACT;
 }
 
 /* A unit's texture words: its control (format, filters, wrap) and size, its offset slots (the smallest level in
@@ -517,6 +712,8 @@ static void validate(void)
     dgl_texture *t0 = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
     dgl_texture *t1 = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
     r128_ctx3d *c = &r128_3d;
+    const dgl_texenv *e0 = dgl_tex_env(0), *e1 = dgl_tex_env(1);
+    int why0 = RX_EXACT, why1 = RX_EXACT, k0 = 0, k1 = 0;
     rtex *x0, *x1;
     uint32_t sp0 = 0, sp1 = 0, cntl, tc, misc, zs;
     int k[4], bytes = rg_r128.bpp == 32 ? 4 : 2;
@@ -543,16 +740,17 @@ static void validate(void)
     x0 = unit_words(t0, &cntl, &sp0, c->prim_tex_offset_c, 0);
     if (x0) {
         c->prim_tex_cntl_c = cntl;
-        c->prim_texture_combine_cntl_c = env_words(0, dgl_tex_env(0), x0->family);
+        c->prim_texture_combine_cntl_c = env_words(0, e0, x0->family, &why0, &k0);
     }
     x1 = unit_words(t1, &cntl, &sp1, c->sec_tex_offset_c, 1);
     if (x1) {
         c->sec_tex_cntl_c = cntl | R128_SEC_SELECT_SEC_ST;
-        c->sec_tex_combine_cntl_c = env_words(1, dgl_tex_env(1), x1->family);
+        c->sec_tex_combine_cntl_c = env_words(1, e1, x1->family, &why1, &k1);
         if (!x0) {                      /* (only the second: it alone, on the vertex's colour, from unit 0's slot) */
             c->prim_tex_cntl_c = cntl;
             memcpy(c->prim_tex_offset_c, c->sec_tex_offset_c, sizeof c->prim_tex_offset_c);
-            c->prim_texture_combine_cntl_c = env_words(0, dgl_tex_env(1), x1->family);
+            c->prim_texture_combine_cntl_c = env_words(0, e1, x1->family, &why0, &k0);
+            e0 = e1, why1 = RX_EXACT, k1 = 0;
             sp0 = sp1, x0 = x1, x1 = NULL;
             shift_s[0] = shift_s[1], shift_t[0] = shift_t[1];
             warn_once(9, "texture unit 1 alone: drawn with its coordinates as unit 0's");
@@ -563,9 +761,12 @@ static void validate(void)
     c->tex_size_pitch_c = sp0 | sp1 << 16;
     {
         /* (one constant colour for both units: the one that reads it; unit 0's when both do) */
-        const dgl_texenv *e = dgl_tex_env(x1 && (dgl_tex_env(1)->mode == GL_BLEND || dgl_tex_env(1)->mode == GL_COMBINE_ARB) &&
-                                          !(x0 && (dgl_tex_env(0)->mode == GL_BLEND || dgl_tex_env(0)->mode == GL_COMBINE_ARB)) ? 1 : 0);
+        const dgl_texenv *e = k1 && !k0 ? e1 : e0;
         c->constant_color_c = ub(e->color[3]) << 24 | ub(e->color[0]) << 16 | ub(e->color[1]) << 8 | ub(e->color[2]);
+        if (!why1 && const_lost(k0, k1, e0, e1))
+            why1 = RX_CONST2;
+        if (__builtin_expect(why0 | why1, 0))
+            env_warn(why0, why1);
     }
     if (two)
         c->scale_3d_cntl |= R128_SCALE_TEX_CACHE_SPLIT;
@@ -1012,6 +1213,11 @@ static void caps(dgl_caps *c)
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
 
+/* tex_sub's rows, converted before the engine takes them (r128_upload copies them into the ring): the heap's, made
+ * with the back end's tables. */
+#define UP_BYTES 65536u
+static uint32_t *up_rows;
+
 /* A rectangle of a single-level texture (GLQuake's lightmaps) written in place once the engine is idle (in PIO
  * mode the chip is never more than its FIFO behind: a short wait); anything else is made again whole at its next
  * use (t->dirty). */
@@ -1027,13 +1233,13 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
      * drained it, ~900 times a second in GLQuake's -mtex: a fifth of the CPU at 640x480). A 16-bit rectangle of an
      * odd number of texels widened by one to whole dwords. */
     {
-        static uint32_t up[16384];
+        uint32_t *const up = up_rows;
         int ux = x, uw = w;
         if (tx->cpp == 2 && (uw * h) & 1) {
             if (ux + uw < l->w) uw++;
             else if (ux > 0) ux--, uw++;
         }
-        if (l->w % 8 == 0 && (long)uw * h * tx->cpp <= (long)sizeof up && ((long)uw * h * tx->cpp & 3) == 0) {
+        if (l->w % 8 == 0 && (long)uw * h * tx->cpp <= (long)UP_BYTES && ((long)uw * h * tx->cpp & 3) == 0) {
             for (j = 0; j < h; j++)
                 put_texels((volatile uint8_t *)up + (long)j * uw * tx->cpp, l->rgba + ((y + j) * l->w + ux) * 4, uw, tx->dt);
             if (r128_upload(tx->lvoff[0], l->w, tx->dt, ux, y, uw, h, up) == 0) {
@@ -1095,8 +1301,18 @@ static void stats(dgl_be_stats *s)
     s->mem_used = dgl_vram_used();
 }
 
+/* The big table, made at the first context and kept (dgl_backend.tables): tex_sub's rows (64 KB as a static, in every
+ * program's image whatever its card). */
+static DGL_COLD int tables(void)
+{
+    if (!up_rows && !(up_rows = malloc(UP_BYTES)))
+        return -1;
+    return 0;
+}
+
 const dgl_backend dgl_r128_backend = {
     .name = "rage",
+    .env_exact = env_exact,
     .dev = &rg_r128_device,
     .caps = caps,
     .install = install,
@@ -1108,4 +1324,5 @@ const dgl_backend dgl_r128_backend = {
     .tex_reset = tex_reset,
     .tex_change = NULL,
     .stats = stats,
+    .tables = tables,
 };

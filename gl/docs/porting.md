@@ -300,6 +300,49 @@ dglShutdown();
     (the address is inside the GL function that raised it; look it up in
     the program's link map).
 
+## Is an environment drawn exactly? (GL_DGL_texture_env_exact)
+
+Every card's combiner draws some of GL's texture environments as GL defines them and others only nearly, and a
+DGL-WARN line says which once a run. A program can ask before it draws instead (2026-12-16; `GL_DGL_texture_env_exact`
+in `GL_EXTENSIONS` on every card, the token in `<GL/glext.h>`):
+
+```
+GLint exact = 1;
+if (strstr((const char *)glGetString(GL_EXTENSIONS), "GL_DGL_texture_env_exact "))
+    glGetTexEnviv(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT, &exact);   /* (or glGetTexEnvfv) */
+if (!exact)
+    ... another form of the look, or a simpler one ...
+```
+
+1 means this back end on this card draws the active unit's environment, as now set, exactly; 0 that it draws an
+approximation (the one its DGL-WARN line names). The answer covers the unit's mode, combine functions, sources,
+operands, scales and colour, on the texture bound to it (its base format matters: GL 1.3's table differs for alpha,
+luminance and intensity textures; RGBA with none bound), and the other unit as it is: on some cards the two units
+share one constant colour, or a scale on one lands on the other's result, so set both units, then ask (a unit that is
+off is answered as if it were on). Blending, fog and the alpha test are not part of it: a card may approximate those on
+their own. The token is DOS-GL's own (0x1DD00, in no registry: DOS-GL keeps 0x1DD00 to 0x1DD0F); a name of that block
+that isn't one is `GL_INVALID_ENUM`. Each back end answers through its combine builder's own decision
+(`gl/src/backend/backend.h`'s `env_exact`); conformance t86 draws eleven environments and compares every one a card
+calls exact with Mesa's.
+
+| Card (back end) | Exact | Approximated (answer 0) |
+|---|---|---|
+| Software renderer, R300/R400/R500 Radeons (r300), GeForce FX/6/7 (nv30) | every environment GL defines | nothing (no hook: a fragment program each) |
+| Radeon 7000-9250 (radeon) | every environment and combine function | dot3 at a scale of 2 or 4; DOT3_RGBA on the R100 (its alpha) |
+| GeForce 2 and Quadro2 (nv10) | every environment and combine function | DOT3_RGBA with both units textured |
+| G400, G450, G550 (mga) | a stage of the unit's own texture and one other source: REPLACE, MODULATE x1/x2/x4, ADD, ADD_SIGNED and SUBTRACT x1/x2, by colour or alpha, inverted or not (by `PRIMARY_COLOR`'s alpha too); GL 1.1's modes with two textures, and alone MODULATE, ADD, DECAL of a texture with alpha, REPLACE of a texture with colour and alpha; GL_BLEND with black | INTERPOLATE (GLOS Bench's boats' mix by the vertex's alpha), CONSTANT, two sources other than the texture, x4 on an add, GL_BLEND with a colour; with one texture REPLACE of an RGB, luminance or alpha texture and DECAL of an RGB one (TEXCTL's replace: the texel's alpha, an alpha texture's white, where GL takes the fragment's) |
+| G200, G100 (mga) | MODULATE, REPLACE of a texture with colour and alpha | REPLACE of an RGB, luminance or alpha texture and DECAL (the texel's alpha; the G100's DECAL the texel), GL_BLEND (as MODULATE) |
+| Rage 128 (rage) | GL 1.1/1.3's modes by family (GL_BLEND on a Pro or Pro Ultra); combines of the texel, its alpha or the constant colour (either inverted) with the vertex's, the previous unit's or the constant colour or alpha: REPLACE, MODULATE x1/x2/x4, ADD, ADD_SIGNED x1/x2; INTERPOLATE by the texel's alpha, the texel's colour (Pro) or the vertex's alpha | SUBTRACT, the alpha's INTERPOLATE, other INTERPOLATE weights, scales the function lacks, two textures or two vertex colours, an inverted vertex colour, `PRIMARY_COLOR` on unit 1, GL_BLEND of an intensity texture, two different constant colours |
+| TNT/TNT2 (riva) | every mode by family, every combine function | SUBTRACT, ADD_SIGNED x4, two different constant colours |
+| Savage4 (savage) | every mode by family (GL_BLEND with a colour on unit 0 alone), REPLACE, MODULATE, ADD, ADD_SIGNED and SUBTRACT, INTERPOLATE by an alpha, scales on the last unit | INTERPOLATE by a colour, the alpha's ADD_SIGNED and INTERPOLATE by one less, a scale on unit 0 under unit 1, GL_BLEND with a colour on unit 1 or with two textures, two different constant colours |
+| Permedia 2 (3dlabs) | MODULATE, DECAL, REPLACE of a texture with colour and alpha | GL_BLEND; REPLACE of an RGB or luminance texture (its alpha 1, not the fragment's) or an alpha texture (its white) |
+| SiS 6326 (sis) | MODULATE, REPLACE, DECAL, GL_BLEND of luminance textures (and of alpha ones) | GL_BLEND of a colour texture |
+| ViRGE (s3) | MODULATE, REPLACE, DECAL, GL_BLEND with black of a texture with colour | DECAL of a texture with alpha while blending, fog or the alpha test is on (the texel alone); GL_BLEND with a colour, or of an alpha or intensity texture |
+
+The Rage 128's, TNT2's and Savage4's answers rest on their back ends' combiner words (host tests `test_r128env`,
+`test_tnt2env`, `test_savageenv`); some of the words they now use are not yet proven on the cards (`gl/docs/dx7.md`,
+"Texture environments drawn exactly").
+
 ## Resolutions
 
 The Matrox BIOSes offer 16-bit 640x480, 800x600, 1024x768 and 1280x1024
@@ -353,4 +396,4 @@ longer blocks the larger modes; `DGL_VRAM_KB` states the size for
 | Polygon mode | Fill only |
 | Lines and points | Screen-space quads of the line width and point size |
 | Paletted textures | `GL_EXT_paletted_texture` and `GL_EXT_shared_texture_palette`: `GL_COLOR_INDEX*_EXT` textures keep their 8-bit indices. On the G200, textures using the shared palette while it is opaque are stored as 8-bit indices and read through the chip's lookup table (half the VRAM; a palette change reloads the table). Otherwise they are expanded through the palette (shared or their own) into the 16-bit formats when they go to VRAM, and a palette change re-uploads the textures that use it when next drawn. `DGL_TLUT=1` uses the lookup table on the G400/G450 too (the G400 specification says to expand 8-bit textures; untested on silicon), `DGL_TLUT=0` never. Indices go only into colour-index textures (no pixel maps) |
-| Extensions | `GL_EXT_bgra`, `GL_EXT_texture_edge_clamp`, `GL_SGIS_texture_edge_clamp`, `GL_EXT_paletted_texture`, `GL_EXT_shared_texture_palette`, `GL_ARB_vertex_buffer_object`, `GL_EXT_draw_range_elements`; on the G400/G450 also `GL_ARB_multitexture`, `GL_SGIS_multitexture`, `GL_ARB_texture_env_combine` and `GL_EXT_texture_env_combine`. `dglGetProcAddress` also answers to the core names of the multitexture, buffer and draw-range functions. Prototypes in `GL/glext.h` with `GL_GLEXT_PROTOTYPES` |
+| Extensions | `GL_EXT_bgra`, `GL_EXT_texture_edge_clamp`, `GL_SGIS_texture_edge_clamp`, `GL_EXT_paletted_texture`, `GL_EXT_shared_texture_palette`, `GL_ARB_vertex_buffer_object`, `GL_EXT_draw_range_elements`, `GL_DGL_texture_env_exact` (above); on the G400/G450 also `GL_ARB_multitexture`, `GL_SGIS_multitexture`, `GL_ARB_texture_env_combine` and `GL_EXT_texture_env_combine`. `dglGetProcAddress` also answers to the core names of the multitexture, buffer and draw-range functions. Prototypes in `GL/glext.h` with `GL_GLEXT_PROTOTYPES` |

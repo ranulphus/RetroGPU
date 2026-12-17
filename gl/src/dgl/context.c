@@ -229,10 +229,23 @@ static void open_args(rg_open *o, const DGLConfig *c)
     o->on_sync = dev_synced;
 }
 
+/* The back end's big tables, on the heap at its first context (dgl_backend.tables): without them the open fails, the
+ * device closed again. (Out of line and after all other code, DGL_COLD: the code after this file keeps its places.) */
+static DGL_COLD int be_tables(void)
+{
+    if (!dgl_be->tables || dgl_be->tables() == 0)
+        return 0;
+    dgl_teardown();
+    dgl_set_error("no memory for the %s back end's tables", dgl_be->name);
+    return -1;
+}
+
 /* The context is open: GL's side from what the device gave. */
 static int opened(const DGLConfig *c, const rg_opened *op)
 {
     rg_stats rs;
+    if (be_tables() != 0)
+        return -1;
     dgl_ctx.width = dgl_ctx.win_w = op->width;
     dgl_ctx.height = dgl_ctx.win_h = op->height;
     dgl_ctx.double_buffer = op->double_buffer;
