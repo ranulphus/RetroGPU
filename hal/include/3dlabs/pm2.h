@@ -344,6 +344,7 @@ int  pm2_set_mode(unsigned w, unsigned h, unsigned bpp);
    the PLL gives. 0, or -1 with *why. Back to text: GLOS's guard and BIOS, or pm2_text_mode_ex(0) and then its BIOS's
    mode set (memory cleared: its fonts) */
 int  pm2_own_set(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, uint32_t *pclk_khz, const char **why);
+int  pm2_own_check(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, const char **why);   /* (the checks alone: GLOS's own_list) */
 extern const char *pm2_set_why;     /* (why pm2_set_mode_ex last refused) */
 /* pm2_keep_blank 1: the mode set leaves the RAMDAC's output off (DACPowerDown) for the caller to turn on with its first
    frame (the device: nothing stale shown while a program opens, 2026-12-13); pm2_blank turns it off or on. */

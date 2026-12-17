@@ -599,6 +599,24 @@ void pm2_blank(int on)
    return to text needs: no copy of video memory, no BIOS call (a PLL that doesn't lock: everything put back but the
    BIOS's mode, GLOS's to set). The state found is read again at a set that finds the VGA showing (a text mode set
    since, by GLOS's guard and its BIOS). */
+/* pm2_own_set's checks alone, no register touched (GLOS's own_list: a mode offered long before any is set): 0, or -1
+   and *why. Needs only the card found and mapped (its memory size). */
+int pm2_own_check(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, const char **why)
+{
+    struct pm2_mode m;
+    const char *dummy;
+    if (!why)
+        why = &dummy;
+    *why = "";
+    if (!pm2.vram_bytes)
+        return *why = "the card's memory not known (pm2_find, pm2_map)", -1;
+    if (pm2_mode_compute(t, bpp, pm2.vram_bytes, &m, why) < 0)
+        return -1;
+    if (pitch_px != m.pitch_px)
+        return *why = "the pitch not the width of TI's table for the mode's width (pm2_width_pp)", -1;
+    return 0;
+}
+
 int pm2_own_set(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, uint32_t *pclk_khz, const char **why)
 {
     static struct pm2_mode m;

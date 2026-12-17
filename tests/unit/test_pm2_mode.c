@@ -750,6 +750,11 @@ static void test_own(void)
     card();
     CHECK_EQ(pm2_in_mode(), 0);
     CHECK_EQ(hal_timing_dmt(640, 480, 60, 0, &t), 0);
+    CHECK_EQ(pm2_own_check(&t, 24, 600, &why), -1);       /* (the checks alone agree with the set, and write nothing) */
+    CHECK(why && strstr(why, "TI's table") != NULL);
+    CHECK_EQ(pm2_own_check(&t, 24, 640, &why), 0);
+    CHECK_EQ(pm2_own_check(&t, 7, 640, &why), -1);
+    CHECK_EQ(pm2_in_mode(), 0);
     CHECK_EQ(pm2_own_set(&t, 24, 600, &khz, &why), -1);   /* (600: not TI's width for 640) */
     CHECK(why && strstr(why, "TI's table") != NULL);
     CHECK_EQ(pm2_in_mode(), 0);
