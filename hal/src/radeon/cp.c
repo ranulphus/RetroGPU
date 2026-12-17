@@ -438,29 +438,29 @@ void radeon_cp_say_dma(void)
     for (i = 1; i < blk_pages && blk_phys[i] == blk_phys[0] + (uint32_t)i * 4096u; i++)
         ;
     pages = i < blk_pages ? "scattered" : blk_phys[0] == blk_base ? "lin=phys" : "one run";
-    /* (vds: how VDS locked the block (vds_lock_map's way: none without VDS), in how many of its locks) */
     if (pcie_gart)
-        radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=vram+0x%08lx pages %s "
-                   "vds %s/%d", (unsigned long)rb, (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
+        radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=vram+0x%08lx pages %s",
+                   (unsigned long)rb, (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
                    (unsigned long)radeon_rd(RADEON_CP_RB_BASE),
-                   (unsigned long)(pcie_rd(RADEON_PCIE_TX_GART_BASE) - radeon.fb_location), pages,
-                   vds_map_name(blk_how), blk_locks);
+                   (unsigned long)(pcie_rd(RADEON_PCIE_TX_GART_BASE) - radeon.fb_location), pages);
     else
         radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=lin 0x%08lx phys "
-                   "0x%08lx wb=lin 0x%08lx phys 0x%08lx pages %s vds %s/%d", (unsigned long)rb,
+                   "0x%08lx wb=lin 0x%08lx phys 0x%08lx pages %s", (unsigned long)rb,
                    (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
                    (unsigned long)radeon_rd(RADEON_CP_RB_BASE), (unsigned long)blk_base,
                    (unsigned long)radeon_rd(RADEON_AIC_PT_BASE), (unsigned long)(va - 4096u),
-                   (unsigned long)phys_of(va - 4096u), pages, vds_map_name(blk_how), blk_locks);
-    /* (asked: the vertex area radeon_cp_init was asked for, in KB; less obtained where DOS hadn't the room or VDS
-     * refused the whole: halved, then none) */
+                   (unsigned long)phys_of(va - 4096u), pages);
+    /* (vds: how VDS locked the block, vds_lock_map's way ("none" without VDS), in how many of its locks, first (GLOS's
+     * log cuts a long line: 1/3's end and 3/3's go on t42pro); asked: the vertex area radeon_cp_init was asked for,
+     * in KB, less obtained where DOS hadn't the room or VDS refused the whole: halved, then none) */
     if (radeon_cp_varea)
-        radeon_log("DGL-RADEON dma 2/3 varea=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx-0x%08lx asked %lu KB",
-                   (unsigned long)va, (unsigned long)(va + radeon_cp_varea_bytes - 1u), (unsigned long)phys_of(va),
-                   (unsigned long)radeon_cp_varea_gart, (unsigned long)(radeon_cp_varea_gart + radeon_cp_varea_bytes - 1u),
-                   (unsigned long)(varea_asked / 1024u));
+        radeon_log("DGL-RADEON dma 2/3 vds %s/%d varea=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx-0x%08lx asked %lu KB",
+                   vds_map_name(blk_how), blk_locks, (unsigned long)va, (unsigned long)(va + radeon_cp_varea_bytes - 1u),
+                   (unsigned long)phys_of(va), (unsigned long)radeon_cp_varea_gart,
+                   (unsigned long)(radeon_cp_varea_gart + radeon_cp_varea_bytes - 1u), (unsigned long)(varea_asked / 1024u));
     else
-        radeon_log("DGL-RADEON dma 2/3 varea=none asked %lu KB", (unsigned long)(varea_asked / 1024u));
+        radeon_log("DGL-RADEON dma 2/3 vds %s/%d varea=none asked %lu KB", vds_map_name(blk_how), blk_locks,
+                   (unsigned long)(varea_asked / 1024u));
     lo = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_START_LO) : radeon_rd(RADEON_AIC_LO_ADDR);
     hi = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_END_LO) | 4095u : radeon_rd(RADEON_AIC_HI_ADDR);
     fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
