@@ -53,7 +53,7 @@ endif
 # objects are built here, under build/*/mgahal/ (the root's hal/ is only read).
 HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c src/clocks.c src/vbe.c src/fifo.c \
               src/engine.c src/dac.c src/texhw.c src/present.c src/debug/regtrace.c src/setup/trap.c src/warp.c \
-              src/blit.c src/cursor.c src/mtrr.c src/mtrr_fb.c src/vds.c \
+              src/blit.c src/cursor.c src/mtrr.c src/mtrr_fb.c src/vds.c src/agp.c \
               src/rg/device.c src/rg/log.c src/rg/glos.c src/rg/mga.c src/rg/mga_glos.c src/rg/tribuf.c \
               src/s3/chip.c src/s3/engine2d.c src/s3/cursor.c src/s3/tri.c src/rg/s3.c \
               src/nvidia/tnt2.c src/nvidia/rankine.c src/nvidia/rkfprog.c src/nvidia/ctxnv40.c src/nvidia/nv40vp.c src/nvidia/nvfp.c src/rg/nvidia.c \
@@ -129,7 +129,7 @@ build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
 # as listed), so every other object's code keeps the place it had: with its string and floating-point constants too,
 # which GCC keeps in .text for DJGPP and -ffunction-sections leaves there.)
 DJOBJCOPY := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-objcopy
-DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o
+DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o build/djgpp/mgahal/hal/src/agp.o
 $(DGL_APART): APART_AS = $(subst /,_,$(basename $(subst build/djgpp/,,$(subst mgahal/hal/src/,,$@))))
 build/djgpp/src/backend/s3/backend.o: src/backend/s3/backend.c build/prof_mode
 	@mkdir -p $(dir $@)
@@ -138,6 +138,13 @@ build/djgpp/src/backend/s3/backend.o: src/backend/s3/backend.c build/prof_mode
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/mgahal/hal/src/s3/tri.o: $(MGAHAL)/hal/src/s3/tri.c build/prof_mode
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $< (apart)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
+	  --rename-section .bss=.bss.$(APART_AS) $@
+# (the host bridge's AGP, docs/radeon.md's AGP part: cold, apart the same way)
+build/djgpp/mgahal/hal/src/agp.o: $(MGAHAL)/hal/src/agp.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
 	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<

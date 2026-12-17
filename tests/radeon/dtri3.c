@@ -11,6 +11,12 @@
  * writes, then the ring with a register packet a dword, then the ring with 3D_DRAW_IMMD_2 packets; the last drawing
  * checked. Lines DTRI3-SPEED; HX-TEST speed.
  *
+ * agp=1 (or agp=gart), agp=direct (docs/radeon.md's AGP part, t42pro's RV350): the command processor's ring fetched by AGP
+ * when it starts (speed=1's ring ways, ring=KB's scenes): through the host bridge's GART, or straight to the ring's own
+ * addresses; agprate=N at most N x (else X.org's quirk for the pair, or the fastest both have), sba=1 sideband. Refused
+ * anywhere, the AIC's GART as before, said (DGL-WARN); either way the DGL-RADEON dma and agp lines and DTRI3-AGP say
+ * which way the ring ran.
+ *
  * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
  * PCIe GART (an AGP RV350's AIC GART), every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST
  * ring; stopped before text mode. With the ring, tex=1, env=1 and env=2 write their textures through it
@@ -107,6 +113,17 @@ static uint32_t px(int x, int y, int pitch)
 static void cp_log(const char *stage, uint32_t a, uint32_t b)
 {
     hx_log("DTRI3-CP %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
+
+/* (agp=) After the ring started: how the chip fetches it */
+static void agp_said(void)
+{
+    if (!radeon_cp_agp_want)
+        return;
+    radeon_cp_say_dma();
+    hx_log("DTRI3-AGP asked %s, the ring by %s at %dx", radeon_cp_agp_want == RADEON_AGP_DIRECT ? "direct" : "gart",
+           radeon_cp_agp == RADEON_AGP_DIRECT ? "AGP direct" : radeon_cp_agp == RADEON_AGP_GART ? "AGP through the GART"
+           : "the AIC's GART (PCI)", radeon_cp_agp ? radeon_cp_agp_rate_on : 0);
 }
 
 /* depth=1: three triangles, their z and flat colours, nearest last but one (blue drawn after green, nearer than
@@ -733,6 +750,8 @@ static int speed_scene(int pitch)
             hx_test("speed", 0, "the command processor didn't start");
             return 1;
         }
+        if (m == 1)
+            agp_said();
         r300_immd = m == 2;
         r300_3d_init();
         r300_tri0_state(0, pitch, W, H);
@@ -900,6 +919,13 @@ int main(int argc, char **argv)
             draw_off = (uint32_t)atoi(argv[i] + 4) * 1024u;
         else if (!strncmp(argv[i], "ring=", 5))
             ring_kb = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "agp=", 4))
+            radeon_cp_agp_want = !strcmp(argv[i] + 4, "direct") ? RADEON_AGP_DIRECT
+                               : strcmp(argv[i] + 4, "0") ? RADEON_AGP_GART : RADEON_AGP_OFF;
+        else if (!strncmp(argv[i], "agprate=", 8))
+            radeon_cp_agp_rate = atoi(argv[i] + 8);
+        else if (!strcmp(argv[i], "sba=1"))
+            radeon_cp_agp_sba = 1;
         else if (!strncmp(argv[i], "mip=", 4))
             mip = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "fog=", 4))
@@ -917,6 +943,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "z=", 2))
             zq = (float)atoi(argv[i] + 2) / 100.0f;      /* (z in hundredths: RX2's probe of where the colour comes from) */
     hx_init(1, argv, "dtri3");
+    if (radeon_cp_agp_want)
+        radeon_log = hx_log;                    /* (the layer's DGL-RADEON lines: the agp line, a refusal's why) */
     if (radeon_find() < 0 || !(radeon.flags & RADEON_R300) || radeon_map() < 0) {
         hx_test("map", 0, "no R300-family Radeon");
         hx_done(1);
@@ -950,8 +978,10 @@ int main(int argc, char **argv)
     radeon_text_mode();
             hx_done(1);
         }
-        hx_test("ring", 1, "a %d KB ring fetched through the %s GART", ring_kb,
-                (radeon.flags & RADEON_PCIE) ? "PCIe" : "AIC's");     /* (the AGP RV350's: t42pro, 2026-12-16) */
+        hx_test("ring", 1, "a %d KB ring fetched %s", ring_kb,
+                radeon_cp_agp == RADEON_AGP_DIRECT ? "by AGP, no GART" : radeon_cp_agp ? "by AGP through the host bridge's GART"
+                : (radeon.flags & RADEON_PCIE) ? "through the PCIe GART" : "through the AIC's GART");
+        agp_said();
     }
     if (depth || tex || envs || blend || sten || fog || mip || speed) {
         if (!(speed ? speed_scene(pitch) : mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {

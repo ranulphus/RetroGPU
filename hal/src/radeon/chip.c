@@ -42,10 +42,25 @@ uint32_t radeon_rd(uint32_t off)
     return *(volatile uint32_t *)(radeon.mmio + off);
 }
 
+#if defined(__GNUC__) && defined(__i386__)
+static void wc_lock(void) { __asm__ __volatile__("lock; orl $0, (%%esp)" ::: "memory"); }
+#elif defined(__WATCOMC__) && defined(__386__)
+static void wc_lock(void);
+#pragma aux wc_lock = "lock or dword ptr [esp], 0" modify exact [];
+#else
+static void wc_lock(void) { }
+#endif
+
+/* (A write of the ring's write index while AGP fetches the ring, cp.c's radeon_cp_agp: the CPU's write-combining
+ * buffers drained first, so the ring's words are in memory before the chip is told (AGP reads don't snoop; the DRM's
+ * DRM_MEMORYBARRIER in COMMIT_RING). Here rather than in cp.c's radeon_cp_flush, so that the drawing paths' hot code
+ * keeps its size and GCC's choices: the hot block moves as one.) */
 void radeon_wr(uint32_t off, uint32_t v)
 {
     if (radeon_dead && off >= 0x1000u)
         return;
+    if (MGA_UNLIKELY(off == RADEON_CP_RB_WPTR) && radeon_cp_agp)
+        wc_lock();
     *(volatile uint32_t *)(radeon.mmio + off) = v;
 }
 
@@ -358,15 +373,6 @@ MGA_COLD void radeon_engine_setup(int bpp, int pitch_bytes)
 {
     engine_init(bpp, pitch_bytes);
 }
-#endif
-
-#if defined(__GNUC__) && defined(__i386__)
-static void wc_lock(void) { __asm__ __volatile__("lock; orl $0, (%%esp)" ::: "memory"); }
-#elif defined(__WATCOMC__) && defined(__386__)
-static void wc_lock(void);
-#pragma aux wc_lock = "lock or dword ptr [esp], 0" modify exact [];
-#else
-static void wc_lock(void) { }
 #endif
 
 void radeon_vram_written(uint32_t last)

@@ -166,6 +166,9 @@ enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_D
 #define     RADEON_CRTC_EXT_DISP_EN (1u << 24)
 #define     RADEON_CRTC_DISP_REQ_EN_B (1u << 26)
 #define RADEON_MC_AGP_LOCATION      0x014C
+/* (AGP: where the chip's AGP range goes on the bus, from the R200 family with its upper half too; the DRM's
+ * radeon_drv.h, radeon_write_agp_base. cp.c's RADEON_AGP_BASE, 0x0170, is the same register) */
+#define RADEON_AGP_BASE_2           0x015C
 /* The PCIe GART (RV370 and the like; RX4): its registers by index through PCIE_INDEX and PCIE_DATA (Linux 2.6.29's
  * radeon_drv.h) */
 #define RADEON_PCIE_INDEX           0x0030

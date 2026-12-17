@@ -419,6 +419,20 @@ void radeon_cp_forget(void);
  * CPU writes cached memory, the chip fetches it): radeon_cp_varea_want bytes (a multiple of 4 KB) asked for before
  * radeon_cp_init; radeon_cp_varea NULL when there is none (not asked, or DOS hadn't the room). Fences say when the
  * chip is past what was queued: radeon_cp_fence after it, radeon_cp_fence_wait (0, or -1 at the time-out). */
+/* (docs/radeon.md's AGP part, t42pro's RV350 on the 855PM) AGP for the ring and the vertex area, asked before
+ * radeon_cp_init (DOS-GL: DGL_RADEON_AGP, _RATE, _SBA; never by default until measured): RADEON_AGP_GART, through the
+ * host bridge's own GART and its aperture (mga/agp.h); RADEON_AGP_DIRECT, AGP cycles to the block's own addresses (no
+ * GART: the 855PM's datasheet allows them outside its aperture; a GLOS machine lends the AGP command, not the GART).
+ * Either needs the block write-combining (GLOS's DRAW CACHE: AGP reads don't snoop the CPU's caches). Any refusal, or
+ * a first fetch that doesn't arrive: a DGL-WARN line naming why, everything put back, and the AIC's GART over PCI as
+ * before. The AGP R300-family chips only (the RV350s). radeon_cp_agp: the running ring's way (0: not AGP), at
+ * radeon_cp_agp_rate_on x. */
+enum { RADEON_AGP_OFF, RADEON_AGP_GART, RADEON_AGP_DIRECT };
+extern int radeon_cp_agp_want;          /* RADEON_AGP_* */
+extern int radeon_cp_agp_rate;          /* at most this rate (1, 2 or 4; 0: X.org's quirk for the pair, else the
+                                           fastest both have) */
+extern int radeon_cp_agp_sba;           /* sideband addressing, where both have it */
+extern int radeon_cp_agp, radeon_cp_agp_rate_on;
 extern uint32_t radeon_cp_varea_want;
 extern uint8_t *radeon_cp_varea;
 extern uint32_t radeon_cp_varea_gart, radeon_cp_varea_bytes;
