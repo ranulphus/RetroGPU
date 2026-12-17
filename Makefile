@@ -258,6 +258,9 @@ DJ_SRC_SISRESET := tests/sis/sisreset.c tests/sis/sisrun.c build/djgpp/libsis.a
 DJ_SRC_SISWC := tests/sis/siswc.c tests/sis/sisrun.c build/djgpp/libsis.a
 # (SISWCM: the same without GLOS's window mark, so GLOS runs it in a machine rather than the system VM)
 DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
+# ELCRPROB: whether the video BIOS's mode sets rewrite the chipset's ELCR (4D0h/4D1h, IRQ lines' edge or level): the
+# P3's network death at GLOS's desktop start (docs/sis.md); reads, the BIOS's 4F02h and mode 3, and the ELCR put back.
+DJ_SRC_ELCRPROB := tests/sis/elcrprobe.c
 # GLOS's window mark (GLOS-GLW in .data): GLOS (API 2.22 on) runs an unmarked DOS program in an NDOS machine whose VGA
 # ports are virtual until it goes full screen; the probes that drive a card's registers carry the mark and run in
 # GLOS's system VM with the card's own ports (tests/3dlabs/pm2util.h, tests/sis/sisrun.c, sisprobe.c,
@@ -265,7 +268,7 @@ DJ_SRC_SISWCM := $(DJ_SRC_SISWC)
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
-            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE RGDEV.EXE)
+            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -400,6 +403,7 @@ build/djgpp/PM2STALL.EXE: tests/3dlabs/pm2stall.c tests/3dlabs/pm2util.h build/d
 build/djgpp/PM2TRI.EXE: tests/3dlabs/pm2tri.c tests/3dlabs/pm2ref.c tests/3dlabs/pm2ref.h tests/3dlabs/pm23d.h tests/3dlabs/pm2util.h \
                         build/djgpp/lib3dlabs.a
 build/djgpp/SISPROBE.EXE: tests/sis/sisprobe.c
+build/djgpp/ELCRPROB.EXE: tests/sis/elcrprobe.c
 SIS_RUN := tests/sis/sisrun.c tests/sis/sisrun.h build/djgpp/libsis.a
 build/djgpp/SISTWOD.EXE: tests/sis/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h $(SIS_RUN)
 build/djgpp/SISTWOD.EXE: DJ_CFLAGS += -Itests/hal

@@ -1702,3 +1702,37 @@ kernel). Each pair on the same kernel; where each ran from the serial logs (`GLO
   on the register BAR would need ordering by SFENCE and GLOS's say-so; not tried.
 - **Slot rotation** for strips and fans (10 writes for a triangle instead of 26) doesn't fit the span fix: each
   triangle moves its vertices' colour and texture by its own gradients, so a shared vertex can't keep one value.
+
+## GLOS's desktop and IRQ 9 (2026-12-17)
+
+GLOS's desktop at 640x480x16 left the P3 without a network twice: on 2026-12-15, then step by step on 2026-12-17
+(GLOS 935c5ecc, API 2.29, COM1 logged with `glos log sync on`). The SiS 6326 isn't the cause:
+
+- **The VBE side works.** The BIOS's first 4F15h (DDC) read the monitor's EDID in under a second, its 4F01h listed
+  24 modes, and the desktop's 4F02h set mode 111h (640x480x16, pitch 1280, linear frame buffer df000000).
+- **The network died with the sound card, not with the mode set.** The log showed `GLOS-DISPLAY on mode=111`, then the
+  mixer's `GLOS-CMI start`. Within 130 ms the CMI8738 stopped interrupting (149 to 160 interrupts, then
+  `GLOS-AUDIO kick ... irr=0000 isr=0104 imr=08b8`), and the Rhine stopped answering: pings were lost from the same
+  second, while TX still sent the log stream. The kernel lived: the desktop's clock ran and the keyboard answered.
+- **Both cards share IRQ 9 (level-triggered):** the CMI8738 (00:0c.0) and the Rhine (00:12.0). Earlier P3 network
+  deaths, on 2026-12-14 after a plain reboot and during APITEST's audio cases, also followed the CMI8738's playing.
+  DOS-GL's runs, which write the frame buffer hard but leave the CMI8738 idle, never lost the network.
+- **The ELCR stays level.** ELCRPROB (`tests/sis/elcrprobe.c`, GLOS's system VM, `--direct`) read 4D0h/4D1h as found
+  (0600h: IRQ 9 and 10 level), after 4F01h, after 4F02h with BX = 4111h, and after mode 3: 0600h each time.
+- **What GLOS owes:** the line's state when the CMI8738 starts on a line shared with the network card. This is GLOS's
+  interrupt sharing and audio code, not this layer's.
+
+For GLOS's 2D attach on this card (the `sis` family), from SI0-SI6 above:
+
+- **The low 4 MB only:** the display, the 2D engine and the cursor wrap at 22 bits. VBE says 4096 KB, against SR0C's
+  8 MB.
+- **The BIOS's own state for its calls:** SR05's lock, SR0B's MMIO bits and SR27 D[7:4].
+- **After a VBE mode set:**
+  - SR21 = 9Bh (the 8 MB window);
+  - MMIO decodes only in a graphics mode, with SR0B D[6:5] = 11 and SR27 D6.
+- **The engine:**
+  - no Turbo Queue;
+  - idle before each command;
+  - mono rows padded to 8 bytes;
+  - bounded waits;
+  - SISRESET's steps for a stuck engine (8284 D31). `hal/src/rg/settle.c` has no SiS entry yet.
