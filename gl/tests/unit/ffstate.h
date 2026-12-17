@@ -115,6 +115,8 @@ static void rand_state(void)
         }
     }
     dgl_gl.active_unit = 0;
+    dgl_gl.texture_2d1 = 1;             /* (unit 1 drawing: vertex.c generates a unit's coordinates only then, or for a
+                                         * fragment program; test_progff checks the other way apart) */
     dgl_gl.texr_used = ri(2);
     if (ri(2))
         glEnable(GL_FOG);

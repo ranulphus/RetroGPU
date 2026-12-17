@@ -57,7 +57,7 @@ static int close(float got, float want, float tol)
     return fabsf(got - want) <= tol * (1.0f + fabsf(want));
 }
 
-static int checked, skipped, programs;
+static int checked, skipped, programs, off_checked;
 
 static void one_state(void)
 {
@@ -126,6 +126,18 @@ static void one_state(void)
                 const float d = cq[i][0] * o.x + cq[i][1] * o.y + cq[i][2] * o.z + cq[i][3] * o.w;
                 ok &= close(out[PIR_VO_CLIP0 + i][0], d, 2e-3f);
             }
+        if (dgl_gl.texgen_on[0] | dgl_gl.texgen_on[1]) {
+            /* Unit 1 drawing nothing (no fragment program either): its coordinates as given, unit 0's the same */
+            dgl_cvtx o1;
+            memset(&o1, 0, sizeof o1);
+            dgl_gl.texture_2d1 = 0;
+            dgl_transform(&in, &o1);
+            dgl_gl.texture_2d1 = 1;
+            ok &= o1.s == o.s && o1.t == o.t && o1.tr == o.tr && o1.q == o.q && o1.x == o.x && o1.w == o.w;
+            ok &= o1.s1 == in.tex1[0] && o1.t1 == in.tex1[1] && o1.q1 == 1.0f &&
+                  o1.tr1 == (dgl_gl.texr_used ? in.texr[1] : 0.0f);
+            off_checked++;
+        }
         checked++;
         if (!ok) {
             unit_failures++;
@@ -267,6 +279,7 @@ void unit_run(void)
         one_state();
     fprintf(stderr, "%d states, %d vertices checked, %d near an edge left out\n", programs, checked, skipped);
     CHECK(checked > 6000);
+    CHECK(off_checked > 1000);          /* (vertex.c's unit 1 off under texture generation) */
     CHECK(skipped * 20 < checked);
     test_table();
     test_alloc();
