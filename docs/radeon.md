@@ -1655,3 +1655,76 @@ Results in ~/bench-archive/t42pro/agp-20261217 (each job's serial.log, `glos pci
   `direct`. The final AGPPROBE matched the first on every bridge, AGP-bridge and card register (ERRSTS still 0000).
 - **Next, with the owner's word:** `DGL_RADEON_AGP_SBA=1` (or DTRI3's `sba=1`) at 1x, the bridge and the card both
   sideband (host-tested on a model of this card), then the steps above from 3 on.
+
+### AGP 1x with sideband on t42pro (2026-12-17, 22:55-00:05; the owner's word for sideband)
+
+The card's sideband enable being fixed on, sideband on both ends (`DGL_RADEON_AGP_SBA=1`, DTRI3 `sba=1`) at the
+quirk's 1x; the rate stays 1x (2x and 4x wait for the owner's word). Results in
+~/bench-archive/t42pro/agp-20261217/sba (every job's serial.log and files, the scripts, the response files).
+
+- **The direct way works.** The first fetch, every DTRI3 scene and every game ran by AGP with no fault, in the system
+  VM and in machines (GLOS lending the bridge's command: `GLOS-NDOS agp ... bridge=00000301`, then `00000001`).
+- **DTRI3 speed=1** (20,000 triangles of 8 pixels, the ring's two ways), triangles a second:
+
+  | | PCI (the AIC's GART) | AGP 1x direct, sideband | |
+  |---|---|---|---|
+  | system VM, a register packet a dword | 325,728 | 1,321,964 | x4.06 |
+  | system VM, 3D_DRAW_IMMD_2 | 493,291 | 1,968,310 | x3.99 |
+  | machine, a register packet a dword | 323,693 | 1,327,404 | x4.10 |
+  | machine, 3D_DRAW_IMMD_2 | 490,990 | 1,925,298 | x3.92 |
+
+- **Pictures byte-exact** (DTRI3 `crc=1`, new: the screen's CRC-32 after the scene): the triangle, `tex=1` (its
+  texture uploaded through the ring), `env=2` and `depth=1` through the ring read the same by AGP as by PCI, in the
+  system VM and in a machine (5f84b227, 5f78574f, dc3b85b8, a521507d), every test passing. Quake 2's timedemo (fixed
+  time) shot its last frame byte-identical by AGP and by PCI, on the CPU path and with the engine alike; Duke3D's
+  demo 1 kept its game state (the hashes the Linux playback's, the player's place at v1.5's checkpoints) every run.
+- **Games** (system VM, the same binaries each way, linked against this branch: DOS-Ports 5738024b0's QDOSDGL, Q2DGL
+  and DUKEDGL, Fifth Wheel 0440e78; GLOS Bench's arguments: GLQuake demo1 640x480x16, Quake 2 demo1 640x480 fixed
+  time, FW1 800x600x16 and FW1H 800x600x32 high, zoom 2, 3,000 autopilot frames, Duke demo 1 Polymost 640x480x16;
+  `DGL_VSYNC=0`; two runs each, PCI and AGP alternated), frames a second (the `-dosbench` T line's; Duke's DUKE-TIMED):
+
+  | Game | CPU path: PCI | CPU path: AGP | | `DGL_TNL=1`: PCI | `DGL_TNL=1`: AGP | |
+  |---|---|---|---|---|---|---|
+  | GLQuake | 187.71 / 191.27 | 243.79 / 243.77 | +28.6% | 133.62 / 133.61 | 225.12 / 225.13 | +68.5% |
+  | Quake 2 | 103.63 / 105.87 | 153.09 / 153.07 | +46.1% | 60.32 / 60.32 | 138.78 / 138.78 | +130.1% |
+  | FW1 | 164.03 / 164.01 | 186.23 / 186.24 | +13.5% | 155.32 / 155.30 | 187.25 / 187.26 | +20.6% |
+  | FW1H | 103.25 / 103.25 | 112.51 / 112.51 | +9.0% | 91.50 / 91.50 | 110.09 / 110.09 | +20.3% |
+  | Duke3D demo 1 | 289.94 / 290.06 | 332.88 / 333.87 | +15.0% | 266.23 / 266.02 | 324.19 / 323.57 | +21.7% |
+
+  GLQuake's own timedemo figures: CPU 164.63 / 166.59 to 206.57 / 205.10, the engine 121.51 / 121.50 to 190.23 /
+  186.58. GLQuake in a machine (`COMMAND /C`): 191.19 by PCI, 243.61 by AGP. The engine's vertices went to video memory
+  (the frame buffer write-combining in the system VM: no vertex area), so AGP carried the ring alone; FW1 with the engine
+  draws 6,232 triangles a frame (its own paths) against 4,791, FW1H 6,770 against 5,253.
+- **The engine against the CPU path, both by AGP:** the CPU path still wins in GLQuake (243.8 / 225.1), Quake 2
+  (153.1 / 138.8), FW1H (112.5 / 110.1) and Duke (333.4 / 323.9); FW1 ties (186.2 / 187.3, the engine drawing 30% more
+  triangles). AGP closes most of the gap (GLQuake's engine was 29% behind, now 8%; Quake 2's 43%, now 9%).
+- **OOGF:** the direct way's cycles set ERRSTS bit 4 (an AGP access outside the aperture: datasheet 4.5.2; ERRCMD 0,
+  so no SERR). `agp_off` now clears the one it set (write 1; ERRCMD written back as read) when it was clear as AGP came
+  on; one already set is left (today's, from the first runs, stays until a reset), and a machine's write is refused by
+  GLOS (logged; the bit stays). Host-tested; on t42pro the bit was already set at every later run, so the clear wasn't
+  exercised there. The final AGPPROBE matched the first on every register but that bit.
+
+### Open: the GART way's hang (t42pro, 2026-12-17)
+
+`DTRI3 ring=64 agp=1 sba=1` in the system VM: the GART set up as designed (the aperture made 4 MB at D0000000, its
+base unmoved; the table at 00020000; the card's AGP_BASE D0000000, MC_AGP_LOCATION 283F2800), the first fetch (16
+no-ops at the ring's start, the table's entry 0) arrived, then the scene's packets never finished: `DTRI3-STATUS hung
+rbbm=84100140 after 1000014 us`. DTRI3's reset brought the engine back (00000140); AGP went off and everything was put
+back; no wedge, SSH alive. The bridge's ERRSTS showed no ITTEF (an invalid table entry) after it. Not investigated
+further (the owner's rule: stop at trouble; the GART way stays off). What differs from the direct way, which ran the
+same packets: the fetches go through the aperture and the GTLB, and past the ring's first page into the table's
+entries 1-15. Next, with the owner's OK: the scene again with the ring's read index and the bridge's ERRSTS logged at
+the hang (where in the ring the fetch stopped: a page boundary would point at the table's later entries or the GTLB),
+then the speed scene's packets alone; whether the 855PM's GTLB wants the table uncached rather than write-combining
+(FreeBSD maps it write-combining; Linux uncached).
+
+### Defaults (recommended)
+
+- **AGP for the RV350 on the 855PM: the direct way, 1x, sideband**, which gains 9-46% on the CPU path and 20-130%
+  with the engine, pictures byte-exact. Recommended on by default for that pair only (bridge 8086:3340, an RV350
+  whose sideband enable reads back fixed: sideband because the card leaves no choice), after: GLOS's `agp_put_back`
+  quieting a Radeon (a machine switched away or killed mid-fetch, AGP off under it), a DOS-GL conformance run by AGP
+  (not run yet), the merge tier, and the owner's word. Until then opt-in (`DGL_RADEON_AGP=direct
+  DGL_RADEON_AGP_SBA=1`). The GART way stays off (the hang above); other bridges keep the AIC's way.
+- **The RV350's engine stays off by default** (`DGL_TNL=1` to ask): with AGP it no longer loses much, but the CPU
+  path still wins on this Pentium M 1.8 in four games of five and ties in the fifth.
