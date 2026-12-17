@@ -477,8 +477,8 @@ static int image_format(const dgl_image *im)
 
 static int fbo_check(const dgl_fbo_target *t)
 {
-    if (!(radeon.flags & (RADEON_R420 | RADEON_R500)))
-        return 0;                               /* (the X700 and the X1650 Pro are where it was proved) */
+    if (!(radeon.flags & (RADEON_R420 | RADEON_R500 | RADEON_RV350)))
+        return 0;                               /* (the X700, the X1650 Pro and t42pro's RV350 are where it was proved) */
     if ((t->color.kind && image_format(&t->color) < 0) || (t->depth.kind && image_format(&t->depth) < 0))
         return 0;
     if (t->stencil.kind && (!t->depth.kind || image_format(&t->depth) != R300_TEXF_Z24))
@@ -1360,7 +1360,10 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * coordinates of a projective q (texgen on q, a texture matrix's last row), a program over the family's length.
  * On by default on the R500 (the X1650 Pro, athlon64 2026-12-07: FW1 451.7 fps with write-combining, 425.0 without,
  * against the CPU's 371.1) and the R400 (the X700 Pro there the same evening: FW1 529.8 uncached, 576.8 with
- * write-combining, against 392.0); the R300 family with DGL_TNL=1 until measured (the nc6000's RV350); DGL_TNL=0:
+ * write-combining, against 392.0). Off on the R300 family (DGL_TNL=1 turns it on): measured on t42pro's RV350
+ * (2026-12-16, AGP not enabled, the ring and the vertex area fetched over PCI through the AIC's GART), it lost in
+ * GLQuake (130.7 fps against the CPU's 182.6 with write-combining) and Quake 2 (59.5 against 101.0), and won only
+ * Fifth Wheel's FW1 with write-combining (189.9 against 172.3; uncached 92.1); FW1H level (105.8, 106.1). DGL_TNL=0:
  * never. */
 #define TNL_VPC 8
 #define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */
@@ -3090,7 +3093,8 @@ static void install(void)
     if (progs_ok()) {                           /* (D7-D9: programs' wide vertices on the R300 and R400 families) */
         const char *f = getenv("DGL_R300_FFF");  /* (D8: the fixed function's triangles by progfff.c, as a check) */
         dgl_prog_route_all = f && f[0] == '1';
-        dgl_prog_route_tgt = (radeon.flags & (RADEON_R420 | RADEON_R500)) != 0;   /* (D10b: cube maps, rectangles) */
+        dgl_prog_route_tgt = (radeon.flags & (RADEON_R420 | RADEON_R500 | RADEON_RV350)) != 0;  /* (D10b: cube maps,
+                                                 * rectangles) */
         dgl_prog_route_update();
         dgl_sink.ptriangle = rb_ptriangle;
         dgl_sink.pline = rb_pline;
@@ -3367,14 +3371,16 @@ static void caps(dgl_caps *c)
     c->sub_narrow = 1;
     c->max_texture_size = 2048;
     c->dot3 = 1;                                /* (GL_ARB_texture_env_dot3: the RGB unit's DP3) */
-    /* (D1: 16:1 and the bias on the R500, drawn on athlon64's X1650 Pro; the R300 and R400 have them too, but no bench
-     * to prove them on now: not offered there) */
-    if (radeon.flags & RADEON_R500) {
+    /* (D1: 16:1 and the bias on the R500, drawn on athlon64's X1650 Pro, and on t42pro's RV350 (2026-12-16: t36 and
+     * t37); the RV370/RV380 and the R400 have them too, but no bench to prove them on now: not offered there) */
+    if (radeon.flags & (RADEON_R500 | RADEON_RV350)) {
         c->max_anisotropy = 16;
         c->max_lod_bias = 15;                   /* (TX_FILTER1's 10 bits: -16 to +15 31/32; Mesa's 16) */
-        c->max_samples = 6;                     /* (D3: 2, 4 or 6, at 32 bits only: GL_SAMPLES says) */
     }
-    if (radeon.flags & (RADEON_R420 | RADEON_R500)) {   /* (D10: the X700 and the X1650 Pro) */
+    if (radeon.flags & RADEON_R500)
+        c->max_samples = 6;                     /* (D3: 2, 4 or 6, at 32 bits only: GL_SAMPLES says) */
+    if (radeon.flags & (RADEON_R420 | RADEON_R500 | RADEON_RV350)) {    /* (D10: the X700, the X1650 Pro and t42pro's
+                                                 * RV350; not yet the PCIe RV370/RV380) */
         c->fbo = 1;
         c->depth_tex = 1;
         c->border_clamp = 1;

@@ -159,8 +159,9 @@ int radeon_map(void)
         radeon_unmap();
         return -1;
     }
-    /* (at ring 0 only; any card not known bad (mtrr_card_known_bad, D6-G): the 7000, 7500, X550, 9200, X1650 and X700
-     * checked with it, the M7 and the RV350 not yet) */
+    /* (at ring 0 only; any card not known bad (mtrr_card_known_bad, D6-G): the 7000, 7500, X550, 9200, X1650, X700 and
+     * t42pro's RV350 (DWC 52 -> 176 MB/s, its read-back and the engine's view clean, 2026-12-16) checked with it, the
+     * M7 not yet) */
     sys_wc_fb(radeon.fb_phys, radeon.vram_bytes, 0x1002, radeon.device_id);
     fb_mapped = radeon.vram_bytes;
     if (radeon.flags & RADEON_R500) {           /* (the AVIVO cursor's image: the window's last 16 KB, off the device's
@@ -254,7 +255,7 @@ int radeon_list_modes(radeon_mode *out, int max)
         model = b[0x1B];
         if (mbpp == 16 && model == 6 && b[0x21] == 5)   /* 5 green bits: 15-bit colour */
             mbpp = 15;
-        if (!((mbpp == 8 && model == 4) || ((mbpp == 15 || mbpp == 16 || mbpp == 32) && model == 6)))
+        if (!((mbpp == 8 && model == 4) || ((mbpp == 15 || mbpp == 16 || mbpp == 24 || mbpp == 32) && model == 6)))
             continue;
         if (out && got < max) {
             out[got].mode = list[i];
@@ -282,7 +283,7 @@ int radeon_find_mode(int w, int h, int bpp, radeon_mode *out)
     return -1;
 }
 
-static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 32 ? 4 : 2; }
+static int bytes_of(int bpp) { return bpp == 8 ? 1 : bpp == 24 ? 3 : bpp == 32 ? 4 : 2; }
 
 /* The quad pipes: one on an RV3xx; the R400 and R500 families' counted from GB_PIPE_SELECT (Linux's r420_pipes_init,
  * which serves the R500 too: the X1650 Pro reads one) */
@@ -319,7 +320,7 @@ __attribute__((always_inline)) inline   /* (radeon_engine_setup's copy, below) *
 void engine_init(int bpp, int pitch_bytes)
 {
     uint32_t dt = bpp == 8 ? RADEON_DT_CI8 : bpp == 15 ? RADEON_DT_ARGB1555 : bpp == 16 ? RADEON_DT_RGB565
-                : RADEON_DT_ARGB8888;
+                : bpp == 24 ? RADEON_DT_RGB888 : RADEON_DT_ARGB8888;     /* (24 packed: GMC's code 5, t42pro RV1) */
     uint32_t po = ((uint32_t)(pitch_bytes / 64) << 22) | (radeon.fb_location >> 10);
     if (radeon.flags & RADEON_R300) {
         /* RADEONEngineInit's R300 part: tiling of 16 and the pipes (one on an RV3xx; the R400 family's counted), the

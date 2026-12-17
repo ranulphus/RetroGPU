@@ -152,7 +152,7 @@
 #define RADEON_HOST_DATA_LAST       0x17E0
 
 /* DP_GUI_MASTER_CNTL's destination data types (radeon_reg.h's RADEON_GMC_DST_* >> 8) */
-enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_DT_ARGB8888 = 6 };
+enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_DT_RGB888 = 5, RADEON_DT_ARGB8888 = 6 };
 
 /* The command processor, its ring, the PCI GART and what its start touches (RD3: the DRM's radeon_drv.h and
  * X.org's radeon_reg.h). */

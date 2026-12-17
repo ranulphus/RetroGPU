@@ -218,9 +218,9 @@ void radeon_set_target(uint32_t off, int pitch_bytes, int bpp)
     t_off = off;
     t_pitch = pitch_bytes;
     t_bpp = bpp;
-    t_bytes = bpp == 8 ? 1 : bpp == 32 ? 4 : 2;
+    t_bytes = bpp == 8 ? 1 : bpp == 24 ? 3 : bpp == 32 ? 4 : 2;
     t_dt = bpp == 8 ? RADEON_DT_CI8 : bpp == 15 ? RADEON_DT_ARGB1555 : bpp == 16 ? RADEON_DT_RGB565
-         : RADEON_DT_ARGB8888;
+         : bpp == 24 ? RADEON_DT_RGB888 : RADEON_DT_ARGB8888;
 }
 
 void radeon_set_clip(int x0, int y0, int x1, int y1)
@@ -260,7 +260,7 @@ static uint32_t master(uint32_t extra)
            extra;
 }
 
-static uint32_t pixel(uint32_t v) { return t_bpp == 8 ? v & 0xFFu : t_bpp == 32 ? v : v & 0xFFFFu; }
+static uint32_t pixel(uint32_t v) { return t_bpp == 8 ? v & 0xFFu : t_bpp == 32 ? v : t_bpp == 24 ? v & 0xFFFFFFu : v & 0xFFFFu; }
 
 void radeon_fill(int x, int y, int w, int h, uint32_t value)
 {

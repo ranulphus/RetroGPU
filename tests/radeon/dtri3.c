@@ -12,9 +12,9 @@
  * checked. Lines DTRI3-SPEED; HX-TEST speed.
  *
  * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
- * PCIe GART, every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST ring; stopped before
- * text mode. With the ring, tex=1, env=1 and env=2 write their textures through it (radeon_upload: host-data blits in
- * the stream) instead of by the CPU.
+ * PCIe GART (an AGP RV350's AIC GART), every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST
+ * ring; stopped before text mode. With the ring, tex=1, env=1 and env=2 write their textures through it
+ * (radeon_upload: host-data blits in the stream) instead of by the CPU.
  *
  * depth=1 (RX2's second part): a 16-bit depth buffer, linear, the CPU clearing it to the far plane; three flat
  * triangles in one list with the test LESS and writes on: red at z 0.3, green at 0.6 (hidden where the red is),
@@ -950,7 +950,8 @@ int main(int argc, char **argv)
     radeon_text_mode();
             hx_done(1);
         }
-        hx_test("ring", 1, "a %d KB ring fetched through the PCIe GART", ring_kb);
+        hx_test("ring", 1, "a %d KB ring fetched through the %s GART", ring_kb,
+                (radeon.flags & RADEON_PCIE) ? "PCIe" : "AIC's");     /* (the AGP RV350's: t42pro, 2026-12-16) */
     }
     if (depth || tex || envs || blend || sten || fog || mip || speed) {
         if (!(speed ? speed_scene(pitch) : mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
