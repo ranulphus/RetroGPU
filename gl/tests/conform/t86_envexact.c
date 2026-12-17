@@ -47,9 +47,10 @@
 
 enum { C_MOD, C_REPL_RGB, C_REPL_A, C_BLEND_K, C_BLEND_0, C_ADD_A, C_MOD_PA, C_INTERP_PA, C_CONST, C_SIGNED2, C_SUB,
        C_N };
-static const char *const names[C_N] = { "t86_mod", "t86_repl_rgb", "t86_repl_a", "t86_blend_k", "t86_blend_0",
-                                        "t86_add_a", "t86_mod_pa", "t86_interp_pa", "t86_const", "t86_signed2",
-                                        "t86_sub" };
+/* (Frame names within DOS's 8.3: a frame is saved as NAME.PPM on the PC, so a longer name came back cut short,
+ * t86_blend_k and t86_blend_0 both as T86_BLEN.PPM, and the check found its frame missing: Loop A, 2026-12-17.) */
+static const char *const names[C_N] = { "t86_mod", "t86_rrgb", "t86_ra", "t86_bk", "t86_b0", "t86_adda", "t86_mpa",
+                                        "t86_ipa", "t86_k", "t86_sg2", "t86_sub" };
 
 static GLuint tex_rgba, tex_rgb, tex_a, tex_lm;
 static int answers[C_N];                /* -1: not asked (Mesa, or no combine) */
