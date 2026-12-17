@@ -106,7 +106,7 @@ loopa_pass() {
 # ---- host: builds and host tests of every part -----------------------------
 step build-platform-glide tools/dev make -s runtime runtime-prof gltrace dostests hal-ow hal-djgpp hal-host \
                                smoke-djgpp dostests-djgpp hreplay rig v86test build/djgpp/WARPTRI.EXE build/djgpp/CLOCKMON.EXE \
-                               build/djgpp/VPROBE.EXE build/djgpp/VTWOD.EXE build/djgpp/VTRI.EXE
+                               build/djgpp/VPROBE.EXE build/djgpp/VTWOD.EXE build/djgpp/VTRI.EXE build/djgpp/VMODE24.EXE
 step build-rg             make -s build/djgpp/RGDEV.EXE      # (on the host, as gl-build: GLOS's headers)
 step glide-checks          tools/dev make -s check-header check-exports check-clib
 step no-3dfx               python3 tools/ci/no_3dfx.py
@@ -153,6 +153,9 @@ if [ "$tier" = merge ]; then
     pstep s3-vtwod-p2        loopa_pass regress-vtwod-p2 --machine bf6 --card virge --exe build/djgpp/VTWOD.EXE --idle 120 --timeout 900
     pstep s3-vtri-486        loopa_pass regress-vtri-486 --machine 486dx4 --card virge --exe build/djgpp/VTRI.EXE --idle 400 --timeout 1500
     pstep s3-vtri-p2         loopa_pass regress-vtri-p2 --machine bf6 --card virge --exe build/djgpp/VTRI.EXE --idle 180 --timeout 900
+    # GLOS's own 24-bit packed mode (virge_mode_set24): over the BIOS's 32-bit modes on the 486, its 16-bit ones on the P2.
+    pstep s3-vmode24-486     loopa_pass regress-vmode24-486 --machine 486dx4 --card virge --exe build/djgpp/VMODE24.EXE --idle 120 --timeout 900
+    pstep s3-vmode24-16-p2   loopa_pass regress-vmode24-16-p2 --machine bf6 --card virge --exe build/djgpp/VMODE24.EXE --args base=16 --idle 120 --timeout 900
     pstep rgdev-s3-486       loopa_pass regress-rgdev-486 --machine 486dx4 --card virge --exe build/djgpp/RGDEV.EXE --idle 300 --timeout 1200
     pstep rgdev-s3-15-p2     loopa_pass regress-rgdev15-p2 --machine bf6 --card virge --exe build/djgpp/RGDEV.EXE --args bpp=15 --idle 200 --timeout 900
     pstep rgdev-g400         loopa_pass regress-rgdev-g400 --card g400 --exe build/djgpp/RGDEV.EXE --idle 200 --timeout 900

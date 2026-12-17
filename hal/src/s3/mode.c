@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "s3/mode.h"
+#include "s3/regs_virge.h"
 #include "mga/sys.h"
 
 int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_px, unsigned zoom,
@@ -11,7 +12,7 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
 {
     /* Character clocks of 8 DCLKs (each boundary rounded to one), the vertical ones the monitor's lines: the
        display's end - 1, the syncs' starts and ends, the blank from the display's end to the total's, as VGA's own
-       registers have them. k / zoom: DCLKs a pixel of t's (16 bits: 2; a quarter's half clock: half). */
+       registers have them. k / zoom: DCLKs a pixel of t's (16 bits: 2; 8 and 24: 1; a quarter's half clock: half). */
     unsigned k = bpp == 16 ? 2u : 1u, z = zoom ? zoom : 1u;
     unsigned ha = t->h_active * k / z, hsa = (t->h_active + t->h_front) * k / z, hse = hsa + t->h_sync * k / z;
     unsigned htot = hal_timing_htotal(t) * k / z;
@@ -20,8 +21,8 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
     unsigned ve = t->v_active + t->v_front + t->v_sync, vt = hal_timing_vtotal(t) - 2u;
     unsigned offset, lc = 0x7FF, fetch;
     memset(out, 0, sizeof *out);
-    if ((bpp != 8 && bpp != 16) || (z != 1 && z != 2) || (t->flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN))
-        || !t->h_active || !t->v_active || !htot)
+    if ((bpp != 8 && bpp != 16 && bpp != 24) || (z != 1 && z != 2) || (bpp == 24 && z != 1)
+        || (t->flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN)) || !t->h_active || !t->v_active || !htot)
         return -1;
     if (ht < 5 || ht - 4 > 0x1FF || hd > 0x1FF || hs > 0x1FF || vt > 0x7FF || vd > 0x7FF || vs > 0x7FF)
         return -1;
@@ -29,7 +30,8 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
         return -1;
     if (he - hs >= 64)                          /* (CR05's 5 bits and CR5D's 32 more: 63 characters at most) */
         return -1;
-    /* The row: CR13 with CR51 <5:4> above it, in 8 bytes. */
+    /* The row: CR13 with CR51 <5:4> above it, in 8 bytes (at 24 bits the stream's stride places the lines; X.Org
+       sets CR13 to the row there too). */
     if (!pitch_px || (pitch_px * (bpp / 8u)) % 8)
         return -1;
     offset = pitch_px * (bpp / 8u) / 8;
@@ -69,7 +71,8 @@ int virge_crtc_compute(const struct hal_timing *t, unsigned bpp, unsigned pitch_
     out->misc = (uint8_t)(0x2F | ((t->flags & HAL_T_HPOS) ? 0 : 0x40) | ((t->flags & HAL_T_VPOS) ? 0 : 0x80));
     /* (t's line rate kept: the character clocks a line, as rounded, over t's pixels a line. At 16 bits the CRTC
        counts two a pixel and the DCLK is the pixel clock, as the BIOS's 16-bit modes have it in 86Box's model,
-       where a line lasts its characters x 8 over twice the DCLK: to confirm on bench C) */
+       where a line lasts its characters x 8 over twice the DCLK: to confirm on bench C. At 24 bits, streams on,
+       86Box's line is its characters x 8 over the DCLK, as at 8 bits) */
     out->dclk_khz = hal_div64((uint64_t)t->pclk_khz * (ht + 1) * 8, hal_timing_htotal(t) * k);
     return 0;
 }
@@ -130,17 +133,20 @@ static uint8_t sr_r(uint8_t i)
     return sys_inb(0x3C5);
 }
 
-int virge_mode_set(const struct virge_crtc_set *s, const struct virge_pll *p)
+static void unlock(void)
 {
-    static const uint8_t vga[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x10, 0x12, 0x13,
-                                   0x15, 0x16, 0x18, 0x11 };   /* (CR14 and CR17 the BIOS's mode's: its addressing) */
-    uint8_t sr1, sr15;
-    unsigned i;
     cr_w(0x38, 0x48);                           /* (S3's registers unlocked: CR2D-3F, CR40 and up, SR9-SRFF) */
     cr_w(0x39, 0xA5);
     sr_w(0x08, 0x06);
-    sr1 = sr_r(0x01);
-    sr_w(0x01, (uint8_t)(sr1 | 0x20));          /* (the screen off meanwhile) */
+}
+
+/* The clock, MISC and the CRTC (virge_mode_set's, between the screen off and on). */
+static void timing_write(const struct virge_crtc_set *s, const struct virge_pll *p)
+{
+    static const uint8_t vga[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x10, 0x12, 0x13,
+                                   0x15, 0x16, 0x18, 0x11 };   /* (CR14 and CR17 the BIOS's mode's: its addressing) */
+    uint8_t sr15;
+    unsigned i;
     /* The DCLK: N and R, M, then loaded (SR15 <1>, its <5> pulsed: as BIOSes and X.Org's driver load it). */
     sr_w(0x12, (uint8_t)(p->n | p->r << 5));
     sr_w(0x13, p->m);
@@ -159,6 +165,184 @@ int virge_mode_set(const struct virge_crtc_set *s, const struct virge_pll *p)
     cr_w(0x5E, (uint8_t)((cr_r(0x5E) & 0x80) | s->cr5e));
     cr_w(0x51, (uint8_t)((cr_r(0x51) & ~0x30) | s->cr51));
     cr_w(0x3B, s->cr3b);
+}
+
+int virge_mode_set(const struct virge_crtc_set *s, const struct virge_pll *p)
+{
+    uint8_t sr1;
+    unlock();
+    sr1 = sr_r(0x01);
+    sr_w(0x01, (uint8_t)(sr1 | 0x20));          /* (the screen off meanwhile) */
+    timing_write(s, p);
+    sr_w(0x01, sr1);
+    return 0;
+}
+
+/* ---- 24 bits through the streams processor */
+
+int virge_stream24_compute(const struct hal_timing *t, uint32_t fb_off, unsigned pitch_px, struct virge_stream24 *out)
+{
+    uint32_t stride = pitch_px * 3u, q = (stride + 7) / 8;
+    memset(out, 0, sizeof *out);
+    if ((fb_off & 7) || fb_off > 0x3FFFFFu || !t->h_active || !t->v_active || pitch_px < t->h_active
+        || stride % 8 || stride > 4088 || t->h_active > 2048 || t->v_active > 2047)
+        return -1;
+    out->fb_off = fb_off;
+    out->stride = stride;
+    out->size = (uint32_t)(t->h_active - 1u) << 16 | t->v_active;
+    out->cr91 = (uint8_t)q;
+    out->cr90 = (uint8_t)(0x80 | q >> 8);
+    return 0;
+}
+
+static void mm_w(volatile uint8_t *mmio, uint32_t off, uint32_t v) { *(volatile uint32_t *)(mmio + off) = v; }
+
+static uint32_t mm_r(volatile uint8_t *mmio, uint32_t off) { return *(volatile uint32_t *)(mmio + off); }
+
+/* X.Org's VerticalRetraceWait: 3DAh bit 3 low, then high (each at most 50 ms: a CRTC that has stopped can't hang
+   the set). */
+static void retrace_wait(void)
+{
+    uint32_t t0 = sys_time_us();
+    while ((sys_inb(0x3DA) & 0x08) && sys_time_us() - t0 < 50000u)
+        ;
+    t0 = sys_time_us();
+    while (!(sys_inb(0x3DA) & 0x08) && sys_time_us() - t0 < 50000u)
+        ;
+}
+
+/* X.Org's WaitIdleEmpty: the S3d engine idle with its 16 slots free (SUBSYS_STAT <13:8> 30h), at most 100 ms. 0, or
+   -1. */
+static int idle_empty(volatile uint8_t *mmio)
+{
+    uint32_t t0 = sys_time_us();
+    while ((mm_r(mmio, VIRGE_SUBSYS_STAT) & 0x3F00u) != 0x3000u)
+        if (sys_time_us() - t0 >= 100000u)
+            return -1;
+    return 0;
+}
+
+static void streams_off(volatile uint8_t *mmio)
+{
+    retrace_wait();
+    mm_w(mmio, VIRGE_FIFO_CTRL, 0xC000u);
+    cr_w(0x67, (uint8_t)(cr_r(0x67) & ~0x0C));
+}
+
+int virge_streams_on(void)
+{
+    unlock();
+    return (cr_r(0x67) & 0x0C) == 0x0C;
+}
+
+void virge_streams_off(volatile uint8_t *mmio)
+{
+    if (!mmio || !virge_streams_on())
+        return;
+    cr_w(0x53, (uint8_t)(cr_r(0x53) | 0x08));   /* (new MMIO: the FIFO's register) */
+    streams_off(mmio);
+}
+
+void virge_stream24_start(volatile uint8_t *mmio, uint32_t byte_off)
+{
+    mm_w(mmio, VIRGE_PS_FBADDR0, byte_off & 0x3FFFF8u);
+}
+
+/* X.Org's S3VGEReset (the ViRGE's and DX's way, not from a time-out): the engine empty and idle, CR66 bit 1 pulsed,
+   10 ms each side; up to three tries until it says idle and empty again. Then its state as X.Org leaves it: the
+   bases 0, the mono pattern solid (the layer's fills draw through it: engine2d.c). */
+static void engine_reset(volatile uint8_t *mmio, uint32_t stride)
+{
+    uint8_t cr66 = cr_r(0x66);
+    int r;
+    idle_empty(mmio);
+    for (r = 0; r < 3; r++) {
+        sys_delay_us(10000);
+        cr_w(0x66, (uint8_t)(cr66 | 0x02));
+        sys_delay_us(10000);
+        cr_w(0x66, (uint8_t)(cr66 & ~0x02));
+        sys_delay_us(10000);
+        idle_empty(mmio);
+        mm_w(mmio, VIRGE_BLT_STRIDE, stride << 16 | stride);
+        sys_delay_us(10000);
+        if ((mm_r(mmio, VIRGE_SUBSYS_STAT) & 0x3F00u) == 0x3000u)
+            break;
+    }
+    mm_w(mmio, VIRGE_BLT_SRC_BASE, 0);
+    mm_w(mmio, VIRGE_BLT_DEST_BASE, 0);
+    mm_w(mmio, VIRGE_BLT_MONO_PAT0, 0xFFFFFFFFu);
+    mm_w(mmio, VIRGE_BLT_MONO_PAT1, 0xFFFFFFFFu);
+}
+
+int virge_mode_set24(const struct virge_crtc_set *s, const struct virge_pll *p, const struct virge_stream24 *st,
+                     volatile uint8_t *mmio, unsigned device_id)
+{
+    uint8_t sr1, cr66, cr3a;
+    if (!mmio)
+        return -1;
+    unlock();
+    cr_w(0x53, (uint8_t)(cr_r(0x53) | 0x08));   /* (new MMIO decoded: the streams' and the MIU's registers) */
+    if ((cr_r(0x67) & 0x0C) == 0x0C)
+        streams_off(mmio);                      /* (a mode with streams before: X.Org's "databook" order) */
+    sr1 = sr_r(0x01);
+    sr_w(0x01, (uint8_t)(sr1 | 0x20));          /* (the screen off meanwhile) */
+    /* CR67: 24-bit colour, streams not yet (X.Org writes 50h first, 10 ms, "possible hardware bug on VX") */
+    cr_w(0x67, (uint8_t)(0x50 | (cr_r(0x67) & 0x0F)));
+    sys_delay_us(10000);
+    cr_w(0x67, 0xD0);
+    cr_w(0x43, 0x00);                           /* (X.Org's at every depth: no doubled horizontal counts) */
+    cr_w(0x65, (uint8_t)((cr_r(0x65) & ~0x38) | 0x20));      /* (bits 5-3: X.Org's blank delay at 24 and 32, 4) */
+    if (device_id != 0x5631) {                  /* (the DX/GX's line fetch, X.Org's: CR90 before CR91) */
+        cr_w(0x90, st->cr90);
+        cr_w(0x91, st->cr91);
+    }
+    sr_w(0x18, (uint8_t)(sr_r(0x18) & ~0x80));  /* (no pixel multiplexing: an 8-bit mode's past 80 MHz) */
+    sr_w(0x15, (uint8_t)(sr_r(0x15) & ~0x10));  /* (nor its DCLK / 2) */
+    timing_write(s, p);
+    /* The streams on, at a retrace (X.Org's 50h and 10 ms again first), their registers written with CR66 and CR3A
+       bit 7 set as X.Org writes them, the engine reset ("corruption at 24bpp with STREAMS"), the MIU's FIFO and
+       time-outs (which a reset loses), CR66 and CR3A as they were. */
+    retrace_wait();
+    cr_w(0x67, 0x50);
+    sys_delay_us(10000);
+    cr_w(0x67, 0xDC);
+    cr66 = cr_r(0x66);
+    cr_w(0x66, (uint8_t)(cr66 | 0x80));
+    cr3a = cr_r(0x3A);
+    cr_w(0x3A, (uint8_t)(cr3a | 0x80));
+    mm_w(mmio, VIRGE_PS_CTRL, VIRGE_PS_RGB24);
+    mm_w(mmio, VIRGE_CKEY_CTRL, 0);
+    mm_w(mmio, VIRGE_SS_CTRL, 0x03000000u);     /* (the secondary stream KRGB-16, the data book's suggestion) */
+    mm_w(mmio, VIRGE_CKEY_UPPER, 0);
+    mm_w(mmio, VIRGE_SS_STRETCH, 0);
+    mm_w(mmio, VIRGE_BLEND_CTRL, 0x01000000u);  /* (the primary over the secondary) */
+    mm_w(mmio, VIRGE_PS_FBADDR0, st->fb_off);
+    mm_w(mmio, VIRGE_PS_FBADDR1, 0);
+    mm_w(mmio, VIRGE_PS_STRIDE, st->stride & 0xFFFu);
+    mm_w(mmio, VIRGE_DBUF_CTRL, 0);             /* (FBADDR0) */
+    mm_w(mmio, VIRGE_SS_FBADDR0, 0);
+    mm_w(mmio, VIRGE_SS_FBADDR1, 0);
+    mm_w(mmio, VIRGE_SS_STRIDE, 1);
+    mm_w(mmio, VIRGE_OPAQUE_CTRL, 0x40000000u);
+    mm_w(mmio, VIRGE_K1_VSCALE, 0);
+    mm_w(mmio, VIRGE_K2_VSCALE, 0);
+    mm_w(mmio, VIRGE_DDA_VERT, 0);
+    mm_w(mmio, VIRGE_PS_START, 0x00010001u);    /* (the screen's top left) */
+    mm_w(mmio, VIRGE_PS_SIZE, st->size & 0x07FF07FFu);
+    mm_w(mmio, VIRGE_SS_START, 0x07FF07FFu);    /* (the secondary off the screen, 1 x 1) */
+    mm_w(mmio, VIRGE_SS_SIZE, 0x00010001u);
+    if (cr66 & 0x01)
+        engine_reset(mmio, st->stride);
+    retrace_wait();
+    mm_w(mmio, VIRGE_FIFO_CTRL, 0xC000u);
+    idle_empty(mmio);                           /* ("Don't ask...": X.Org waits between them) */
+    mm_w(mmio, VIRGE_MIU_CTRL, 0);
+    idle_empty(mmio);
+    mm_w(mmio, VIRGE_STREAMS_TMO, 0x0808u);
+    idle_empty(mmio);
+    mm_w(mmio, VIRGE_MISC_TMO, 0x08080810u);
+    cr_w(0x66, cr66);
+    cr_w(0x3A, cr3a);
     sr_w(0x01, sr1);
     return 0;
 }
