@@ -1381,8 +1381,8 @@ static tnl_vpc vpc[TNL_VPC];
 static int vpc_next, vp_slot_next = 16, tcl_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace;
 static unsigned tcl_valid_n;
 static float tcl_last[7];
-static pir_prog tnl_prog;
-static r500_vs tnl_vs;
+static pir_prog *tnl_prog;               /* (a program's compile: the heap's, made with the back end's tables, 32 KB) */
+static r500_vs *tnl_vs;                 /* (16 KB, likewise) */
 static float tnl_buf[TNL_STAGE];
 static unsigned long tnl_draws_n, tnl_tris_n, tnl_no[5];
 static unsigned long tnl_vs_made, tnlp_fetched, tnl_inline_n;   /* (DGL-TNLSTAT: vertex programs compiled and
@@ -2059,11 +2059,14 @@ D79 static int fd_tris(GLenum mode, GLsizei count, const GLint *idx, GLint first
     return n ? fd_draw(GL_TRIANGLES, n, fq, 0, c) : 0;
 }
 
+static int32_t *fd_ibuf;                /* (fd_draw's indices, rebased: R300_INDX_MAX_BE, the heap's, made with the back
+                                           end's tables, 62.5 KB) */
+
 /* The draw from memory: 1 drawn, 0 not this way (inline then), -1 a position the draw uses not finite (the copy's
  * positions tested as written, dgl_tnl_nf_pos asked on a hit; no draw sent: the CPU's path) */
 static int fd_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first, const tnl_vpc *c)
 {
-    static int32_t ibuf[R300_INDX_MAX_BE];
+    int32_t *const ibuf = fd_ibuf;
     r3lay L;
     unsigned nf;
     uint32_t srcb[FD_N], nv, bytes, chip, addr[FD_N], esz[FD_N], str[FD_N];
@@ -2205,28 +2208,28 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         const int fam = (radeon.flags & RADEON_R500) ? R500VS_FAMILY_R5XX : R500VS_FAMILY_R3XX;
         const int room = (radeon.flags & RADEON_R500) ? R500VS_MAX_INST : R300VS_MAX_INST;
         int imap[PIR_VI_COUNT], ni = 0;
-        vp_remap(&tnl_prog, &e->prog);
+        vp_remap(tnl_prog, &e->prog);
         for (i = 0; i < PIR_VI_COUNT; i++)
             imap[i] = -1;
         /* (the streams in this order, as tnl_pack packs them) */
-        if (tnl_prog.inputs & (1u << PIR_VI_POS)) imap[PIR_VI_POS] = ni++;
-        if (tnl_prog.inputs & (1u << PIR_VI_NORMAL)) imap[PIR_VI_NORMAL] = ni++;
-        if (tnl_prog.inputs & (1u << PIR_VI_COL0)) imap[PIR_VI_COL0] = ni++;
-        if (tnl_prog.inputs & (1u << PIR_VI_TEX0)) imap[PIR_VI_TEX0] = ni++;
-        if (tnl_prog.inputs & (1u << (PIR_VI_TEX0 + 1))) imap[PIR_VI_TEX0 + 1] = ni++;
+        if (tnl_prog->inputs & (1u << PIR_VI_POS)) imap[PIR_VI_POS] = ni++;
+        if (tnl_prog->inputs & (1u << PIR_VI_NORMAL)) imap[PIR_VI_NORMAL] = ni++;
+        if (tnl_prog->inputs & (1u << PIR_VI_COL0)) imap[PIR_VI_COL0] = ni++;
+        if (tnl_prog->inputs & (1u << PIR_VI_TEX0)) imap[PIR_VI_TEX0] = ni++;
+        if (tnl_prog->inputs & (1u << (PIR_VI_TEX0 + 1))) imap[PIR_VI_TEX0 + 1] = ni++;
         for (i = 0; i < PIR_VO_COUNT; i++)
             out_map[i] = -1;
         out_map[PIR_VO_HPOS] = 0, out_map[PIR_VO_COL0] = 1;
         for (k = 0; k < nunits + fogging; k++)
             out_map[PIR_VO_TEX0 + k] = 2 + k;
-        if (r500_vs_compile_family(&tnl_prog, imap, out_map, 0, fam, &tnl_vs) != 0 || ni == 0) {
+        if (r500_vs_compile_family(tnl_prog, imap, out_map, 0, fam, tnl_vs) != 0 || ni == 0) {
             tnl_no[4]++;
             if (tnl_trace)
-                DGL_WARN("DGL-TNL a program the card doesn't take: %s", tnl_vs.error ? tnl_vs.error : "no inputs");
+                DGL_WARN("DGL-TNL a program the card doesn't take: %s", tnl_vs->error ? tnl_vs->error : "no inputs");
             return 0;
         }
-        if (vp_slot_next + tnl_vs.n > room) {
-            if (16 + tnl_vs.n > room) {
+        if (vp_slot_next + tnl_vs->n > room) {
+            if (16 + tnl_vs->n > room) {
                 tnl_no[4]++;
                 return 0;
             }
@@ -2241,18 +2244,18 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
+        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs->n, c->kconst = tnl_vs->kconst;
         c->kbase = 0;
         c->nconst = e->table.n, c->ni = ni, c->ok = 1;
         memcpy(c->imap, imap, sizeof imap);
         if (!tnl_now)
             flush();                            /* (the CPU path's triangles first) */
-        r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
-        vp_slot_next += tnl_vs.n;
+        r300_tcl_load(c->slot, tnl_vs->w, tnl_vs->n);
+        vp_slot_next += tnl_vs->n;
         tnl_vs_made++;
         if (tnl_trace)
             DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, %d streams",
-                     e->serial, sig, c->slot, c->n, tnl_vs.temps, c->nconst, ni);
+                     e->serial, sig, c->slot, c->n, tnl_vs->temps, c->nconst, ni);
     }
     ci = (int)(c - vpc);
     if (!tnl_now) {
@@ -2658,18 +2661,18 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             if (f->in_temp[PIR_FI_TEX0 + k] >= 0)
                 out_map[PIR_VO_TEX0 + k] = 1 + f->in_temp[PIR_FI_TEX0 + k];
         kb = rel_shift(src);
-        if (ni == 0 || ni > 9 || kb + ntab + 1 > 256 || r500_vs_compile_family(src, imap, out_map, kb, fam, &tnl_vs) != 0) {
+        if (ni == 0 || ni > 9 || kb + ntab + 1 > 256 || r500_vs_compile_family(src, imap, out_map, kb, fam, tnl_vs) != 0) {
             tnl_no[4]++;
             tnlp_no[5]++;
             if (!warned[9]) {
                 warned[9] = 1;
                 DGL_WARN("DGL-WARN r300: a vertex program the card's transform doesn't take (%s): the CPU's",
-                         ni > 9 ? "more than nine attributes" : tnl_vs.error ? tnl_vs.error : "no attributes");
+                         ni > 9 ? "more than nine attributes" : tnl_vs->error ? tnl_vs->error : "no attributes");
             }
             return 0;
         }
-        if (vp_slot_next + tnl_vs.n > room) {
-            if (16 + tnl_vs.n > room) {
+        if (vp_slot_next + tnl_vs->n > room) {
+            if (16 + tnl_vs->n > room) {
                 tnl_no[4]++;
                 tnlp_no[6]++;
                 return 0;
@@ -2685,11 +2688,11 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs.n, c->kconst = tnl_vs.kconst;
+        c->serial = serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs->n, c->kconst = tnl_vs->kconst;
         c->nconst = ntab, c->ni = ni, c->ok = 1, c->kbase = kb;
         memcpy(c->imap, imap, sizeof imap);
-        r300_tcl_load(c->slot, tnl_vs.w, tnl_vs.n);
-        vp_slot_next += tnl_vs.n;
+        r300_tcl_load(c->slot, tnl_vs->w, tnl_vs->n);
+        vp_slot_next += tnl_vs->n;
         tnl_vs_made++;
     }
     ci = (int)(c - vpc);
@@ -3498,6 +3501,22 @@ static void stats(dgl_be_stats *s)
 /* The Radeon device found an R300-family chip: this back end, not the R100's (context.c's backend_for). */
 int dgl_r300_wanted(void) { return (radeon.flags & RADEON_R300) != 0; }
 
+/* The big tables, made at the first context and kept (dgl_backend.tables): the draws' rebased indices and the vertex
+ * programs' compile (110 KB as statics, in every program's image whatever its card; the CPU's batch stays static). */
+static DGL_COLD int tables(void)
+{
+    void *a, *b, *c;
+    if (fd_ibuf)
+        return 0;
+    a = malloc(R300_INDX_MAX_BE * sizeof *fd_ibuf), b = calloc(1, sizeof *tnl_prog), c = calloc(1, sizeof *tnl_vs);
+    if (!a || !b || !c) {
+        free(a), free(b), free(c);
+        return -1;
+    }
+    fd_ibuf = a, tnl_prog = b, tnl_vs = c;
+    return 0;
+}
+
 const dgl_backend dgl_r300_backend = {
     .name = "r300",
     .dev = &rg_radeon_device,
@@ -3523,4 +3542,5 @@ const dgl_backend dgl_r300_backend = {
     .query_end = r3_query_end,
     .query_poll = r3_query_poll,
     .stats = stats,
+    .tables = tables,
 };

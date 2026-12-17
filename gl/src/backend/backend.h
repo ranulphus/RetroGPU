@@ -166,6 +166,13 @@ typedef struct dgl_backend {
      * ViRGE/DX's and the Trio3D's): dglInit's colour fit (context.c's fit_colour) opens a 15-bit mode where a program
      * asks for 16 bits, or for a depth the card doesn't draw, and refuses 16 bits asked for exactly. */
     int draws_555;
+
+    /* (at the end too) Its big tables (vertex caches, index and staging buffers) made on the heap at its first context,
+     * before tex_reset and install, and kept: 0 done (or made already), -1 no memory (dglInit fails, saying so); NULL:
+     * none. As statics they were in every program's image whatever its card: 2 MB of the Radeons', the GeForces' and
+     * the Rage 128's in GLQuake's on a Matrox, which put its heap under QDOS's 16 MB minimum on Loop A's 64 MB PC
+     * under GLOS (2026-12-17). */
+    int (*tables)(void);
 } dgl_backend;
 
 extern const dgl_backend dgl_mga_backend, dgl_soft_backend, dgl_tnt2_backend, dgl_r128_backend, dgl_radeon_backend,
