@@ -173,6 +173,13 @@ typedef struct dgl_backend {
      * NULL: every environment GL defines is drawn exactly (the software renderer; the R300 and NV30 back ends, which
      * generate a fragment program for each). Never on a drawing path: DGL_COLD. */
     int (*env_exact)(int unit);
+
+    /* (at the end too) Its big tables (vertex caches, index and staging buffers) made on the heap at its first context,
+     * before tex_reset and install, and kept: 0 done (or made already), -1 no memory (dglInit fails, saying so); NULL:
+     * none. As statics they were in every program's image whatever its card: 2 MB of the Radeons', the GeForces' and
+     * the Rage 128's in GLQuake's on a Matrox, which put its heap under QDOS's 16 MB minimum on Loop A's 64 MB PC
+     * under GLOS (2026-12-17). */
+    int (*tables)(void);
 } dgl_backend;
 
 extern const dgl_backend dgl_mga_backend, dgl_soft_backend, dgl_tnt2_backend, dgl_r128_backend, dgl_radeon_backend,

@@ -1724,8 +1724,9 @@ typedef struct {
     float cur[13], m0[16], m1[16];
     int units, has_m0, has_m1, texr_used, swap, lit;
 } vkey;
-static struct { vkey k; uint32_t off, noff, nv; int live, next; } vc[VC_SLOTS];
-static int vc_head[VC_HASH];
+static struct { vkey k; uint32_t off, noff, nv; int live, next; } *vc;   /* VC_SLOTS: the heap's, made with the back
+                                                 end's tables (384 KB) */
+static int *vc_head;                            /* VC_HASH */
 static uint32_t vc_block, vc_used, vc_bytes, heap_bytes;
 static int vc_mode = -1, vc_count;
 static unsigned long vc_hits, vc_made;
@@ -1823,7 +1824,7 @@ static uint32_t vc_get(const vkey *k, GLint vmax, const float *tm0, const float 
         flush();                                /* (full: everything kept goes, once the chip has drawn from it) */
         if (tnt2_sync(1000000) != 0)
             return 0;
-        memset(vc_head, 0, sizeof vc_head);
+        memset(vc_head, 0, VC_HASH * sizeof *vc_head);
         vc_used = 0, vc_count = 0;
     }
     slot = vc_count;
@@ -2121,7 +2122,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     dgl_vram_init(start, end);
     heap_bytes = end - start;
     vc_block = 0, vc_used = 0, vc_count = 0;    /* (the kept vertices went with the heap) */
-    memset(vc_head, 0, sizeof vc_head);
+    memset(vc_head, 0, VC_HASH * sizeof *vc_head);
     va_off = 0;                                 /* (the vertex area: from the new heap at the next draw) */
 }
 
@@ -2145,6 +2146,22 @@ int dgl_nv10_wanted(void)
     return tnt2.arch == 10 && !(e && atoi(e) == 95);
 }
 
+/* The big tables, made at the first context and kept (dgl_backend.tables): the vertex cache's entries and chains
+ * (392 KB as statics, in every program's image whatever its card). */
+static DGL_COLD int tables(void)
+{
+    void *a, *b;
+    if (vc)
+        return 0;
+    a = calloc(VC_SLOTS, sizeof *vc), b = calloc(VC_HASH, sizeof *vc_head);
+    if (!a || !b) {
+        free(a), free(b);
+        return -1;
+    }
+    vc = a, vc_head = b;
+    return 0;
+}
+
 const dgl_backend dgl_nv10_backend = {
     .name = "nv10",
     .env_exact = env_exact,
@@ -2160,4 +2177,5 @@ const dgl_backend dgl_nv10_backend = {
     .tex_store = tex_store,
     .tex_change = NULL,
     .stats = stats,
+    .tables = tables,
 };

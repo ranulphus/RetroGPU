@@ -1213,6 +1213,11 @@ static void caps(dgl_caps *c)
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
 
+/* tex_sub's rows, converted before the engine takes them (r128_upload copies them into the ring): the heap's, made
+ * with the back end's tables. */
+#define UP_BYTES 65536u
+static uint32_t *up_rows;
+
 /* A rectangle of a single-level texture (GLQuake's lightmaps) written in place once the engine is idle (in PIO
  * mode the chip is never more than its FIFO behind: a short wait); anything else is made again whole at its next
  * use (t->dirty). */
@@ -1228,13 +1233,13 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
      * drained it, ~900 times a second in GLQuake's -mtex: a fifth of the CPU at 640x480). A 16-bit rectangle of an
      * odd number of texels widened by one to whole dwords. */
     {
-        static uint32_t up[16384];
+        uint32_t *const up = up_rows;
         int ux = x, uw = w;
         if (tx->cpp == 2 && (uw * h) & 1) {
             if (ux + uw < l->w) uw++;
             else if (ux > 0) ux--, uw++;
         }
-        if (l->w % 8 == 0 && (long)uw * h * tx->cpp <= (long)sizeof up && ((long)uw * h * tx->cpp & 3) == 0) {
+        if (l->w % 8 == 0 && (long)uw * h * tx->cpp <= (long)UP_BYTES && ((long)uw * h * tx->cpp & 3) == 0) {
             for (j = 0; j < h; j++)
                 put_texels((volatile uint8_t *)up + (long)j * uw * tx->cpp, l->rgba + ((y + j) * l->w + ux) * 4, uw, tx->dt);
             if (r128_upload(tx->lvoff[0], l->w, tx->dt, ux, y, uw, h, up) == 0) {
@@ -1296,6 +1301,15 @@ static void stats(dgl_be_stats *s)
     s->mem_used = dgl_vram_used();
 }
 
+/* The big table, made at the first context and kept (dgl_backend.tables): tex_sub's rows (64 KB as a static, in every
+ * program's image whatever its card). */
+static DGL_COLD int tables(void)
+{
+    if (!up_rows && !(up_rows = malloc(UP_BYTES)))
+        return -1;
+    return 0;
+}
+
 const dgl_backend dgl_r128_backend = {
     .name = "rage",
     .env_exact = env_exact,
@@ -1310,4 +1324,5 @@ const dgl_backend dgl_r128_backend = {
     .tex_reset = tex_reset,
     .tex_change = NULL,
     .stats = stats,
+    .tables = tables,
 };

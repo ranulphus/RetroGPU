@@ -1601,8 +1601,8 @@ static int vpc_next, vp_slot_next = 16, tvp_cur = -1, tconst_of = -1, tnl_on = -
 static float tnl_buf[TNL_STAGE], tvp_last[6];
 static int tvp_rect[4];
 static uint32_t trast_last[6];
-static pir_prog tnl_prog;
-static nv40_vp tnl_vp;
+static pir_prog *tnl_prog;               /* (a program's compile: the heap's, made with the back end's tables, 32 KB) */
+static nv40_vp *tnl_vp;                 /* (8 KB, likewise) */
 static unsigned long tnl_draws_n, tnl_tris_n, tnl_streamed_n;
 static unsigned long tnl_vs_made, tnlp_fetched, tnl_inline_n;   /* (DGL-TNLSTAT: vertex programs compiled and
                                                  * loaded; program draws whose vertices dgl_prog_fetch read one at a
@@ -2255,7 +2255,7 @@ static struct {
     uint32_t off;
     void *shadow;
     int next, live, u16;
-} ic[IC_SLOTS];
+} *ic;                                  /* (IC_SLOTS: the heap's, made with the back end's tables, 44 KB) */
 static int ic_head[IC_HASH], ic_count, ic_on = -1;
 static uint32_t ic_block, ic_used;
 static unsigned long ic_hits, ic_made;
@@ -2582,14 +2582,14 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
             break;
         }
     if (!c) {
-        vp_remap(&tnl_prog, &e->prog);
-        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, 0, &tnl_vp) : nv40_vp_compile(&tnl_prog, 0, &tnl_vp)) != 0 ||
-            (tnl_vp.attrib_en & ~TNL_ATTRS)) {
-            warn_once(11, tnl_vp.error ? tnl_vp.error : "a program reading an input not sent: the CPU's path");
+        vp_remap(tnl_prog, &e->prog);
+        if ((tnt2.arch == 30 ? nv30_vp_compile(tnl_prog, 0, tnl_vp) : nv40_vp_compile(tnl_prog, 0, tnl_vp)) != 0 ||
+            (tnl_vp->attrib_en & ~TNL_ATTRS)) {
+            warn_once(11, tnl_vp->error ? tnl_vp->error : "a program reading an input not sent: the CPU's path");
             cpu_mode();
             return 0;
         }
-        if (vp_slot_next + tnl_vp.n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
+        if (vp_slot_next + tnl_vp->n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
                 vpc[i].ok = 0;                  /* (the slots used again: loads follow the draws in the stream) */
             vp_slot_next = 16;
@@ -2601,14 +2601,14 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vp.n, c->kconst = tnl_vp.kconst;
-        c->nconst = e->table.n, c->attrib_en = tnl_vp.attrib_en, c->result_en = tnl_vp.result_en, c->ok = 1;
-        tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
-        vp_slot_next += tnl_vp.n;
+        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vp->n, c->kconst = tnl_vp->kconst;
+        c->nconst = e->table.n, c->attrib_en = tnl_vp->attrib_en, c->result_en = tnl_vp->result_en, c->ok = 1;
+        tnt2_curie_vp_load(c->slot, tnl_vp->w, tnl_vp->n);
+        vp_slot_next += tnl_vp->n;
         tnl_vs_made++;
         if (tnl_trace)
             DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, inputs %04lx "
-                     "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp.temps, c->nconst,
+                     "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp->temps, c->nconst,
                      (unsigned long)c->attrib_en, (unsigned long)c->result_en);
     }
     ci = (int)(c - vpc);
@@ -2785,17 +2785,17 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             break;
         }
     if (!c) {
-        if (vp_generics(&tnl_prog, src) != 0) {
+        if (vp_generics(tnl_prog, src) != 0) {
             warn_once(12, "a vertex program reading an attribute both as itself and as the generic it aliases: the "
                           "CPU's path");
             return 0;
         }
-        if ((tnt2.arch == 30 ? nv30_vp_compile(&tnl_prog, kbase_of(&tnl_prog), &tnl_vp)
-                             : nv40_vp_compile(&tnl_prog, kbase_of(&tnl_prog), &tnl_vp)) != 0) {
-            warn_once(13, tnl_vp.error ? tnl_vp.error : "a vertex program the card can't run: the CPU's path");
+        if ((tnt2.arch == 30 ? nv30_vp_compile(tnl_prog, kbase_of(tnl_prog), tnl_vp)
+                             : nv40_vp_compile(tnl_prog, kbase_of(tnl_prog), tnl_vp)) != 0) {
+            warn_once(13, tnl_vp->error ? tnl_vp->error : "a vertex program the card can't run: the CPU's path");
             return 0;
         }
-        if (vp_slot_next + tnl_vp.n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
+        if (vp_slot_next + tnl_vp->n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
                 vpc[i].ok = 0;
             vp_slot_next = 16;
@@ -2807,11 +2807,11 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = serial, c->sig = (int)sig, c->slot = vp_slot_next, c->n = tnl_vp.n, c->kconst = tnl_vp.kconst;
-        c->nconst = ntab, c->attrib_en = tnl_vp.attrib_en, c->result_en = tnl_vp.result_en, c->ok = 1;
-        c->kbase = kbase_of(&tnl_prog);
-        tnt2_curie_vp_load(c->slot, tnl_vp.w, tnl_vp.n);
-        vp_slot_next += tnl_vp.n;
+        c->serial = serial, c->sig = (int)sig, c->slot = vp_slot_next, c->n = tnl_vp->n, c->kconst = tnl_vp->kconst;
+        c->nconst = ntab, c->attrib_en = tnl_vp->attrib_en, c->result_en = tnl_vp->result_en, c->ok = 1;
+        c->kbase = kbase_of(tnl_prog);
+        tnt2_curie_vp_load(c->slot, tnl_vp->w, tnl_vp->n);
+        vp_slot_next += tnl_vp->n;
         tnl_vs_made++;
     }
     if (!tnl_now) {
@@ -3742,6 +3742,22 @@ static void stats(dgl_be_stats *s)
 /* The TNT2 device found an NV34: this back end (context.c's backend_for). */
 int dgl_nv30_wanted(void) { return tnt2.arch == 30 || tnt2.arch == 40; }    /* (the NV34; the NV43: docs/nv40.md) */
 
+/* The big tables, made at the first context and kept (dgl_backend.tables): the index cache's entries and the vertex
+ * programs' compile (84 KB as statics, in every program's image whatever its card; the CPU's batch stays static). */
+static DGL_COLD int tables(void)
+{
+    void *a, *b, *c;
+    if (ic)
+        return 0;
+    a = calloc(IC_SLOTS, sizeof *ic), b = calloc(1, sizeof *tnl_prog), c = calloc(1, sizeof *tnl_vp);
+    if (!a || !b || !c) {
+        free(a), free(b), free(c);
+        return -1;
+    }
+    ic = a, tnl_prog = b, tnl_vp = c;
+    return 0;
+}
+
 /* (No env_exact hook: the fixed function's environments become a fragment program each (GL 1.3's by the texture's
  * family, every GL_COMBINE_ARB function and dot3, the scales), so GL_DGL_texture_env_exact answers 1 here: envexact.c) */
 const dgl_backend dgl_nv30_backend = {
@@ -3769,4 +3785,5 @@ const dgl_backend dgl_nv30_backend = {
     .query_end = nv_query_end,
     .query_poll = nv_query_poll,
     .stats = stats,
+    .tables = tables,
 };
