@@ -75,10 +75,12 @@ int virge_stream24_compute(const struct hal_timing *t, uint32_t fb_off, unsigned
    caller; its decoding, CR53 bit 3, turned on here as X.Org's S3VEnableMmio does), device_id 5631h (the ViRGE) or
    8A01h (the ViRGE/DX and /GX). X.Org's S3VWriteMode's order for its 24-bit modes: streams off if a mode had them on
    (S3VDisableSTREAMS); the screen off; CR67 to 24-bit colour without streams; CR43 0, CR65's blank delay 4, the
-   DX's CR90/CR91; SR18's pixel multiplexing and SR15's DCLK/2 off; then virge_mode_set's clock, MISC and CRTC; at a
-   retrace CR67 DCh (streams on), the streams' registers (S3VRestoreSTREAMS's values: the primary stream RGB-24 over
-   the secondary, which is parked off the screen), the 2D engine reset (CR66 bit 1, its mono pattern solid again),
-   the MIU's FIFO (C000h) and time-outs (0, 0808h, 08080810h); the screen on. About 60 ms of waits (X.Org's).
+   DX's CR90/CR91; CR33 bit 5 (BLANK the whole display-inactive time, X.Org's CR33 20h: bench C's DX showed black
+   bars at the top and left without it); SR18's pixel multiplexing and SR15's DCLK/2 off; then virge_mode_set's
+   clock, MISC and CRTC; at a retrace CR67 DCh (streams on), the streams' registers (S3VRestoreSTREAMS's values: the
+   primary stream RGB-24 over the secondary, which is parked off the screen), the 2D engine reset (CR66 bit 1, its
+   mono pattern solid again), the MIU's FIFO (C000h) and time-outs (0, 0808h, 08080810h); the screen on. About 60 ms
+   of waits (X.Org's).
    0, or -1 (no mmio: nothing written). */
 int virge_mode_set24(const struct virge_crtc_set *s, const struct virge_pll *p, const struct virge_stream24 *st,
                      volatile uint8_t *mmio, unsigned device_id);
@@ -92,7 +94,9 @@ int virge_streams_on(void);
 
 /* The streams processor off (X.Org's S3VDisableSTREAMS: at a retrace the FIFO C000h, CR67's streams bits cleared),
    if it is on: before any BIOS mode set over a 24-bit mode ("or we risk locking up the machine": X.Org's
-   S3VWriteMode, which does it before every mode change). The screen shows nothing useful until the next mode. */
+   S3VWriteMode, which does it before every mode change). Then the 24-bit set's other registers as the BIOS's modes
+   have them, which its mode sets may not write: CR33 bit 5 clear, and CR90/CR91 00h except on the first ViRGE
+   (CR2E 31h). The screen shows nothing useful until the next mode. */
 void virge_streams_off(volatile uint8_t *mmio);
 
 #endif

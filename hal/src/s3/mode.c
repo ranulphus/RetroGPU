@@ -235,12 +235,22 @@ int virge_streams_on(void)
     return (cr_r(0x67) & 0x0C) == 0x0C;
 }
 
+/* The streams off, then what virge_mode_set24 changed that a BIOS mode set may not put back, as the BIOS's modes have
+   it (bench C's DX, 2026-12-17): CR33 bit 5 clear (CR33 00h in all its modes, which write it), and on all but the
+   first ViRGE the line fetch CR90/CR91 00h (as after the BIOS's start; its mode sets leave them: a 24-bit mode's 80h
+   F0h were still there under its 800x600x32). The first ViRGE (5631h: CR2E, its PCI ID's low byte, 31h) never had
+   them written. */
 void virge_streams_off(volatile uint8_t *mmio)
 {
     if (!mmio || !virge_streams_on())
         return;
     cr_w(0x53, (uint8_t)(cr_r(0x53) | 0x08));   /* (new MMIO: the FIFO's register) */
     streams_off(mmio);
+    cr_w(0x33, (uint8_t)(cr_r(0x33) & ~0x20));
+    if (cr_r(VIRGE_CR_CHIP_ID_LO) != 0x31) {
+        cr_w(0x90, 0x00);
+        cr_w(0x91, 0x00);
+    }
 }
 
 void virge_stream24_start(volatile uint8_t *mmio, uint32_t byte_off)
@@ -296,6 +306,10 @@ int virge_mode_set24(const struct virge_crtc_set *s, const struct virge_pll *p, 
         cr_w(0x90, st->cr90);
         cr_w(0x91, st->cr91);
     }
+    /* CR33 bit 5: BLANK for the whole display-inactive time, not CR02/CR03's and CR15/CR16's (X.Org writes CR33 20h
+       in every mode). Without it bench C's DX (2026-12-17) showed black bars over the picture's top and left, and
+       monitors took up to a minute to lock; with it, the whole picture and a lock in under a second. */
+    cr_w(0x33, (uint8_t)(cr_r(0x33) | 0x20));
     sr_w(0x18, (uint8_t)(sr_r(0x18) & ~0x80));  /* (no pixel multiplexing: an 8-bit mode's past 80 MHz) */
     sr_w(0x15, (uint8_t)(sr_r(0x15) & ~0x10));  /* (nor its DCLK / 2) */
     timing_write(s, p);

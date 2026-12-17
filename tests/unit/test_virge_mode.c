@@ -4,8 +4,9 @@
  * scan, the monitor's line rate), the limits; the DCLK PLL against 86Box's decoding of SR12/SR13; the writes to a
  * card of registers. 24 bits (packed, the streams processor's): DMT's 640x480 and 800x600 at 60 Hz worked by hand
  * (800x600's CRTC VGA's usual 7F 63 63 83 69 19 72 F0, CR09 60h, CR10 59h), the stream's registers, and the 24-bit
- * set's writes to a card of registers with its new MMIO; the 8 and 16-bit paths' writes, a CRC of them over 2,768
- * cases, as they were before 24 bits came. */
+ * set's writes to a card of registers with its new MMIO (CR33 bit 5 among them), and what the streams' going off puts
+ * back (CR33, CR90/CR91); the 8 and 16-bit paths' writes, a CRC of them over 2,768 cases, as they were before 24 bits
+ * came. */
 #include "unit.h"
 #include "s3/mode.h"
 #include "s3/regs_virge.h"
@@ -21,6 +22,7 @@ static unsigned port_writes;
 static uint8_t cr67_log[16], cr66_log[16];
 static unsigned n67, n66;
 static uint32_t mm_at_dc;                       /* the primary stream's control when CR67 DCh was written */
+static int cr33_at_dc = -1;                     /* CR33 then */
 static uint32_t mm[0x10000 / 4];                /* the new MMIO window */
 
 static void feed(const void *p, size_t n)
@@ -52,7 +54,7 @@ void sys_outb(uint16_t port, uint8_t v)
         if (n67 < sizeof cr67_log)
             cr67_log[n67++] = v;
         if (v == 0xDC)
-            mm_at_dc = mmr(VIRGE_PS_CTRL);
+            mm_at_dc = mmr(VIRGE_PS_CTRL), cr33_at_dc = cr[0x33];
     }
     if (port == 0x3D5 && ci == 0x66 && n66 < sizeof cr66_log)
         cr66_log[n66++] = v;
@@ -325,7 +327,8 @@ static void test_800_24(void)
 }
 
 /* The 24-bit set on a card of registers: over a 32-bit BIOS mode (CR67 D0h, the engine on, a stray pixel
-   multiplexing), then again over itself (the streams on: off first); the DX's line fetch, the first ViRGE's none. */
+   multiplexing), then again over itself (the streams on: off first); the DX's line fetch, the first ViRGE's none;
+   CR33 bit 5 set (its other bits kept) before the streams go on. The chip ID (CR2D/CR2E) device_id's. */
 static void set24_on(unsigned device_id, uint8_t cr67_before)
 {
     struct hal_timing t = T(25175, 640, 16, 96, 48, 480, 10, 2, 33, 0);
@@ -339,11 +342,12 @@ static void set24_on(unsigned device_id, uint8_t cr67_before)
     memset(cr, 0, sizeof cr), memset(sr, 0, sizeof sr), memset(mm, 0, sizeof mm);
     cr[0x11] = 0x80, cr[0x14] = 0x40, cr[0x17] = 0xE3, cr[0x51] = 0x81, cr[0x5E] = 0x80;
     cr[0x67] = cr67_before, cr[0x66] = 0x09, cr[0x3A] = 0x15, cr[0x53] = 0x00, cr[0x43] = 0x84, cr[0x65] = 0xC7;
-    cr[0x90] = 0x55, cr[0x91] = 0x66;
+    cr[0x90] = 0x55, cr[0x91] = 0x66, cr[0x33] = 0x02;
+    cr[0x2D] = (uint8_t)(device_id >> 8), cr[0x2E] = (uint8_t)device_id;
     sr[0x01] = 0x01, sr[0x15] = 0x93, sr[0x18] = 0x80;
     mm[VIRGE_SUBSYS_STAT / 4] = 0x3000;        /* (the engine idle, its FIFO empty) */
     n67 = n66 = 0;
-    mm_at_dc = 0xFFFFFFFFu;
+    mm_at_dc = 0xFFFFFFFFu, cr33_at_dc = -1;
     CHECK_EQ(virge_mode_set24(&s, &p, &st, (volatile uint8_t *)mm, device_id), 0);
     /* CR67: (streams off first, if on), 50h, D0h (no streams) before the timing, then 50h, DCh */
     i = (cr67_before & 0x0C) == 0x0C;
@@ -374,6 +378,8 @@ static void set24_on(unsigned device_id, uint8_t cr67_before)
     CHECK_EQ(cr[0x65], 0xE7);                   /* (C7h's blank delay, bits 5-3, 4) */
     CHECK_EQ(cr[0x90], device_id == 0x5631 ? 0x55 : 0x80);
     CHECK_EQ(cr[0x91], device_id == 0x5631 ? 0x66 : 0xF0);
+    CHECK_EQ(cr[0x33], 0x22);                   /* (bit 5: BLANK the whole display-inactive time; bit 1 kept) */
+    CHECK_EQ(cr33_at_dc, 0x22);                 /* (before the streams went on) */
     CHECK_EQ(sr[0x18] & 0x80, 0);
     CHECK_EQ(sr[0x15] & 0x30, 0);               /* (no DCLK / 2; the clock's load pulse down again) */
     CHECK_EQ(sr[0x15] & 0x80, 0x80);            /* (the BIOS's own bits kept) */
@@ -409,24 +415,39 @@ static void set24_on(unsigned device_id, uint8_t cr67_before)
     CHECK_EQ(mmr(VIRGE_BLT_STRIDE), 1920u << 16 | 1920u);
 }
 
+/* The streams off after a 24-bit set: the FIFO C000h, CR67's streams bits clear, CR33 bit 5 clear again (its other
+   bits kept), CR90/CR91 00h on the DX (the BIOS's: its mode sets don't write them) and untouched on the first ViRGE. */
+static void off_after(unsigned device_id)
+{
+    mm[VIRGE_FIFO_CTRL / 4] = 0;
+    virge_streams_off((volatile uint8_t *)mm);
+    CHECK_EQ(virge_streams_on(), 0);
+    CHECK_EQ(cr[0x67], 0xD0);
+    CHECK_EQ(mmr(VIRGE_FIFO_CTRL), 0xC000);
+    CHECK_EQ(cr[0x33], 0x02);
+    CHECK_EQ(cr[0x90], device_id == 0x5631 ? 0x55 : 0x00);
+    CHECK_EQ(cr[0x91], device_id == 0x5631 ? 0x66 : 0x00);
+}
+
 static void test_set24(void)
 {
     unsigned before;
     set24_on(0x8A01, 0xD0);                     /* (over a 32-bit BIOS mode) */
     set24_on(0x8A01, 0x50);                     /* (over a 16-bit one) */
     set24_on(0x8A01, 0xDC);                     /* (over one with streams on: off first) */
+    off_after(0x8A01);
     set24_on(0x5631, 0xD0);                     /* (the first ViRGE: no CR90/CR91) */
     CHECK_EQ(virge_streams_on(), 1);
     virge_stream24_start((volatile uint8_t *)mm, 0x12345);
     CHECK_EQ(mmr(VIRGE_PS_FBADDR0), 0x12340);   /* (8-byte aligned) */
+    off_after(0x5631);
     mm[VIRGE_FIFO_CTRL / 4] = 0;
-    virge_streams_off((volatile uint8_t *)mm);
-    CHECK_EQ(virge_streams_on(), 0);
-    CHECK_EQ(cr[0x67], 0xD0);
-    CHECK_EQ(mmr(VIRGE_FIFO_CTRL), 0xC000);
-    mm[VIRGE_FIFO_CTRL / 4] = 0;
+    cr[0x33] = 0x20, cr[0x90] = 0x80, cr[0x91] = 0xF0, cr[0x2E] = 0x01;
     virge_streams_off((volatile uint8_t *)mm);  /* (off already: nothing) */
     CHECK_EQ(mmr(VIRGE_FIFO_CTRL), 0);
+    CHECK_EQ(cr[0x33], 0x20);
+    CHECK_EQ(cr[0x90], 0x80);
+    CHECK_EQ(cr[0x91], 0xF0);
     crc_on = 1, before = port_writes;
     CHECK_EQ(virge_mode_set24(NULL, NULL, NULL, NULL, 0x8A01), -1);
     CHECK_EQ(port_writes, before);              /* (no MMIO: nothing written) */
