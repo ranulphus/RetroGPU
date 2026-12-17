@@ -309,6 +309,10 @@ static MGA_COLD int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t t
     TRACE(MGA_COLD_STR("agp: the bus base, the table (physical)"), agp_bus_base, tbl_phys);
     if (agp_on(&agp_st, &agp_md, &why) != 0) {
         agp_gart_off(&agp_st);
+        RADEON_SAY(MGA_COLD_STR("DGL-RADEON agp commands: written %08lx/%08lx, read back %08lx/%08lx, found %08lx/%08lx "
+                                "(the bridge's, the card's)"), (unsigned long)agp_md.bridge_cmd,
+                   (unsigned long)agp_md.card_cmd, (unsigned long)agp_st.bridge_cmd_read,
+                   (unsigned long)agp_st.card_cmd_read, (unsigned long)agp_st.bridge_cmd0, (unsigned long)agp_st.card_cmd0);
         return agp_fail(agp, why);
     }
     agp_gart_flush(&agp_st);

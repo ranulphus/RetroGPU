@@ -264,17 +264,24 @@ int agp_on(agp_state *s, const agp_mode *m, const char **why)
         return -1;
     }
     mga_pci_write32(BR, s->b.cap + 8, m->bridge_cmd);
-    if ((mga_pci_read32(BR, s->b.cap + 8) & 0x31Fu) != (m->bridge_cmd & 0x31Fu)) {
+    s->bridge_cmd_read = mga_pci_read32(BR, s->b.cap + 8);
+    if ((s->bridge_cmd_read & 0x31Fu) != (m->bridge_cmd & 0x31Fu)) {
         mga_pci_write32(BR, s->b.cap + 8, s->bridge_cmd0);
         *why = "the bridge's AGP command refused (GLOS lends it to the full-screen machine with the card or the "
                "system VM's program, one at a time)";
         return -1;
     }
     mga_pci_write32(s->cbus, s->cdev, s->cfn, s->ccap + 8, m->card_cmd);
-    if ((mga_pci_read32(s->cbus, s->cdev, s->cfn, s->ccap + 8) & 0x31Fu) != (m->card_cmd & 0x31Fu)) {
+    s->card_cmd_read = mga_pci_read32(s->cbus, s->cdev, s->cfn, s->ccap + 8);
+    if ((s->card_cmd_read & 0x31Fu) != (m->card_cmd & 0x31Fu)) {
         mga_pci_write32(s->cbus, s->cdev, s->cfn, s->ccap + 8, s->card_cmd0);
         mga_pci_write32(BR, s->b.cap + 8, s->bridge_cmd0);
-        *why = "the card's AGP command didn't take";
+        /* (t42pro's RV350, 2026-12-17: its sideband enable stays set whatever is written, 1f000101 read back as
+         * 1f000301; the 855PM takes PIPE# or sideband, not both, so AGP there is sideband's or nothing) */
+        *why = ((s->card_cmd_read ^ m->card_cmd) & 0x31Fu) == AGP_SBA && !m->sba
+             ? "the card's sideband enable stays on (a bridge takes PIPE# or sideband, not both): AGP there only with "
+               "sideband (DGL_RADEON_AGP_SBA=1)"
+             : "the card's AGP command didn't take";
         return -1;
     }
     s->agp_on = 1;

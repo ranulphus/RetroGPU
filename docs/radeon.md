@@ -1624,3 +1624,34 @@ Each in C:\GLOS\DGL (run.py's area), the laptop on mains power, the owner told b
   bridge ignores AGP operations, but the registers stay until the next run puts back what it found (that run's "found").
 - **APSIZE after plug-and-play**: the datasheet expects the BIOS to set it; shrinking it is FreeBSD's way, and the base
   is checked unmoved, but nothing else on t42pro reads the aperture's size meanwhile (GLOS doesn't).
+
+### On t42pro (2026-12-17, 22:20-22:45; system VM and machines, GLOS main 4d0d9464 + K3/K4, API 2.35)
+
+Results in ~/bench-archive/t42pro/agp-20261217 (each job's serial.log, `glos pci`, GLOS's log after).
+
+- **The bridge** (`glos pci`, AGPPROBE, the same in the system VM and in a machine): 0:0.0 **8086:3340 rev 03** (the
+  855PM), subsystem 1014:0529, PCICMD 0106 (SERR enabled globally), capabilities E4h (09) then A0h (AGP 2.0);
+  AGPSTAT 1F000217, **AGPCMD 00000001** (1x chosen by the BIOS, AGP off); APBASE D0000008 with **APSIZE 00: a 256 MB
+  aperture at D0000000-DFFFFFFF**, ATTBASE 0, AGPCTRL 0 (GTLB off), AGPM 00 (aperture off), AMTT 20, LPTT 10; TOM 8000
+  (2 GB), MCHCFG 0605, ERRSTS 0000, **ERRCMD 0000** (no SERR for any AGP error: the direct way allowed). 0:1.0 8086:3341,
+  memory window C0100000-C01FFFFF, prefetchable E0000000-E7FFFFFF. The card: status 4F000217, **command 00000200** (AGP
+  off, sideband enable set), MMIO mirror the same; AGP_BASE 0, AGP_BASE_2 0, AGP_CNTL 0, MC_AGP_LOCATION 27FF2000.
+- **PCI baseline** (DTRI3 speed=1, system VM): registers 11,028, the ring a packet a dword 325,728, the ring
+  3D_DRAW_IMMD_2 493,291 triangles a second (in a machine: 18,661 / 323,693 / 490,990).
+- **Every AGP attempt refused at the card's command**, the same in the system VM and in a machine, `direct` and `gart`:
+  `written 00000101/1f000101, read back 00000101/1f000301`. **The RV350's sideband enable (bit 9) stays set whatever
+  is written** (rate, enable and the request depth take). The 855PM takes PIPE# or sideband, not both (datasheet 1.6),
+  so on this laptop AGP is sideband's or nothing; Linux's, FreeBSD's and X.org's AGP code would all have chosen
+  sideband here (bridge, card and requested mode all have it). Sideband waits for the owner's word, so nothing was
+  measured by AGP. Each refusal put everything back and ran the AIC's way (494,291 and 494,535 IMMD_2 after the
+  refusal: the same as without), said by `DGL-WARN DGL-RADEON agp (...) not used` and a `DGL-RADEON agp commands` line;
+  the message now names the stuck sideband bit.
+- **What did run on silicon, put back exactly:** the GART's set-up (system VM, `agp=1`): the 256 MB aperture made 4 MB
+  at D0000000 with its base unmoved, ATTBASE the table at 00020000, the GTLB and APEN on, then all four registers and
+  APSIZE back; the block made write-combining by DRAW CACHE (system VM: `GLOS-MTRR set lin=20000 bytes=20000 type=1`,
+  then type 6; a machine: `GLOS-NDM wc on/off ... by=pat`); GLOS's lending (`GLOS-AGP system-vm on bridge=00000101
+  was=00000001 card-was=00000200` and `off`; in a machine `GLOS-NDOS agp ... bridge=00000101`, then `00000001`); a
+  machine's GART write refused (`GLOS-NDOS pci-write refused ... reg=b0`) and the `gart` way's refusal naming
+  `direct`. The final AGPPROBE matched the first on every bridge, AGP-bridge and card register (ERRSTS still 0000).
+- **Next, with the owner's word:** `DGL_RADEON_AGP_SBA=1` (or DTRI3's `sba=1`) at 1x, the bridge and the card both
+  sideband (host-tested on a model of this card), then the steps above from 3 on.

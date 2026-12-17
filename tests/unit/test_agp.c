@@ -18,7 +18,7 @@
 enum { W_ALL, W_MACHINE, W_NONE };      /* (GLOS's ways: the system VM's, a full-screen machine's, not lent) */
 static uint8_t host[256], card[256], br1[256];
 static uint32_t apbase_latch;           /* (APBASE's bits as written: those APSIZE hard-wires read 0) */
-static int ways, writes, log_n;
+static int ways, writes, log_n, sba_stuck;     /* (sba_stuck: the card's bit 9 read-only 1, as t42pro's) */
 static struct { int bus, dev, reg; uint32_t v; } wlog[64];
 
 static uint32_t get(const uint8_t *c, int r) { return (uint32_t)c[r] | (uint32_t)c[r + 1] << 8 | (uint32_t)c[r + 2] << 16 | (uint32_t)c[r + 3] << 24; }
@@ -70,7 +70,7 @@ void mga_pci_write32(int bus, int dev, int fn, int reg, uint32_t v)
             CHECK(!"a write to another of the card's registers");
             return;
         }
-        mask = 0xFF00031Fu;
+        mask = sba_stuck ? 0xFF00011Fu : 0xFF00031Fu;
     } else {
         CHECK(!"a write to the AGP bridge");
         return;
@@ -103,7 +103,7 @@ static void reset(int w)
     put(card, 0x58, 0x00200002u);
     put(card, 0x5C, 0x4F000217u);
     put(card, 0x60, 0x00000200u);
-    ways = w, writes = 0, log_n = 0;
+    ways = w, writes = 0, log_n = 0, sba_stuck = 0;
 }
 
 static int same_as(const uint8_t *h, uint32_t latch, const uint8_t *c)
@@ -322,6 +322,25 @@ static void commands(void)
     CHECK(why && strstr(why, "refused"));
     CHECK(same_as(h0, l0, c0));
     CHECK_EQ(s.agp_on, 0);
+
+    /* t42pro's card (2026-12-17): its sideband enable stays set whatever is written. Without sideband asked: refused,
+     * naming it, both commands as found; with it asked, on (both ends sideband) */
+    reset(W_ALL);
+    sba_stuck = 1;
+    memcpy(h0, host, sizeof h0), memcpy(c0, card, sizeof c0), l0 = apbase_latch;
+    agp_begin(&s, 1, 0, 0, &why);
+    agp_choose(&s.b, get(card, 0x5C), get(card, 0), get(card, 0x2C), 0, 0, &m);
+    why = NULL;
+    CHECK_EQ(agp_on(&s, &m, &why), -1);
+    CHECK(why && strstr(why, "sideband"));
+    CHECK_EQ(s.card_cmd_read, 0x1F000301u);
+    CHECK(same_as(h0, l0, c0));
+    agp_choose(&s.b, get(card, 0x5C), get(card, 0), get(card, 0x2C), 0, 1, &m);
+    CHECK_EQ(agp_on(&s, &m, &why), 0);
+    CHECK_EQ(get(host, 0xA8), 0x00000301u);
+    agp_off(&s);
+    CHECK(same_as(h0, l0, c0));
+    sba_stuck = 0;
 
     /* On already at the bridge (the BIOS's, another program's): refused before any write */
     reset(W_ALL);

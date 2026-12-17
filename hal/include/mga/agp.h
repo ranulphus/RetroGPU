@@ -91,6 +91,7 @@ typedef struct {
     int cbus, cdev, cfn;                /* the card */
     uint8_t ccap;                       /* its AGP capability */
     uint32_t bridge_cmd0, card_cmd0;    /* the commands as found */
+    uint32_t bridge_cmd_read, card_cmd_read;    /* ... and as read back after agp_on's writes (a refusal's why) */
     int agp_on;
     uint32_t apbase0, attbase0, agpctrl0, apsize_dw0, agpm_dw0;     /* the GART's registers as found (the dwords
                                                                        holding APSIZE and AGPM) */
