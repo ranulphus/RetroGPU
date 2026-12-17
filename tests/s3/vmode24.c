@@ -2,7 +2,7 @@
  * choice, 2026-12-17: true colour drawn by the 2D engine, whose formats are 8, 16 and 24 bits), set without the BIOS
  * over a BIOS mode of another depth (the BIOS has no 24-bit mode), the screen drawn by the engine at 24 bits.
  *
- *   VMODE24 [base=32|16|8] [size=640|800] [hold=SECS]
+ *   VMODE24 [base=32|16|8] [size=640|800] [hold=SECS] [ruler=1]
  *
  * For 640x480 and 800x600 at 60 Hz (VESA DMT; size= one of them): the BIOS's mode of that size at base bits (32 by
  * default: the DAC's path the 24-bit mode's), the 24-bit mode over it (virge_crtc_compute, virge_pll_compute,
@@ -14,12 +14,16 @@
  * and compared with the model pixel for pixel, and saved (V24-<W>A.PPM). Then a second picture in the memory after the
  * screen (the bars in the other order, a yellow border, the ramps right to left) is shown by the stream's display
  * start (virge_stream24_start), checked and saved the same (V24-<W>B.PPM), and the first shown again. hold= keeps each
- * picture on the screen that long first, for someone watching a real card. The streams off (virge_streams_off) before
- * each BIOS mode set, text mode at the end.
+ * picture on the screen that long first, for someone watching a real card; ruler=1 adds frames a pixel wide inside
+ * the border (inset 2 red, 4 green, 8 blue, 16 magenta, 32 cyan: the first seen at an edge tells how much of the
+ * picture a monitor hides there). The streams off (virge_streams_off) after each size and its registers checked as
+ * the BIOS's modes have them, text mode at the end.
  *
- * HX-TEST lines: map, base-W, mode-W, draw-W (the memory), screen-W, start-W, back-W (the monitor; Loop A only).
- * VMODE24-REG: the registers after the BIOS's mode and after the 24-bit set; VMODE24-SET: the timing and the clock;
- * VMODE24-SEE: what the screen should show. */
+ * HX-TEST lines: map, base-W, mode-W, draw-W (the memory), screen-W, start-W, back-W (the monitor; Loop A only),
+ * off-W. VMODE24-REG and VMODE24-CRTC: the registers after the BIOS's mode and after the 24-bit set (CRTC: every
+ * timing register, CR00-18h, and S3's beside them); VMODE24-SET: the timing and the clock; VMODE24-TIME: the ms since
+ * the start at each step (the BIOS's set, the 24-bit set, drawn, read back); VMODE24-SEE: what the screen should
+ * show. */
 #include "hx.h"
 #include "sw2d.h"
 #include "s3/virge.h"
@@ -57,6 +61,24 @@ static void regs(const char *when)
            (unsigned long)mm_r(VIRGE_BLEND_CTRL), (unsigned long)mm_r(VIRGE_FIFO_CTRL),
            (unsigned long)mm_r(VIRGE_MIU_CTRL), (unsigned long)mm_r(VIRGE_STREAMS_TMO),
            (unsigned long)mm_r(VIRGE_MISC_TMO));
+    {   /* every timing register, the BIOS's mode against ours (bench C's black bars, 2026-12-17, were read here) */
+        char line[400];
+        int i, n = sprintf(line, "VMODE24-CRTC %s", when);
+        for (i = 0; i <= 0x18; i++)
+            n += sprintf(line + n, " %02x=%02x", i, cr_r((uint8_t)i));
+        sprintf(line + n, " 33=%02x 34=%02x 3b=%02x 3c=%02x 42=%02x 5d=%02x 5e=%02x 65=%02x 6d=%02x 86=%02x misc=%02x",
+                cr_r(0x33), cr_r(0x34), cr_r(0x3B), cr_r(0x3C), cr_r(0x42), cr_r(0x5D), cr_r(0x5E), cr_r(0x65),
+                cr_r(0x6D), cr_r(0x86), sys_inb(0x3CC));
+        hx_log("%s", line);
+    }
+}
+
+static int ruler;                       /* ruler=1: frames inside the border, to measure what a monitor hides */
+static uint32_t t_start;
+
+static void stamp(const char *what)     /* where the time goes before a picture shows */
+{
+    hx_log("VMODE24-TIME %s %lu ms", what, (unsigned long)((sys_time_us() - t_start) / 1000u));
 }
 
 /* ---- the pictures: each operation through the engine and into the model */
@@ -113,6 +135,18 @@ static void picture(int which)
     fill(0, H - 1, W, 1, edge);
     fill(0, 0, 1, H, edge);
     fill(W - 1, 0, 1, H, edge);
+    if (ruler) {                                /* (frames a pixel wide, inset 2 red, 4 green, 8 blue, 16 magenta,
+                                                   32 cyan: the first one seen at an edge tells what is hidden) */
+        static const int inset[5] = { 2, 4, 8, 16, 32 };
+        static const uint32_t rgb[5] = { 0xFF0000, 0x00FF00, 0x0000FF, 0xFF00FF, 0x00FFFF };
+        for (i = 0; i < 5; i++) {
+            int k = inset[i];
+            fill(k, k, W - 2 * k, 1, rgb[i]);
+            fill(k, H - 1 - k, W - 2 * k, 1, rgb[i]);
+            fill(k, k, 1, H - 2 * k, rgb[i]);
+            fill(W - 1 - k, k, 1, H - 2 * k, rgb[i]);
+        }
+    }
 }
 
 /* The card's memory against the model: 1, or 0 with the first difference said. */
@@ -199,12 +233,13 @@ static void size_case(int w, int h)
     int r;
     W = w, H = h, stride = w * 3;
     sprintf(n, "base-%d", w);
-    virge_streams_off(virge.mmio);              /* (before the BIOS's mode set, if a 24-bit mode was on) */
+    virge_streams_off(virge.mmio);              /* (before the BIOS's mode set, if a 24-bit mode is still on) */
     if (virge_find_mode(w, h, base_bpp, &m) < 0 || virge_set_mode(&m) < 0) {
         hx_test(n, 0, "no %dx%dx%d BIOS mode", w, h, base_bpp);
         return;
     }
     hx_test(n, 1, "BIOS mode %03x (%dx%dx%d, pitch %u)", m.mode, w, h, base_bpp, m.pitch_bytes);
+    stamp("bios-set");
     regs("bios");
     sprintf(n, "mode-%d", w);
     r = hal_timing_dmt((unsigned)w, (unsigned)h, 60, 0, &t);
@@ -221,20 +256,25 @@ static void size_case(int w, int h)
     hx_log("VMODE24-SET %dx%dx24 pclk=%lu dclk=%lu m=%u n=%u r=%u got=%lu stride=%lu size=%08lx cr90=%02x cr91=%02x",
            w, h, (unsigned long)t.pclk_khz, (unsigned long)s.dclk_khz, p.m, p.n, p.r, (unsigned long)p.khz,
            (unsigned long)st.stride, (unsigned long)st.size, st.cr90, st.cr91);
+    stamp("set24-start");
     r = virge_mode_set24(&s, &p, &st, virge.mmio, virge.device_id);
+    stamp("set24-done");
     virge_mode_bpp = 24;
     regs("own24");
-    hx_test(n, r == 0 && virge_streams_on() && (cr_r(0x67) == 0xDC) && mm_r(VIRGE_PS_STRIDE) == (uint32_t)stride,
-            "own %dx%dx24 over mode %03x: cr67=%02x stride=%lu", w, h, m.mode, cr_r(0x67),
+    hx_test(n, r == 0 && virge_streams_on() && (cr_r(0x67) == 0xDC) && (cr_r(0x33) & 0x20)
+                   && mm_r(VIRGE_PS_STRIDE) == (uint32_t)stride,
+            "own %dx%dx24 over mode %03x: cr67=%02x cr33=%02x stride=%lu", w, h, m.mode, cr_r(0x67), cr_r(0x33),
             (unsigned long)mm_r(VIRGE_PS_STRIDE));
 
     at = 0;
     picture(0);
+    stamp("drawn");
     sprintf(n, "draw-%d", w), why[0] = 0;
     if (virge_sync(2000000) < 0)
         hx_test(n, 0, "the engine never went idle");
     else
         hx_test(n, memory_same(0, why), "%s", why[0] ? why : "the card's memory the model's");
+    stamp("read-back");
     hx_log("VMODE24-SEE %dx%d: a white border, a grey centre cross; bars white yellow cyan green magenta red blue "
            "black (left to right) over the top two thirds; ramps red, green, blue, grey below, dark at the left", w, h);
     hold("first");
@@ -268,12 +308,20 @@ static void size_case(int w, int h)
     sprintf(n, "back-%d", w), why[0] = 0;
     if ((r = screen_same(0, "", why)) >= 0)   /* (no shot: the first's) */
         hx_test(n, r, "start=0: %s", why);
+
+    /* The streams off (as before a BIOS mode set): CR33 bit 5 clear again, the DX's line fetch 00h. */
+    virge_streams_off(virge.mmio);
+    sprintf(n, "off-%d", w);
+    hx_test(n, !virge_streams_on() && !(cr_r(0x33) & 0x20)
+                   && (virge.device_id == 0x5631 || (cr_r(0x90) == 0 && cr_r(0x91) == 0)),
+            "streams off: cr67=%02x cr33=%02x cr90=%02x cr91=%02x", cr_r(0x67), cr_r(0x33), cr_r(0x90), cr_r(0x91));
 }
 
 int main(int argc, char **argv)
 {
     int i, size = 0;
     hx_init(1, argv, "vmode24");                /* (its own arguments only) */
+    t_start = sys_time_us();
     for (i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "base=", 5))
             base_bpp = atoi(argv[i] + 5);
@@ -281,7 +329,12 @@ int main(int argc, char **argv)
             size = atoi(argv[i] + 5);
         else if (!strncmp(argv[i], "hold=", 5))
             hold_s = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "ruler=", 6))
+            ruler = atoi(argv[i] + 6);
     }
+    if (ruler)
+        hx_log("VMODE24-SEE ruler: frames a pixel wide inset 2 red, 4 green, 8 blue, 16 magenta, 32 cyan inside the "
+               "border (inset 0); at each edge say the first one seen");
     if (base_bpp != 8 && base_bpp != 16 && base_bpp != 32)
         base_bpp = 32;
     if (virge_find() < 0 || virge_map() < 0) {
