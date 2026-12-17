@@ -129,6 +129,17 @@ static int r5n, r5tex;
 
 static void prog_begin(void) { r5n = r5tex = 0; }
 static void fprog_finish(int n, int pixsize);
+/* What the chip has of r300_layout_vec's and r300_fprog's, so that a validation that changes neither sends neither
+ * again, its wait for the engine alone (the r300 back end's full validate sent both each time: about 81 register
+ * writes in Fifth Wheel's gloss on t42pro's RV350, 2026-12-16, 47 of them these two's with one unit: the layout's 34
+ * and the program's 13): lay_sent the layout's nvec (-1: another layout written since); fp_sent 1 while
+ * the unit's program and TX_ENABLE are r300_fprog's last, made of fp_n stages fp_st (their fields that make it), the
+ * layout's fog fp_fog and the fog's mode fp_fogm. Every other function here that writes them forgets (lay_forget,
+ * fp_forget). */
+static int lay_sent = -1, fp_sent, fp_n, fp_fog, fp_fogm;
+static r300_stage fp_st[2];
+static void lay_forget(void) { lay_sent = -1; }
+static void fp_forget(void) { fp_sent = 0; }
 static int w_fmt;                           /* (D8: US_W_FMT as a program left it: the depth from the program) */
 static int face_cw = 1;                     /* (D9: SU_CULL_MODE's FACE as last written; -1 unknown) */
 
@@ -152,6 +163,7 @@ static uint32_t vap_fpus(void) { return R500 ? 5u : 2u; }
 
 void r300_3d_init(void)
 {
+    lay_forget(), fp_forget();
     if (R500)                                           /* (every pipe's bit: Linux's r420_pipes_init, X.org's) */
         out(R500_SU_REG_DEST, (1u << radeon_r300_pipes()) - 1u);
     else if (radeon.flags & RADEON_R420)                /* (every pipe takes the state that follows) */
@@ -320,6 +332,7 @@ static void tri0_target(uint32_t off, int pitch_bytes, int w, int h)
  * the colour buffer and its scissors, no blending. */
 void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
 {
+    lay_forget(), fp_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_2D_IDLECLEAN | RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
@@ -552,6 +565,7 @@ void r300_color_mask(int on)
  * the channels in place), linear (no tiles), the pitch through TXPITCH_EN, wrapped, its cache invalidated. */
 void r300_tex0(uint32_t off, int w, int h, int pitch_px, int linear)
 {
+    lay_forget(), fp_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_INVALTAGS, 0);
     out(R300_TX_FILTER0_0, (0u << R300_TX_ID_SHIFT) | R300_TX_CLAMP_S(R300_TX_CLAMP_WRAP) |
@@ -602,6 +616,10 @@ void r300_layout_vec(int nvec)
     uint32_t cntl[5] = { 0, 0, 0, 0, 0 }, ext[5] = { 0, 0, 0, 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
     TR('L', nvec, 0, 4 * ns);
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
+    if (nvec == lay_sent) {                     /* (the chip has it: the wait alone, as before) */
+        lay_floats = 4 * ns;
+        return;
+    }
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
     out(R300_VAP_PSC_SGN_NORM_CNTL, 0xAAAAAAAAu);
@@ -637,6 +655,7 @@ void r300_layout_vec(int nvec)
     for (k = 0; k < ns - 1; k++)
         rs_route(k);
     lay_floats = 4 * ns;
+    lay_sent = nvec;
 }
 
 void r300_layout_fog(int n, int fog)
@@ -654,6 +673,7 @@ void r300_tcl_load(int base, const uint32_t *w, int n)
 {
     int i;
     TR('P', base, n, 0);
+    lay_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(base));
@@ -683,6 +703,7 @@ void r300_tcl_on(int base, int n, int nconst, int ni, int nout, const float scal
     int k;
     uint32_t cntl[5] = { 0, 0, 0, 0, 0 }, ext[5] = { 0, 0, 0, 0, 0 }, fmt1 = 0, in1 = R300_INPUT_CNTL_POS;
     TR('T', base, n, (uint32_t)ni | (uint32_t)nout << 8);
+    lay_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     out(R300_VAP_PVS_VTX_TIMEOUT_REG, 0xFFFFu);
@@ -768,6 +789,7 @@ void r300_tcl_streams(int n, const uint32_t *type, const uint32_t *swz)
     uint32_t cntl[5] = { 0, 0, 0, 0, 0 }, ext[5] = { 0, 0, 0, 0, 0 };
     int k;
     TR('s', n, type[0], swz[0]);
+    lay_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
     if (n > 9)                                          /* (D7: up to nine, as r300_tcl_on) */
@@ -1178,6 +1200,7 @@ static void alu(uint32_t rgb_src, uint32_t rgb_sel, uint32_t a_src, uint32_t a_s
 void r300_fprog_env(int n, const int *env)
 {
     int u;
+    fp_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_ENABLE, (1u << n) - 1u);
     prog_begin();
@@ -1582,6 +1605,7 @@ static void fprog_finish(int n, int pixsize)
 void r300_fprog_load(const r300_fp *f)
 {
     int i;
+    fp_forget();
     TR('P', (uint32_t)f->nalu, (uint32_t)f->ntex, f->config);
     if (R500) {
         /* (the R500: r300fp.c's words translated as the fixed function's are (r500_from_r300), each node's texture
@@ -1641,6 +1665,7 @@ void r300_fprog_load(const r300_fp *f)
 /* The texture units the program reads (bit u: unit u; r300_unit_* set each) */
 void r300_tx_enable(uint32_t mask)
 {
+    fp_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_INVALTAGS, 0);
     out(R300_TX_ENABLE, mask);
@@ -1732,12 +1757,38 @@ static void cmp_unit(const r300_stage *s, int c, int d, int r, int t)
     }
 }
 
+/* (fp_sent) Whether two stages make the same program: the fields r300_fprog reads (a combine's only for one) */
+static int stage_same(const r300_stage *a, const r300_stage *b)
+{
+    int h, j;
+    if (a->env != b->env || a->family != b->family || a->proj != b->proj || a->cmp != b->cmp || a->dmode != b->dmode)
+        return 0;
+    if (a->env == R300_ENV_COMBINE)
+        for (h = 0; h < 2; h++) {
+            if (a->fn[h] != b->fn[h] || a->scale[h] != b->scale[h])
+                return 0;
+            for (j = 0; j < 3; j++)
+                if (a->arg[h][j].src != b->arg[h][j].src || a->arg[h][j].op != b->arg[h][j].op)
+                    return 0;
+        }
+    return 1;
+}
+
 void r300_fprog(int n, const r300_stage *st)
 {
     int u, any_cmp = 0;
     const int k = n + 1 + lay_fog;                          /* (the spare temp for a difference) */
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     TR('P', n, lay_fog, st && n ? st[0].env | st[n - 1].env << 4 : 0);
+    if (fp_sent && n == fp_n && lay_fog == fp_fog && fog_mode == fp_fogm &&
+        (n < 1 || stage_same(&st[0], &fp_st[0])) && (n < 2 || stage_same(&st[1], &fp_st[1])))
+        return;                                 /* (the chip has it: the wait alone, as before) */
+    fp_sent = 0;
+    if (n >= 0 && n <= 2) {                     /* (kept for the next: sent below) */
+        for (u = 0; u < n; u++)
+            fp_st[u] = st[u];
+        fp_n = n, fp_fog = lay_fog, fp_fogm = fog_mode, fp_sent = 1;
+    }
     out(R300_TX_ENABLE, (1u << n) - 1u);
     prog_begin();
     for (u = 0; u < n; u++) {                               /* (D10: a compare's texel into its own temp: k + 6 + u) */
@@ -1917,6 +1968,7 @@ void r300_fprog_glide(int textured, const r300_ghalf *c, const r300_ghalf *a, in
 {
     const int n = textured ? 1 : 0, base = n + 3 + lay_fog, tr = base + 2;
     TR('G', textured, c->func | a->func << 8, lay_fog);
+    fp_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_TX_ENABLE, (1u << n) - 1u);
     prog_begin();

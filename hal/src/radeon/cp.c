@@ -173,13 +173,16 @@ static int mc_make_room(uint32_t gart_start)
     return 0;
 }
 
-/* (VDS: the block's pages locked one by one where VDS is present, each one's physical address for the GART and the
- * table: a GLOS native machine's frames or EMM386's pages aren't where their linear addresses say. Without VDS the
- * linear address itself. Unlocked at the release, after the chip has stopped fetching: mga/vds.h) */
+/* (VDS: the block locked where VDS is present, each page's physical address for the GART and the table: a GLOS native
+ * machine's frames or EMM386's pages aren't where their linear addresses say. In as few locks as VDS allows
+ * (vds_lock_map: at once, by scatter/gather, by runs, a page each), as a GLOS machine has 32 in all: a lock a page took
+ * 82 for the 64 KB ring and the 256 KB vertex area, and the ring was refused there (t42pro's RV350, 2026-12-16).
+ * Without VDS the linear address itself. Unlocked at the release, after the chip has stopped fetching: mga/vds.h) */
 #define CP_LOCKS ((GART_BYTES / 4096u) + 8u)
 static vds_lock_t blk_lock[CP_LOCKS];
 static uint32_t blk_phys[CP_LOCKS], blk_base;
-static int blk_locks;
+static int blk_locks, blk_how, blk_pages;     /* (VDS's locks held, vds_lock_map's way; the block's pages) */
+static uint32_t varea_asked;            /* (the vertex area radeon_cp_init was asked for, for radeon_cp_say_dma) */
 
 static uint32_t phys_of(uint32_t lin) { return blk_phys[(lin - blk_base) >> 12] + ((lin - blk_base) & 4095u); }
 
@@ -219,7 +222,7 @@ static void stop_now(void)
  * index's address, though the chip is told not to write it). */
 int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
 {
-    int i, l2qw = 0, pages;
+    int i, l2qw = 0, pages, tries;
     uint16_t seg;
     uint32_t lin, tbl, rb, spare, t0, gart, rp, va, vbytes = radeon_cp_varea_want & ~4095u;
     volatile uint32_t *t;
@@ -257,33 +260,40 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         return -1;
     if (vbytes > (1u << 20) || bytes + vbytes > GART_BYTES)
         vbytes = 0;
-    /* (the vertex area after the spare page; without it when DOS hasn't the room) */
-    blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
-    while (!blk && vbytes > 65536u) {           /* (less, while DOS hasn't the room: down to 64 KB) */
-        vbytes = (vbytes / 2u) & ~4095u;
+    varea_asked = vbytes;
+    for (tries = 0;; tries++) {
+        /* (the vertex area after the spare page; without it when DOS hasn't the room) */
         blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
-    }
-    if (!blk && vbytes) {
-        vbytes = 0;
-        blk = (uint8_t *)sys_dos_alloc(bytes + 4096u + 4096u + 4096u, &seg);
-    }
-    if (!blk)
-        return -1;
-    block = blk;
-    lin = (uint32_t)seg << 4;
-    tbl = (lin + 4095u) & ~4095u;
-    rb = tbl + 4096u;
-    spare = rb + bytes;
-    va = spare + 4096u;
-    blk_base = tbl;
-    blk_locks = (int)((va + vbytes - tbl) / 4096u);
-    if (vds_lock_pages(tbl, va + vbytes - tbl, blk_lock, blk_phys, (int)CP_LOCKS) != 0) {
+        while (!blk && vbytes > 65536u) {       /* (less, while DOS hasn't the room: down to 64 KB) */
+            vbytes = (vbytes / 2u) & ~4095u;
+            blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
+        }
+        if (!blk && vbytes) {
+            vbytes = 0;
+            blk = (uint8_t *)sys_dos_alloc(bytes + 4096u + 4096u + 4096u, &seg);
+        }
+        if (!blk)
+            return -1;
+        lin = (uint32_t)seg << 4;
+        tbl = (lin + 4095u) & ~4095u;
+        rb = tbl + 4096u;
+        spare = rb + bytes;
+        va = spare + 4096u;
+        blk_base = tbl;
+        blk_pages = (int)((va + vbytes - tbl) / 4096u);
+        blk_locks = vds_lock_map(tbl, va + vbytes - tbl, blk_lock, blk_phys, (int)CP_LOCKS, &blk_how);
+        if (blk_locks >= 0)
+            break;
         blk_locks = 0;
         sys_dos_free(blk);
-        block = NULL;
         TRACE("VDS refused the ring's pages", tbl, va + vbytes - tbl);
-        return -1;                              /* (register writes, as without a ring) */
+        if (!vbytes)
+            return -1;                          /* (register writes, as without a ring) */
+        vbytes = tries ? 0u : (vbytes / 2u) & ~4095u;  /* (the vertex area halved, then none: the ring before it) */
     }
+    block = blk;
+    TRACE("VDS: the block's locks, the way (0 no VDS, 1 at once, 2 scatter/gather, 3 runs, 4 pages)", (uint32_t)blk_locks,
+          (uint32_t)blk_how);
     t = pcie_gart ? (volatile uint32_t *)(radeon.fb + tbl_off) : (volatile uint32_t *)(blk + (tbl - lin));
     pages = (int)(bytes / 4096u);
     for (i = 0; i < 1024; i++) {                /* (the ring, the vertex area after it; entries past both: the ring's
@@ -425,9 +435,9 @@ void radeon_cp_say_dma(void)
     rb = blk_base + 4096u;                      /* (radeon_cp_init's layout: the table's page, the ring, the spare page,
                                                    the vertex area) */
     va = rb + ring_dw * 4u + 4096u;
-    for (i = 1; i < blk_locks && blk_phys[i] == blk_phys[0] + (uint32_t)i * 4096u; i++)
+    for (i = 1; i < blk_pages && blk_phys[i] == blk_phys[0] + (uint32_t)i * 4096u; i++)
         ;
-    pages = i < blk_locks ? "scattered" : blk_phys[0] == blk_base ? "lin=phys" : "one run";
+    pages = i < blk_pages ? "scattered" : blk_phys[0] == blk_base ? "lin=phys" : "one run";
     if (pcie_gart)
         radeon_log("DGL-RADEON dma 1/3 ring=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx table=vram+0x%08lx pages %s",
                    (unsigned long)rb, (unsigned long)(rb + ring_dw * 4u - 1u), (unsigned long)phys_of(rb),
@@ -440,12 +450,17 @@ void radeon_cp_say_dma(void)
                    (unsigned long)radeon_rd(RADEON_CP_RB_BASE), (unsigned long)blk_base,
                    (unsigned long)radeon_rd(RADEON_AIC_PT_BASE), (unsigned long)(va - 4096u),
                    (unsigned long)phys_of(va - 4096u), pages);
+    /* (vds: how VDS locked the block, vds_lock_map's way ("none" without VDS), in how many of its locks, first (GLOS's
+     * log cuts a long line: 1/3's end and 3/3's go on t42pro); asked: the vertex area radeon_cp_init was asked for,
+     * in KB, less obtained where DOS hadn't the room or VDS refused the whole: halved, then none) */
     if (radeon_cp_varea)
-        radeon_log("DGL-RADEON dma 2/3 varea=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx-0x%08lx", (unsigned long)va,
-                   (unsigned long)(va + radeon_cp_varea_bytes - 1u), (unsigned long)phys_of(va),
-                   (unsigned long)radeon_cp_varea_gart, (unsigned long)(radeon_cp_varea_gart + radeon_cp_varea_bytes - 1u));
+        radeon_log("DGL-RADEON dma 2/3 vds %s/%d varea=lin 0x%08lx-0x%08lx phys 0x%08lx gart 0x%08lx-0x%08lx asked %lu KB",
+                   vds_map_name(blk_how), blk_locks, (unsigned long)va, (unsigned long)(va + radeon_cp_varea_bytes - 1u),
+                   (unsigned long)phys_of(va), (unsigned long)radeon_cp_varea_gart,
+                   (unsigned long)(radeon_cp_varea_gart + radeon_cp_varea_bytes - 1u), (unsigned long)(varea_asked / 1024u));
     else
-        radeon_log("DGL-RADEON dma 2/3 varea=none");
+        radeon_log("DGL-RADEON dma 2/3 vds %s/%d varea=none asked %lu KB", vds_map_name(blk_how), blk_locks,
+                   (unsigned long)(varea_asked / 1024u));
     lo = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_START_LO) : radeon_rd(RADEON_AIC_LO_ADDR);
     hi = pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_END_LO) | 4095u : radeon_rd(RADEON_AIC_HI_ADDR);
     fbl = (radeon.flags & RADEON_R500) ? radeon_mc_rd(0x04) : radeon_rd(RADEON_MC_FB_LOCATION);
