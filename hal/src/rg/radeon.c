@@ -390,6 +390,13 @@ static int fb_write_combining(void)
      * without GLOS. Any other refusal: an older GLOS, its automatic list) */
     return sys_cache_wc_err != -1 && sys_cache_wc_err != 19;
 }
+
+/* DGL_RADEON_CPTRACE=1: radeon_cp_init's steps to the log (DGL-CPTRACE: the GART's range, the block, how VDS locked
+ * it, the first fetch), the way t42pro's machines were found refusing the ring (2026-12-16) */
+static RG_COLD void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
+{
+    rg_logf("DGL-CPTRACE %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
 #endif
 
 static int open_screen(const rg_open *o, rg_opened *out)
@@ -481,9 +488,14 @@ static int open_screen(const rg_open *o, rg_opened *out)
     if ((radeon.flags & (RADEON_HAS_TCL | RADEON_R300)) && !(getenv("DGL_TNL") && *getenv("DGL_TNL") == '0')) {
         const char *e = getenv("DGL_RADEON_VAREA");          /* (D6: the R300 family's engine too) */
         long kb = e && *e ? strtol(e, NULL, 10) : -1;
+        /* (Not by default for an R300-family chip whose engine is off unless DGL_TNL=1: the R300 and its RV3xx, the
+         * RV350 measured on t42pro (2026-12-16), as the r300 back end's tnl_enabled has it; the R400s and R500s have
+         * it on. Nothing else reads the area there, and in a GLOS machine its locks had cost the ring itself.) */
+        const int engine = !(radeon.flags & RADEON_R300) || (radeon.flags & (RADEON_R420 | RADEON_R500)) ||
+                           (getenv("DGL_TNL") && *getenv("DGL_TNL") == '1');
         if (kb >= 0)
             radeon_cp_varea_want = kb > 0 && kb <= 1024 ? (uint32_t)kb * 1024u : 0u;
-        else if (!fb_write_combining() && !(radeon.flags & RADEON_R200))
+        else if (engine && !fb_write_combining() && !(radeon.flags & RADEON_R200))
             radeon_cp_varea_want = 256u * 1024u;
         /* (not the R200 by itself: forced on the P3's RV280 (DGL_RADEON_VAREA=256, 2026-12-07) its first Fifth Wheel
          * frames hung the engine past a full reset, a power cycle to clear: vertices and indices from system memory
@@ -492,6 +504,8 @@ static int open_screen(const rg_open *o, rg_opened *out)
     }
     if ((radeon.flags & RADEON_R200) && getenv("DGL_R200_TRACE") && *getenv("DGL_R200_TRACE") == '1')
         r200_trace = r200_trace_line;           /* (tests: the R200's 3D register writes to the log) */
+    if (getenv("DGL_RADEON_CPTRACE") && *getenv("DGL_RADEON_CPTRACE") == '1')
+        radeon_cp_trace = cp_trace_log;
     if (getenv("DGL_RADEON_RING") && *getenv("DGL_RADEON_RING") == '0')
         ring_on = 0;
     else
