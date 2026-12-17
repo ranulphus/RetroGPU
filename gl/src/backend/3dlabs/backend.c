@@ -2379,10 +2379,26 @@ static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
 
 /* (the back end's name in the cold data, mga/types.h: "3dlabs" in .text, longer than the name it had, would have
  * moved the code after it) */
+/* GL_DGL_texture_env_exact (backend.h's env_exact): the one unit's environment on the chip's (validate): MODULATE and
+ * DECAL exact; REPLACE as COPY, the texel whole (PM2TRI; test_pm2be's model), so exact only for a texture with colour
+ * and alpha: an alpha texture's colour is its copy's white (GL: the fragment's), an RGB or luminance texture's alpha
+ * its 1 (GL: the fragment's); GL_BLEND as GL_MODULATE (said there). Blending's recipes, which change the environment
+ * further where the chip has no such blend, are blending's (not this answer's). */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t = dgl_unit_texture(unit);
+    const GLenum env = dgl_tex_env(unit)->mode;
+    const int ifc = t ? t->level[0].ifc : DGL_IF_RGBA;
+    if (env == GL_REPLACE)
+        return ifc != DGL_IF_ALPHA && ifc != DGL_IF_RGB && ifc != DGL_IF_LUMINANCE;
+    return env == GL_MODULATE || env == GL_DECAL;
+}
+
 static const char labs3d_name[] MGA_COLD_DATA = "3dlabs";
 
 const dgl_backend dgl_pm2_backend = {
     .name = labs3d_name,
+    .env_exact = env_exact,
     .dev = &rg_pm2_device,
     .caps = caps,
     .install = install,

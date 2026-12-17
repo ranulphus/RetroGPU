@@ -3742,6 +3742,8 @@ static void stats(dgl_be_stats *s)
 /* The TNT2 device found an NV34: this back end (context.c's backend_for). */
 int dgl_nv30_wanted(void) { return tnt2.arch == 30 || tnt2.arch == 40; }    /* (the NV34; the NV43: docs/nv40.md) */
 
+/* (No env_exact hook: the fixed function's environments become a fragment program each (GL 1.3's by the texture's
+ * family, every GL_COMBINE_ARB function and dot3, the scales), so GL_DGL_texture_env_exact answers 1 here: envexact.c) */
 const dgl_backend dgl_nv30_backend = {
     .name = "nv30",
     .dev = &rg_tnt2_device,

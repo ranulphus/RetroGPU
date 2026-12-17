@@ -311,6 +311,33 @@ The owner moved the card from the P3 into bench A (the IBM 300PL, Pentium II, 44
   and the branch, in Loop A: the 26 compared conformance tests on the G100, G200, G400 and G450 and the GTA and
   Screamer Rally replays on the G200, G400 and G450, every register CRC line and frame the same.
 
+## DOS-GL's texture environments, exactly or said (2026-12-16; unproven on the card)
+
+The back end's combine word is a function a unit over an input (unit 0's the vertex's colour or alpha, unit 1's the
+first unit's result or alpha, or the constant colour or alpha) and a factor (the texel, its alpha or the constant
+colour, each or its inverse): `gl/src/backend/rage/backend.c`'s `env_words` and its cold `comb_fn`. Until now every
+GL_COMBINE_ARB function took the unit's own input and the texture operand's factor, so a non-texture source's operand
+was ignored, CONSTANT never reached the chip, INTERPOLATE by anything but the texel's alpha became BLEND_VERTEX
+whatever its order, and ADD's, REPLACE's and INTERPOLATE's scales (and the alpha's ADD_SIGNED x2) were dropped, all
+silently. Now:
+
+- **Exact:** one operand on the factor and the other on the input wherever they fit (either order for MODULATE, ADD
+  and ADD_SIGNED): MODULATE(TEXTURE, PRIMARY_COLOR's alpha) on the vertex's alpha as the input, the constant colour as
+  the factor or the input (one register for both units: exact while both units' colours agree), REPLACE of the vertex's,
+  the previous or the constant colour or alpha, MODULATE x2/x4, ADD_SIGNED x2 (the alpha's too: function 14);
+  INTERPOLATE by the texel's alpha (BLEND_TEXTURE), the texel's colour (the Pro's GL_BLEND function, on a Pro or Pro
+  Ultra) or the vertex's alpha (BLEND_VERTEX, either unit: GLOS Bench's boats' form), the weight's ONE_MINUS by the
+  operands swapped.
+- **Said once (DGL-WARN r128:), and GL_DGL_texture_env_exact 0:** SUBTRACT, the alpha's INTERPOLATE, INTERPOLATE by
+  any other weight, scales a function lacks, two textures or two vertex colours in one function, an inverted vertex
+  colour, PRIMARY_COLOR on unit 1 (drawn as the previous result: the chip's unit 1 may take the interpolated colour
+  too, not tried), REPLACE of one less the texel or of its alpha as the colour, GL_BLEND of an intensity texture's
+  alpha, a blend by the texel's colour before the Pro, two different constant colours.
+- **To prove on the P3** (the fleet session): the constant colour and alpha as the input (INPUT_FACTOR 2 and 3,
+  INP_FACTOR_A 1), the vertex's alpha and the previous alpha as the colour's input (5, 9), the constant colour as
+  MODULATE's and ADD's factor, BLEND_VERTEX on unit 1, the alpha's ADD_SIGNED2X; conformance t86 (which draws what the
+  card calls exact) and t25 then show them. Silicon has drawn the rest (R4's conformance, R5's t13).
+
 ## Next
 
 R5's live games, R6 86Box's Rage 128 in

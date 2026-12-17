@@ -646,6 +646,15 @@ typedef ptrdiff_t GLsizeiptrARB;
 #define GL_FOG_COORDINATE_ARRAY_BUFFER_BINDING_ARB  0x889D
 #endif
 
+/* DOS-GL's own extensions' tokens (in no registry: 0x1DD00 to 0x1DD0F are DOS-GL's, clear of every assigned range).
+ * GL_DGL_texture_env_exact (every card; dosgl.h, gl/docs/porting.md "Is an environment drawn exactly?"):
+ * glGetTexEnviv(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT, &v) gives 1 where the active unit's environment, as now set,
+ * is drawn exactly by this card, 0 where the card draws an approximation of it (said once by a DGL-WARN line). */
+#ifndef GL_DGL_texture_env_exact
+#define GL_DGL_texture_env_exact 1
+#define GL_DGL_TEXTURE_ENV_EXACT                    0x1DD00
+#endif
+
 /* Entry points DOS-GL implements, reached through dglGetProcAddress or
  * declared here when GL_GLEXT_PROTOTYPES is defined (as with Mesa's glext.h;
  * programs that keep their own function pointers never see them). */

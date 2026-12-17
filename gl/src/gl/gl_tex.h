@@ -150,7 +150,11 @@ const dgl_texenv *dgl_tex_env(int unit);
 int dgl_texture_units(void);                    /* ext.c: 2 with the G400's combiner, else 1 */
 GLenum dgl_tex_env_mode(int unit);
 const GLfloat *dgl_tex_env_color(int unit);
-dgl_palette *dgl_bound_palette(void);           /* the bound texture's own table (created) */
+/* envexact.c: GL_DGL_texture_env_exact. glGetTexEnv's value of GL_DGL_TEXTURE_ENV_EXACT for the active unit, the back
+ * end's answer (1: that was its name; 0: not); the extension's GL_EXTENSIONS entry (get.c) */
+int dgl_env_exact_value(GLenum pname, GLfloat *v);
+extern const char dgl_env_exact_ext[];
+dgl_palette *dgl_bound_palette(void);          /* the bound texture's own table (created) */
 
 dgl_level *dgl_bound_level(int level);          /* the active unit's bound texture's level (NULL: none) */
 dgl_level *dgl_target_level(GLenum target, int level);  /* ... of GL_TEXTURE_2D or a cube face (NULL: none) */

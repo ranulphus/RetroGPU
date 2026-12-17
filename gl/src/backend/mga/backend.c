@@ -130,6 +130,7 @@ const dgl_backend dgl_mga_backend = {
     .tex_store = tex_store,
     .stats = stats,
     .read_depth = read_depth,
+    .env_exact = dgl_mga_env_exact,
 #ifdef MGA_PROF
     .prof_micro = prof_micro,
 #endif

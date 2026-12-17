@@ -297,6 +297,16 @@ put back. It leaves the register window as the BIOS set it.
     passes with two regions ignored, each recorded in the manifest: per-channel colour masks (the chip writes all
     channels or none: Mesa falls back to software), and the alpha test before the stencil's operations (above).
 
+## DOS-GL's texture environments by the texture's family (2026-12-16; unproven on the card)
+
+As on the TNT2: GL_ADD of an alpha texture drew Cf + 1 (its copy's white; GL: Cf) and of an intensity texture the
+product for the alpha (GL: Af + It); GL_BLEND of an alpha texture drew the constant (GL: Cf, by one stage now, any
+colour) and of an intensity texture the product for the alpha (GL: Af (1 - It) + Ac It: now the alpha's lerp by the
+texel's alpha, SCOMB's doBlend, with the constant's alpha). `stages` (validate's and GL_DGL_texture_env_exact's)
+builds both stages; a scale on unit 0 under unit 1 is said whatever unit 1's mode (it was only with a combine there),
+and the environments' DGL-WARN keys sit apart from the back end's others (the alpha's ADD_SIGNED shared key 5 with
+the 16-bit stencil's). Host test `test_savageenv`; the new words are to be seen on bench E's card in the fleet session.
+
 ## S4-6: Glide's back end (bench E, 2026-12-05)
 
 - **`glide/src/backend/savage/savage.c`**, from the Radeon back end's shape: Glide's validated state into the 3D

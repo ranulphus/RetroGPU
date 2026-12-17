@@ -166,6 +166,13 @@ typedef struct dgl_backend {
      * ViRGE/DX's and the Trio3D's): dglInit's colour fit (context.c's fit_colour) opens a 15-bit mode where a program
      * asks for 16 bits, or for a depth the card doesn't draw, and refuses 16 bits asked for exactly. */
     int draws_555;
+    /* GL_DGL_texture_env_exact (gl/src/gl/envexact.c): 1 where the back end draws GL unit `unit`'s environment as now
+     * set exactly (dgl_tex_env(unit) on the texture bound to it, its base format: RGBA with none; the other unit as it
+     * is), 0 where it draws an approximation, which it says once (DGL-WARN) when it draws it. The decision the back
+     * end's combine builder makes when it draws (that code, not a copy of its rules), with nothing written to the card.
+     * NULL: every environment GL defines is drawn exactly (the software renderer; the R300 and NV30 back ends, which
+     * generate a fragment program for each). Never on a drawing path: DGL_COLD. */
+    int (*env_exact)(int unit);
 } dgl_backend;
 
 extern const dgl_backend dgl_mga_backend, dgl_soft_backend, dgl_tnt2_backend, dgl_r128_backend, dgl_radeon_backend,

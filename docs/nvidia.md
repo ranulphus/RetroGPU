@@ -343,6 +343,19 @@ RetroGPU is MIT, so code is written from documentation and from MIT-licensed dri
   and 51.4 with `-mtex`; the TNT2 M64 on the same P3 had 73.7, 104.5, 77.4 and 96.9. Slower at 320x200 too, so not
   the fill rate alone; not profiled (the 8 MB of video memory, textures evicted and loaded again, is a guess).
 
+## DOS-GL's texture environments by the texture's family (2026-12-16; unproven on the card)
+
+GL 1.3's table differs by the texture's base format, and the back end's words didn't: an alpha texture's copy is
+white (texconv.c), so GL_ADD drew Cf + 1 where GL draws Cf, GL_BLEND drew the environment colour where GL draws Cf,
+and GL_REPLACE (D3D's DECAL on the 0x54 object) drew white where GL draws Cf; an intensity texture's GL_ADD and
+GL_BLEND took the product for the alpha where GL adds or blends. All silent. Now the multitexture object's stages make
+each mode by family (`stage_words`, as the Radeon's back end and Mesa's table have them; host test `test_tnt2env`
+evaluates every word against GL's table), and the 0x54 object keeps only the modes its Direct3D blends draw exactly
+(MODULATE, DECAL, REPLACE but of an alpha texture: `env_needs_mt`); GL_ADD goes to the combiners whatever the family.
+ADD_SIGNED at 4 (no output map biases and quadruples: drawn at 2) and SUBTRACT are said once, and
+GL_DGL_texture_env_exact answers 0 for them and for two different constant colours; the environments' DGL-WARN keys
+no longer share the clears' (6, 7). The families' words are to be seen on the P3's TNT2 in the fleet session.
+
 ## How it fits RetroGPU
 
 As for the ViRGE: a **register layer** in `hal/` (the FIFO, the objects, 2D and 3D), a **device** on B1's interface

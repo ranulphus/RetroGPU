@@ -71,7 +71,7 @@ static ttex *cur_tt0, *cur_tt1;          /* the copies the state sent draws with
 
 static unsigned stamp;
 static uint32_t tris, lines_, points_;
-static int warned[8];
+static int warned[16];              /* (warn_once's keys: 1-7, the environments' from W_ENV, 8) */
 
 static void warn_once(int k, const char *what)
 {
@@ -440,47 +440,77 @@ static uint32_t comb_in(int unit, GLenum src, GLenum op, int colour)
     return CIN(s, 0, op == GL_ONE_MINUS_SRC_ALPHA);
 }
 
+/* What a stage draws approximately (TX_EXACT: nothing), each said once (warn_once's keys from W_ENV) */
+enum { TX_EXACT, TX_SUBTRACT, TX_SIGNED4, TX_CONST2, TX_N };
+enum { W_ENV = 8 };
+/* (the reasons with the cold data, as the hooks are: DJGPP keeps a string in its object's .text) */
+static const char tx_why_1[] MGA_COLD_DATA =
+    "GL_SUBTRACT_ARB drawn as GL_MODULATE (the TNT2's combiner adds)";
+static const char tx_why_2[] MGA_COLD_DATA =
+    "GL_ADD_SIGNED_ARB at a scale of 4 drawn at 2 (the combiner's output maps: a bias, or a bias and twice)";
+static const char tx_why_3[] MGA_COLD_DATA =
+    "two different texture environment colours (one constant for both stages): unit 0's for both";
+static const char *const tx_why[TX_N] MGA_COLD_DATA = { NULL, tx_why_1, tx_why_2, tx_why_3 };
+
 /* A function to one word: REPLACE a0*1, MODULATE a0*a1, ADD and ADD_SIGNED a0*1 + a1*1 (the latter less a half,
  * by the map), INTERPOLATE a0*a2 + a1*(1-a2); the output map scales by 1, 2 or 4 (Mesa's driver never used 4).
- * SUBTRACT has no form here: drawn as MODULATE, said once. */
-static uint32_t comb_fn(GLenum fn, const uint32_t *a, float scale)
+ * SUBTRACT has no form here, nor ADD_SIGNED at 4 (no map biases and multiplies by 4): *why says so. */
+static uint32_t comb_fn(GLenum fn, const uint32_t *a, float scale, int *why)
 {
     uint32_t map = scale >= 3.0f ? 3u : scale >= 1.5f ? 2u : 1u, in0, in1, in2, in3;
     switch (fn) {
     case GL_REPLACE: in0 = a[0], in1 = C_ONE, in2 = C_NONE, in3 = C_NONE; break;
     case GL_ADD: case GL_ADD_SIGNED_ARB:
         in0 = a[0], in1 = C_ONE, in2 = a[1], in3 = C_ONE;
-        if (fn == GL_ADD_SIGNED_ARB)
-            map = map == 1 ? 4u : 7u;           /* (BIAS, BIAS_SCALE2: no bias with four) */
+        if (fn == GL_ADD_SIGNED_ARB) {
+            if (map == 3u && !*why)
+                *why = TX_SIGNED4;
+            map = map == 1 ? 4u : 7u;           /* (BIAS, BIAS_SCALE2) */
+        }
         break;
     case GL_INTERPOLATE_ARB: in0 = a[0], in1 = a[2], in2 = a[1], in3 = a[2] ^ 1u; break;
     default:
-        if (fn != GL_MODULATE)
-            warn_once(6, "GL_SUBTRACT_ARB drawn as GL_MODULATE (the TNT2's combiner adds)");
+        if (fn != GL_MODULATE && !*why)
+            *why = TX_SUBTRACT;
         in0 = a[0], in1 = a[1], in2 = C_NONE, in3 = C_NONE;
         break;
     }
     return in0 | in1 << 8 | in2 << 16 | in3 << 24 | map << 29;
 }
 
-static void combine_words(int unit, const dgl_texenv *e, uint32_t *aw, uint32_t *cw)
+static int combine_words(int unit, const dgl_texenv *e, uint32_t *aw, uint32_t *cw)
 {
     uint32_t c[3], a[3];
-    int i;
+    int i, why = TX_EXACT;
     for (i = 0; i < 3; i++) {
         c[i] = comb_in(unit, e->src_rgb[i], e->op_rgb[i], 1);
         a[i] = comb_in(unit, e->src_alpha[i], e->op_alpha[i], 0);
     }
-    *cw = comb_fn(e->combine_rgb, c, e->rgb_scale);
-    *aw = comb_fn(e->combine_alpha, a, e->alpha_scale);
+    *cw = comb_fn(e->combine_rgb, c, e->rgb_scale, &why);
+    *aw = comb_fn(e->combine_alpha, a, e->alpha_scale, &why);
+    return why;
 }
 
-/* Does a unit's environment read the constant colour (GL_BLEND, or a combine argument)? */
-static int uses_const(const dgl_texenv *e)
+/* The texture families GL's environments treat differently (OpenGL 1.3's table 3.24, as the Radeon's back end has
+ * them): RGB and luminance (no alpha), alpha (no colour: its copy's white), intensity, and the rest with both. */
+enum { FAM_RGBA, FAM_RGB, FAM_ALPHA, FAM_INTENSITY };
+
+static int family_of(const dgl_texture *t)
+{
+    switch (t ? t->level[0].ifc : DGL_IF_RGBA) {
+    case DGL_IF_RGB: case DGL_IF_LUMINANCE: return FAM_RGB;
+    case DGL_IF_ALPHA: return FAM_ALPHA;
+    case DGL_IF_INTENSITY: return FAM_INTENSITY;
+    default: return FAM_RGBA;
+    }
+}
+
+/* Does a unit's environment read the constant colour (GL_BLEND but of an alpha texture, or a combine argument)? */
+static int uses_const(const dgl_texenv *e, int family)
 {
     int i;
     if (e->mode == GL_BLEND)
-        return 1;
+        return family != FAM_ALPHA;
     if (e->mode != GL_COMBINE_ARB)
         return 0;
     for (i = 0; i < 3; i++)
@@ -489,40 +519,89 @@ static int uses_const(const dgl_texenv *e)
     return 0;
 }
 
-static void stage_words(int unit, int on, const dgl_texenv *e, int has_alpha, uint32_t *aw, uint32_t *cw)
+/* An environment the 0x54 object's Direct3D modes don't draw: GL_BLEND, GL_COMBINE_ARB, GL_ADD (its D3D ADD knows no
+ * family), GL_REPLACE of an alpha texture (D3D's DECAL draws its white) */
+static int env_needs_mt(const dgl_texenv *e, int family)
+{
+    return e->mode == GL_BLEND || e->mode == GL_COMBINE_ARB || e->mode == GL_ADD ||
+           (e->mode == GL_REPLACE && family == FAM_ALPHA);
+}
+
+/* A stage's words for GL's environment on a texture of a family (OpenGL 1.3's table 3.24); TX_EXACT, or what it
+ * draws approximately. */
+static int stage_words(int unit, int on, const dgl_texenv *e, int family, uint32_t *aw, uint32_t *cw)
 {
     uint32_t T = CS_TEX0 + (uint32_t)unit, P = unit ? CS_PREV : CS_PRIM;
+    const uint32_t PASS = CW(CIN(P, 0, 0), C_ONE, C_NONE, C_NONE), TEX = CW(CIN(T, 0, 0), C_ONE, C_NONE, C_NONE);
     GLenum env = e->mode;
     if (!on) {
-        *aw = *cw = CW(CIN(P, 0, 0), C_ONE, C_NONE, C_NONE);
-        return;
+        *aw = *cw = PASS;
+        return TX_EXACT;
     }
-    if (env == GL_COMBINE_ARB) {
-        combine_words(unit, e, aw, cw);
-        return;
-    }
+    if (env == GL_COMBINE_ARB)
+        return combine_words(unit, e, aw, cw);
     switch (env) {
-    case GL_REPLACE:
-        *cw = CW(CIN(T, 0, 0), C_ONE, C_NONE, C_NONE);
-        *aw = has_alpha ? *cw : CW(CIN(P, 0, 0), C_ONE, C_NONE, C_NONE);
+    case GL_REPLACE:                    /* C = Ct (Cp for alpha), A = At (Ap for RGB and luminance) */
+        *cw = family == FAM_ALPHA ? PASS : TEX;
+        *aw = family == FAM_RGB ? PASS : TEX;
         break;
     case GL_DECAL:                      /* C = Cp (1 - At) + Ct At, A = Ap */
         *cw = CW(CIN(T, 0, 0), CIN(T, 1, 0), CIN(P, 0, 0), CIN(T, 1, 1));
-        *aw = CW(CIN(P, 0, 0), C_ONE, C_NONE, C_NONE);
+        *aw = PASS;
         break;
-    case GL_ADD:                        /* C = Cp + Ct, A = Ap At */
-        *cw = CW(CIN(T, 0, 0), C_ONE, CIN(P, 0, 0), C_ONE);
-        *aw = CW(CIN(T, 0, 0), CIN(P, 0, 0), C_NONE, C_NONE);
+    case GL_ADD:                        /* C = Cp + Ct (Cp for alpha), A = Ap At (Ap for RGB, Ap + At for intensity) */
+        *cw = family == FAM_ALPHA ? PASS : CW(CIN(T, 0, 0), C_ONE, CIN(P, 0, 0), C_ONE);
+        *aw = family == FAM_RGB ? PASS : family == FAM_INTENSITY ? CW(CIN(T, 0, 0), C_ONE, CIN(P, 0, 0), C_ONE)
+                                                                 : CW(CIN(T, 0, 0), CIN(P, 0, 0), C_NONE, C_NONE);
         break;
-    case GL_BLEND:                      /* C = Cp (1 - Ct) + Cc Ct, A = Ap At */
-        *cw = CW(CIN(P, 0, 0), CIN(T, 0, 1), CIN(CS_CONST, 0, 0), CIN(T, 0, 0));
-        *aw = CW(CIN(T, 0, 0), CIN(P, 0, 0), C_NONE, C_NONE);
+    case GL_BLEND:                      /* C = Cp (1 - Ct) + Cc Ct (Cp for alpha), A = Ap At (Ap for RGB; for
+                                         * intensity Ap (1 - At) + Ac At) */
+        *cw = family == FAM_ALPHA ? PASS : CW(CIN(P, 0, 0), CIN(T, 0, 1), CIN(CS_CONST, 0, 0), CIN(T, 0, 0));
+        *aw = family == FAM_RGB ? PASS : family == FAM_INTENSITY
+            ? CW(CIN(P, 0, 0), CIN(T, 0, 1), CIN(CS_CONST, 0, 0), CIN(T, 0, 0))
+            : CW(CIN(T, 0, 0), CIN(P, 0, 0), C_NONE, C_NONE);
         break;
-    default:                            /* GL_MODULATE (and what this can't do) */
+    default:                            /* GL_MODULATE: C = Cp Ct, A = Ap At */
         *cw = CW(CIN(T, 0, 0), CIN(P, 0, 0), C_NONE, C_NONE);
         *aw = *cw;
         break;
     }
+    return TX_EXACT;
+}
+
+/* One constant for both stages: the unit that reads it, unit 0's when both do. Whether unit 1's is then lost. */
+static int const_lost(int k0, int k1, const dgl_texenv *e0, const dgl_texenv *e1)
+{
+    return k0 && k1 && memcmp(e0->color, e1->color, sizeof e0->color) != 0;
+}
+
+/* What the stages draw approximately, each thing said once (out of line and cold: validate's rare path) */
+static DGL_COLD void env_warn(int why0, int why1)
+{
+    if (why0)
+        warn_once(W_ENV + why0, tx_why[why0]);
+    if (why1)
+        warn_once(W_ENV + why1, tx_why[why1]);
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): GL unit `unit`'s environment as validate would draw it now. The
+ * 0x54 object takes only what its modes draw exactly (env_needs_mt), so the stages' words decide, with the constant
+ * the other unit may hold. */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texture *t[2];
+    int fam[2], why;
+    uint32_t aw, cw;
+    t[0] = dgl_gl.texture_2d ? dgl_unit_texture(0) : NULL;
+    t[1] = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
+    if (!t[unit])
+        t[unit] = dgl_unit_texture(unit);       /* (asked of a unit off: as if on) */
+    fam[0] = family_of(t[0]), fam[1] = family_of(t[1]);
+    why = stage_words(unit, 1, dgl_tex_env(unit), fam[unit], &aw, &cw);
+    if (!why && unit && t[0] && const_lost(uses_const(dgl_tex_env(0), fam[0]), uses_const(dgl_tex_env(1), fam[1]),
+                                           dgl_tex_env(0), dgl_tex_env(1)))
+        why = TX_CONST2;
+    return why == TX_EXACT;
 }
 
 static uint32_t sop(GLenum o)
@@ -543,8 +622,8 @@ static void validate(void)
     dgl_texture *t1 = dgl_gl.texture_2d1 ? dgl_unit_texture(1) : NULL;
     int masked = !dgl_gl.color_mask[0] || !dgl_gl.color_mask[1] || !dgl_gl.color_mask[2] || !dgl_gl.color_mask[3];
     int stencil = dgl_gl.stencil_test && rg_tnt2.depth_bits == 24;
-    int need_mt = t1 != NULL || masked || stencil ||
-                  (t && (dgl_tex_env(0)->mode == GL_BLEND || dgl_tex_env(0)->mode == GL_COMBINE_ARB));
+    const int fam0 = family_of(t), fam1 = family_of(t1);
+    int need_mt = t1 != NULL || masked || stencil || (t && env_needs_mt(dgl_tex_env(0), fam0));
     ttex *x;
     uint32_t off, format, filter, blend, control, fogc;
     int c[4];
@@ -591,8 +670,7 @@ static void validate(void)
         case GL_MODULATE: blend |= TB_MODULATEALPHA; break;
         case GL_REPLACE: blend |= x->has_alpha ? TB_DECAL : TB_DECALALPHA; break;
         case GL_DECAL: blend |= TB_DECALALPHA; break;
-        case GL_ADD: blend |= TB_ADD; break;
-        default:                        /* (GL_BLEND goes to the multitexture object's combiners) */
+        default:                        /* (GL_BLEND, GL_ADD and the rest go to the multitexture object's combiners) */
             blend |= TB_MODULATEALPHA;
             break;
         }
@@ -643,13 +721,16 @@ static void validate(void)
         shift_s1 = ss, shift_t1 = st;
         cur_tt0 = x0, cur_tt1 = x1;
         w[1] = off1, w[3] = format1, w[5] = filter1;
-        stage_words(0, x0 != NULL, e0, x0 ? x0->has_alpha : 1, &w[6], &w[7]);
-        stage_words(1, x1 != NULL, e1, x1 ? x1->has_alpha : 1, &w[8], &w[9]);
         {
             /* (one constant for both stages: the unit that reads it; unit 0's when both do) */
-            const dgl_texenv *ce = x1 && uses_const(e1) && !(x0 && uses_const(e0)) ? e1 : e0;
-            if (x0 && x1 && uses_const(e0) && uses_const(e1) && memcmp(e0->color, e1->color, sizeof e0->color))
-                warn_once(7, "two different texture environment colours: unit 0's for both");
+            const int k0 = x0 && uses_const(e0, fam0), k1 = x1 && uses_const(e1, fam1);
+            const dgl_texenv *ce = k1 && !k0 ? e1 : e0;
+            int why0 = stage_words(0, x0 != NULL, e0, fam0, &w[6], &w[7]);
+            int why1 = stage_words(1, x1 != NULL, e1, fam1, &w[8], &w[9]);
+            if (!why1 && const_lost(k0, k1, e0, e1))
+                why1 = TX_CONST2;
+            if (__builtin_expect(why0 | why1, 0))
+                env_warn(why0, why1);
             w[10] = ub(ce->color[3]) << 24 | ub(ce->color[0]) << 16 | ub(ce->color[1]) << 8 | ub(ce->color[2]);
         }
         w[11] = blend & ~0xFu;              /* (no texture map field in 0x55's BLEND) */
@@ -1149,6 +1230,7 @@ int dgl_tnt2_drawn(void) { return tnt2.arch < 30; }      /* (the NV34 and NV43: 
 
 const dgl_backend dgl_tnt2_backend = {
     .name = "riva",
+    .env_exact = env_exact,
     .dev = &rg_tnt2_device,
     .caps = caps,
     .install = install,

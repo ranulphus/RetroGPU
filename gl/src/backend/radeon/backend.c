@@ -523,7 +523,7 @@ static void scissor(int draw, int *c)
 
 /* ---- The texture environments on the combiner ---------------------------------------------------------------- */
 
-/* A unit computes A x B + C (or with half taken off, or A x B - C, or the blend B x (1 - C) + A x C), each argument
+/* A unit computes A x B + C (or with half taken off, or A x B - C, or the blend A x (1 - C) + B x C), each argument
  * one of the sources or its complement, the result scaled by 1, 2 or 4. An argument here: a source and GL's
  * operand (0 the colour, 1 its complement, 2 the alpha, 3 its complement; for the alpha's combine 0 and 1). */
 enum { S_ZERO, S_ONE, S_TEX, S_CONST, S_PRIMARY, S_PREVIOUS };
@@ -561,6 +561,14 @@ static uint32_t alpha_arg(const carg *g, int hw_unit, int first)
     }
     (void)hw_unit;
     return v | inv << 15;
+}
+
+/* Dot3 as GL has it: the chip's dot3 at its own x4 is GL's at a scale of 1 (no more: combine_word says so), and
+ * DOT3_RGBA's product in the alpha too only on the R200 (its dot-alpha bit; the R100's alpha is its own combine's:
+ * dot3_alpha says so) */
+static inline int dot3_exact(GLenum fn, float scale)
+{
+    return scale == 1.0f && (fn != GL_DOT3_RGBA_ARB || (radeon.flags & RADEON_R200));
 }
 
 /* The register word for a combine: Mesa's forms (radeonUpdateTextureEnv's step 2). arg() gives slot A's value and
@@ -738,6 +746,16 @@ static __attribute__((noinline)) void cube_words(const rtex *x, int hw)
         (uint32_t)x->lw << RADEON_FACE_WIDTH_2_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_2_SHIFT |
         (uint32_t)x->lw << RADEON_FACE_WIDTH_3_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_3_SHIFT |
         (uint32_t)x->lw << RADEON_FACE_WIDTH_4_SHIFT | (uint32_t)x->lh << RADEON_FACE_HEIGHT_4_SHIFT;
+}
+
+/* GL_DGL_texture_env_exact (backend.h's env_exact): every GL_COMBINE_ARB function has its own form here (and GL 1.3's
+ * environments by the texture's family: env_combines), all exact but for dot3's (dot3_exact) */
+static DGL_COLD int env_exact(int unit)
+{
+    const dgl_texenv *e = dgl_tex_env(unit);
+    if (e->mode != GL_COMBINE_ARB || (e->combine_rgb != GL_DOT3_RGB_ARB && e->combine_rgb != GL_DOT3_RGBA_ARB))
+        return 1;
+    return dot3_exact(e->combine_rgb, e->rgb_scale);
 }
 
 /* (validate's dot3 case out of line too) */
@@ -2784,6 +2802,7 @@ static void stats(dgl_be_stats *s)
 
 const dgl_backend dgl_radeon_backend = {
     .name = "radeon",
+    .env_exact = env_exact,
     .dev = &rg_radeon_device,
     .caps = caps,
     .install = install,
