@@ -1,0 +1,179 @@
+DOS GLOS audio: the stream starts once the program plays, with a full ring
+
+A GLOS stream begins with its first samples; from then on a mixer period in
+which its ring runs dry is an underrun, which GLOS counts and the driver logs
+at close ("GLOS: U of N chunks underran"). SDL3 runs a device's thread while
+its logical devices are all paused, and writes silence. PrBoom-plus opens its
+device paused (SDL_OpenAudioDeviceStream) and resumes it after I_InitGraphics
+(DOS-Ports df7437b3e), so its stream began with silence at its first yield
+after I_InitSound. The audio thread kept that ring full at each of its turns,
+but PrBoom's start-up (the mode set, DOS-GL's start, its serial log a byte at
+a time) kept the CPU longer than the ring lasts, and the silence ran dry: 1-2
+underruns in about one run in two of GLOS's Loop A games case doom-underruns,
+all at start-up and none in the demo (GLOS, 2026-12-16).
+
+The driver now holds the stream (GLOS_PROP_STREAM_PAUSED, GLOS API 2.0) from
+its opening, writes nothing while no logical device plays (GetDeviceBuf asks
+for no chunk), and lets it go once the program plays and the ring is full.
+The mixer then has the whole ring's time (186 ms for PrBoom's 16 KB at 22050
+Hz stereo) before the main thread must yield again, and no underrun is counted
+for silence ahead of the program's first sound. The underrun and period counts
+are GLOS's as before: a held stream has none. Closing the device also logs
+when the stream started (after its opening, and after the program began to
+play) and how much was queued then.
+
+Latency: a program that plays at once waits, before its first sound, for the
+rest of the ring to be mixed (one turn of the audio thread). One that resumes
+later no longer has a ring of silence queued ahead of its first sound. Once
+the stream runs, the ring stays as full as before.
+
+diff --git a/src/audio/dos/SDL_glosaudio.c b/src/audio/dos/SDL_glosaudio.c
+index 60c8c74..62f500c 100644
+--- a/src/audio/dos/SDL_glosaudio.c
++++ b/src/audio/dos/SDL_glosaudio.c
+@@ -37,6 +37,10 @@
+ // audio thread fills the ring and yields when it is full. GLOS counts the
+ // mixer's periods in which the stream ran short; closing the device logs
+ // them as the Sound Blaster driver logs its own (audio category, debug).
++// The stream starts with a full ring: GLOS holds it (paused) from its
++// opening until the program plays (one of its logical devices is not
++// paused) and the ring is full, so the mixer has the whole ring's time
++// before the program's other threads must let the audio thread run again.
+ 
+ #include "SDL_internal.h"
+ 
+@@ -55,8 +59,49 @@ struct SDL_PrivateAudioData
+     Uint8 *ring;
+     int chunk_size;
+     Uint8 *staging;
++    bool held;                 // paused at its opening, until it starts
++    bool playing;              // a logical device of the program's has played: SDL's chunks are the program's
++    bool started;              // the mixer plays it
++    Uint64 opened_ns, playing_ns, started_ns;
++    unsigned queued_at_start;  // bytes in the ring when it started
+ };
+ 
++static bool GLOSAUDIO_Pause(unsigned handle, int paused)
++{
++    GLOS_Prop q;
++    SDL_zero(q);
++    q.size = sizeof(q);
++    q.handle = handle;
++    q.prop = GLOS_PROP_STREAM_PAUSED;
++    q.value = paused;
++    return GLOS_Call(GLOS_CORE_SET, &q) == 0;
++}
++
++// Whether the program plays: one of its logical devices is not paused (the device's lock held). SDL3 runs the
++// device's thread while they all are, its chunks silence: a program that opens its device paused (as
++// SDL_OpenAudioDeviceStream does) and resumes it once its screen is up would have its stream begin, with silence,
++// long before, and that silence could run dry while the program set its mode: underruns with no sound yet.
++static bool GLOSAUDIO_ProgramPlays(SDL_AudioDevice *device)
++{
++    for (SDL_LogicalAudioDevice *logdev = device->logical_devices; logdev; logdev = logdev->next) {
++        if (!SDL_GetAtomicInt(&logdev->paused)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// The ring full: the mixer plays the stream from here (its periods and underruns counted from here).
++static void GLOSAUDIO_Start(struct SDL_PrivateAudioData *hidden)
++{
++    if (hidden->held && !GLOSAUDIO_Pause(hidden->id, 0)) {
++        return; // (refused, as every call is inside the program's present: tried again at the next wait)
++    }
++    hidden->started = true;
++    hidden->started_ns = SDL_GetTicksNS();
++    hidden->queued_at_start = hidden->stream->write - hidden->stream->read;
++}
++
+ static bool GLOSAUDIO_OpenDevice(SDL_AudioDevice *device)
+ {
+     struct SDL_PrivateAudioData *hidden;
+@@ -124,6 +169,10 @@ static bool GLOSAUDIO_OpenDevice(SDL_AudioDevice *device)
+     hidden->id = q.handle; // (the stream's handle: closed with it)
+     hidden->ring = (Uint8 *)hidden->stream + hidden->stream->ring;
+     hidden->chunk_size = device->buffer_size;
++    // Held until it starts (WaitDevice): a stream begins with its first samples, and from then on a period of the
++    // mixer's in which its ring runs dry is an underrun.
++    hidden->held = GLOSAUDIO_Pause(hidden->id, 1);
++    hidden->opened_ns = SDL_GetTicksNS();
+     device->hidden = hidden;
+     SDL_LogDebug(SDL_LOG_CATEGORY_AUDIO, "GLOS: stream %u, %d Hz, %d channels, %d-byte chunks, a ring of %u (mixer %u Hz), %s",
+                  hidden->id, device->spec.freq, device->spec.channels, device->buffer_size, bytes,
+@@ -131,15 +180,23 @@ static bool GLOSAUDIO_OpenDevice(SDL_AudioDevice *device)
+     return true;
+ }
+ 
+-// Room for a chunk, yielding to the program's other threads until there is.
++// Room for a chunk, yielding to the program's other threads until there is. At the start, once the program plays,
++// the ring is filled before the stream starts: then it has the whole ring's time before it can run short.
+ static bool GLOSAUDIO_WaitDevice(SDL_AudioDevice *device)
+ {
+     struct SDL_PrivateAudioData *hidden = device->hidden;
+     GLOS_Stream *s = hidden->stream;
+     while (!SDL_GetAtomicInt(&device->shutdown)) {
++        if (!hidden->playing) {
++            (void)DOS_YieldIdle(); // (the program not playing yet: GetDeviceBuf looks again, under the device's lock)
++            return true;
++        }
+         if (s->bytes - (s->write - s->read) >= (unsigned)hidden->chunk_size) {
+             return true;
+         }
++        if (!hidden->started) {
++            GLOSAUDIO_Start(hidden);
++        }
+         (void)DOS_YieldIdle(); // (waiting for the mixer: another thread's SDL_Delay may sleep meanwhile)
+     }
+     return true;
+@@ -147,8 +204,16 @@ static bool GLOSAUDIO_WaitDevice(SDL_AudioDevice *device)
+ 
+ static Uint8 *GLOSAUDIO_GetDeviceBuf(SDL_AudioDevice *device, int *buffer_size)
+ {
+-    (void)buffer_size;
+-    return device->hidden->staging;
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++    if (!hidden->playing) {
++        hidden->playing = GLOSAUDIO_ProgramPlays(device);
++        if (!hidden->playing) {
++            *buffer_size = 0; // (no chunk this time: no silence goes into the ring ahead of the program's sound)
++        } else {
++            hidden->playing_ns = SDL_GetTicksNS();
++        }
++    }
++    return hidden->staging;
+ }
+ 
+ static bool GLOSAUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int buffer_size)
+@@ -171,6 +236,17 @@ static void GLOSAUDIO_CloseDevice(SDL_AudioDevice *device)
+     if (!hidden) {
+         return;
+     }
++    if (hidden->started) {
++        SDL_LogDebug(SDL_LOG_CATEGORY_AUDIO, "GLOS: the stream started %u ms after it opened, %u ms after the program "
++                     "began to play, with %u bytes queued (%u ms)",
++                     (unsigned)((hidden->started_ns - hidden->opened_ns) / SDL_NS_PER_MS),
++                     (unsigned)((hidden->started_ns - hidden->playing_ns) / SDL_NS_PER_MS), hidden->queued_at_start,
++                     (unsigned)((Uint64)hidden->queued_at_start * 1000 / (unsigned)(device->spec.channels * 2) /
++                                (unsigned)device->spec.freq));
++    } else {
++        SDL_LogDebug(SDL_LOG_CATEGORY_AUDIO, "GLOS: the stream never started (%s)",
++                     hidden->playing ? "its ring never full" : "the program never played");
++    }
+     SDL_LogDebug(SDL_LOG_CATEGORY_AUDIO, "GLOS: %u of %u chunks underran (%d bytes, %u in the ring)",
+                  hidden->stream->underruns, hidden->stream->periods, hidden->chunk_size,
+                  hidden->stream->bytes / (unsigned)hidden->chunk_size);
+diff --git a/src/core/dos/SDL_glos.h b/src/core/dos/SDL_glos.h
+index 24f5b3d..0cb1a68 100644
+--- a/src/core/dos/SDL_glos.h
++++ b/src/core/dos/SDL_glos.h
+@@ -78,6 +78,7 @@
+ #define GLOS_WS_NORMAL 1
+ #define GLOS_PLACE_SIZE 2
+ #define GLOS_PROP_WIN_TITLE ((2u << 8) | 0u) // GLOS_PROP(GLOS_HK_WINDOW, 0)
++#define GLOS_PROP_STREAM_PAUSED ((7u << 8) | 3u) // GLOS_PROP(GLOS_HK_STREAM, 3): 1, it stands still
+ 
+ typedef struct
+ {

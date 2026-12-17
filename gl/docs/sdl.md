@@ -144,8 +144,12 @@ of the numbers and structures they use (`SDL_glos.h`):
   requests. The joystick is the gameport, as on DOS.
 - **Audio** goes into GLOS's mixer, which has the Sound Blaster: a stream
   in pages shared with GLOS that the audio thread keeps full, yielding as
-  the `soundblaster` driver does. Closing the device logs `GLOS: U of N
-  chunks underran` (the mixer's periods), in patch 0005's form.
+  the `soundblaster` driver does. The stream starts with a full ring
+  (patch 0022): GLOS holds it from its opening until the program plays (a
+  logical device not paused; nothing is written before) and the ring is
+  full. Closing the device logs when it started and with how much queued,
+  then `GLOS: U of N chunks underran` (the mixer's periods), in patch
+  0005's form.
 - **A fullscreen window** (`SDL_WINDOW_FULLSCREEN`) asks DOS-GL for a full-screen GLOS app (patch 0011,
   `DGL_GLOS_FULL`): no frame, the task bar gone while it has the focus, the desktop alive behind it and Alt+Tab
   working. At the desktop's size it fills the screen (and GLOS can show it straight from DOS-GL's buffers); a smaller
@@ -192,6 +196,7 @@ chains to SDL's.
 | `0018-dos-glos-dgl-fullscreen-is-a-session` | `DGL_FULLSCREEN=1` keeps the `glos` drivers off (`GLOS_WindowsFromGlos`): the program takes the screen as a session through `vesa`, its sound in GLOS's mixer as a session's (0010), as DOS-GL's own `dgl_glos_want` and GLOS's docs have it; made an app first, it had DOS-GL refuse the desktop's screen and end | bug fix |
 | `0020-dos-mouse-range-after-dos-gl-mode-set` | an OpenGL window's mouse range (INT 33h 07h, 08h) set after DOS-GL's mode set (`dglInit`), not at window creation: drivers that see the mode set (CuteMouse's INT 10h hook, 00h and 4F02h; GLOS's INT 33h) gave it 640x200, and warps below y=199 came back clamped (NFS II SE's menus); one helper, `DOSVESA_SetMouseRange`, for SDL's own mode sets too | bug fix |
 | `0021-cpuinfo-no-cpuid-on-a-486` | `CPU_haveCPUID`'s ID-bit test wrote its answer through an `"=m"` output, so GCC dropped the `has_CPUID = 0` before it: on a CPU without CPUID (a 486) it returned stack garbage and SDL ran CPUID, a SIGILL at video init (`SDL_GetSIMDAlignment` from `SDL_CreateCursor`; bench C's ST 486DX4); now `"+m"`, and on DOS the first CPUID is tried with SIGILL and SIGSEGV caught. No CPUID: no extensions | bug fix |
+| `0022-dos-glos-audio-start-with-a-full-ring` | the `glos` audio driver's stream starts once the program plays and its ring is full, held (`GLOS_PROP_STREAM_PAUSED`) from its opening: SDL3 wrote silence while PrBoom-plus kept its device paused through `I_InitGraphics`, the stream began with that silence, and PrBoom's start-up ran it dry (GLOS's `doom-underruns`, 1-2 underruns in about one run in two, 2026-12-16); the start and what was queued then are logged at close | bug fix |
 | `0007-dos-audio-give-up-a-silent-card` | with BLASTER naming the wrong IRQ the card never asks for audio, the ring stays full and the program hung closing the device; once a full ring has not drained for a second, the driver logs why (an error: is the card on IRQ n?) and gives the device up, and the program carries on silent | bug fix |
 
 `tools/sdl/build.sh` applies them to a copy of the pinned source; the
