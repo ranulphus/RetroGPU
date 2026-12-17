@@ -54,7 +54,6 @@
 #define COORD_MAX       8191            /* DEFAULT_SC_RIGHT_MAX, _BOTTOM_MAX: x + w and y + h at most this */
 #define MONO_MAX        2048            /* engine2d.c's radeon_mono: a picture's width at most */
 #define IDLE_US         100000u         /* the engine idle at the attach within this, or no attach */
-#define IDLE_READS      200000u         /* ... and within this many reads (a clock that doesn't move: interrupts off) */
 #define SYNC_US         500000u
 #define AV_CUR_CONTROL  0x6400u         /* (the R500's D1 cursor: cursor.c's registers) */
 #define AV_CUR_SURFACE  0x6408u
@@ -195,6 +194,18 @@ static int find(uint32_t phys, radeon_chip *c)
 static int engine_idle(uint32_t st)
 {
     return (st & RADEON_RBBM_FIFOCNT_MASK) >= 64u && !(st & RADEON_RBBM_ACTIVE);
+}
+
+/* The engine idle within us microseconds, and within twice as many register reads: GLOS's clock is the timer's
+   ticks, which stand still with interrupts off (a mode set from a trap), so the attach's and the detach's waits are
+   bounded as settle.c's are. 1, or 0. (The drawing hooks' waits are engine2d.c's, bounded by the clock alone.) */
+static int idle_within(uint32_t us)
+{
+    uint32_t t0 = sys_time_us(), n = 0;
+    while (!engine_idle(radeon_rd(RADEON_RBBM_STATUS)))
+        if (sys_time_us() - t0 >= us || ++n >= 2u * us)
+            return 0;
+    return 1;
 }
 
 /* What the CPU wrote is in the card's memory and the engine's caches don't hide it: the write-combining buffers out
@@ -676,8 +687,7 @@ static const rg_device *refuse(const char *reason, int mapped)
 
 const struct rg_device *rg_radeon_attach(const rg_attach *a)
 {
-    uint32_t b, st, mem, aper, end, n;
-    uint32_t t0;
+    uint32_t b, st, mem, aper, end;
     int r;
     radeon_chip c;
     rg_radeon_detach();
@@ -735,9 +745,8 @@ const struct rg_device *rg_radeon_attach(const rg_attach *a)
     if ((radeon_rd(RADEON_CP_CSQ_CNTL) >> 28) != 0)
         return refuse("the command processor is on (CP_CSQ_CNTL's mode not 0: a program's ring; GLOS's settle stops "
                       "it)", 1);
-    for (t0 = sys_time_us(), n = 0; !engine_idle(st); st = radeon_rd(RADEON_RBBM_STATUS))
-        if (sys_time_us() - t0 >= IDLE_US || ++n >= IDLE_READS)
-            return refuse("the engine busy: its FIFO not empty or the GUI active for 100 ms (RBBM_STATUS)", 1);
+    if (!idle_within(IDLE_US))
+        return refuse("the engine busy: its FIFO not empty or the GUI active for 100 ms (RBBM_STATUS)", 1);
     /* The engine in the chip's address space: MC_FB_LOCATION's start (the R500's through MC_IND, index 4 on the
        RV530s: chip.c's) */
     radeon.fb_location = (radeon.flags & RADEON_R500) ? (radeon_mc_rd(0x04) & 0xFFFFu) << 16
@@ -745,7 +754,7 @@ const struct rg_device *rg_radeon_attach(const rg_attach *a)
     radeon_stalled = 0;
     radeon_mode_bpp = (int)a->bpp;
     engine_state(at.base, a->pitch_bytes, a->bpp);
-    if (radeon_sync(IDLE_US) != 0)
+    if (!idle_within(IDLE_US) || radeon_sync(IDLE_US) != 0)
         return refuse("the engine not idle after its 2D state was written", 1);
     at.fb = (volatile uint8_t *)a->fb;
     at.fb_bytes = at.fb ? a->pitch_bytes * a->height : 0u;
@@ -767,7 +776,8 @@ void rg_radeon_detach(void)
     if (!at.on)
         return;
     cpu_done();
-    (void)radeon_sync(SYNC_US);                 /* (the engine idle: everything drawn; at once when it's dead) */
+    if (!radeon_dead && idle_within(SYNC_US))   /* (everything drawn, the caches out: else the engine stuck, which */
+        (void)radeon_sync(SYNC_US);             /* is the settle's, and no wait of the clock's alone) */
     if (at.cursor_shown)
         cursor_show(0);                         /* (a display register, below 1000h: written even with it dead) */
     undo();

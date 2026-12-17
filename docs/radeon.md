@@ -1481,7 +1481,11 @@ t42pro's Mobility 9600 (RV350), the rest by review.
   without its soft reset: the R300 family's tiling, pipes and 2D cache mode, the default pitch-and-offset, host data
   little-endian, the widest scissors, the colours, every plane written (16 writes at most into a FIFO found empty),
   then a sync. `rg_radeon_detach` syncs, hides the cursor if its hooks showed it and unmaps (the cursor's page first:
-  GLOS's kernel takes back only its last device mapping); safe twice, and an attach detaches the one before.
+  GLOS's kernel takes back only its last device mapping); safe twice, and an attach detaches the one before. The
+  attach's and the detach's waits for the engine are bounded by a count of register reads as well as the clock, as
+  `settle.c`'s are (GLOS's clock is the timer's ticks, which stand still with interrupts off, as in a mode set from a
+  trap); a detach finding the engine stuck doesn't wait on it (the settle's). The drawing hooks' waits are
+  `engine2d.c`'s, bounded by the clock alone, as the s3 module's are: GLOS calls them with interrupts on.
 - **The chip's address space:** the 2D engine addresses memory as MC_FB_LOCATION's start plus a card offset (t42pro's
   BIOS leaves 1FFF0000: the engine's memory at 0; athlon64's X1650 has it at C0000000). The attach takes the screen's
   card offset as `phys` less BAR 0 and adds it to every surface's offset; `engine2d.c`'s pitch-and-offset word puts the
@@ -1533,7 +1537,7 @@ t42pro's Mobility 9600 (RV350), the rest by review.
 - **The module** (`make kmod-radeon`, `build/kmod/radeon.o`): `hal/src/rg/radeon_attach.c` and the layer's `chip.c`
   and `engine2d.c`, with `hal/src/radeon/nocp.c` in place of `cp.c` and `tri.c` (the command processor never running,
   no 3D drawn: DOS memory, VDS, the GART, the microcode and FPU code stay out), each with GLOS's kernel flags, combined
-  with `ld -m elf_i386 -r -S`. 21,601 bytes of code, 5,505 of read-only data, 12 of data, 1,632 of bss (28.1 KB);
+  with `ld -m elf_i386 -r -S`. 21,729 bytes of code, 5,505 of read-only data, 12 of data, 1,632 of bss (28.2 KB);
   R_386_32 and R_386_PC32 relocations alone. Its undefined names: `memcmp memcpy memset sys_delay_us sys_dos_alloc
   sys_inb sys_inl sys_map_phys sys_outl sys_real_ptr sys_rm_int sys_time_us sys_unmap_phys sys_wc_fb`, every one in
   GLOS's K5 `kernel/kexports.list` (the BIOS's and the frame buffer's are `chip.c`'s find, map and mode code, which the
@@ -1583,6 +1587,7 @@ t42pro's Mobility 9600 (RV350), the rest by review.
 | `RATTACH 16 32 size=800x600` | 26 of 26 (pitches 1600 and 3200; 800x600x8's 800 isn't the rule's) |
 | `RATTACH seed=7 ops=1500` | 37 of 37 |
 | `RATTACH seed=3 ops=1500 size=1024x768` | 37 of 37 |
+| `RATTACH`, `RATTACH seed=5 ops=1000 size=1024x768` (the attach's and detach's waits bounded by reads too: 28c5ee0 and that) | 37 of 37 each |
 
 Each run: the 2D state as a program might leave it before every attach (DP_WRITE_MASK 00FF00FF, the default scissor at
 100,100, big-endian host data) and the attach's own set fixing it (the cases byte-exact); CP_CSQ_CNTL 0 and
