@@ -1749,4 +1749,158 @@ For GLOS's 2D attach on this card (the `sis` family), from SI0-SI6 above:
   - idle before each command;
   - mono rows padded to 8 bytes;
   - bounded waits;
-  - SISRESET's steps for a stuck engine (8284 D31). `hal/src/rg/settle.c` has no SiS entry yet.
+  - SISRESET's steps for a stuck engine (8284 D31): now `hal/src/rg/settle.c`'s SiS entry (below, "The attach").
+
+## The attach (GLOS's desktop through its loadable sis module, 2026-12-18)
+
+GLOS's desktop draws through a family's 2D engine, the family's code a loadable kernel module (GLOS's
+`docs/v1/desktop-2d-plan.md` and `loadable-drivers-plan.md`, K5): GLOS sets the mode, the module's start says by PCI
+ids whether the card is its family's, and its attach puts the engine on GLOS's screen. The s3, 3dlabs and radeon
+families' come first (`docs/s3.md`, `docs/3dlabs.md`, `docs/radeon.md`, "The attach"); the SiS 6326's is the fourth.
+
+- **The API** (`hal/include/rg/sis_dev.h`, `hal/src/rg/sis_attach.c`):
+  `const rg_device *rg_sis_attach(const rg_attach *a)`, `void rg_sis_detach(void)`,
+  `int rg_sis_pci_match(unsigned vendor, unsigned device)` (1039:6326, the only SiS chip the layer knows) and
+  `const char *rg_sis_attach_why(void)`, as the others'. Beside them the engine's surface rule,
+  `int rg_sis_pitch_ok(uint32_t pitch_bytes, uint32_t bpp)` and `uint32_t rg_sis_pitch_bytes(uint32_t width, uint32_t
+  bpp)` (a plain rule: a multiple of 8 bytes, at most 4088, so `gfx_mod`'s `pitch_mult` and `pitch_max` say it too;
+  the call is there for GLOS's `pitch_ok` hook), `void rg_sis_attach_skips(uint32_t *calls, uint32_t *targets)` and
+  `RG_SIS_SURFACE_END` (3E0000h). The input is `rg_attach`, GLOS's `struct gfx_attach` field for field.
+- **What it does:** no BIOS, no mode set, no PCI configuration written, no standard VGA register written. The card is
+  the 6326 whose BAR 0 holds `phys` in its low 4 MB, found by configuration reads (buses 0-7, function 0, class 03).
+  Its registers (BAR 1, 64 KB) and the layer's own area of its memory (the low 4 MB's last 128 KB from 3E0000h: the
+  staging for images and pictures, the Turbo Queue's place, the cursor's image) are mapped through the port's
+  `sys_map_phys`; nothing more of its memory (`sis.top`, read through `sis_card()`, where DOS-GL's and Glide's builds
+  have `sis.fb`). Reads first: a graphics mode (GR06 bit 0), the 3D engine off (SR39 D2), then the register window:
+  it decodes only with SR0B D[6:5] = 11 and SR27 D6, which GLOS's own 4F02 doesn't set (the P3: SR0B 0Ch, SR27 00h
+  after the BIOS's mode set), so the attach turns them on where they aren't, SR05's lock opened around the writes and
+  put back as found (the drawing needs no open lock: SATTACH draws with it locked), as the s3 attach turns CR53 on.
+  The window answering (82AA not ffff), the engine idle (82AB D6) within 100 ms, the Turbo Queue off if found on
+  (SR27 D7: the engine loses work with it), 8284 D31 left by 3D drawing cleared by one expansion in the staging area
+  (`sis_ece_flush`, as DOS-GL's device does at its open). `rg_sis_detach` waits for the engine, hides the cursor if
+  its hooks showed it, puts SR27 D[7:6] and SR0B D[6:5] back as found (SR27's display start is the mode's) and
+  unmaps; safe twice, and an attach detaches the one before.
+- **The rule for every surface:** its pitch a multiple of 8 bytes up to 4088; its depth's bytes the mode's (the engine
+  takes its depth from the mode: 15 and 16 alike); all of it below 3E0000h; at most 4096 x 4096; at 24 bits its first
+  byte and its pitch multiples of 3 bytes from the card's memory's start (what SATTACH proved; the expansion below
+  picks its colour bytes by place). Its first byte may otherwise be anywhere: the engine's addresses are bytes. The
+  hooks can't refuse, so a target that breaks the rule turns the drawing hooks off until the next good one, each call
+  skipped and counted (`rg_sis_attach_skips`), as the Permedia 2's and the Radeon's attaches do. A copy from another
+  surface of the target's pitch whose pixels overlap the target's (two surfaces of one screen: GLOS's windows) goes
+  through one frame holding both, so the layer's copy within a surface orders it (the Radeon attach's way).
+- **Refused:** 32 bits (no 32-bit pixels in the 2D engine, no 32-bit mode in the BIOS), any depth but 8, 15, 16 and
+  24, a screen past 4096 x 4096, a pitch short of the width or off the rule, an address in no 6326's BAR 0 low 4 MB, a
+  screen reaching past 3E0000h, a 24-bit screen not a multiple of 3 bytes in, memory decoding off, a text mode, less
+  than 4 MB on the card (the layer's area isn't there), the registers' mapping refused, the 3D engine on, the window
+  reading ffff, the engine busy for 100 ms, the layer's area not mapped. Each with its reason, each leaving nothing
+  mapped and the sequencer as found.
+- **The device it gives:** `target`, `clip`, `fill`, `copy`, `copy_from`, `image`, `mono`, `cursor_load`,
+  `cursor_colours`, `cursor_show`, `cursor_move`, `idle`, `sync`, `caps` (4 MB, 24-bit colour, a cursor), `info`,
+  `surface`. Offsets count from `phys`. Images and pictures go through the staging area (the CPU's rows, then a blit
+  or an enhanced colour expansion). The cursor is the layer's (`cursor.c`: 64 x 64, 2 bits a pixel), its image at
+  `SIS_CURSOR_OFF` (3FFC00h) in the layer's area whatever offset the caller gives (the chip takes only an image whose
+  address bits 17:14 are all set), its registers the sequencer's (SR05's lock opened around each hook). **Flags:
+  none**: transparent mono is the expansion with the background's ROP leaving the destination, byte-exact at every
+  depth (SATTACH counts the transparent pictures: about half).
+- **24 bits (packed):** the BIOS lists seven 24-bit modes with a linear window (VBELIST below; 640x480 pitch 1920,
+  800x600 2400, 1024x768 3072, 1280x1024 3840), no 32-bit ones. The data sheet's "16M-color" engine has
+  source/destination and pattern/destination blits and colour expansion; X.Org's old-series code fills and copies at
+  24 and turns its colour expansion off there; XFree86 3.3.6 says "the enhanced color expansion is not supported by
+  the engine in 16M-color graphic mode". On the card: fills, copies in all four directions, copies between surfaces
+  and images byte-exact at 24 at once; the enhanced expansion misdrew (SISTWOD 24 `monocases`: each byte of a pixel
+  took its own bit and its own byte of the foreground or background colour, a set pixel coming out c3 92 56 for
+  foreground c38a21 over background 569234). So the engine expands a bit a byte at 24 bits, and the layer now sends
+  each pixel's bit three times there (`engine2d.c`): 126 of 126 `monocases` right, opaque and transparent, widths 1 to
+  636, then SISTWOD 24 and SATTACH 24 byte-exact, seeded and long runs too. 24-bit desktops can be offered on the
+  SiS 6326 (both conditions hold); the monitor's picture at 24 bits isn't checked by any readback.
+- **The layer's changes for it** (DOS-GL's and Glide's SiS devices draw through them too; SISTWOD 8, 15, 16 re-proves
+  them): `engine2d.c` takes 24-bit targets (three bytes a pixel, the colour's low three bytes, mono's bits tripled),
+  and writes the staging area a row at a time from the caller's pixels or bits, the same dwords in the same order as
+  before, without its 64 KB band buffer (a module has no room for one; libGL.a's and the OVL's bss lose it too);
+  `sis_card()` finds the layer's area through `sis.fb` or the attach's `sis.top` (`engine2d.c`, `recover.c`,
+  `cursor.c`); `sis_modes_24` (0 by default) lets `sis_list_modes` take the 24-bit modes for the probes; in GLOS's
+  kernel (`MGA_GLOS`) the layer's waits are bounded by a count of polls too (its clock stands still with interrupts
+  off); `no3d.c` stands in for the two names of `tri.c`'s that `chip.c`'s mode code reaches.
+- **The settle and the drain** (`rg/settle.h`, `hal/src/rg/settle.c`; GLOS's kernel builds the file): `rg_engine_settle`
+  and `rg_engine_drain` take 1039:6326 with BAR 1 (64 KB) as GLOS maps it. Idle: 82AB D6 clear, 8284 D31 clear, and
+  with the 3D engine on (SR39 D2) TSTATUS's idle-and-empty bit; twice running. The settle drains (100 ms), then tries
+  `recover.c`'s steps in its order, safest first, each until idle (50 ms each): 8284 written back; a one-row fill
+  and an enhanced expansion in the staging area at 3EFE00h-3F0000h (commands only while the hardware queue reads
+  empty, 82AB D7: never into a full queue); the 3D engine, the engine's registers and the Turbo Queue each off and on;
+  the sequencer's synchronous reset. RESET when a step brought it back, DEAD when none did, UNKNOWN when the window
+  reads ffff (text mode, or a program that ended put SR0B/SR27 back: nothing to read). The drain writes nothing to the
+  engine: IDLE, DRAINED, DEAD; 8284 D31 set alone after the wait is 3D drawing's leftover, DRAINED. SR05's lock is
+  opened for SR39 and the steps' writes and put back. `test_vramres` checks each path on a model (the P3's stuck
+  engine of 2026-12-11 brought back by the expansion; a busy engine with its queue not empty sent no command; the 3D
+  engine's status counted only with SR39 D2; the sequencer as found after every one); SATTACH runs both on the card.
+- **The module** (`make kmod-sis`, `build/kmod/sis.o`): `hal/src/rg/sis_attach.c` and the layer's `chip.c`, `queue.c`,
+  `engine2d.c`, `cursor.c`, `recover.c` and `no3d.c` (not `tri.c`, `tex.c`: the 3D, FPU code; `chip.c`'s BIOS and
+  mode code is never called), each with GLOS's kernel flags, combined with `ld -m elf_i386 -r -S`. 26,747 bytes of
+  code, 2,865 of read-only data, 48 of data and 1,408 of bss (31 KB: the layer's mono row, 512 bytes, in place of its
+  64 KB band); R_386_32 and R_386_PC32 relocations alone.
+  Its undefined names: `memcmp memcpy memset sys_delay_us sys_dos_alloc sys_inb sys_inl sys_map_phys sys_outb sys_outl
+  sys_real_ptr sys_rm_int sys_time_us sys_unmap_phys sys_wc_fb`, every one in GLOS's `kernel/kexports.list` (the
+  BIOS and VBE ones are `chip.c`'s, which the attach never calls). The host tier builds it.
+- **Host:** `test_sis_attach` (the PCI ids and the rule, every refusal with nothing left mapped, the sequencer as found
+  and no PCI write; the window's bits turned on and put back, the Turbo Queue found on turned off and back; the 8284
+  D31 flush; the drawing through the hooks alone at 8, 15, 16 and 24 bits at the memory's start and 192 KB in, with a
+  window inside the screen, against `sw2d.c` on `test_sis6326`'s model of the engine, now `tests/unit/sismodel.h`,
+  which also models the register window's rule and the card's 24-bit expansion; bad targets skipped and counted; the
+  cursor's image and registers, hidden by the detach); `test_sis6326` at 24 bits too.
+- **SATTACH** (`tests/sis/sistwod.c` built with `SISTWOD_ATTACH`, as VATTACH is VTWOD): the BIOS's mode (the layer's
+  4F02, no Turbo Queue), then SR0B D[6:5], SR27 D[7:4] and SR05's lock put back as the BIOS's text mode had them (as
+  GLOS's 4F02 leaves the card), the test's mapping of the registers let go, the screen attached by its address, pitch
+  and depth alone, SISTWOD's cases through the hooks alone (extent, the four copy directions, fills, copies, copies
+  between surfaces, mono, images, mixed) plus copies between the screen and a window inside it at its pitch,
+  overlapping both ways; at 15 and 24 bits the screen 192 KB in. Then targets the engine can't address, at 16 bits the
+  cursor's hooks (the image and SR06/SR38/SR1E/SR1A-1D/SR14-19 read back), the detach (idle, unmapped, the window's
+  bits and the lock as GLOS left them, the cursor hidden), and the settle and drain on the test's own mapping. First,
+  ten screens it must refuse, and the settle and drain in text mode. `SATTACH [8] [15] [16] [24] [ops=N] [seed=N]
+  [keep] [tq]`: `keep` leaves the window on and SR05 open (the attach writes no sequencer bit), `tq` the Turbo Queue
+  on too.
+
+**On the P3 (bench B, P3-450, SiS 6326 rev 0b 8 MB PCI, GLOS 935c5ecc API 2.29, onboard sound off, 2026-12-18):**
+
+| Job | Result |
+|---|---|
+| GLOS's `VBELIST` | VBE 2.0, 4096 KB, 44 modes: bpp24=7 (320x200, 640x480, 800x600, 1024x768, 1280x1024, 640x400, 320x400, all with a linear window), bpp32=0, bpp16=11, bpp15=9, bpp8=11 |
+| `SISTWOD 8 15 16 24` (row staging, before the tripled bits) | 49 of 51: 8, 15 and 16 bits all PASS; at 24 extent, the four copy directions, fill, copy, copy-from and image PASS, mono-24 and mixed-24 FAIL (the expansion) |
+| `SISTWOD 24 monocases pads=8` (a bit a pixel, as at the other depths) | 1 of 126 cases right (each byte of a pixel took its own bit) |
+| `SISTWOD 24 monocases pads=8` (tripled bits) | 126 of 126 cases right |
+| `SISTWOD 24`, `SISTWOD 24 seed=7 ops=1500` | PASS each (291 pictures in the long mixed case, 169 transparent) |
+| `SATTACH` | 69 of 69: map, refuse; 8, 15, 16 and 24 bits each mode, attach, extent, four copy directions, fill, copy, copy-from, copy-win, mono, image, mixed, bad-target, detach; cursor-16; engine, restore |
+| `SATTACH seed=7 ops=1500` | 69 of 69 |
+| `SATTACH keep 16 24` | 37 of 37: the window found on, nothing written to the sequencer, nothing put back |
+| `SATTACH tq 8 16` | 37 of 37: the Turbo Queue found on (SR27 F0h), off while attached (70h), back at the detach (F0h) |
+| `SISTRI0` then `SATTACH 16` in one job | PASS (the BIOS's mode set leaves 8284 D31 clear after 3D: the flush had nothing to do; it is the layer's, DOS-GL's device's at its open) |
+| `SATTACH` (with the settle and drain) | 74 of 74: settle-text UNKNOWN and UNKNOWN; at each depth settle IDLE, drain IDLE, then after a whole-screen fill drain DRAINED (8284 untouched) and settle DRAINED; the sequencer as it was |
+| `SISTWOD 8 15 16 24` (the final layer) | 51 of 51 |
+
+Every run: the attach found SR0B 0Ch (8Ch at 24 bits), SR27 00h and SR05 21h, drew with SR0B 6Ch, SR27 40h and the
+lock locked, and left 0Ch, 00h and 21h; the restore exact. Logs:
+`out/bench/p3/{vbelist,sistwod-*,sistwod24-*,sattach-*}-*/`, kept in `~/bench-archive/p3/sisattach-2026-12-18/`. Two
+changes came after these runs, host-tested only: the
+24-bit guard (first byte and pitch multiples of 3: no surface of theirs broke it) and the attach's own waits ending
+at once on a window reading ffff (GLOS's guard turning it off under an attached device).
+
+- **What GLOS's glue needs** (its `kernel/gfx/sis_kmod.c`, the s3's twin, or 3dlabs_kmod.c's on GLOS's pm2desk
+  branch; `GFX_KMODS += sis:N` and `KMOD_SIS_SRCS` as this Makefile's, built with `-DMGA_GLOS=1`): start by
+  `rg_sis_pci_match` over class 03 cards; attach copying `gfx_attach` across field for field (bpp 8, 15, 16 or 24;
+  vram_bytes 0 is fine: the attach reads SR0C, which must say 4 MB or more, and uses only the low 4 MB whatever it
+  says); detach. Its `gfx_mod` limits: **align 0** (or 8: the engine's addresses are bytes, and rgdesk's moves are
+  whole pixels), **pitch_mult 8, pitch_max 4088, coord_max 4096**; `pitch_ok` `rg_sis_pitch_ok` if the ops carry it.
+  The screen must lie wholly below 3E0000h: 1600x1200x16 (3.66 MB) and 1280x1024x24 (3.75 MB) do; nothing of the
+  layer's area above it (3E0000h-400000h: staging, the queue's place, the cursor) may be GLOS's (its vramres has a
+  TODO for the SiS's ranges; rg_vram_reserved returns -1 for 1039 so far). The cursor needs nothing of GLOS's memory
+  (its image is the layer's at 3FFC00h; `cursor_load`'s offset unused). A `sync` of -1 means the engine stopped
+  (`sis_dead`: every later hook draws nothing): rgdesk should detach and let the CPU draw until the next mode set
+  (the settle can bring it back: GLOS maps BAR 1 for `rg_engine_settle`, which display.c doesn't yet). GLOS's own SiS
+  guard (`sis_settle`, display.c) writes SR05 back as read (A1h when found open, which locks it): the attach's hooks
+  open the lock themselves, so that doesn't stop them.
+- **What a watched desktop session needs:** the owner watching GLOS's desktop drawn through the module on the P3 at 16
+  and 24 bits (SATTACH reads the card's memory back, never the monitor: the cursor's picture and a 24-bit desktop's
+  colours are unwatched); GLOS's glue and pack entry; GLOS's display.c mapping BAR 1 for the settle and drain at a
+  session's end (its own `sis_settle` puts back SR27 and SR0B as its text-mode snapshot, after which the next desktop
+  mode set attaches again); and the onboard sound kept off in the P3's BIOS until GLOS's shared-IRQ fix (above).
+- **Owed:** the watch above; GLOS's vramres ranges for the SiS; a 24-bit screen not a multiple of 3 bytes in, or a
+  2 MB 6326 (refused for now).
