@@ -137,7 +137,10 @@ def run_bench(test, pc, out):
 
 
 def run_ref(test, out):
-    os.makedirs(out, exist_ok=True)
+    # (cleared first, as the card's and Loop A's runs are: a test that renames its frames must not leave the old names
+    # behind to be reported missing, t86 12-17)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
     exe = os.path.join(ROOT, "build", "host", "conform", test)
     subprocess.run([exe], env=dict(os.environ, CT_OUT=out), check=True, stdout=subprocess.DEVNULL)
     for p in glob.glob(os.path.join(out, "*.ppm")):
