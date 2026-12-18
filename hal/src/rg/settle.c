@@ -488,13 +488,25 @@ static int virge_settle(volatile uint32_t *r)
 
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
-/* A Radeon's queued work waited for (bounded), nothing written: its command processor kept for a machine that comes
-   back (GLOS's switch away). The Rage 128 and other vendors: UNKNOWN (settle them). */
+/* The Rage 128's queue finished: the engine idle with its FIFO's room back (r128_idle_regs) and the CCE neither
+   fetching nor feeding it (PM4_STAT's busy bits; a CCE that's off reads idle there too). */
+static int r128_drained_regs(const volatile uint32_t *r, int arg)
+{
+    return r128_idle_regs(r, arg) && !(R(R128_PM4_STAT) & (R128_PM4_BUSY | R128_PM4_GUI_ACTIVE));
+}
+
+/* A Radeon's or a Rage 128's queued work waited for (bounded), nothing written: its command processor kept for a
+   machine that comes back (GLOS's switch away). Other vendors: UNKNOWN. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio)
 {
     volatile uint32_t *r = (volatile uint32_t *)mmio;
-    if (!r || vendor != 0x1002u || R128_IS_CHIP(device))
+    if (!r || vendor != 0x1002u)
         return RG_SETTLE_UNKNOWN;
+    if (R128_IS_CHIP(device)) {
+        if (r128_drained_regs(r, 0))
+            return RG_SETTLE_IDLE;
+        return wait_idle(r, 0, r128_drained_regs, DRAIN_US) ? RG_SETTLE_DRAINED : RG_SETTLE_DEAD;
+    }
 #define CHIP_KNOWN(id, f, name) if (device == (id)) goto radeon;
     RADEON_CHIP_LIST(CHIP_KNOWN)
 #undef CHIP_KNOWN

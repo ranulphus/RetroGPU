@@ -29,11 +29,11 @@
  * RESET is CR66's engine reset, the display untouched (streams, CR33 and CR90/91 stay GLOS's mode's). */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
-/* A Radeon (R100 to R500, 1002:any id the layer knows) left to finish what it has queued, bounded as the settle's
+/* A Radeon (R100 to R500, 1002:any id the layer knows) or a Rage 128 left to finish what it has queued, bounded as the settle's
  * drain, with nothing written: IDLE or DRAINED (its command processor still on, for a machine switched away that comes
  * back), DEAD if it's still busy after the wait (then rg_engine_settle). Any other card: UNKNOWN. mmio: the register
  * BAR (BAR 2) as GLOS mapped it, the whole BAR: 64 KB on the R100-R200 and the R500, 32 KB on the R300/R400 (RV350:
- * RB3D_DSTCACHE_CTLSTAT at 4E4Ch is past 16 KB, and the settle's R300 reset writes it). */
+ * RB3D_DSTCACHE_CTLSTAT at 4E4Ch is past 16 KB, and the settle's R300 reset writes it); the Rage 128: its 16 KB. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio);
 
 #endif

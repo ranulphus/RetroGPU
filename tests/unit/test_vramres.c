@@ -364,7 +364,13 @@ static void test_drain_radeon(void)
     REG(RADEON_CP_CSQ_CNTL) = 0x80000000u;
     CHECK_EQ(rg_engine_drain(0x1002, 0x5961, regs), RG_SETTLE_DEAD);
     CHECK(REG(RADEON_CP_CSQ_CNTL) == 0x80000000u);                  /* (still nothing written) */
-    CHECK_EQ(rg_engine_drain(0x1002, 0x5046, regs), RG_SETTLE_UNKNOWN);   /* (a Rage 128) */
+    fresh();                                                        /* the Rage 128: GUI_STAT and the CCE's PM4_STAT */
+    REG(R128_GUI_STAT) = 64, REG(R128_PM4_MICRO_CNTL) = 1;
+    CHECK_EQ(rg_engine_drain(0x1002, 0x5046, regs), RG_SETTLE_IDLE);
+    CHECK(REG(R128_PM4_MICRO_CNTL) == 1);                           /* (the CCE kept) */
+    REG(R128_PM4_STAT) = R128_PM4_BUSY;
+    CHECK_EQ(rg_engine_drain(0x1002, 0x5046, regs), RG_SETTLE_DEAD);
+    CHECK(REG(R128_PM4_MICRO_CNTL) == 1 && REG(R128_PM4_STAT) == R128_PM4_BUSY);
     CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, regs), RG_SETTLE_UNKNOWN);
     CHECK_EQ(rg_engine_drain(0x1002, 0x4E50, NULL), RG_SETTLE_UNKNOWN);
 }
