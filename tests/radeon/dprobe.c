@@ -14,11 +14,15 @@
  * R100's, and the probe then writes nothing at all.
  *
  * Lines: DPROBE-PCI, DPROBE-AGP, DPROBE-REG, DPROBE-MEM, DPROBE-CRTC, DPROBE-CP, DPROBE-PLL, DPROBE-BIOS,
- * DPROBE-VBE, DPROBE-MODE; tests "pci", "regs", "bios", "vbe". Register offsets are X.org's xf86-video-ati
- * driver's (MIT: radeon_reg.h), printed raw beside each reading for RD0 to confirm. */
+ * DPROBE-CLK, DPROBE-CLK-REG, DPROBE-VBE, DPROBE-MODE; tests "pci", "regs", "bios", "vbe". Register offsets are
+ * X.org's xf86-video-ati driver's (MIT: radeon_reg.h), printed raw beside each reading for RD0 to confirm.
+ * DPROBE-CLK (the fleet session's clock reader, radeon/clk.h): the engine's, the memory's and the pixel clock in MHz
+ * from the PLLs DPROBE-PLL read, at the BIOS PLL table's references, beside the clocks that table gives; only where
+ * the PLLs were read (the R100 family and the RV280 by default; an AVIVO chip, the R500's, has none of these). */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
+#include "radeon/clk.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,6 +156,39 @@ static uint32_t rd_pll(int idx)
 
 static unsigned rom16(const uint8_t *rom, unsigned off) { return (unsigned)(rom[off] | (rom[off + 1] << 8)); }
 
+static uint32_t plls[0x40];                    /* (DPROBE-PLL's readings, for DPROBE-CLK) */
+static int plls_read;
+
+static unsigned long mhz_i(uint32_t khz) { return (unsigned long)(khz / 1000u); }
+static unsigned long mhz_f(uint32_t khz) { return (unsigned long)(khz % 1000u); }
+
+/* DPROBE-CLK: SCLK (M_SPLL_REF_FB_DIV 0x0A, SCLK_CNTL 0x0D), MCLK (0x0A, MCLK_CNTL 0x12) and the pixel clock
+ * (PPLL_REF_DIV 0x03, the PPLL_DIV the clock index selected: its bits 9:8) at the BIOS's references (27 MHz where
+ * its PLL table can't be read: every R100 and R200 card seen so far), beside the BIOS's own SCLK and MCLK. r300: the
+ * R300 family's PPLL_REF_DIV layout. */
+static void clk_line(const uint8_t *rom, uint32_t len, uint32_t idx, int r300)
+{
+    struct radeon_clk_bios b;
+    const int have = radeon_clk_bios(rom, len, &b) == 0;
+    const uint32_t sref = have && b.spll_ref_10khz ? b.spll_ref_10khz : 2700u;
+    const uint32_t mref = have && b.mpll_ref_10khz ? b.mpll_ref_10khz : 2700u;
+    const uint32_t pref = have && b.ppll_ref_10khz ? b.ppll_ref_10khz : 2700u, sel = (idx >> 8) & 3u;
+    const uint32_t sclk = radeon_clk_sclk_khz(plls[0x0A], plls[0x0D], sref);
+    const uint32_t mclk = radeon_clk_mclk_khz(plls[0x0A], plls[0x12], mref);
+    const uint32_t pclk = radeon_clk_pclk_khz(plls[0x03], plls[0x04 + sel], pref, r300);
+    hx_log("DPROBE-CLK sclk_mhz=%lu.%03lu mclk_mhz=%lu.%03lu pclk_mhz=%lu.%03lu bios_sclk_mhz=%lu.%03lu "
+           "bios_mclk_mhz=%lu.%03lu ref_mhz=%lu.%02lu ref_from=%s", mhz_i(sclk), mhz_f(sclk), mhz_i(mclk), mhz_f(mclk),
+           mhz_i(pclk), mhz_f(pclk), mhz_i(have ? b.sclk_10khz * 10u : 0u), mhz_f(have ? b.sclk_10khz * 10u : 0u),
+           mhz_i(have ? b.mclk_10khz * 10u : 0u), mhz_f(have ? b.mclk_10khz * 10u : 0u), (unsigned long)(mref / 100u),
+           (unsigned long)(mref % 100u), have ? "bios" : "default");
+    hx_log("DPROBE-CLK-REG m_spll_ref_fb_div=%08lx ref_div=%lu mpll_fb=%lu spll_fb=%lu sclk_cntl=%08lx sclk_div=%u "
+           "mclk_cntl=%08lx mclk_div=%u ppll_ref_div=%08lx ppll_div_sel=%lu ppll_div=%08lx vclk_ecp_cntl=%08lx",
+           (unsigned long)plls[0x0A], (unsigned long)(plls[0x0A] & 0xFFu), (unsigned long)((plls[0x0A] >> 8) & 0xFFu),
+           (unsigned long)((plls[0x0A] >> 16) & 0xFFu), (unsigned long)plls[0x0D], radeon_clk_src_div(plls[0x0D]),
+           (unsigned long)plls[0x12], radeon_clk_src_div(plls[0x12]), (unsigned long)plls[0x03], (unsigned long)sel,
+           (unsigned long)plls[0x04 + sel], (unsigned long)plls[0x08]);
+}
+
 /* The CPU's brand string (CPUID 0x80000002-4) and family/model/stepping: the bench's machine name (the owner names the
  * PCs by machine, 2026-12-01) */
 static void cpu_line(void)
@@ -248,7 +285,7 @@ int main(int argc, char **argv)
     int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0, modeset = 0;
     unsigned rom_at = 0;
     uint16_t did = 0, list[160];
-    uint32_t bar0, bar1, bar2, cmd, idx_was;
+    uint32_t bar0, bar1, bar2, cmd, idx_was = 0;
     sys_rmregs r;
     char oem[64], vend[64], prod[64];
 
@@ -388,7 +425,8 @@ int main(int argc, char **argv)
         idx_was = rd(RADEON_CLOCK_CNTL_INDEX);
         len = sprintf(line, "DPROBE-PLL index_was=%08lx", (unsigned long)idx_was);
         for (i = 0; i < (int)sizeof which; i++)
-            len += sprintf(line + len, " %02x=%08lx", which[i], (unsigned long)rd_pll(which[i]));
+            len += sprintf(line + len, " %02x=%08lx", which[i], (unsigned long)(plls[which[i]] = rd_pll(which[i])));
+        plls_read = !strstr(radeon_name(did), "RV530");   /* (the R500's PLLs aren't at these indices) */
         if (strstr(radeon_name(did), "RV280"))  /* (the R200 family's clock gating: CLK_PWRMGT_CNTL 14, SCLK_MORE_CNTL 35) */
             len += sprintf(line + len, " 14=%08lx 35=%08lx", (unsigned long)rd_pll(0x14), (unsigned long)rd_pll(0x35));
         hx_log("%s", line);
@@ -423,6 +461,10 @@ bios:
         hx_log("DPROBE-BIOS sig=%d ati=%d at=%02x size=%u KB header=%04x name=\"%s\"", sig, ati,
                (unsigned)(at < 0 ? 0 : at), sig ? rom[2] * 512u / 1024u : 0u, hdr, name);
         hx_test("bios", ati, "ATI signature in the video BIOS");
+        if (plls_read)
+            clk_line(rom, sig ? rom[2] * 512u : 0u, idx_was,
+                     strstr(radeon_name(did), "RV35") || strstr(radeon_name(did), "RV37") ||
+                     strstr(radeon_name(did), "RV38") || strstr(radeon_name(did), "RV41"));
     }
 
     /* VBE: version, names, memory, and every mode the BIOS lists. */

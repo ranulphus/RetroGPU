@@ -252,9 +252,9 @@ build/djgpp/librg.a: $(RG_SRCS:%.c=build/djgpp/%.o)
 	$(DJAR) rcs $@ $^
 DJ_SRC_RGDEV := tests/rg/rgdev.c tests/hal/sw2d.c build/djgpp/librg.a build/djgpp/libs3.a build/djgpp/libnvidia.a \
                 build/djgpp/librage.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/lib3dlabs.a build/djgpp/libsis.a
-DJ_SRC_VPROBE := tests/s3/vprobe.c
+DJ_SRC_VPROBE := tests/s3/vprobe.c hal/src/s3/clk.c
 # The S3 Savage4 (docs/savage.md, the Savage4 plan): SPROBE, its PCI, extended registers, memory and VBE modes.
-DJ_SRC_SPROBE := tests/savage/sprobe.c
+DJ_SRC_SPROBE := tests/savage/sprobe.c hal/src/savage/clk.c
 SAVAGE_SRCS := hal/src/savage/chip.c hal/src/savage/bci.c hal/src/savage/cursor.c hal/src/savage/engine2d.c \
                hal/src/savage/tri.c hal/src/savage/tex.c
 build/djgpp/libsavage.a: $(SAVAGE_SRCS:%.c=build/djgpp/%.o)
@@ -344,6 +344,20 @@ GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTAC
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
 	  [ $$n -gt 0 ] || exit 1; done
+# The fleet session (GLOSBench's fleet/, every PCI/AGP card in the Tualatin in turn): every DOS program a card's visit
+# sends from this tree, built in one go: the identity and clock readers (ROMDUMP, each family's probe: VPROBE-CLK,
+# SPROBE-CLK, RPROBE-CLK, DPROBE-CLK, NPROBE-CLK, SISPROBE-CLK, PM2PROBE-MCLK, CLKINFO), the health probes (2D and
+# first triangles, RGDEV), the write-combining checks, the watched flip and cursor tests, Glide's conformance and the
+# replays' player with the OVL. DOS-GL's conformance programs and CPURATE are gl/'s (make -C gl conform-dos cpurate).
+FLEET_EXES := $(addprefix build/djgpp/,ROMDUMP.EXE CLKINFO.EXE TWODTEST.EXE WARPTRI.EXE VPROBE.EXE VTWOD.EXE VTRI.EXE \
+              VWC.EXE VFLIP.EXE SPROBE.EXE STWOD.EXE STRI0.EXE SPERF.EXE SFLIP.EXE SCURSOR.EXE NPROBE.EXE NTWOD.EXE \
+              NTRI0.EXE DCEL0.EXE NSHOW.EXE RPROBE.EXE RTWOD.EXE RTRI0.EXE RFLIP.EXE DPROBE.EXE DTWOD.EXE DTRI0.EXE \
+              DWC.EXE DFLIP.EXE DCURSOR.EXE SISPROBE.EXE SISTWOD.EXE SISTRI0.EXE SISWC.EXE SISFLIP.EXE SISCURS.EXE \
+              PM2PROBE.EXE PM2TWOD.EXE PM2TRI0.EXE PM2FILL.EXE PM2FLIP.EXE PM2CURS.EXE RGDEV.EXE) \
+              build/ow/dos/CONFORM.EXE build/ow/dos/GLPLAY.EXE build/ow/dos/SERSAY.COM build/ow/GLIDE2X.OVL
+fleet-exes: $(FLEET_EXES)
+	@echo "fleet-exes: $(words $(FLEET_EXES)) programs"
+.PHONY: fleet-exes
 # The Riva TNT2 (docs/nvidia.md): NPROBE (T0: PCI, the chip's ID, memory and clock registers, the BIOS's modes; reads only).
 DJ_SRC_NPROBE := tests/nvidia/nprobe.c
 # NPRAMIN (the NV1x's Q1, docs/nv10.md: where the instance memory lands in video memory; three words marked and put back).
@@ -383,10 +397,10 @@ DJ_SRC_NSHOW := tests/nvidia/nshow.c build/djgpp/libnvidia.a
 DJ_SRC_STEAL := tests/nvidia/steal.c
 # The ATI Rage 128 Pro (docs/rage.md): RPROBE (R0: PCI and AGP, the configuration, memory, CRTC and engine
 # registers, the PLLs, the video BIOS's PLL table, the BIOS's modes; reads only, but for the clock index, put back).
-DJ_SRC_RPROBE := tests/rage/rprobe.c
+DJ_SRC_RPROBE := tests/rage/rprobe.c hal/src/rage/clk.c
 # The ATI Radeon 7000 / VE (docs/radeon.md): DPROBE (RD0: PCI and AGP, the configuration, memory, CRTC, engine and
 # command processor registers, the PLLs with the RV100's 5 ms, the BIOS's modes; reads only).
-DJ_SRC_DPROBE := tests/radeon/dprobe.c
+DJ_SRC_DPROBE := tests/radeon/dprobe.c hal/src/radeon/clk.c
 # AGPPROBE (docs/radeon.md's AGP part: the host bridge's AGP, aperture and GART, the AGP bridge, the card's AGP
 # registers, where the program runs and what DGL_RADEON_AGP would do; reads only).
 DJ_SRC_AGPPROBE := tests/radeon/agpprobe.c
@@ -457,8 +471,8 @@ build/djgpp/VRAMBUS.EXE: tests/hal/vrambus.c
 build/djgpp/FOGPROBE.EXE: tests/hal/fogprobe.c
 build/djgpp/CLOCKMON.EXE: tests/hal/clockmon.c
 build/djgpp/MSPLIT.EXE: tests/hal/msplit.c
-build/djgpp/VPROBE.EXE: tests/s3/vprobe.c
-build/djgpp/SPROBE.EXE: tests/savage/sprobe.c
+build/djgpp/VPROBE.EXE: tests/s3/vprobe.c hal/src/s3/clk.c hal/include/s3/clk.h
+build/djgpp/SPROBE.EXE: tests/savage/sprobe.c hal/src/savage/clk.c hal/include/savage/clk.h
 build/djgpp/SBCI.EXE: tests/savage/sbci.c build/djgpp/libsavage.a
 build/djgpp/SFLIP.EXE: tests/savage/sflip.c build/djgpp/libsavage.a
 build/djgpp/STILE.EXE: tests/savage/stile.c build/djgpp/libsavage.a
@@ -525,8 +539,8 @@ build/djgpp/NTRI.EXE: tests/nvidia/ntri.c build/djgpp/libnvidia.a
 build/djgpp/NTRI32.EXE: tests/nvidia/ntri32.c build/djgpp/libnvidia.a
 build/djgpp/NSHOW.EXE: tests/nvidia/nshow.c build/djgpp/libnvidia.a
 build/djgpp/STEAL.EXE: tests/nvidia/steal.c
-build/djgpp/RPROBE.EXE: tests/rage/rprobe.c
-build/djgpp/DPROBE.EXE: tests/radeon/dprobe.c
+build/djgpp/RPROBE.EXE: tests/rage/rprobe.c hal/src/rage/clk.c hal/include/rage/clk.h
+build/djgpp/DPROBE.EXE: tests/radeon/dprobe.c hal/src/radeon/clk.c hal/include/radeon/clk.h
 build/djgpp/AGPPROBE.EXE: tests/radeon/agpprobe.c hal/src/agp.c hal/include/mga/agp.h
 build/djgpp/DTWOD.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libradeon.a
 build/djgpp/DTWOD.EXE: DJ_CFLAGS += -Itests/hal
@@ -609,6 +623,7 @@ help:
 	@echo "setup-nasm                  build the pinned NASM (Build engine assembly for gl/tools/duke3d)"
 	@echo "loopa TEST=..  run a DOS test in 86Box (see tools/loopa)"
 	@echo "conform-ci     the Glide conformance suite on every card (glide/tools/conform)"
+	@echo "fleet-exes     every DOS program a fleet visit sends (GLOSBench's fleet/: probes, clock readers, Glide)"
 	@echo "86box          the pinned, locally patched 86Box every part's Loop A runs"
 	@echo "gl-TARGET      a DOS-GL target in gl/ (make gl-lib, make gl-conform CARD=g400; make gl-help lists them)"
 	@echo "tools/regress.sh host|smoke|merge   the regression of every part"

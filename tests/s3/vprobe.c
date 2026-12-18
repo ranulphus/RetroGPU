@@ -8,11 +8,17 @@
  *
  *   VPROBE [--list-only]
  *
- * Lines: VPROBE-PCI, VPROBE-REG, VPROBE-VBE, VPROBE-MODE; tests "pci", "id",
- * "vbe", "mode", "lfb". */
+ * Lines: VPROBE-PCI, VPROBE-REG, VPROBE-CLK, VPROBE-VBE, VPROBE-MODE; tests "pci",
+ * "id", "vbe", "mode", "lfb". --list-only reads only, but for the S3 unlock keys
+ * (CR38, CR39, SR08), put back as they were.
+ *
+ * VPROBE-CLK (the fleet session's clock reader, s3/clk.h): the memory clock
+ * (SR10, SR11) and the pixel clock (SR12, SR13; SR29 on the GX2 family) in MHz
+ * by X.Org's s3virge formulas, with MISC's clock select and SR15's DCLK/2 bit. */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
+#include "s3/clk.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -43,6 +49,42 @@ static void cr_write(uint8_t i, uint8_t v)
 {
     sys_outb(0x3D4, i);
     sys_outb(0x3D5, v);
+}
+
+static uint8_t sr_read(uint8_t i)
+{
+    sys_outb(0x3C4, i);
+    return sys_inb(0x3C5);
+}
+
+static void sr_write(uint8_t i, uint8_t v)
+{
+    sys_outb(0x3C4, i);
+    sys_outb(0x3C5, v);
+}
+
+/* VPROBE-CLK: SR08 = 06h unlocks the sequencer's S3 registers (X.Org's MCLK detection), SR10-13 (and SR29 where
+ * the layout has it) and SR15 read, SR08 put back. */
+static void clk_line(uint16_t did)
+{
+    const enum s3_clk_layout l = s3_clk_layout_of(did);
+    const uint8_t sr08 = sr_read(0x08), misc = sys_inb(0x3CC);
+    uint8_t sr10, sr11, sr12, sr13, sr15, sr29 = 0;
+    struct s3_pll mclk, dclk;
+    sr_write(0x08, 0x06);
+    sr10 = sr_read(0x10), sr11 = sr_read(0x11), sr12 = sr_read(0x12), sr13 = sr_read(0x13), sr15 = sr_read(0x15);
+    if (l == S3_CLK_GX2)
+        sr29 = sr_read(0x29);
+    sr_write(0x08, sr08);
+    s3_clk_mclk(sr10, sr11, &mclk);
+    s3_clk_dclk(sr12, sr13, sr29, l, &dclk);
+    hx_log("VPROBE-CLK mclk_mhz=%lu.%03lu dclk_mhz=%lu.%03lu ref_mhz=14.318 layout=%s clock_select=%u dclk_half=%u "
+           "sr08=%02x", (unsigned long)(mclk.khz / 1000u), (unsigned long)(mclk.khz % 1000u),
+           (unsigned long)(dclk.khz / 1000u), (unsigned long)(dclk.khz % 1000u), s3_clk_layout_name(l),
+           (unsigned)((misc >> 2) & 3u), (unsigned)((sr15 >> 4) & 1u), sr08);
+    hx_log("VPROBE-CLK-REG sr10=%02x sr11=%02x mclk_m=%u mclk_n=%u mclk_r=%u sr12=%02x sr13=%02x sr29=%02x dclk_m=%u "
+           "dclk_n=%u dclk_r=%u sr15=%02x misc=%02x", sr10, sr11, mclk.m, mclk.n, mclk.r, sr12, sr13, sr29, dclk.m,
+           dclk.n, dclk.r, sr15, misc);
 }
 
 /* A whole frame: the VGA status register's vertical retrace bit (3DAh bit 3)
@@ -157,6 +199,7 @@ int main(int argc, char **argv)
     /* CR2D/CR2E repeat the PCI device ID: 8A01 for the ViRGE/DX and /GX (CR2F tells them apart). */
     hx_test("id", cr_read(0x2D) == (did >> 8) && cr_read(0x2E) == (did & 0xFF), "CR2D/CR2E = %02x%02x, PCI %04x",
             cr_read(0x2D), cr_read(0x2E), did);
+    clk_line(did);
 
     /* VBE: version, names, memory, and every mode the BIOS lists. */
     vbuf = (uint8_t *)sys_dos_alloc(1024, &vseg);

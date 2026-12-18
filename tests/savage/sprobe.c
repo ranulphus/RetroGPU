@@ -8,11 +8,15 @@
  *
  *   SPROBE
  *
- * Lines: SPROBE-PCI, SPROBE-AGP, SPROBE-CR, SPROBE-SR, SPROBE-MEM, SPROBE-MMIO, SPROBE-BIOS, SPROBE-VBE,
- * SPROBE-MODE; tests "pci", "unlock", "vbe". */
+ * Lines: SPROBE-PCI, SPROBE-AGP, SPROBE-CR, SPROBE-SR, SPROBE-CLK, SPROBE-CLK-REG, SPROBE-MEM, SPROBE-MMIO,
+ * SPROBE-BIOS, SPROBE-VBE, SPROBE-MODE; tests "pci", "unlock", "vbe".
+ *
+ * SPROBE-CLK (the fleet session's clock reader, savage/clk.h): the memory clock (SR10, SR11; X.Org reads no other)
+ * and the pixel clock (SR12, SR13, SR29) in MHz by X.Org's savage formulas, with MISC's clock select. */
 #include "hx.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
+#include "savage/clk.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -173,7 +177,7 @@ int main(int argc, char **argv)
     {
         static const uint8_t crs[] = { 0x13, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x36, 0x37, 0x40, 0x45, 0x4C, 0x4D, 0x50, 0x51,
                                        0x53, 0x58, 0x59, 0x5A, 0x66, 0x67, 0x68, 0x69, 0x6F, 0x79, 0x85, 0x88, 0x90, 0x91 };
-        static const uint8_t srs[] = { 0x08, 0x10, 0x11, 0x12, 0x13, 0x15, 0x18, 0x1B, 0x30 };
+        static const uint8_t srs[] = { 0x08, 0x10, 0x11, 0x12, 0x13, 0x15, 0x18, 0x1B, 0x29, 0x30 };
         char line[400];
         int len = sprintf(line, "SPROBE-CR");
         for (i = 0; i < (int)sizeof crs; i++)
@@ -184,6 +188,17 @@ int main(int argc, char **argv)
             len += sprintf(line + len, " %02x=%02x", srs[i], sr_read(srs[i]));
         len += sprintf(line + len, " misc=%02x", sys_inb(0x3CC));
         hx_log("%s", line);
+        {
+            struct savage_pll mclk, dclk;
+            const uint8_t misc = sys_inb(0x3CC);
+            savage_clk_mclk(sr_read(0x10), sr_read(0x11), &mclk);
+            savage_clk_dclk(sr_read(0x12), sr_read(0x13), sr_read(0x29), &dclk);
+            hx_log("SPROBE-CLK mclk_mhz=%lu.%03lu dclk_mhz=%lu.%03lu ref_mhz=14.318 clock_select=%u",
+                   (unsigned long)(mclk.khz / 1000u), (unsigned long)(mclk.khz % 1000u),
+                   (unsigned long)(dclk.khz / 1000u), (unsigned long)(dclk.khz % 1000u), (unsigned)((misc >> 2) & 3u));
+            hx_log("SPROBE-CLK-REG mclk_m=%u mclk_n=%u mclk_r=%u dclk_m=%u dclk_n=%u dclk_r=%u", mclk.m, mclk.n, mclk.r,
+                   dclk.m, dclk.n, dclk.r);
+        }
         hx_log("SPROBE-MEM %u MB (CR36 %02x CR68 %02x: %s)", mem_mb(cr_read(0x36), cr_read(0x68)), cr_read(0x36),
                cr_read(0x68), (cr_read(0x68) & 0x80) ? "SGRAM" : "SDRAM");
         if (cr_read(0x40) & 0x01)
