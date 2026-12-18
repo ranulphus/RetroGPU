@@ -46,10 +46,10 @@ static float guard_px = 2000.0f;
 static int skip_all;                  /* depth or alpha function NEVER, or no context */
 static float tri_offset;              /* glPolygonOffset for the triangle being drawn (depth steps) */
 static float guard_x, guard_y;
-/* The G200 and the G400 family: triangles set up by the chip's WARP engine
- * from the projected vertices instead of by setup_triangle (RetroGPU's
- * docs/g400-warp.md, docs/g200-warp.md), unless DGL_WARP=0. Lines and
- * points, and any triangle after the WARP fails, go through setup_triangle. */
+/* The G200 and the G400 family: triangles set up by the chip's WARP engine from the projected vertices (fog's slices
+ * and the quads of lines and points too: draw_projected; RetroGPU's docs/g400-warp.md, docs/g200-warp.md). The CPU's
+ * setup_triangle draws them with DGL_WARP=0, in a GLOS window (rg_mga_cpu_setup) and after the WARP fails (t87 checks
+ * both ways with two maps of different sizes, triangles that draw no row among them). */
 static int warp_on;                   /* asked for, on a chip with a WARP */
 static int warp_now;                  /* the current state draws through the WARP */
 static int warp_since_cpu;            /* WARP triangles since setup_triangle's last: its shadows are stale */
@@ -1182,9 +1182,9 @@ static void emit_triangle(const dgl_cvtx *a, const dgl_cvtx *b, const dgl_cvtx *
     }
     PROF_SWITCH(PROF_D_SETUP);
     if (warp_now && !(dgl_gl.fog | (int)dgl_gl.tex_proj)) {
-        /* The WARP from the vertices' WARP forms (made once each); fog's
-         * subdivision goes the setup vertices' way below, and so do units with
-         * q (texq.c: to_wvtx divides project_q's coordinates by its 1/w). */
+        /* The WARP from the vertices' WARP forms (made once each); fog's slices
+         * and units with q are made from the setup vertices below, and drawn by the
+         * WARP all the same (draw_projected; texq.c: to_wvtx divides by its 1/w). */
         const mga_wvtx *W[9];
         mga_wvtx wl[9];
         for (i = 0; i < n; i++) {

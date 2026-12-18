@@ -200,6 +200,12 @@ static void hook(void)
                     CHECK(env_exact(0) == !s.why0 && env_exact(1) == !s.why1);
                 }
     }
+    /* Fifth Wheel's ground (conformance t87): an RGBA atlas by GL_MODULATE on unit 0, an RGB grain on unit 1 by
+     * COMBINE MODULATE(TEXTURE, PREVIOUS) x2 (GL's combine defaults but the scale), the alpha MODULATE: exact */
+    units(1, 1, DGL_IF_RGBA, DGL_IF_RGB);
+    env_reset(&envs[0]), env_reset(&envs[1]);
+    envs[1].mode = GL_COMBINE_ARB, envs[1].rgb_scale = 2;
+    CHECK(env_exact(0) == 1 && env_exact(1) == 1);
 }
 
 static void warnings(void)
