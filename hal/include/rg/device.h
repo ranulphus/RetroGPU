@@ -229,6 +229,11 @@ typedef struct rg_win_hooks {
      * RG_PRESENT_FENCE_US: 0, or -1. Exact and cheap after a finished frame: the caller waits for the frame's drawing
      * before GLOS's DRAW_PRESENT_BEGIN, and queues only the copies inside it. */
     int  (*present_fence)(void);
+    /* (W2) The device table a GLOS window's drawing uses, for a device whose full-screen table can't be a window's
+     * (the Radeon's: its swap flips the CRTC, its probe and open set modes): rg_window_device asks its window_ok and
+     * hands it out in the device's place; DOS-GL's back end for it is the full-screen table's. NULL: the device's own
+     * table (the Matrox's, whose entries look at the window themselves). */
+    const struct rg_device *window_dev;
 } rg_win_hooks;
 
 typedef struct rg_device {
@@ -371,5 +376,8 @@ extern const rg_device rg_mga_device, rg_virge_device, rg_tnt2_device, rg_r128_d
 /* The devices' window hooks (hal/src/rg/win_*.c, each a file of its own: added to a device's own file they changed the
  * order GCC put its functions in) */
 extern const rg_win_hooks rg_mga_win, rg_tnt2_win, rg_r128_win, rg_radeon_win, rg_savage_win, rg_mem_win;
+/* The Radeon's GLOS window (hal/src/rg/radeon_glwin.c; the windowed-GL plan's W2, docs/glwin-w2.md): rg_radeon_win's
+ * window_dev */
+extern const rg_device rg_radeon_win_device;
 
 #endif

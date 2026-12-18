@@ -172,6 +172,27 @@ D1's `rg_radeon_win_device`:
   - no full-screen modes or open;
   - info and caps from DRAW_GPU's answer.
 
+**Built (host only, 2026-12-18):**
+
+- **D1 and D2:** `hal/src/rg/radeon_glwin.c`; the resync is its `renew`, `win_radeon.c`'s hooks are as W0 wrote
+  them, and its table carries `window_dev`. The pre-flight first asks `radeon_find`, PCI configuration reads only, so
+  a desktop without a Radeon never gets this device's DRAW_GPU. `rg_glwin_gpu` carries the screen, so the 2D engine's
+  pitch rule is checked before the window is chosen.
+- **D3:** `rg_win_hooks.window_dev`; `device.c`'s `window_offer`; `context.c`'s `backend_later` returns the r300 back
+  end for the window table.
+- **D4:** the r300 back end's `cp_lost_resync`, and `radeon_cp_renewed` (`cp.c`, cold BSS).
+- **`glwin.c`:** a device's refusal of the chip is that device's alone (`PRE_CHIP`). The Matrox's opt-in pre-flight
+  (`DGL_GLWIN=present`) on a Radeon's desktop no longer costs the Radeon its window.
+- **Tests:** `tests/unit/test_radeon_glwin.c`, with a fake GLOS, a model of the card, and the real `glwin.c`,
+  `win_radeon.c`, `cp.c` and `vramres.c`. `test_glwin`, `test_winhooks` and `test_cplost` are unchanged in what they
+  check.
+- **Layout:** every touched object's `.text` keeps its size and its functions' offsets, against 324ae49 built with the
+  same DJGPP flags: `device.c`, `context.c`, the r300 back end, `cp.c`, `glwin.c`, `win_radeon.c`, `radeon.c`,
+  `chip.c`, `engine2d.c`, `r300tri.c`. `radeon_glwin.o` has no `.text`, `.data` or `.bss`; all of it is in the cold
+  sections. Two first tries moved code and were reworked:
+  - a test in `backend_later` that called `dgl_r300_wanted` changed `backend_for`'s code (32 bytes);
+  - a conditional write of `tnl_on` reordered the r300 back end's functions.
+
 ## 4. GLOS's part, in order (GLOS's code)
 
 | Step | What | GLOS's tests |

@@ -89,6 +89,13 @@ UNIT_test_winhooks := hal/src/rg/win_mga.c hal/src/rg/win_nvidia.c hal/src/rg/wi
 # GLOS in config.mk; without it, or before its API 2.28, the test says SKIP)
 UNIT_test_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c
 UNIT_CFLAGS_test_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
+# (the Radeon's GLOS window, W2: radeon_glwin.c and cp.c included by the test, on its model of the card, with the
+# shared present path, the Radeon's window hooks and vramres.c's ranges; GLOS's header as test_glwin's)
+UNIT_test_radeon_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c \
+                          hal/src/rg/win_radeon.c hal/src/rg/vramres.c
+UNIT_CFLAGS_test_radeon_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
+build/host/tests/test_radeon_glwin: hal/src/rg/radeon_glwin.c hal/src/radeon/cp.c hal/include/rg/radeon_dev.h \
+                                    hal/include/rg/glwin.h hal/include/rg/device.h hal/include/radeon/radeon.h
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c

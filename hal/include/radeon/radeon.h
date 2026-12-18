@@ -39,6 +39,10 @@ extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a seco
  * its state and textures again by register writes. cp.c; docs/radeon.md, "A ring turned off under DOS-GL". */
 extern int radeon_cp_lost;
 void radeon_cp_lost_stop(void);
+/* (W2, docs/glwin-w2.md) With radeon_cp_lost: the ring was made new under the drawing layer (a GLOS window's lock came
+ * back after GLOS had the engine: hal/src/rg/radeon_glwin.c). The layer sends its state and textures again as for a
+ * lost ring, but clears the three flags and this one itself and keeps the new ring (no radeon_cp_lost_stop). */
+extern int radeon_cp_renewed;
 extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for the chip so far, for room in the ring
                                                        * and for fences, and their time: DGL_STATS's measure) */
 

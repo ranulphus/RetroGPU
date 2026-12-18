@@ -158,6 +158,12 @@ static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
 {
     if (d == dgl_virge_backend.dev)             /* (the S3 ViRGE/DX's and the Trio3D's: RetroGPU's docs/s3.md, V4) */
         return &dgl_virge_backend;
+    if (d == &rg_radeon_win_device)             /* (the Radeon's GLOS window, its table of its own: the full-screen
+                                                 * table's back end, the same layer and context. The R300 family's
+                                                 * alone so far, RetroGPU's docs/glwin-w2.md: W4 adds the R100's and
+                                                 * R200's, dgl_r300_wanted's choice; a call here, not pure as this
+                                                 * function is, moved backend_for's code) */
+        return &dgl_r300_backend;
     return NULL;
 }
 

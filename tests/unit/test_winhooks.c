@@ -63,6 +63,7 @@ void tnt2_copy_from(uint32_t s, int sp, int sx, int sy, int dx, int dy, int w, i
 int tnt2_sync(uint32_t us) { say("sync %u;", (unsigned)us); return sync_rc; }
 
 rg_radeon_ctx rg_radeon;
+const rg_device rg_radeon_win_device = { .name = "radeon" };   /* (radeon_glwin.c's: rg_radeon_win's window_dev, W2) */
 int radeon_dead;
 static int cp_running, cp_init_rc;
 int radeon_cp_running(void) { return cp_running; }
@@ -240,6 +241,7 @@ static void test_radeon(void)
     CLEAR();
     CHECK_EQ(k->present_fence(), 0);
     CHECK_STR(log_, "sync 50000;");
+    CHECK(k->window_dev == &rg_radeon_win_device);                      /* (W2: the window's own table) */
     rg_radeon.active = 0;
 }
 

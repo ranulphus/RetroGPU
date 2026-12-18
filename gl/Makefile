@@ -72,7 +72,8 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/sis/tex.c src/sis/recover.c src/rg/sis.c \
               src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_nvidia.c \
               src/rg/win_radeon.c src/rg/win_rage.c src/rg/win_savage.c src/rg/win_mem.c \
-              src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/x87math.c)
+              src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/rg/radeon_glwin.c \
+              src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
@@ -117,7 +118,8 @@ build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/te
 build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fno-jump-tables
 # (the windowed-GL plan's present path, all cold: its few statics in sections of their own, which the linker puts after
 # every object's data, so the drawing paths' data keep their places too)
-build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o: DJ_CFLAGS += -fdata-sections
+build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o \
+build/djgpp/mgahal/hal/src/rg/radeon_glwin.o: DJ_CFLAGS += -fdata-sections
 # (texq.c's statics so too: glTexCoord4's q, gl/docs/backend-interface.md)
 build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fdata-sections
 # (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
