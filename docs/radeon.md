@@ -1619,7 +1619,7 @@ clear after every detach). Logs: `out/bench/t42pro/{dtwod,rattach*}-*/`, kept in
   and address space on them are the layer's own, but no RATTACH has run there); the R500's AVIVO cursor through the
   hooks; 15 bits (DTWOD has no 15-bit case); the owner's watch above.
 
-## AGP for the RV350 on t42pro's 855PM (design and code, branch `rv350agp`, 2026-12-17; not yet run on the PC)
+## AGP for the RV350 on t42pro's 855PM (branch `rv350agp`, 2026-12-17; run on t42pro 12-17 and 12-18, below)
 
 Today the RV350's ring and vertex area come through the AIC's GART by PCI cycles: about 48 MB/s (DTRI3's ring ways,
 326,701 and 492,684 triangles a second against the X550's 5.56 million over PCIe), and the transform engine stays off
