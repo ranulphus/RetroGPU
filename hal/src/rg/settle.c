@@ -488,6 +488,23 @@ static int virge_settle(volatile uint32_t *r)
 
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
+/* A Radeon's queued work waited for (bounded), nothing written: its command processor kept for a machine that comes
+   back (GLOS's switch away). The Rage 128 and other vendors: UNKNOWN (settle them). */
+int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio)
+{
+    volatile uint32_t *r = (volatile uint32_t *)mmio;
+    if (!r || vendor != 0x1002u || R128_IS_CHIP(device))
+        return RG_SETTLE_UNKNOWN;
+#define CHIP_KNOWN(id, f, name) if (device == (id)) goto radeon;
+    RADEON_CHIP_LIST(CHIP_KNOWN)
+#undef CHIP_KNOWN
+    return RG_SETTLE_UNKNOWN;
+radeon:
+    if (radeon_idle_regs(r, 0))
+        return RG_SETTLE_IDLE;
+    return wait_idle(r, 0, radeon_idle_regs, DRAIN_US) ? RG_SETTLE_DRAINED : RG_SETTLE_DEAD;
+}
+
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on))
 {
     volatile uint32_t *r = (volatile uint32_t *)mmio;

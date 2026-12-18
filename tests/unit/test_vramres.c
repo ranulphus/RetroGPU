@@ -346,6 +346,29 @@ static void test_settle_radeon(void)
 
 static void r128_go_idle(void) { REG(R128_GUI_STAT) = 64; }
 
+/* rg_engine_drain: a Radeon's queue waited for, nothing written (its CP kept); others UNKNOWN */
+static void radeon_go_idle(void);
+static void test_drain_radeon(void)
+{
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64u;                                  /* (room, not active) */
+    REG(RADEON_CP_CSQ_CNTL) = 0x80000000u;                          /* (a CP that must stay on) */
+    CHECK_EQ(rg_engine_drain(0x1002, 0x4E50, regs), RG_SETTLE_IDLE);
+    CHECK(REG(RADEON_CP_CSQ_CNTL) == 0x80000000u);
+    REG(RADEON_RBBM_STATUS) = 64u | RADEON_RBBM_ACTIVE;
+    idle_at = clock_us + 5000, become_idle = radeon_go_idle;
+    CHECK_EQ(rg_engine_drain(0x1002, 0x71C6, regs), RG_SETTLE_DRAINED);
+    CHECK(REG(RADEON_CP_CSQ_CNTL) == 0x80000000u && REG(RADEON_SCRATCH_UMSK) == 0);
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64u | RADEON_RBBM_ACTIVE;
+    REG(RADEON_CP_CSQ_CNTL) = 0x80000000u;
+    CHECK_EQ(rg_engine_drain(0x1002, 0x5961, regs), RG_SETTLE_DEAD);
+    CHECK(REG(RADEON_CP_CSQ_CNTL) == 0x80000000u);                  /* (still nothing written) */
+    CHECK_EQ(rg_engine_drain(0x1002, 0x5046, regs), RG_SETTLE_UNKNOWN);   /* (a Rage 128) */
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, regs), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_drain(0x1002, 0x4E50, NULL), RG_SETTLE_UNKNOWN);
+}
+
 static void test_settle_r128(void)
 {
     fresh();
@@ -647,6 +670,7 @@ int unit_main(void)
     test_settle_r128();
     test_settle_savage();
     test_settle_virge();
+    test_drain_radeon();
     test_settle_pm2();
     test_settle_mga();
     free((void *)regs);
