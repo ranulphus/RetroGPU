@@ -1870,6 +1870,18 @@ quirk's 1x; the rate stays 1x (2x and 4x wait for the owner's word). Results in
   on; one already set is left (today's, from the first runs, stays until a reset), and a machine's write is refused by
   GLOS (logged; the bit stays). Host-tested; on t42pro the bit was already set at every later run, so the clear wasn't
   exercised there. The final AGPPROBE matched the first on every register but that bit.
+- **DOS-GL's conformance by AGP (2026-12-18, 00:39-01:38; this branch's 34c0467):** the whole suite on t42pro four
+  ways, one job a test in the system VM, the same build each way: AGP (`SET DGL_RADEON_AGP=direct`,
+  `SET DGL_RADEON_AGP_SBA=1` before each test) and the AIC's way over PCI, each at 16 bits and at 32
+  (`SET CT_BPP=32`). 16 bits: 80 pass both ways, 6 skipped (t33, t45, t59: no stencil at 16 bits; t34 the software
+  renderer's; t65, t74: no NPOT or multisample on the R300 family). 32 bits: 83 pass both ways, 3 skipped (t34, t65,
+  t74; t33, t45 and t59 ran). No failure either way; every one of the 170 AGP jobs said `DGL-RADEON agp direct 1x
+  sideband` (no `DGL-WARN ... agp ... not used`), the 170 PCI jobs none. Every frame AGP against PCI pixel-identical
+  (111 at 16 bits, 115 at 32); the DGL-WARN lines the same both ways (the stencil and samples asked for, t75's
+  non-finite vertex); no engine recovery or reset in any job. AGPPROBE after them (system VM) read the same as before
+  them: AGP off at both ends, the card's AGP registers as found, ERRSTS 0010 (the OOGF set on 12-17, sticky). Not
+  run this way: `DGL_TNL=1` (the engine; off by default) and in machines (`--in-machine`). Logs, frames, scripts:
+  ~/bench-archive/t42pro/agp-conform-20261218.
 
 ### Open: the GART way's hang (t42pro, 2026-12-17)
 
@@ -1891,7 +1903,7 @@ then the speed scene's packets alone; whether the 855PM's GTLB wants the table u
   with the engine, pictures byte-exact. Recommended on by default for that pair only (bridge 8086:3340, an RV350
   whose sideband enable reads back fixed: sideband because the card leaves no choice), after: GLOS's `agp_put_back`
   quieting a Radeon (a machine switched away or killed mid-fetch, AGP off under it), a DOS-GL conformance run by AGP
-  (not run yet), the merge tier, and the owner's word. Until then opt-in (`DGL_RADEON_AGP=direct
+  (done 2026-12-18: every test and frame as by PCI, above), the merge tier, and the owner's word. Until then opt-in (`DGL_RADEON_AGP=direct
   DGL_RADEON_AGP_SBA=1`). The GART way stays off (the hang above); other bridges keep the AIC's way.
 - **The RV350's engine stays off by default** (`DGL_TNL=1` to ask): with AGP it no longer loses much, but the CPU
   path still wins on this Pentium M 1.8 in four games of five and ties in the fifth.
