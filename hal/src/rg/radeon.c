@@ -282,6 +282,38 @@ static int sync(void)
 }
 
 
+#if !defined(__WATCOMC__)
+/* DGL_RADEON_TEST_CPOFF=n (tests only, cold): at the n-th swap the program's command processor turned off as GLOS's first
+ * radeonhal kernel turned it off at a machine's switch away (t42pro, 2026-12-18): the ring drained (DOS-GL's own sync:
+ * what GLOS's settle waits for), then rg/settle.c's radeon_quiet, its three writes. The frame's flip and the drawing
+ * after it go into the ring, which nothing fetches now: cp.c's waits find it lost (docs/radeon.md, "A ring turned off
+ * under DOS-GL"). 0: none set, or done. */
+static int test_cpoff MGA_COLD_BSS;
+static unsigned long test_cpoff_at MGA_COLD_BSS;
+
+static RG_COLD void test_cpoff_env(void)
+{
+    const char *e = getenv(MGA_COLD_STR("DGL_RADEON_TEST_CPOFF"));
+    test_cpoff = e && atoi(e) > 0 ? atoi(e) : 0;
+    test_cpoff_at = (unsigned long)test_cpoff;
+}
+
+static RG_COLD void test_cpoff_tick(void)
+{
+    uint32_t st0;
+    if (--test_cpoff != 0 || !radeon_cp_running())
+        return;
+    (void)radeon_cp_idle_wait(500000u);
+    st0 = radeon_rd(RADEON_RBBM_STATUS);
+    radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
+    radeon_wr(RADEON_SCRATCH_UMSK, 0);
+    radeon_wr(RADEON_CP_RB_CNTL, radeon_rd(RADEON_CP_RB_CNTL) | RADEON_RB_NO_UPDATE);
+    RG_WARN(MGA_COLD_STR("DGL-RADEON test: the CP turned off at swap %lu as GLOS's settle did (DGL_RADEON_TEST_CPOFF; "
+                         "drained RBBM_STATUS %08lx, CSQ_CNTL %08lx)"), test_cpoff_at,
+            (unsigned long)st0, (unsigned long)radeon_rd(RADEON_CP_CSQ_CNTL));
+}
+#endif
+
 static int swap(int vsync)
 {
     uint32_t show;
@@ -289,6 +321,10 @@ static int swap(int vsync)
     async_armed = 0;
     if (!st.active || !st.double_buffer)
         return 0;
+#if !defined(__WATCOMC__)
+    if (MGA_UNLIKELY(test_cpoff != 0))
+        test_cpoff_tick();
+#endif
     if (armed)
         async_issued++;                 /* (a flip in the stream counts it done; one by register follows a sync) */
     show = st.front_is_a ? st.back_off : st.front_off;
@@ -523,6 +559,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
     if (getenv("DGL_RADEON_CPTRACE") && *getenv("DGL_RADEON_CPTRACE") == '1')
         radeon_cp_trace = cp_trace_log;
     agp_env();
+    test_cpoff_env();
     if (getenv("DGL_RADEON_RING") && *getenv("DGL_RADEON_RING") == '0')
         ring_on = 0;
     else

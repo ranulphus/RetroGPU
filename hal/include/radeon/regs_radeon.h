@@ -203,6 +203,7 @@ enum { RADEON_DT_CI8 = 2, RADEON_DT_ARGB1555 = 3, RADEON_DT_RGB565 = 4, RADEON_D
 #define RADEON_CP_CSQ_CNTL          0x0740
 #define     RADEON_CSQ_PRIDIS_INDDIS (0u << 28)
 #define     RADEON_CSQ_PRIBM_INDBM  (4u << 28)
+#define     RADEON_CSQ_MODE_MASK    (15u << 28)     /* (the mode; the bits below it count the queues' entries) */
 #define RADEON_CP_CSQ_STAT          0x07F8
 #define RADEON_SCRATCH_UMSK         0x0770
 #define RADEON_SCRATCH_ADDR         0x0774

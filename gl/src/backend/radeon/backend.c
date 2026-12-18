@@ -1614,8 +1614,36 @@ static void dead_end(const char *why)
 /* A fence or a sync not reached in a second: the engine isn't getting through its commands. No more of them from
  * here: the CPU's path for the rest of the run, after the recovery reset (radeon_cp_abandon), drawing by register
  * writes; or, the engine still stuck, the program's end (dead_end). */
+/* The command processor turned off under the program (radeon_cp_lost: GLOS's settle or another program; the engine
+ * idle, so not stuck: cp.c, docs/radeon.md "A ring turned off under DOS-GL"). What the lost ring held never reached
+ * the chip: the ring stopped as at a close (no recovery, no card-dead marker), then everything sent again by register
+ * writes for the rest of the run: every texture's copy made again at its next use (uploads went through the ring), the
+ * 3D state from radeon_3d_init on (install), the transform engine off (it needs the ring). Not restarted: whoever
+ * turned it off wanted it off, and the register path asks nothing of the bus. */
+static DGL_COLD void cp_lost_resync(void)
+{
+    int i, n = dgl_texture_count(), dropped = 0;
+    dgl_texture *t;
+    radeon_cp_lost_stop();                      /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
+    tnl_mode = 0;
+    dgl_sink.tnl = NULL;
+    radeon_tcl_forget();
+    for (i = 0; i < n; i++)
+        if ((t = dgl_texture_nth(i)) && t->be) {
+            tex_drop(t);
+            dropped++;
+        }
+    install();
+    DGL_WARN("DGL-WARN radeon: the ring lost (turned off under DOS-GL, the engine idle): register writes for the rest "
+             "of the run, the state and %d textures sent again", dropped);
+}
+
 static void tnl_hung(const char *why, const char *warn)
 {
+    if (radeon_cp_lost) {                       /* (not hung: the ring turned off under the program, the engine idle) */
+        cp_lost_resync();
+        return;
+    }
     tnl_dump(why);
     tnl_mode = 0;
     dgl_sink.tnl = NULL;

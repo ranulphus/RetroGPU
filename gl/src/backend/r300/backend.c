@@ -1060,9 +1060,14 @@ static int nbatch;                      /* vertices in it */
  * program's register writes froze the PC (2026-11-25); the ring's queue off, no more engine writes (radeon_dead), the
  * PC to be switched off and on. */
 static void trace_say(const char *line) { DGL_ERR("%s", line); }
+static DGL_COLD void cp_lost_resync(void);
 
 static void stuck_end(void)
 {
+    if (radeon_cp_lost) {                       /* (not stuck: the ring turned off under the program, the engine idle) */
+        cp_lost_resync();
+        return;
+    }
     DGL_ERR("DGL-ERR r300: the engine stopped (%s; RBBM_STATUS %08lx, CP_RB_RPTR %08lx, CP_RB_WPTR %08lx); the "
             "program ends here, the engine not reset. Switch the PC off and on to clear the card.",
             radeon_cp_stuck ? "the ring not fetched for half a second" : "a wait for it ran out",
@@ -3108,6 +3113,29 @@ static void install(void)
     if (pfp)
         memset(pfp, 0, PFP_N * sizeof *pfp);
     pfp_next = 0;
+}
+
+/* The command processor turned off under the program (radeon_cp_lost: GLOS's settle or another program; the engine
+ * idle, so not stuck: cp.c, docs/radeon.md "A ring turned off under DOS-GL"). What the lost ring held never reached
+ * the chip: the ring stopped as at a close (no recovery, no card-dead marker), then everything sent again by register
+ * writes for the rest of the run: every texture's copy made again at its next use (uploads went through the ring), the
+ * 3D state from r300_3d_init on (install), the engine's own transform off (it needs the ring). Not restarted: whoever
+ * turned it off wanted it off (a settle, AGP put back), and the register path asks nothing of the bus. */
+static DGL_COLD void cp_lost_resync(void)
+{
+    int i, n = dgl_texture_count(), dropped = 0;
+    dgl_texture *t;
+    radeon_cp_lost_stop();                      /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
+    tnl_on = 0;
+    nbatch = 0;
+    for (i = 0; i < n; i++)
+        if ((t = dgl_texture_nth(i)) && t->be) {
+            tex_drop(t);
+            dropped++;
+        }
+    install();
+    DGL_WARN("DGL-WARN r300: the ring lost (turned off under DOS-GL, the engine idle): register writes for the rest of "
+             "the run, the state and %d textures sent again", dropped);
 }
 
 /* (D10b) A framebuffer object's surface filled in the clip c: by the 2D engine where its pitch is a whole number of

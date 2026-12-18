@@ -165,6 +165,23 @@ static void win_close(void)
             sync_timeouts, vs_waits, vs_fails, flips_queued);
 }
 
+/* The command processor turned off under the program (radeon_cp_lost: GLOS's settle or another program's; the engine
+ * idle, so not stuck: cp.c, docs/radeon.md "A ring turned off under DOS-GL"), found at a swap: the ring stopped as at a
+ * close (no recovery, no card-dead marker), the 3D state sent again by register writes from here, as the open sets it.
+ * Until then the lost ring took the drawing and drew nothing; textures downloaded since it went off went with it, and
+ * Glide keeps no copy to send again: said. */
+static MGA_COLD void lost_resync(void)
+{
+    radeon_cp_lost_stop();                      /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
+    mg_line("MGL-W radeon: the ring lost (turned off under Glide, the engine idle): register writes from here; textures "
+            "downloaded since may be missing");
+    radeon_3d_init(mg.buf_off[1], mg.pitch_px * 2, 16, mg.has_aux ? mg.aux_off : 0,
+                   rg_radeon.z_pitch_bytes ? rg_radeon.z_pitch_bytes : mg.pitch_px * 2, mg.has_aux ? 16 : 0, mg.width,
+                   mg.height);
+    mg.dirty = ~0u;
+    mg.fogcol_valid = 0;
+}
+
 static void fault(void) { radeon_ramp_off(); rg_radeon_device.close(); }
 static void exit_restore(void) { radeon_sync(500000); radeon_ramp_off(); rg_radeon_device.close(); }
 static void sync(void) { sync_said("sync"); }
@@ -217,6 +234,8 @@ static void clear(int x0, int y0, int x1, int y1, GrColor_t color, FxU16 depth)
 static void swap(int swap_interval)
 {
     int i;
+    if (MGA_UNLIKELY(radeon_cp_lost))
+        lost_resync();
     /* Without the vertical sync a start is taken at the next scan line (FLIP_CNTL: docs/radeon.md, DFLIP): changed
      * with the engine idle. */
     if (line_flips != (swap_interval == 0)) {

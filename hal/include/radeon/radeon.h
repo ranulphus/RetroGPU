@@ -32,6 +32,13 @@ extern int radeon_dead;
  * its next clear) and clears it. A program that only waited, its frames crawling, left the card stuck once. */
 extern int radeon_stalled;
 extern int radeon_cp_stuck;         /* (the ring fetched nothing for half a second: nothing more queued) */
+/* 1 when such a wait found the command processor turned off under the program (CP_CSQ_CNTL's mode not cp.c's own:
+ * GLOS's settle, another program) and the engine idle by RBBM_STATUS alone: the ring lost, not stuck. radeon_cp_stuck
+ * and radeon_stalled are set with it (nothing more queued, by the ring or by register writes); the drawing layer,
+ * finding them, calls radeon_cp_lost_stop (the ring stopped as at a close: no recovery, no card-dead marker) and sends
+ * its state and textures again by register writes. cp.c; docs/radeon.md, "A ring turned off under DOS-GL". */
+extern int radeon_cp_lost;
+void radeon_cp_lost_stop(void);
 extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for the chip so far, for room in the ring
                                                        * and for fences, and their time: DGL_STATS's measure) */
 

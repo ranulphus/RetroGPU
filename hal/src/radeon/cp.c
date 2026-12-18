@@ -415,6 +415,69 @@ static void stop_now(void)
     release();
 }
 
+/* ---- A ring turned off under DOS-GL (cold: only where a wait has already run out) ---------------------------------
+ * GLOS's first radeonhal kernel (t42pro's RV350, 2026-12-18) settled the card at a machine's switch away, and its
+ * settle quiets an idle engine's command processor (rg/settle.c's radeon_quiet: CP_CSQ_CNTL's mode 0, SCRATCH_UMSK 0,
+ * RB_NO_UPDATE). Back in the machine DOS-GL's close waited a second for a read index that never moved, took the engine
+ * for stuck, recovered it into "dead" and wrote the card-dead marker: GLOS then refused the card, sound as it was, until
+ * a restart. So a wait for the ring that runs out first reads CP_CSQ_CNTL (below 1000h: it answers whatever the engine
+ * does). Its mode is DOS-GL's own CSQ_PRIBM_INDBM while its ring runs (t42pro reads 40000000); any other mode means
+ * nothing fetches the ring: lost, not stuck. Then: said once; the write index put back to the read index (nothing
+ * pending in a queue nobody fetches); the engine judged by RBBM_STATUS alone (radeon_idle), 100 ms given to what its
+ * FIFO holds. Busy: 0, the caller's recovery as before (a stuck engine keeps the marker). Idle: the ring held (room
+ * refuses: nothing more queued, nothing by register writes either, which with state that the lost ring held would
+ * draw wrong or hang the 3D engine) and radeon_cp_lost, radeon_cp_stuck and radeon_stalled set for the drawing layer,
+ * whose next check of those calls radeon_cp_lost_stop and sends its state and textures again by register writes. */
+int radeon_cp_lost MGA_COLD_BSS;
+static int lost_said MGA_COLD_BSS, lost_busy MGA_COLD_BSS;
+
+static MGA_COLD int cp_lost(void)
+{
+    uint32_t csq, rp, st, t0;
+    if (!running || radeon_cp_lost || lost_busy)
+        return radeon_cp_lost;
+    csq = radeon_rd(RADEON_CP_CSQ_CNTL);
+    if ((csq & RADEON_CSQ_MODE_MASK) == RADEON_CSQ_PRIBM_INDBM)
+        return 0;                               /* (its own mode: the engine stuck, as before) */
+    rp = radeon_rd(RADEON_CP_RB_RPTR) & ring_mask;
+    st = radeon_rd(RADEON_RBBM_STATUS);
+    if (!lost_said++)
+        RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON the command processor was turned off under DOS-GL (by GLOS's settle "
+                                "or another program): its ring lost"));
+    RADEON_SAY(MGA_COLD_STR("DGL-RADEON ring lost: CP_CSQ_CNTL %08lx CP_RB_RPTR %08lx write index %08lx (%lu dwords "
+                            "never fetched) RBBM_STATUS %08lx"), (unsigned long)csq, (unsigned long)rp,
+               (unsigned long)wptr, (unsigned long)((wptr - rp) & ring_mask), (unsigned long)st);
+    radeon_wr(RADEON_CP_RB_WPTR, rp);
+    wptr = wptr_given = rptr_seen = rp;
+    t0 = sys_time_us();
+    while (!radeon_idle() && sys_time_us() - t0 < 100000u)
+        ;
+    st = radeon_rd(RADEON_RBBM_STATUS);
+    if (!radeon_idle()) {
+        lost_busy = 1;
+        RADEON_SAY(MGA_COLD_STR("DGL-RADEON ring lost and the engine busy (RBBM_STATUS %08lx): stuck, the recovery as "
+                                "before"), (unsigned long)st);
+        return 0;
+    }
+    radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 1;
+    RADEON_SAY(MGA_COLD_STR("DGL-RADEON ring lost, the engine idle (RBBM_STATUS %08lx): no recovery, nothing marked; "
+                            "register writes from the drawing layer's next check"), (unsigned long)st);
+    return 1;
+}
+
+/* The drawing layer's answer to radeon_cp_lost (its check of radeon_stalled or radeon_cp_stuck found it): the ring
+ * stopped as at a close (stop_now: the brief reset every stop has, the GART, bus mastering and AGP as found, the block
+ * freed), no recovery, the three flags cleared. Drawing goes by register writes from here; the layer sends its state
+ * and its textures again (what the lost ring held never reached the chip). Nothing when no ring was lost. */
+MGA_COLD void radeon_cp_lost_stop(void)
+{
+    if (!radeon_cp_lost)
+        return;
+    if (running)
+        stop_now();
+    radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+}
+
 static int cp_start(const uint32_t *pairs, uint32_t bytes, int agp);
 
 /* AGP when asked (radeon_cp_agp_want; any refusal said, everything put back), else (and then) the chip's own GART. */
@@ -437,6 +500,7 @@ static int cp_start(const uint32_t *pairs, uint32_t bytes, int agp)
     uint8_t *blk;
     uint32_t tbl_off = 0;
     radeon_cp_stuck = 0;
+    lost_busy = 0;
     if (!radeon.mmio || (bytes & (bytes - 1)) || bytes < 4096u || bytes > (1u << 18))
         return -1;
     if (running)
@@ -767,6 +831,7 @@ static MGA_NOINLINE int room_wait(int n)
             if (!t0)
                 t0 = sys_time_us();
             else if (sys_time_us() - t0 > 500000u) {
+                (void)cp_lost();                /* (turned off under DOS-GL, the engine idle: held, radeon_cp_lost) */
                 radeon_cp_stuck = radeon_stalled = 1;
                 return -1;
             }
@@ -889,6 +954,8 @@ int radeon_cp_idle_wait(uint32_t timeout_us)
             return 0;
         }
         if (sys_time_us() - t0 > timeout_us) {
+            if (cp_lost())
+                return 0;                       /* (the ring lost, the engine idle: nothing of it to wait for) */
             if (timeout_us >= 500000u)
                 radeon_stalled = 1;
             return -1;
@@ -935,7 +1002,10 @@ void radeon_cp_stop(void)
         (void)radeon_cp_abandon();
         return;
     }
-    stop_now();
+    if (radeon_cp_lost)
+        radeon_cp_lost_stop();                  /* (the wait found it turned off under DOS-GL, the engine idle) */
+    else
+        stop_now();
 }
 
 /* After a hang (a fence or a sync not reached): the command processor's queue off at once (no wait for a ring it
@@ -944,6 +1014,10 @@ void radeon_cp_stop(void)
 int radeon_cp_abandon(void)
 {
     int r;
+    if (radeon_cp_lost || cp_lost()) {          /* (turned off under DOS-GL, the engine idle: no recovery) */
+        radeon_cp_lost_stop();
+        return 0;
+    }
     if (running)
         radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
     running = 0;
@@ -987,14 +1061,15 @@ int radeon_cp_fence_wait(uint32_t f, uint32_t timeout_us)
     uint32_t t0 = sys_time_us();
     if (!running || !f)
         return 0;
-    if (radeon_dead)
-        return -1;
+    if (radeon_dead || radeon_cp_lost)
+        return -1;                              /* (a lost ring passes no more fences) */
     radeon_cp_flush();
     if ((int32_t)(radeon_rd(RADEON_GUI_SCRATCH_REG1) - f) >= 0)
         return 0;
     radeon_cp_waits++;                          /* (DGL_STATS: the waits for the chip, room's and these) */
     while ((int32_t)(radeon_rd(RADEON_GUI_SCRATCH_REG1) - f) < 0)
         if (sys_time_us() - t0 > timeout_us) {
+            (void)cp_lost();                    /* (turned off under DOS-GL: held, radeon_cp_lost; -1 either way) */
             if (timeout_us >= 500000u)
                 radeon_stalled = 1;
             return -1;

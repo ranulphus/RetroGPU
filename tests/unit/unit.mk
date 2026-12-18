@@ -137,6 +137,10 @@ build/host/tests/test_agp: hal/src/agp.c hal/include/mga/agp.h
 # (test_vds includes hal/src/vds.c itself, on its models of VDS hosts: vds_lock_map's ways)
 UNIT_test_vds :=
 build/host/tests/test_vds: hal/src/vds.c hal/include/mga/vds.h
+# (test_cplost includes hal/src/radeon/cp.c itself, on its model of t42pro's RV350: a ring turned off under the program
+# told from a stuck engine, docs/radeon.md "A ring turned off under DOS-GL")
+UNIT_test_cplost :=
+build/host/tests/test_cplost: hal/src/radeon/cp.c hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
 # (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
 UNIT_test_pm2_dma := hal/src/mode/timing.c
 build/host/tests/test_pm2_dma: hal/src/3dlabs/fifo.c hal/src/3dlabs/dma.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h
