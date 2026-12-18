@@ -20,9 +20,11 @@
  * its setting there. Programs get the same through rg_radeon_vram_mb before the open. No GLOS window. */
 #include "rg/device.h"
 #include "rg/radeon_dev.h"
+#include "rg/glos.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
 #include "mga/sys.h"
+#include "mga/hal.h"
 #include <string.h>
 #if !defined(__WATCOMC__)
 #include <stdio.h>
@@ -434,20 +436,47 @@ static RG_COLD void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
     rg_logf("DGL-CPTRACE %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
 }
 
-/* (docs/radeon.md's AGP part) The ring and the vertex area by AGP, asked for, never by default until measured:
- * DGL_RADEON_AGP=1 (or gart) through the host bridge's GART, =direct to the block's own addresses (no GART: what a GLOS
- * machine can have today, the bridge's AGP command alone being lent); DGL_RADEON_AGP_RATE=1|2|4 at most that rate
- * (else X.org's quirk for the pair, 1x for t42pro's, or the fastest both have); DGL_RADEON_AGP_SBA=1 sideband where
- * both have it. Unset or 0: the AIC's GART as before. */
+/* (docs/radeon.md's AGP part) The ring and the vertex area by AGP: DGL_RADEON_AGP=1 (or gart) through the host
+ * bridge's GART, =direct to the block's own addresses (no GART: what a GLOS machine can have, the bridge's AGP command
+ * alone being lent), 0 never; DGL_RADEON_AGP_RATE=1|2|4 at most that rate (else X.org's quirk for the pair, 1x for
+ * t42pro's, or the fastest both have); DGL_RADEON_AGP_SBA=1 sideband where both have it, 0 never.
+ * Unset: by default for one pair alone, the owner's word of 2026-12-18 on t42pro's measurements (games +9-46% on the
+ * CPU path, +20-130% with the engine, conformance identical at 16 and 32 bits): an RV350 behind the Intel 855PM
+ * (8086:3340), the direct way with sideband (that RV350's sideband enable reads back fixed on: sideband or no AGP);
+ * under GLOS only from API 2.39, the first sure to settle a Radeon before it takes a machine's AGP back (agpsettle,
+ * radeonhal: switched away mid-fetch, AGP turned off under the ring was the hazard). Anything else: the AIC's GART. */
+#define AGP_DEFAULT_BRIDGE      0x33408086u     /* (the 855PM's vendor and device, 0:0.0's first word) */
+#define AGP_DEFAULT_GLOS_MINOR  39
+static RG_COLD int agp_default(void)
+{
+    int minor;
+    if (!(radeon.flags & RADEON_RV350) || mga_pci_read32(0, 0, 0, 0) != AGP_DEFAULT_BRIDGE)
+        return 0;
+    if (rg_glos_present() && (minor = rg_glos_minor()) < AGP_DEFAULT_GLOS_MINOR) {
+        RG_INFO(MGA_COLD_STR("DGL-RADEON agp not by default: GLOS 2.%d settles a Radeon before taking a machine's AGP "
+                             "back only from 2.%d (DGL_RADEON_AGP=direct to ask anyway)"), minor, AGP_DEFAULT_GLOS_MINOR);
+        return 0;
+    }
+    return 1;
+}
+
 static RG_COLD void agp_env(void)
 {
-    const char *e = getenv(MGA_COLD_STR("DGL_RADEON_AGP"));
-    radeon_cp_agp_want = !e || !*e || *e == '0' ? RADEON_AGP_OFF : !strcmp(e, MGA_COLD_STR("direct")) ? RADEON_AGP_DIRECT
-                                                                                        : RADEON_AGP_GART;
+    const char *e = getenv(MGA_COLD_STR("DGL_RADEON_AGP")), *sba = getenv(MGA_COLD_STR("DGL_RADEON_AGP_SBA"));
+    const int asked = e && *e;
+    if (asked)
+        radeon_cp_agp_want = *e == '0' ? RADEON_AGP_OFF : !strcmp(e, MGA_COLD_STR("direct")) ? RADEON_AGP_DIRECT
+                                                                                           : RADEON_AGP_GART;
+    else if (agp_default()) {
+        radeon_cp_agp_want = RADEON_AGP_DIRECT;
+        RG_INFO(MGA_COLD_STR("DGL-RADEON agp by default (an RV350 behind the 855PM: direct, sideband; "
+                             "DGL_RADEON_AGP=0 to turn it off)"));
+    } else
+        radeon_cp_agp_want = RADEON_AGP_OFF;
     e = getenv(MGA_COLD_STR("DGL_RADEON_AGP_RATE"));
     radeon_cp_agp_rate = e && *e ? atoi(e) : 0;
-    e = getenv(MGA_COLD_STR("DGL_RADEON_AGP_SBA"));
-    radeon_cp_agp_sba = e && *e == '1';
+    radeon_cp_agp_sba = sba && *sba ? *sba == '1' : !asked && radeon_cp_agp_want == RADEON_AGP_DIRECT;  /* (the
+                                                   default's sideband: the pair's card has no other AGP) */
 }
 #endif
 

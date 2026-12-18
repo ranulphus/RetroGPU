@@ -53,6 +53,19 @@ unsigned rg_glos_caps(void)
     return v.machine;
 }
 
+/* GLOS's API minor (its GLOS_CORE_VERSION), -1 without a GLOS that speaks 2.0. */
+int rg_glos_minor(void)
+{
+    struct glos_version v;
+    if (rg_glos_caps(), found <= 0)
+        return -1;
+    memset(&v, 0, sizeof v);
+    v.size = sizeof v;
+    if (rg_glos_call(GLOS_CORE_VERSION, &v) != 0 || v.major != GLOS_MAJOR)
+        return -1;
+    return (int)v.minor;
+}
+
 /* Whether GLOS runs the program (a GLOS that speaks 2.0). */
 int rg_glos_present(void)
 {
