@@ -13,7 +13,14 @@
  *     copy, or the destination kept, for clear bits), the leftmost pixel in bit 7, each row starting on a qword
  *     (sis_mono_row_bytes: X.Org's dword padding misdraws on the P3's card);
  *   - images: the CPU writes the rows into the layer's staging area, then a blit from there.
- * The CPU-driven source (command 0 source 11) is not used: its data port is not documented. */
+ * The CPU-driven source (command 0 source 11) is not used: its data port is not documented. At 24 bits (packed) the
+ * data sheet lists source/destination and pattern/destination blits and colour expansion for the engine (its
+ * "16M-color" list), and X.Org's old-series code fills and copies there as at 8 and 16: the same commands, three
+ * bytes a pixel (SISTWOD 24 and SATTACH 24 check them on the card).
+ *
+ * The staging area is written a row at a time from the caller's pixels or bits (each row padded to its 8-byte
+ * multiple with zeros), the same dwords in the same order as a band built in memory first, and with no 64 KB buffer:
+ * GLOS's module (rg/sis_dev.h's attach) has no room for one, and DOS-GL's and Glide's no use. */
 #include "sis/sis6326.h"
 #include "sis/regs_sis6326.h"
 #include "mga/sys.h"
@@ -24,7 +31,7 @@
 static uint32_t t_off;
 static int t_pitch, t_bb = 1;
 static int c_x0, c_y0, c_x1 = 4096, c_y1 = 4096;
-static uint8_t band[SIS_STAGING_BYTES];     /* a band of rows built here, then written to the staging area */
+static uint8_t mono_row[MAXW_BYTES / 8];    /* one mono row realigned (at most 4096 pixels: 512 bytes) */
 int sis_mono_pad = 8;
 
 /* A mono row's bytes in the staging area: padded to sis_mono_pad (8: the P3's SISTWOD, 2026-12-11, drew rows wrong
@@ -36,12 +43,12 @@ int sis_mono_row_bytes(int w)
     return ((w + 7) / 8 + pad - 1) & ~(pad - 1);
 }
 
-static uint32_t pixel(uint32_t v) { return t_bb == 1 ? v & 0xFFu : v & 0xFFFFu; }
+static uint32_t pixel(uint32_t v) { return t_bb == 1 ? v & 0xFFu : t_bb == 2 ? v & 0xFFFFu : v & 0xFFFFFFu; }
 static uint32_t at(uint32_t off, int pitch, int x, int y) { return off + (uint32_t)y * (uint32_t)pitch + (uint32_t)x * (uint32_t)t_bb; }
 
 void sis_set_target(uint32_t off, int pitch_bytes, int bpp)
 {
-    t_off = off, t_pitch = pitch_bytes, t_bb = bpp == 8 ? 1 : 2;
+    t_off = off, t_pitch = pitch_bytes, t_bb = bpp == 8 ? 1 : bpp == 24 ? 3 : 2;
     c_x0 = c_y0 = 0, c_x1 = c_y1 = 4096;
 }
 
@@ -69,19 +76,30 @@ static int trim(int *x, int *y, int *w, int *h, int *dx, int *dy)
 /* The engine idle before the CPU writes the staging area again (a command may still read it) */
 static int staging_free(void) { return sis_sync(SIS_WAIT_US) == 0; }
 
-/* n bytes (a multiple of 4) to the staging area at off, as dwords, then one read back so the chip's write buffer
- * has drained before the engine reads them */
-static void to_staging(uint32_t off, const uint8_t *p, uint32_t n)
+/* One row of n bytes from p to the staging area at d, as dwords, padded with zeros to rb bytes (a multiple of 8);
+ * the dword after it returned */
+static volatile uint32_t *row_to_staging(volatile uint32_t *d, const uint8_t *p, int n, int rb)
 {
-    volatile uint32_t *d = (volatile uint32_t *)(sis.fb + SIS_STAGING_OFF + off);
-    uint32_t i, v;
-    for (i = 0; i < n / 4; i++) {
-        memcpy(&v, p + i * 4, 4);
-        d[i] = v;
+    uint32_t v;
+    int i;
+    for (i = 0; i + 4 <= n; i += 4) {
+        memcpy(&v, p + i, 4);
+        *d++ = v;
     }
-    if (n)
-        (void)d[n / 4 - 1];
+    if (i < n) {                                /* (the row's last bytes, the rest of the dword zeros) */
+        v = 0;
+        memcpy(&v, p + i, (size_t)(n - i));
+        *d++ = v;
+        i += 4;
+    }
+    for (; i < rb; i += 4)
+        *d++ = 0;
+    return d;
 }
+
+/* The last dword written to the staging area read back, so the chip's write buffer has drained before the engine
+ * reads the rows */
+static void staging_done(volatile uint32_t *end) { (void)end[-1]; }
 
 void sis_fill(int x, int y, int w, int h, uint32_t value)
 {
@@ -155,14 +173,21 @@ void sis_copy_from(uint32_t src_off, int src_pitch_bytes, int sx, int sy, int dx
 }
 
 /* One-bit pixels: each band of rows realigned to its first pixel in bit 7 and padded (sis_mono_row_bytes) in the
- * staging area,
- * then expanded by one enhanced colour expansion (or one a row: SIS_Q_MONO_ROWS) */
+ * staging area, then expanded by one enhanced colour expansion (or one a row: SIS_Q_MONO_ROWS). At 24 bits the
+ * engine expands a bit a byte, not a pixel (XFree86 3.3.6: "the enhanced color expansion is not supported by the
+ * engine in 16M-color graphic mode"; the P3's SISTWOD 24 monocases, 2026-12-18: each byte of a pixel took its own bit,
+ * its own byte of the foreground or background colour), so there each pixel's bit goes in three times. */
 static void mono_piece(int x, int y, int w, int h, const uint8_t *bits, int stride, int bx, int by, uint32_t fg,
                        uint32_t bg, unsigned flags)
 {
     sis_2d_regs r;
-    const int rb = sis_mono_row_bytes(w), per = SIS_STAGING_BYTES / rb;
+    const int tri = t_bb == 3;                  /* (24 bits: each pixel's bit three times, sis_mono's note) */
+    const int rb = sis_mono_row_bytes(tri ? 3 * w : w), per = SIS_STAGING_BYTES / rb;
+    volatile uint32_t *const stage = (volatile uint32_t *)sis_card(SIS_STAGING_OFF);
+    volatile uint32_t *d;
     int j, i, b;
+    if (!stage)
+        return;
     memset(&r, 0, sizeof r);
     r.fg = pixel(fg), r.fgrop = SIS_ROP_S;
     r.bg = pixel(bg), r.bgrop = (flags & SIS_MONO_TRANSPARENT) ? SIS_ROP_D : SIS_ROP_P;
@@ -173,20 +198,30 @@ static void mono_piece(int x, int y, int w, int h, const uint8_t *bits, int stri
         const int rows = h - j < per ? h - j : per;
         if (!staging_free())
             return;
-        memset(band, 0, (size_t)rows * (size_t)rb);
+        d = stage;
         for (i = 0; i < rows; i++) {
             const uint8_t *src = bits + (long)(by + j + i) * stride;
-            uint8_t *o = band + i * rb;
-            if ((bx & 7) == 0) {
+            uint8_t *o = mono_row;
+            memset(o, 0, (size_t)rb);
+            if ((bx & 7) == 0 && !tri) {
                 memcpy(o, src + bx / 8, (size_t)((w + 7) / 8));
                 if (w & 7)                      /* (bits past the row's end clear) */
                     o[(w - 1) >> 3] &= (uint8_t)(0xFF00 >> (w & 7));
-            } else
+            } else if (!tri) {
                 for (b = 0; b < w; b++)
                     if (src[(bx + b) >> 3] & (0x80 >> ((bx + b) & 7)))
                         o[b >> 3] |= (uint8_t)(0x80 >> (b & 7));
+            } else
+                for (b = 0; b < w; b++)
+                    if (src[(bx + b) >> 3] & (0x80 >> ((bx + b) & 7))) {
+                        const int k = 3 * b;
+                        o[k >> 3] |= (uint8_t)(0x80 >> (k & 7));
+                        o[(k + 1) >> 3] |= (uint8_t)(0x80 >> ((k + 1) & 7));
+                        o[(k + 2) >> 3] |= (uint8_t)(0x80 >> ((k + 2) & 7));
+                    }
+            d = row_to_staging(d, o, rb, rb);
         }
-        to_staging(0, band, (uint32_t)(rows * rb));
+        staging_done(d);
         if (sis_2d_quirks & SIS_Q_MONO_ROWS) {
             r.h = 1;
             for (i = 0; i < rows; i++) {
@@ -219,17 +254,19 @@ void sis_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint3
 static void image_piece(int x, int y, int w, int h, const uint8_t *px, int stride)
 {
     const int rb = (w * t_bb + 7) & ~7, per = SIS_STAGING_BYTES / rb;
+    volatile uint32_t *const stage = (volatile uint32_t *)sis_card(SIS_STAGING_OFF);
+    volatile uint32_t *d;
     int j, i;
+    if (!stage)
+        return;
     for (j = 0; j < h;) {
         const int rows = h - j < per ? h - j : per;
         if (!staging_free())
             return;
-        for (i = 0; i < rows; i++) {
-            uint8_t *o = band + i * rb;
-            memcpy(o, px + (long)(j + i) * stride, (size_t)(w * t_bb));
-            memset(o + w * t_bb, 0, (size_t)(rb - w * t_bb));
-        }
-        to_staging(0, band, (uint32_t)(rows * rb));
+        d = stage;
+        for (i = 0; i < rows; i++)
+            d = row_to_staging(d, px + (long)(j + i) * stride, w * t_bb, rb);
+        staging_done(d);
         {
             sis_2d_regs r;
             memset(&r, 0, sizeof r);

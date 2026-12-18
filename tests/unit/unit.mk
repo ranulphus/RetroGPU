@@ -72,6 +72,13 @@ UNIT_test_tribuf := hal/src/rg/tribuf.c
 # (the SiS 6326 layer's 2D and cursor image against a model of its engine: the layer's registers go to the test)
 UNIT_test_sis6326 := hal/src/sis/engine2d.c hal/src/sis/queue.c hal/src/sis/cursor.c tests/hal/sw2d.c
 UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
+build/host/tests/test_sis6326: tests/unit/sismodel.h
+# (test_sis_attach: GLOS's sis module's attach with the layer's engine2d.c, queue.c, cursor.c and recover.c on the same
+# model (sismodel.h), a model of the card's PCI configuration, sequencer and graphics controller, against sw2d.c)
+UNIT_test_sis_attach := hal/src/rg/sis_attach.c hal/src/sis/engine2d.c hal/src/sis/queue.c hal/src/sis/cursor.c \
+                        hal/src/sis/recover.c tests/hal/sw2d.c
+UNIT_CFLAGS_test_sis_attach := -DSIS6326_MODEL -Itests/hal
+build/host/tests/test_sis_attach: tests/unit/sismodel.h hal/include/rg/sis_dev.h hal/include/rg/device.h
 # (its 3D set-up: the vertex slots, the sort and the direction bit, the queue's room, the state and texture layout)
 UNIT_test_sis6326tri := hal/src/sis/tri.c hal/src/sis/tex.c hal/src/sis/queue.c hal/src/sis/recover.c
 UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL

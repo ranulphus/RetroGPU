@@ -18,9 +18,8 @@ int sis_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor
 {
     volatile uint8_t *d;
     int row, k, px;
-    if ((off & 1023u) || (off & 0x3C000u) != 0x3C000u || off + 1024u > SIS6326_LOW_BYTES || !sis.fb)
+    if ((off & 1023u) || (off & 0x3C000u) != 0x3C000u || off + 1024u > SIS6326_LOW_BYTES || !(d = sis_card(off)))
         return -1;
-    d = sis.fb + off;
     for (row = 0; row < 64; row++)
         for (k = 0; k < 16; k++) {             /* byte k of a row: pixels 4k .. 4k + 3 */
             uint8_t b = 0;

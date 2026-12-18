@@ -74,8 +74,8 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 -include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
 .PHONY: hal-kernel-check
 
-# GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md, docs/3dlabs.md and docs/radeon.md,
-# "The attach"):
+# GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md, docs/3dlabs.md, docs/radeon.md and
+# docs/sis.md, "The attach"):
 # a family's attach and its layer's 2D files (no 3D: FPU code; no mode code: GLOS sets its modes itself), built as GLOS
 # builds a module (its Makefile's KCFLAGS, -DMGA_GLOS=1 as its HAL rule has, -fno-common; ld -r -S) against its kernel's
 # headers (GLOS: its checkout), into build/kmod/<family>.o. `make kmod-<family>` also says its size and what it needs of
@@ -91,11 +91,16 @@ hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
 #   radeon: the attach (hal/src/rg/radeon_attach.c) and the Radeon layer's chip.c and engine2d.c, with nocp.c in place
 #   of cp.c and tri.c (the command processor never running, no 3D: DOS memory, VDS, the GART and FPU code stay out;
 #   docs/radeon.md, "The attach"). Not cursor.c: the attach's cursor writes its image through its own small mapping.
+#   sis: the attach (hal/src/rg/sis_attach.c) and the SiS layer's chip.c, queue.c, engine2d.c, cursor.c and recover.c,
+#   with no3d.c in place of tri.c and tex.c (the 3D, FPU code; chip.c's BIOS and mode code, which names two of tri.c's,
+#   is never called: docs/sis.md, "The attach").
 KMOD_EXPORTS_LIST ?= $(GLOS)/kernel/kexports.list
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
 KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
                     hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
 KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
+KMOD_SIS_SRCS := hal/src/rg/sis_attach.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
+                 hal/src/sis/cursor.c hal/src/sis/recover.c hal/src/sis/no3d.c
 KMOD_KERNEL_EXPORTS := memcpy memset memcmp memmove strlen strcmp strncmp strncpy snprintf hal_div64 hal_timing_dmt \
                        vds_present vds_lock vds_unlock vds_lock_pages vds_unlock_pages vds_lock_life vds_exit
 KMOD_CFLAGS = -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
@@ -119,8 +124,11 @@ build/kmod/3dlabs-modes.o: $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.o)
 build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/%.o)
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
+build/kmod/sis.o: $(KMOD_SIS_SRCS:%.c=build/kmod/obj/%.o)
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_S3_SRCS:%.c=build/kmod/obj/%.d) $(KMOD_3DLABS_MODES_SRCS:%.c=build/kmod/obj/%.d) \
-         $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/%.d) build/kmod/obj/hal/port/glos.d
+         $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/%.d) $(KMOD_SIS_SRCS:%.c=build/kmod/obj/%.d) build/kmod/obj/hal/port/glos.d
 # (kmod_check,FAMILY: build/kmod/FAMILY.o's size, its undefined names, each checked against the kernel's exports)
 define kmod_check
 	@size build/kmod/$(1).o
@@ -143,7 +151,9 @@ kmod-3dlabs-modes: build/kmod/3dlabs-modes.o build/kmod/obj/hal/port/glos.o
 	$(call kmod_check,3dlabs-modes)
 kmod-radeon: build/kmod/radeon.o build/kmod/obj/hal/port/glos.o
 	$(call kmod_check,radeon)
-.PHONY: kmod-s3 kmod-3dlabs kmod-3dlabs-modes kmod-radeon
+kmod-sis: build/kmod/sis.o build/kmod/obj/hal/port/glos.o
+	$(call kmod_check,sis)
+.PHONY: kmod-s3 kmod-3dlabs kmod-3dlabs-modes kmod-radeon kmod-sis
 
 # ---- The Glide runtime (glide/glide.mk) ---------------------------------
 include glide/glide.mk
@@ -307,7 +317,7 @@ DJ_SRC_PM2STALL := tests/3dlabs/pm2stall.c build/djgpp/lib3dlabs.a
 # relocated VGA ports, the VBE modes, the MMIO window as found; reads only but for the SR05/CR80 unlocks, put back).
 DJ_SRC_SISPROBE := tests/sis/sisprobe.c
 # SI1: its register layer, a library of its own as the Savage4's (chip, the Turbo Queue and waits, 2D, the cursor),
-# and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits), SISFLIP and SISCURS (watched), SIS8MB (the
+# and the probes: SISTWOD (its 2D against sw2d.c at 8, 15 and 16 bits; 24 by name), SISFLIP and SISCURS (watched), SIS8MB (the
 # upper 4 MB through the 8 MB window, the engine and the display at and past 4 MB).
 SIS_SRCS := hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c hal/src/sis/cursor.c \
             hal/src/sis/tri.c hal/src/sis/tex.c hal/src/sis/recover.c
@@ -315,6 +325,10 @@ build/djgpp/libsis.a: $(SIS_SRCS:%.c=build/djgpp/%.o)
 	@rm -f $@
 	$(DJAR) rcs $@ $^
 DJ_SRC_SISTWOD := tests/sis/sistwod.c tests/sis/sisrun.c tests/hal/sw2d.c build/djgpp/libsis.a
+# SATTACH (docs/sis.md, "The attach"): SISTWOD's cases through the device GLOS's sis module attaches (sistwod.c again,
+# with SISTWOD_ATTACH), at 8, 15, 16 and 24 bits; and GLOS's settle and drain (settle.c) on the card.
+DJ_SRC_SATTACH := tests/sis/sistwod.c tests/sis/sisrun.c tests/hal/sw2d.c hal/src/rg/sis_attach.c hal/src/rg/settle.c \
+                  build/djgpp/libsis.a
 DJ_SRC_SISFLIP := tests/sis/sisflip.c tests/sis/sisrun.c build/djgpp/libsis.a
 DJ_SRC_SISCURS := tests/sis/siscurs.c tests/sis/sisrun.c build/djgpp/libsis.a
 DJ_SRC_SIS8MB := tests/sis/sis8mb.c tests/sis/sisrun.c build/djgpp/libsis.a
@@ -342,7 +356,7 @@ DJ_SRC_ELCRPROB := tests/sis/elcrprobe.c
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
-            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE)
+            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE SATTACH.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -510,6 +524,9 @@ build/djgpp/ELCRPROB.EXE: tests/sis/elcrprobe.c
 SIS_RUN := tests/sis/sisrun.c tests/sis/sisrun.h build/djgpp/libsis.a
 build/djgpp/SISTWOD.EXE: tests/sis/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h $(SIS_RUN)
 build/djgpp/SISTWOD.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/SATTACH.EXE: tests/sis/sistwod.c tests/hal/sw2d.c tests/hal/sw2d.h hal/src/rg/sis_attach.c hal/src/rg/settle.c \
+                         hal/include/rg/sis_dev.h hal/include/rg/device.h hal/include/rg/settle.h $(SIS_RUN)
+build/djgpp/SATTACH.EXE: DJ_CFLAGS += -Itests/hal -DSISTWOD_ATTACH
 build/djgpp/SISFLIP.EXE: tests/sis/sisflip.c $(SIS_RUN)
 build/djgpp/SISCURS.EXE: tests/sis/siscurs.c $(SIS_RUN)
 build/djgpp/SIS8MB.EXE: tests/sis/sis8mb.c $(SIS_RUN)

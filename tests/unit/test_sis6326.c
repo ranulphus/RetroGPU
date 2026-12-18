@@ -6,10 +6,10 @@
  * also checks the layer's discipline: no engine register written while the engine reads busy, no dword write to
  * the queue status or the command word, nothing drawn into the layer's own area, no command left half-written.
  *
- * Random fills, copies (all four directions, overlapping), copies between surfaces, mono and images on three
- * surfaces of different pitches, at one and two bytes a pixel, each compared byte for byte with the software model
- * (tests/hal/sw2d.c) as SISTWOD does on the card. This checks the layer against the sources' reading of the chip,
- * not the chip: SISTWOD does that. */
+ * The model is tests/unit/sismodel.h (test_sis_attach.c's too). Random fills, copies (all four directions,
+ * overlapping), copies between surfaces, mono and images on three surfaces of different pitches, at one, two and three
+ * bytes a pixel, each compared byte for byte with the software model (tests/hal/sw2d.c) as SISTWOD does on the card.
+ * This checks the layer against the sources' reading of the chip, not the chip: SISTWOD does that. */
 #include "unit.h"
 #include "sw2d.h"
 #include "sis/sis6326.h"
@@ -18,116 +18,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define VRAM_BYTES (8u << 20)
+#include "sismodel.h"
 
-sis_chip sis;
-static uint8_t *vram, *shadow;
-static uint8_t regs[0x10000];
-static uint8_t sr[64];
-static int bb;                          /* the model's bytes a pixel (the engine takes it from the mode) */
-static int busy_reads;                  /* reads of 82AA that still say busy after a command */
-static int written_since_cmd;           /* engine registers written since the last command word */
-static uint32_t now_us;
-static int bad_writes;
-
-uint32_t sys_time_us(void) { return now_us += 7; }
-uint8_t sis_sr_read(uint8_t i) { return sr[i & 63]; }
-void sis_sr_write(uint8_t i, uint8_t v) { sr[i & 63] = v; }
-
-static uint32_t r32(uint32_t off) { uint32_t v; memcpy(&v, regs + off, 4); return v; }
-static uint16_t r16(uint32_t off) { uint16_t v; memcpy(&v, regs + off, 2); return v; }
-
-static void put(uint32_t a, uint8_t v)
-{
-    if (a >= SIS_STAGING_OFF) {         /* (the layer's own area, or past the low 4 MB) */
-        bad_writes++;
-        return;
-    }
-    vram[a] = v;
-}
-
-static void execute(uint16_t cmd)
-{
-    const uint32_t src = r32(SIS_2D_SRC) & 0x3FFFFFu, dst = r32(SIS_2D_DST) & 0x3FFFFFu;
-    const int spitch = r16(SIS_2D_PITCH) & 0xFFF, dpitch = r16(SIS_2D_PITCH + 2) & 0xFFF;
-    const int wb = (r16(SIS_2D_WH) & 0xFFF) + 1, h = (r16(SIS_2D_WH + 2) & 0xFFF) + 1;
-    const uint32_t fg = r32(SIS_2D_FG) & 0xFFFFFFu, bg = r32(SIS_2D_BG) & 0xFFFFFFu;
-    const uint8_t fgrop = regs[SIS_2D_FG + 3], bgrop = regs[SIS_2D_BG + 3];
-    const int type = (cmd >> 8) & 3, xinc = !!(cmd & SIS_CMD_XINC), yinc = !!(cmd & SIS_CMD_YINC);
-    const int srcsel = cmd & 3, patsel = (cmd >> 2) & 3;
-    int i, j, p, k;
-    CHECK(!(cmd & (SIS_CMD_CLIP_ON | SIS_CMD_CLIP_D7)));
-    CHECK_EQ(written_since_cmd, 6);     /* (every general register written for each command) */
-    written_since_cmd = 0;
-    if (type == 0 && srcsel == SIS_CMD_SRC_VIDEO) {
-        CHECK(fgrop == SIS_ROP_S && bgrop == SIS_ROP_S);
-        for (j = 0; j < h; j++)
-            for (i = 0; i < wb; i++) {
-                const long s = (long)src + (yinc ? j : -j) * spitch + (xinc ? i : -i);
-                const long d = (long)dst + (yinc ? j : -j) * dpitch + (xinc ? i : -i);
-                CHECK(s >= 0 && d >= 0);
-                if (s >= 0 && d >= 0)
-                    put((uint32_t)d, vram[s]);
-            }
-    } else if (type == 0 && (srcsel == SIS_CMD_SRC_BG || srcsel == SIS_CMD_SRC_FG)) {
-        const uint32_t c = srcsel == SIS_CMD_SRC_BG ? bg : fg;
-        CHECK(fgrop == SIS_ROP_S && bgrop == SIS_ROP_S && xinc && yinc && wb % bb == 0);
-        for (j = 0; j < h; j++)
-            for (i = 0; i < wb; i++)
-                put(dst + (uint32_t)(j * dpitch + i), (uint8_t)(c >> (8 * (i % bb))));
-    } else if (type == 2 && (cmd & SIS_CMD_ECE)) {
-        CHECK(srcsel == SIS_CMD_SRC_FG && patsel == 0 && xinc && yinc && fgrop == SIS_ROP_S);
-        CHECK(bgrop == SIS_ROP_P || bgrop == SIS_ROP_D);
-        CHECK(wb % bb == 0 && src >= SIS_STAGING_OFF && spitch % 4 == 0);
-        CHECK(src % 8 == 0 && spitch % 8 == 0);     /* (each row on a qword: the P3's card misdraws others) */
-        for (j = 0; j < h; j++)
-            for (p = 0; p < wb / bb; p++) {
-                const int on = (vram[src + (uint32_t)(j * spitch + p / 8)] & (0x80 >> (p & 7))) != 0;
-                const uint32_t d = dst + (uint32_t)(j * dpitch + p * bb);
-                if (on || bgrop == SIS_ROP_P)
-                    for (k = 0; k < bb; k++)
-                        put(d + (uint32_t)k, (uint8_t)((on ? fg : bg) >> (8 * k)));
-            }
-    } else
-        CHECK(0);
-    busy_reads = 3;
-}
-
-uint32_t sis_rd32(uint32_t off)
-{
-    if (off == SIS_2D_QSTATUS)
-        return (uint32_t)r16(off) | (uint32_t)(busy_reads ? SIS_CMD_BUSY : 0) << 16;
-    return r32(off);
-}
-
-uint16_t sis_rd16(uint32_t off)
-{
-    if (off == SIS_2D_CMD) {
-        if (busy_reads > 0) {
-            busy_reads--;
-            return SIS_CMD_BUSY;
-        }
-        return SIS_CMD_QEMPTY;
-    }
-    return r16(off);
-}
-
-void sis_wr32(uint32_t off, uint32_t v)
-{
-    CHECK(off != SIS_2D_QSTATUS && off != SIS_2D_CMD);
-    CHECK(!busy_reads);                 /* (serial: never written while the engine says busy) */
-    if (off >= SIS_2D_SRC && off < SIS_2D_QSTATUS)
-        written_since_cmd++;
-    memcpy(regs + off, &v, 4);
-}
-
-void sis_wr16(uint32_t off, uint16_t v)
-{
-    CHECK(!busy_reads);
-    memcpy(regs + off, &v, 2);
-    if (off == SIS_2D_CMD)
-        execute(v);
-}
+static uint8_t *shadow;
 
 /* ---- the cases, as SISTWOD's */
 
@@ -150,7 +43,10 @@ static unsigned rnd(unsigned n)
     return n ? (seed >> 8) % n : 0;
 }
 static int rint_(int lo, int hi) { return lo + (int)rnd((unsigned)(hi - lo + 1)); }
-static uint32_t rpix(void) { return ((rnd(65536) << 16) ^ rnd(65536)) & (bb == 2 ? 0xFFFFu : 0xFFu); }
+static uint32_t rpix(void)
+{
+    return ((rnd(65536) << 16) ^ rnd(65536)) & (bb == 3 ? 0xFFFFFFu : bb == 2 ? 0xFFFFu : 0xFFu);
+}
 
 static void target(surface *t, int cx0, int cy0, int cx1, int cy1)
 {
@@ -379,6 +275,7 @@ int unit_main(void)
     depth(1, 0);
     depth(2, 0);
     depth(2, SIS_Q_MONO_ROWS);
+    depth(3, 0);                                /* (24 bits, packed) */
     cursor_bytes();
     free(vram);
     free(shadow);

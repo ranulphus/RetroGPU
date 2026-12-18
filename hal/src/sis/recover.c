@@ -78,7 +78,7 @@ static void raw_command(uint32_t src, uint32_t dst, uint16_t spitch, uint16_t dp
 
 static void step(int n)
 {
-    const int bytes = sis.mode_bpp == 8 ? 1 : 2;
+    const int bytes = sis.mode_bpp == 8 ? 1 : sis.mode_bpp == 24 ? 3 : 2;
     switch (n) {
     case 1:
         break;                              /* (the settle after it is the wait: a longer one) */
@@ -92,8 +92,9 @@ static void step(int n)
                     SIS_CMD_BLT | SIS_CMD_SRC_BG | SIS_CMD_XINC | SIS_CMD_YINC);
         break;
     case 4: {
-        volatile uint32_t *z = (volatile uint32_t *)(sis.fb + SIS_STAGING_OFF + 0xFE00u);
-        z[0] = 0, z[1] = 0;
+        volatile uint32_t *z = (volatile uint32_t *)sis_card(SIS_STAGING_OFF + 0xFE00u);
+        if (z)
+            z[0] = 0, z[1] = 0;
         raw_command(SIS_STAGING_OFF + 0xFE00u, SIS_STAGING_OFF + 0xFF00u, 8, (uint16_t)(8 * bytes),
                     (uint16_t)(8 * bytes), 1,
                     SIS_CMD_COLEXP | SIS_CMD_ECE | SIS_CMD_SRC_FG | SIS_CMD_PAT_BG | SIS_CMD_XINC | SIS_CMD_YINC);
