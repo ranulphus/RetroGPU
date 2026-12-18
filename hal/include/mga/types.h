@@ -47,6 +47,16 @@
 #else
 #  define MGA_COLD_DATA
 #endif
+/* ... a string literal there (DJGPP puts literals in .text, among the drawing paths' code: rg/glwin.h's RG_COLD_STR),
+ * and state only such code keeps, zero at start, after all .data and before .bss (the DJGPP port's clock's way), so
+ * the drawing paths' statics keep their places */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#  define MGA_COLD_STR(s) (__extension__({ static const char mga_cold_str_[] MGA_COLD_DATA = s; mga_cold_str_; }))
+#  define MGA_COLD_BSS __attribute__((section(".bss.dgl_cold")))
+#else
+#  define MGA_COLD_STR(s) (s)
+#  define MGA_COLD_BSS
+#endif
 
 #define MGA_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define MGA_UNUSED(x) ((void)(x))

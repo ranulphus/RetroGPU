@@ -397,6 +397,22 @@ static RG_COLD void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
 {
     rg_logf("DGL-CPTRACE %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
 }
+
+/* (docs/radeon.md's AGP part) The ring and the vertex area by AGP, asked for, never by default until measured:
+ * DGL_RADEON_AGP=1 (or gart) through the host bridge's GART, =direct to the block's own addresses (no GART: what a GLOS
+ * machine can have today, the bridge's AGP command alone being lent); DGL_RADEON_AGP_RATE=1|2|4 at most that rate
+ * (else X.org's quirk for the pair, 1x for t42pro's, or the fastest both have); DGL_RADEON_AGP_SBA=1 sideband where
+ * both have it. Unset or 0: the AIC's GART as before. */
+static RG_COLD void agp_env(void)
+{
+    const char *e = getenv(MGA_COLD_STR("DGL_RADEON_AGP"));
+    radeon_cp_agp_want = !e || !*e || *e == '0' ? RADEON_AGP_OFF : !strcmp(e, MGA_COLD_STR("direct")) ? RADEON_AGP_DIRECT
+                                                                                        : RADEON_AGP_GART;
+    e = getenv(MGA_COLD_STR("DGL_RADEON_AGP_RATE"));
+    radeon_cp_agp_rate = e && *e ? atoi(e) : 0;
+    e = getenv(MGA_COLD_STR("DGL_RADEON_AGP_SBA"));
+    radeon_cp_agp_sba = e && *e == '1';
+}
 #endif
 
 static int open_screen(const rg_open *o, rg_opened *out)
@@ -506,6 +522,7 @@ static int open_screen(const rg_open *o, rg_opened *out)
         r200_trace = r200_trace_line;           /* (tests: the R200's 3D register writes to the log) */
     if (getenv("DGL_RADEON_CPTRACE") && *getenv("DGL_RADEON_CPTRACE") == '1')
         radeon_cp_trace = cp_trace_log;
+    agp_env();
     if (getenv("DGL_RADEON_RING") && *getenv("DGL_RADEON_RING") == '0')
         ring_on = 0;
     else

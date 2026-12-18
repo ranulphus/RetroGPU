@@ -17,7 +17,7 @@ export WATCOM DJGPP_PREFIX NASM_PREFIX MGA_CACHE OW_URL OW_SHA256 DJGPP_URL DJGP
 
 
 # ---- HAL -----------------------------------------------------------------
-HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/src/chip.c hal/src/clocks.c hal/src/vbe.c hal/src/fifo.c hal/src/engine.c hal/src/dac.c hal/src/texhw.c hal/src/present.c hal/src/setup/trap.c hal/src/vram.c hal/src/blit.c hal/src/cursor.c hal/src/warp.c hal/src/vds.c
+HAL_COMMON := hal/src/debug/serial.c hal/src/debug/regtrace.c hal/src/pci.c hal/src/chip.c hal/src/clocks.c hal/src/vbe.c hal/src/fifo.c hal/src/engine.c hal/src/dac.c hal/src/texhw.c hal/src/present.c hal/src/setup/trap.c hal/src/vram.c hal/src/blit.c hal/src/cursor.c hal/src/warp.c hal/src/vds.c hal/src/agp.c
 # Other vendors' cards in Glide's Open Watcom build (the device log; the Riva TNT2's and the ViRGE/DX's devices and
 # layers: Glide's back ends in glide/src/backend/riva and s3; the Permedia 2's and its mode timings: backend/3dlabs;
 # the SiS 6326's: backend/sis); rg/device.c's list and the Matrox and memory devices stay DJGPP's.
@@ -387,6 +387,9 @@ DJ_SRC_RPROBE := tests/rage/rprobe.c
 # The ATI Radeon 7000 / VE (docs/radeon.md): DPROBE (RD0: PCI and AGP, the configuration, memory, CRTC, engine and
 # command processor registers, the PLLs with the RV100's 5 ms, the BIOS's modes; reads only).
 DJ_SRC_DPROBE := tests/radeon/dprobe.c
+# AGPPROBE (docs/radeon.md's AGP part: the host bridge's AGP, aperture and GART, the AGP bridge, the card's AGP
+# registers, where the program runs and what DGL_RADEON_AGP would do; reads only).
+DJ_SRC_AGPPROBE := tests/radeon/agpprobe.c
 # DTWOD (RD1: the 2D engine against sw2d.c at 8, 16 and 32 bits) and DFLIP (when the start is taken, watched).
 DJ_SRC_DTWOD := tests/radeon/dtwod.c tests/hal/sw2d.c build/djgpp/libradeon.a
 # RATTACH (docs/radeon.md, "The attach"): DTWOD's cases through the device GLOS's radeon module attaches (dtwod.c again,
@@ -524,6 +527,7 @@ build/djgpp/NSHOW.EXE: tests/nvidia/nshow.c build/djgpp/libnvidia.a
 build/djgpp/STEAL.EXE: tests/nvidia/steal.c
 build/djgpp/RPROBE.EXE: tests/rage/rprobe.c
 build/djgpp/DPROBE.EXE: tests/radeon/dprobe.c
+build/djgpp/AGPPROBE.EXE: tests/radeon/agpprobe.c hal/src/agp.c hal/include/mga/agp.h
 build/djgpp/DTWOD.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/libradeon.a
 build/djgpp/DTWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/RATTACH.EXE: tests/radeon/dtwod.c tests/hal/sw2d.c tests/hal/sw2d.h hal/src/rg/radeon_attach.c \

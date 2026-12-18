@@ -15,14 +15,50 @@
  * MC_FB_LOCATION left as it is (the DRM's "new memory map") and the AGP aperture moved out of the way (the DRM's
  * radeon_set_pciegart writes MC_AGP_LOCATION 0xffffffc0); enabled as Linux's later rv370_pcie_gart_enable does
  * (unmapped accesses discarded, the TLB invalidated twice). Bus mastering by the PCI command register (the DRM
- * leaves BUS_CNTL alone on PCIe); the caches purged in the stream by the R300's registers. */
+ * leaves BUS_CNTL alone on PCIe); the caches purged in the stream by the R300's registers.
+ *
+ * AGP (docs/radeon.md's AGP part; t42pro's RV350 on an 855PM, asked for by radeon_cp_agp_want, never by default): the
+ * same block and range, fetched by AGP instead of the AIC's PCI cycles. The block write-combining (GLOS's DRAW CACHE,
+ * whole 64 KB units: AGP reads don't snoop), the AIC's translation off, AGP_BASE and MC_AGP_LOCATION as the DRM's
+ * radeon_cp_init_ring_buffer sets them for AGP, and the host bridge's part by mga/agp.h: through its GART (the table
+ * page its translation table, the aperture made 4 MB), or direct (AGP cycles to the block's own addresses, no GART).
+ * Any refusal, or a first fetch that doesn't come, puts everything back and starts the AIC's way, said. The code is
+ * cold (MGA_COLD, its strings and state too); the write index's drain is radeon_wr's (chip.c). */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
+#include "mga/agp.h"
+#include "mga/hal.h"
 #include <stddef.h>
 
 #define GART_BYTES  (4u << 20)          /* the GART's range: one page of table entries */
+/* (X.org's radeon_reg.h; not in regs_radeon.h: where the AGP aperture's chip addresses go on the bus) */
+#define RADEON_AGP_BASE 0x0170
+
+/* (AGP, docs/radeon.md's AGP part: the ring and the vertex area fetched by AGP, through the host bridge's GART or
+ * straight to their own addresses, mga/agp.h) What was asked, what runs, and what to put back; cold state, so the
+ * drawing paths' statics keep their places. */
+int radeon_cp_agp_want MGA_COLD_BSS;
+int radeon_cp_agp_rate MGA_COLD_BSS;
+int radeon_cp_agp_sba MGA_COLD_BSS;
+int radeon_cp_agp MGA_COLD_BSS;
+int radeon_cp_agp_rate_on MGA_COLD_BSS;
+static agp_state agp_st MGA_COLD_BSS;
+static agp_mode agp_md MGA_COLD_BSS;
+static uint32_t agp_base0 MGA_COLD_BSS, agp_base2_0 MGA_COLD_BSS, agp_bus_base MGA_COLD_BSS, agp_range MGA_COLD_BSS;
+static uint32_t wc_lin MGA_COLD_BSS, wc_bytes MGA_COLD_BSS;  /* (the block's write-combining range, while it is) */
+
+/* The CPU's write-combining buffers drained (the DRM's DRM_MEMORYBARRIER in COMMIT_RING; warp.c's wc_drain): AGP reads
+ * don't snoop, so the ring's words must be in memory before the write index tells the chip */
+#if defined(__GNUC__) && defined(__i386__)
+static inline void cp_wc_drain(void) { __asm__ __volatile__("lock; orl $0, (%%esp)" ::: "memory"); }
+#elif defined(__WATCOMC__) && defined(__386__)
+static void cp_wc_drain(void);
+#pragma aux cp_wc_drain = "lock or dword ptr [esp], 0" modify exact [];
+#else
+static void cp_wc_drain(void) { }
+#endif
 #define COMMIT_DW   256u                /* the write index given to the chip at least this often */
 
 static int running;
@@ -186,6 +222,163 @@ static uint32_t varea_asked;            /* (the vertex area radeon_cp_init was a
 
 static uint32_t phys_of(uint32_t lin) { return blk_phys[(lin - blk_base) >> 12] + ((lin - blk_base) & 4095u); }
 
+/* ---- AGP (cold: none of it on a drawing path) ------------------------------------------------------------------ */
+
+static MGA_COLD const char *agp_name(int agp) { return agp == RADEON_AGP_DIRECT ? MGA_COLD_STR("direct") : MGA_COLD_STR("gart"); }
+
+/* Refused: why, said once as a DGL-WARN line (the caller then starts the ring the AIC's way) */
+static MGA_COLD int agp_fail(int agp, const char *why)
+{
+    RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp (%s) not used: %s; the AIC's GART over PCI instead"), agp_name(agp),
+               why);
+    return -1;
+}
+
+/* The block's bytes: as before (a page to align the table on), or for AGP whole 64 KB units from a 64 KB boundary, so
+ * that GLOS's DRAW CACHE can make it write-combining (fixed MTRR units in the system VM, the PAT in a machine) without
+ * sharing a unit with anything else */
+static uint32_t block_bytes(uint32_t bytes, uint32_t vbytes, int agp)
+{
+    const uint32_t need = 4096u + bytes + 4096u + vbytes;
+    return agp ? ((need + 0xFFFFu) & ~0xFFFFu) + 0x10000u : need + 4096u;
+}
+
+/* The block write-combining, whole units from tbl (AGP reads don't snoop the CPU's caches: the 855PM's datasheet, 1.6).
+ * Before VDS locks it (GLOS's order: its fixed-range way may swap the frames). 0, or -1 said. */
+static MGA_COLD int wc_on(int agp, uint32_t tbl, uint32_t bytes)
+{
+    const uint32_t span = (bytes + 0xFFFFu) & ~0xFFFFu;
+    if (sys_cache_wc(tbl, span) != 0) {
+        RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp (%s) not used: the block not write-combining (GLOS's DRAW CACHE: "
+                                "%d, -1 no GLOS): AGP reads don't snoop the CPU's caches; the AIC's GART over PCI "
+                                "instead"), agp_name(agp), sys_cache_wc_err);
+        return -1;
+    }
+    wc_lin = tbl, wc_bytes = span;
+    TRACE(MGA_COLD_STR("agp: the block write-combining from, bytes"), tbl, span);
+    return 0;
+}
+
+static MGA_COLD void wc_back(void)       /* (after VDS's locks are given back; then DOS frees it) */
+{
+    if (!wc_bytes)
+        return;
+    if (sys_cache_type(wc_lin, wc_bytes, 6u) != 0)
+        RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp: the block's write-combining not given back (GLOS %d)"),
+                   sys_cache_wc_err);
+    wc_lin = wc_bytes = 0;
+}
+
+/* The bridge's part and the chip's AGP registers: the mode both ends have (agp_choose), then the GART (its aperture
+ * 4 MB, the table the block's first page, already in memory) or the direct check (the pages from the ring on one run,
+ * below the bridge's top of memory), AGP on (the bridge, then the card), and the chip's AGP range at gart in its own
+ * address space: AGP_BASE the aperture's bus address (GART), or the ring's own 4 MB boundary (direct, an 8 MB range);
+ * the AIC's translation off. *rb_chip and *va_chip where the chip then sees the ring and the vertex area. The AIC's
+ * registers and MC_AGP_LOCATION are saved by the caller and put back by release(). 0, or -1 said with the bridge
+ * as found. */
+static MGA_COLD int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t tbl_phys, uint32_t *rb_chip,
+                              uint32_t *va_chip)
+{
+    const char *why = NULL;
+    uint32_t cstat, cid, csub;
+    if (agp_begin(&agp_st, radeon.bus, radeon.dev, 0, &why) != 0)
+        return agp_fail(agp, why);
+    cstat = mga_pci_read32(radeon.bus, radeon.dev, 0, agp_st.ccap + 4);
+    cid = mga_pci_read32(radeon.bus, radeon.dev, 0, 0);
+    csub = mga_pci_read32(radeon.bus, radeon.dev, 0, 0x2C);
+    agp_choose(&agp_st.b, cstat, cid, csub, radeon_cp_agp_rate, radeon_cp_agp_sba, &agp_md);
+    TRACE(MGA_COLD_STR("agp: the bridge's id, status"), agp_st.b.id, agp_st.b.status);
+    TRACE(MGA_COLD_STR("agp: the card's status, the rate (the quirk's << 8)"), cstat, (uint32_t)agp_md.rate | (uint32_t)agp_md.quirk << 8);
+    if (agp_md.why)
+        return agp_fail(agp, agp_md.why);
+    agp_range = agp == RADEON_AGP_DIRECT ? 2u * AGP_APERTURE_BYTES : AGP_APERTURE_BYTES;
+    if (gart > 0xFFFFFFFFu - agp_range + 1u)
+        return agp_fail(agp, MGA_COLD_STR("no room for the AGP range in the chip's address space"));
+    if (agp == RADEON_AGP_GART) {
+        if (agp_gart_on(&agp_st, tbl_phys, &why) != 0)
+            return agp_fail(agp, why);
+        agp_bus_base = agp_st.aperture;
+        *rb_chip = gart, *va_chip = gart + bytes;       /* (the table: the ring's pages, then the area's) */
+    } else {
+        if (agp_direct_ok(&agp_st.b, blk_phys + 1, blk_pages - 1, &why) != 0)
+            return agp_fail(agp, why);
+        agp_st.direct = 1;                              /* (agp_off clears the OOGF its cycles set) */
+        agp_bus_base = blk_phys[1] & ~(AGP_APERTURE_BYTES - 1u);
+        *rb_chip = gart + (blk_phys[1] - agp_bus_base);
+        *va_chip = *rb_chip + bytes + 4096u;            /* (past the spare page, as the block lies) */
+    }
+    TRACE(MGA_COLD_STR("agp: the bus base, the table (physical)"), agp_bus_base, tbl_phys);
+    if (agp_on(&agp_st, &agp_md, &why) != 0) {
+        agp_gart_off(&agp_st);
+        RADEON_SAY(MGA_COLD_STR("DGL-RADEON agp commands: written %08lx/%08lx, read back %08lx/%08lx, found %08lx/%08lx "
+                                "(the bridge's, the card's)"), (unsigned long)agp_md.bridge_cmd,
+                   (unsigned long)agp_md.card_cmd, (unsigned long)agp_st.bridge_cmd_read,
+                   (unsigned long)agp_st.card_cmd_read, (unsigned long)agp_st.bridge_cmd0, (unsigned long)agp_st.card_cmd0);
+        return agp_fail(agp, why);
+    }
+    agp_gart_flush(&agp_st);
+    TRACE(MGA_COLD_STR("agp: on, the bridge's command, the card's"), agp_md.bridge_cmd, agp_md.card_cmd);
+    agp_base0 = radeon_rd(RADEON_AGP_BASE);
+    agp_base2_0 = radeon_rd(RADEON_AGP_BASE_2);
+    radeon_wr(RADEON_AIC_CNTL, saved_aic & ~RADEON_PCIGART_TRANSLATE_EN);
+    radeon_wr(RADEON_AGP_BASE, agp_bus_base);
+    radeon_wr(RADEON_AGP_BASE_2, 0);
+    radeon_wr(RADEON_MC_AGP_LOCATION, ((gart + agp_range - 1u) & 0xFFFF0000u) | (gart >> 16));
+    TRACE(MGA_COLD_STR("agp: MC_AGP_LOCATION, AGP_BASE"), radeon_rd(RADEON_MC_AGP_LOCATION), radeon_rd(RADEON_AGP_BASE));
+    radeon_cp_agp = agp;
+    radeon_cp_agp_rate_on = agp_md.rate;
+    return 0;
+}
+
+/* The chip's AGP registers as found, then the card's AGP command and the bridge's, then the bridge's GART: the chip
+ * stopped first (release()'s callers) */
+static MGA_COLD void agp_stop(void)
+{
+    if (!radeon_cp_agp)
+        return;
+    radeon_wr(RADEON_AGP_BASE, agp_base0);
+    radeon_wr(RADEON_AGP_BASE_2, agp_base2_0);
+    agp_off(&agp_st);
+    agp_gart_off(&agp_st);
+    radeon_cp_agp = 0;
+}
+
+/* Said with the open's DMA lines (radeon_cp_say_dma): the way, the rate, the bridge, the aperture or the bus base */
+static MGA_COLD void agp_say(void)
+{
+    RADEON_SAY(MGA_COLD_STR("DGL-RADEON agp %s %dx%s bridge %04lx:%04lx (%s) aperture 0x%08lx-0x%08lx (found %lu KB at "
+                            "0x%08lx) bus base 0x%08lx commands %08lx/%08lx quirk %dx"),
+               agp_name(radeon_cp_agp), radeon_cp_agp_rate_on, agp_md.sba ? MGA_COLD_STR(" sideband") : MGA_COLD_STR(""),
+               (unsigned long)(agp_st.b.id & 0xFFFFu), (unsigned long)(agp_st.b.id >> 16),
+               agp_st.b.name ? agp_st.b.name : MGA_COLD_STR("unknown"), (unsigned long)agp_st.aperture,
+               (unsigned long)(agp_st.aperture ? agp_st.aperture + AGP_APERTURE_BYTES - 1u : 0u),
+               (unsigned long)(agp_st.b.aperture_bytes / 1024u), (unsigned long)agp_st.b.aperture,
+               (unsigned long)agp_bus_base, (unsigned long)agp_md.bridge_cmd, (unsigned long)agp_md.card_cmd,
+               agp_md.quirk);
+}
+
+/* A first fetch by AGP that never came: said with the bridge's error status (OOGF, IAAF, ITTEF: mga/agp.h) */
+static MGA_COLD void agp_first_fetch_failed(void)
+{
+    uint32_t e = agp_st.b.gart == AGP_GART_I8XX ? mga_pci_read32(0, 0, 0, 0xC8) & 0xFFFFu : 0u;
+    if (radeon_log)
+        radeon_log(MGA_COLD_STR("DGL-WARN DGL-RADEON agp (%s) not used: the first fetch didn't arrive in 50 ms at %dx "
+                                "(CP_RB_RPTR %08lx, RBBM_STATUS %08lx, the bridge's ERRSTS %04lx); the AIC's GART over "
+                                "PCI instead"), agp_name(radeon_cp_agp), radeon_cp_agp_rate_on,
+                   (unsigned long)radeon_rd(RADEON_CP_RB_RPTR), (unsigned long)radeon_rd(RADEON_RBBM_STATUS),
+                   (unsigned long)e);
+}
+
+/* A stuck engine's abandon (radeon_cp_abandon): the block kept, so AGP and the GART are left as they are (a fetch in
+ * flight with AGP off may hang the bus); GLOS puts the AGP command back at the session's end */
+static MGA_COLD void agp_left(void)
+{
+    RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp left on: the engine stayed stuck (the block, its GART entries and "
+                            "its write-combining kept)"));
+    radeon_cp_agp = 0;
+    wc_lin = wc_bytes = 0;
+}
+
 static void release(void)
 {
     if (!block)
@@ -200,8 +393,12 @@ static void release(void)
         if (aic_r300)
             radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc_aic);
     }
+    if (radeon_cp_agp)
+        agp_stop();                             /* (AGP off and the bridge's GART as found: docs/radeon.md) */
     vds_unlock_pages(blk_lock, blk_locks);     /* (the chip's fetching over: the GART off above) */
     blk_locks = 0;
+    if (wc_bytes)
+        wc_back();
     sys_dos_free(block);
     block = NULL;
     radeon_cp_varea = NULL;
@@ -218,13 +415,24 @@ static void stop_now(void)
     release();
 }
 
-/* The block in conventional memory: a page of table (4 KB aligned), the ring, a spare page (given as the read
- * index's address, though the chip is told not to write it). */
+static int cp_start(const uint32_t *pairs, uint32_t bytes, int agp);
+
+/* AGP when asked (radeon_cp_agp_want; any refusal said, everything put back), else (and then) the chip's own GART. */
 int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
+{
+    if (radeon_cp_agp_want && cp_start(pairs, bytes, radeon_cp_agp_want) == 0)
+        return 0;
+    return cp_start(pairs, bytes, RADEON_AGP_OFF);
+}
+
+/* The block in conventional memory: a page of table (4 KB aligned), the ring, a spare page (given as the read
+ * index's address, though the chip is told not to write it). agp (RADEON_AGP_*): the ring fetched by AGP, the block
+ * write-combining from a 64 KB boundary, the table the host bridge's GART's (RADEON_AGP_GART). */
+static int cp_start(const uint32_t *pairs, uint32_t bytes, int agp)
 {
     int i, l2qw = 0, pages, tries;
     uint16_t seg;
-    uint32_t lin, tbl, rb, spare, t0, gart, rp, va, vbytes = radeon_cp_varea_want & ~4095u;
+    uint32_t lin, tbl, rb, spare, t0, gart, rp, va, vbytes = radeon_cp_varea_want & ~4095u, rb_chip, va_chip;
     volatile uint32_t *t;
     uint8_t *blk;
     uint32_t tbl_off = 0;
@@ -236,6 +444,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     r300 = (radeon.flags & RADEON_R300) != 0;
     pcie_gart = r300 && (radeon.flags & RADEON_PCIE);
     aic_r300 = r300 && !pcie_gart;
+    if (agp && !aic_r300)
+        return agp_fail(agp, MGA_COLD_STR("AGP is the R300 family's AGP chips' (the RV350s) only"));
     if (pcie_gart) {
         /* (the GART's range at the frame buffer's range's end, on a 4 MB boundary: bench F's 0x20000000) */
         /* (the R500's through MC_IND, index 4: the legacy 0x148 reads 0 there; R5-2) */
@@ -246,6 +456,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
             return -1;
     } else {
         gart = aic_range_above();
+        if (!gart && agp)
+            return agp_fail(agp, MGA_COLD_STR("no room above the frame buffer in the chip's address space"));
         if (!gart) {                            /* (the frame buffer claims every address, the 7000's BIOS: X.org's
                                                  * live move of its top, the old way, as the one way left) */
             gart = radeon.fb_location + radeon_rd(RADEON_CONFIG_APER_SIZE);
@@ -263,28 +475,34 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     varea_asked = vbytes;
     for (tries = 0;; tries++) {
         /* (the vertex area after the spare page; without it when DOS hasn't the room) */
-        blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
+        blk = (uint8_t *)sys_dos_alloc(block_bytes(bytes, vbytes, agp), &seg);
         while (!blk && vbytes > 65536u) {       /* (less, while DOS hasn't the room: down to 64 KB) */
             vbytes = (vbytes / 2u) & ~4095u;
-            blk = (uint8_t *)sys_dos_alloc(bytes + vbytes + 4096u + 4096u + 4096u, &seg);
+            blk = (uint8_t *)sys_dos_alloc(block_bytes(bytes, vbytes, agp), &seg);
         }
         if (!blk && vbytes) {
             vbytes = 0;
-            blk = (uint8_t *)sys_dos_alloc(bytes + 4096u + 4096u + 4096u, &seg);
+            blk = (uint8_t *)sys_dos_alloc(block_bytes(bytes, 0, agp), &seg);
         }
         if (!blk)
-            return -1;
+            return agp ? agp_fail(agp, MGA_COLD_STR("DOS hasn't the room for the block in whole 64 KB units")) : -1;
         lin = (uint32_t)seg << 4;
-        tbl = (lin + 4095u) & ~4095u;
+        tbl = agp ? (lin + 0xFFFFu) & ~0xFFFFu : (lin + 4095u) & ~4095u;
         rb = tbl + 4096u;
         spare = rb + bytes;
         va = spare + 4096u;
         blk_base = tbl;
         blk_pages = (int)((va + vbytes - tbl) / 4096u);
+        if (agp && wc_on(agp, tbl, va + vbytes - tbl) != 0) {
+            sys_dos_free(blk);
+            return -1;
+        }
         blk_locks = vds_lock_map(tbl, va + vbytes - tbl, blk_lock, blk_phys, (int)CP_LOCKS, &blk_how);
         if (blk_locks >= 0)
             break;
         blk_locks = 0;
+        if (wc_bytes)
+            wc_back();
         sys_dos_free(blk);
         TRACE("VDS refused the ring's pages", tbl, va + vbytes - tbl);
         if (!vbytes)
@@ -301,8 +519,9 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         uint32_t pg = i < pages ? rb + (uint32_t)i * 4096u
                     : i < pages + (int)(vbytes / 4096u) ? va + (uint32_t)(i - pages) * 4096u : rb;
         pg = phys_of(pg);
-        t[i] = pcie_gart ? (pg >> 8) | 0xCu : pg;
+        t[i] = pcie_gart ? (pg >> 8) | 0xCu : agp == RADEON_AGP_GART ? agp_gatt_entry(pg) : pg;
     }
+    rb_chip = gart, va_chip = gart + bytes;     /* (the ring at the range's start: the table's entry 0) */
     if (!pairs)
         pairs = (radeon.flags & RADEON_R500) ? radeon_cp_microcode_r520
               : (radeon.flags & RADEON_R420) ? radeon_cp_microcode_r420 : r300 ? radeon_cp_microcode_r300
@@ -346,6 +565,17 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         pcie_tlb_flush();
         TRACE("gart: on, PCIE_TX_GART_CNTL, GART_ERROR", pcie_rd(RADEON_PCIE_TX_GART_CNTL),
               pcie_rd(RADEON_PCIE_TX_GART_ERROR));
+    } else if (agp) {                   /* (AGP: the AIC's translation off, AGP_BASE and the chip's AGP range: agp_start) */
+        saved_aic = radeon_rd(RADEON_AIC_CNTL);
+        saved_bus = radeon_rd(RADEON_BUS_CNTL);
+        saved_agp_loc_aic = radeon_rd(RADEON_MC_AGP_LOCATION);
+        cp_wc_drain();                  /* (the table and the ring's no-ops in memory before the bridge reads either) */
+        if (agp_start(agp, gart, bytes, phys_of(tbl), &rb_chip, &va_chip) != 0) {
+            ring = NULL;
+            clocks_back();
+            release();                  /* (the AIC's registers and MC_AGP_LOCATION as found; the block given back) */
+            return -1;
+        }
     } else {
         saved_aic = radeon_rd(RADEON_AIC_CNTL);
         saved_bus = radeon_rd(RADEON_BUS_CNTL);
@@ -361,7 +591,7 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
         radeon_wr(RADEON_AIC_CNTL, saved_aic | RADEON_PCIGART_TRANSLATE_EN);
     }
     TRACE("ring: CP_RB_RPTR, CP_RB_CNTL before", radeon_rd(RADEON_CP_RB_RPTR), radeon_rd(RADEON_CP_RB_CNTL));
-    radeon_wr(RADEON_CP_RB_BASE, gart);         /* (the ring at the range's start: the table's entry 0) */
+    radeon_wr(RADEON_CP_RB_BASE, rb_chip);
     radeon_wr(RADEON_CP_RB_WPTR_DELAY, 0);
     rp = radeon_rd(RADEON_CP_RB_RPTR) & ring_mask;
     radeon_wr(RADEON_CP_RB_WPTR, rp);
@@ -383,11 +613,12 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
     radeon_wr(RADEON_ISYNC_CNTL, RADEON_ISYNC_ANY2D_IDLE3D | RADEON_ISYNC_ANY3D_IDLE2D | RADEON_ISYNC_WAIT_IDLEGUI |
                                  RADEON_ISYNC_CPSCRATCH_IDLEGUI);
     TRACE("start: RBBM_STATUS, CP_CSQ_STAT", radeon_rd(RADEON_RBBM_STATUS), radeon_rd(RADEON_CP_CSQ_STAT));
+    cp_wc_drain();
     radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIBM_INDBM);
     running = 1;
     radeon_cp_gart_start = gart;
     radeon_cp_varea = vbytes ? blk + (va - lin) : NULL;
-    radeon_cp_varea_gart = vbytes ? gart + bytes : 0;   /* (the table's entry for its first page: pages) */
+    radeon_cp_varea_gart = vbytes ? va_chip : 0;  /* (the table's entry for its first page: pages) */
     radeon_cp_varea_bytes = vbytes;
     /* The first fetch: sixteen no-ops, the read index past them within 50 ms. */
     wptr = (wptr + 16u) & ring_mask;
@@ -400,6 +631,8 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
             TRACE("first fetch FAILED: CP_RB_RPTR, RBBM_STATUS", radeon_rd(RADEON_CP_RB_RPTR), radeon_rd(RADEON_RBBM_STATUS));
             TRACE("first fetch FAILED: AIC_STAT, CP_CSQ_STAT", pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_ERROR)
                                                                    : radeon_rd(RADEON_AIC_STAT), radeon_rd(RADEON_CP_CSQ_STAT));
+            if (radeon_cp_agp)
+                agp_first_fetch_failed();
             stop_now();
             return -1;
         }
@@ -410,9 +643,6 @@ int radeon_cp_init(const uint32_t *pairs, uint32_t bytes)
                                      RADEON_ISYNC_CPSCRATCH_IDLEGUI);
     return radeon_cp_idle_wait(500000u);
 }
-
-/* (X.org's radeon_reg.h; not in regs_radeon.h: where the AGP aperture's chip addresses go on the bus) */
-#define RADEON_AGP_BASE 0x0170
 
 /* For a program whose memory was found changed (a NaN in a game's static array with the P3's RV280, 2026-12-10): what
  * the chip reads, or could write, in system memory. The block's parts at their linear and physical (bus) addresses
@@ -471,6 +701,8 @@ void radeon_cp_say_dma(void)
                (unsigned long)radeon_rd(RADEON_CP_RB_RPTR_ADDR), (unsigned long)radeon_rd(RADEON_SCRATCH_ADDR),
                (unsigned long)radeon_rd(RADEON_SCRATCH_UMSK), (unsigned long)fbl, (unsigned long)agp,
                (unsigned long)radeon_rd(RADEON_AGP_BASE));
+    if (radeon_cp_agp)
+        agp_say();
 }
 
 /* (diagnostics: the ring's read and write indexes, its dwords) */
@@ -498,7 +730,7 @@ MGA_HOT void radeon_cp_flush(void)
 {
     if (!running || wptr == wptr_given)
         return;
-    radeon_wr(RADEON_CP_RB_WPTR, wptr);
+    radeon_wr(RADEON_CP_RB_WPTR, wptr);         /* (AGP's ring write-combining: radeon_wr drains it first) */
     wptr_given = wptr;
     /* (no read after it: a posted write reaches the chip by itself, and every wait reads a register first; the
      * read the DRM's COMMIT_RING does cost ~1 us every 256 dwords, ~100 cycles a triangle on the P3) */
@@ -721,6 +953,8 @@ int radeon_cp_abandon(void)
     if (r == 0)
         release();
     else {
+        if (radeon_cp_agp)
+            agp_left();
         block = NULL;
         radeon_cp_varea = NULL;
         radeon_cp_varea_gart = radeon_cp_varea_bytes = 0;

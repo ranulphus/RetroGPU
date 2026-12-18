@@ -11,6 +11,14 @@
  * writes, then the ring with a register packet a dword, then the ring with 3D_DRAW_IMMD_2 packets; the last drawing
  * checked. Lines DTRI3-SPEED; HX-TEST speed.
  *
+ * crc=1: the screen's CRC-32 after the scene (DTRI3-CRC), to compare one way's picture with another's.
+ *
+ * agp=1 (or agp=gart), agp=direct (docs/radeon.md's AGP part, t42pro's RV350): the command processor's ring fetched by AGP
+ * when it starts (speed=1's ring ways, ring=KB's scenes): through the host bridge's GART, or straight to the ring's own
+ * addresses; agprate=N at most N x (else X.org's quirk for the pair, or the fastest both have), sba=1 sideband. Refused
+ * anywhere, the AIC's GART as before, said (DGL-WARN); either way the DGL-RADEON dma and agp lines and DTRI3-AGP say
+ * which way the ring ran.
+ *
  * ring=KB (RX4): every scene through the command processor, a ring of KB in conventional memory fetched through the
  * PCIe GART (an AGP RV350's AIC GART), every register write a packet; the bring-up's steps logged (DTRI3-CP); HX-TEST
  * ring; stopped before text mode. With the ring, tex=1, env=1 and env=2 write their textures through it
@@ -107,6 +115,35 @@ static uint32_t px(int x, int y, int pitch)
 static void cp_log(const char *stage, uint32_t a, uint32_t b)
 {
     hx_log("DTRI3-CP %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
+}
+
+/* crc=1: the screen's 640x480 (its bytes a row, the pitch's padding not) as a CRC-32, after the scene: the same
+ * picture by AGP and by PCI reads the same (docs/radeon.md's AGP part) */
+static int crc_on;
+static void frame_crc(int pitch, const char *what)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    int x, y, k, row = W * (bpp16 ? 2 : 4);
+    for (y = 0; y < H; y++) {
+        const volatile uint8_t *p = radeon.fb + draw_off + (uint32_t)y * (uint32_t)pitch;
+        for (x = 0; x < row; x++) {
+            c ^= p[x];
+            for (k = 0; k < 8; k++)
+                c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+    }
+    hx_log("DTRI3-CRC %s %08lx", what, (unsigned long)(c ^ 0xFFFFFFFFu));
+}
+
+/* (agp=) After the ring started: how the chip fetches it */
+static void agp_said(void)
+{
+    if (!radeon_cp_agp_want)
+        return;
+    radeon_cp_say_dma();
+    hx_log("DTRI3-AGP asked %s, the ring by %s at %dx", radeon_cp_agp_want == RADEON_AGP_DIRECT ? "direct" : "gart",
+           radeon_cp_agp == RADEON_AGP_DIRECT ? "AGP direct" : radeon_cp_agp == RADEON_AGP_GART ? "AGP through the GART"
+           : "the AIC's GART (PCI)", radeon_cp_agp ? radeon_cp_agp_rate_on : 0);
 }
 
 /* depth=1: three triangles, their z and flat colours, nearest last but one (blue drawn after green, nearer than
@@ -733,6 +770,8 @@ static int speed_scene(int pitch)
             hx_test("speed", 0, "the command processor didn't start");
             return 1;
         }
+        if (m == 1)
+            agp_said();
         r300_immd = m == 2;
         r300_3d_init();
         r300_tri0_state(0, pitch, W, H);
@@ -900,6 +939,15 @@ int main(int argc, char **argv)
             draw_off = (uint32_t)atoi(argv[i] + 4) * 1024u;
         else if (!strncmp(argv[i], "ring=", 5))
             ring_kb = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "agp=", 4))
+            radeon_cp_agp_want = !strcmp(argv[i] + 4, "direct") ? RADEON_AGP_DIRECT
+                               : strcmp(argv[i] + 4, "0") ? RADEON_AGP_GART : RADEON_AGP_OFF;
+        else if (!strncmp(argv[i], "agprate=", 8))
+            radeon_cp_agp_rate = atoi(argv[i] + 8);
+        else if (!strcmp(argv[i], "sba=1"))
+            radeon_cp_agp_sba = 1;
+        else if (!strcmp(argv[i], "crc=1"))
+            crc_on = 1;
         else if (!strncmp(argv[i], "mip=", 4))
             mip = atoi(argv[i] + 4);
         else if (!strncmp(argv[i], "fog=", 4))
@@ -917,6 +965,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "z=", 2))
             zq = (float)atoi(argv[i] + 2) / 100.0f;      /* (z in hundredths: RX2's probe of where the colour comes from) */
     hx_init(1, argv, "dtri3");
+    if (radeon_cp_agp_want)
+        radeon_log = hx_log;                    /* (the layer's DGL-RADEON lines: the agp line, a refusal's why) */
     if (radeon_find() < 0 || !(radeon.flags & RADEON_R300) || radeon_map() < 0) {
         hx_test("map", 0, "no R300-family Radeon");
         hx_done(1);
@@ -950,8 +1000,10 @@ int main(int argc, char **argv)
     radeon_text_mode();
             hx_done(1);
         }
-        hx_test("ring", 1, "a %d KB ring fetched through the %s GART", ring_kb,
-                (radeon.flags & RADEON_PCIE) ? "PCIe" : "AIC's");     /* (the AGP RV350's: t42pro, 2026-12-16) */
+        hx_test("ring", 1, "a %d KB ring fetched %s", ring_kb,
+                radeon_cp_agp == RADEON_AGP_DIRECT ? "by AGP, no GART" : radeon_cp_agp ? "by AGP through the host bridge's GART"
+                : (radeon.flags & RADEON_PCIE) ? "through the PCIe GART" : "through the AIC's GART");
+        agp_said();
     }
     if (depth || tex || envs || blend || sten || fog || mip || speed) {
         if (!(speed ? speed_scene(pitch) : mip ? mip_scene(pitch) : fog ? fog_scene(pitch) : sten ? stencil_scene(pitch) : blend ? blend_scene(pitch) : envs == 2 ? env2_scene(pitch) : envs ? env_scene(pitch) : tex ? tex_scene(pitch) : depth_scene(pitch))) {
@@ -965,6 +1017,9 @@ int main(int argc, char **argv)
             hx_done(1);
         }
         hx_test("idle", 1, "idle after the draws");
+        if (crc_on)
+            frame_crc(pitch, speed ? "speed" : mip ? "mip" : fog ? "fog" : sten ? "stencil" : blend ? "blend"
+                             : envs == 2 ? "env2" : envs ? "env" : tex ? "tex" : "depth");
         if (hold > 0)
             sys_delay_us((uint32_t)hold * 1000000u);
         radeon_cp_stop();
@@ -998,6 +1053,8 @@ int main(int argc, char **argv)
     }
     hx_log("DTRI3-STATUS after rbbm=%08lx", (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
     hx_test("idle", 1, "idle after the draw");
+    if (crc_on)
+        frame_crc(pitch, "triangle");
 
     area = edge(0, 1, vx[2], vy[2]);
     for (y = 0; y < H; y++)

@@ -1618,3 +1618,280 @@ clear after every detach). Logs: `out/bench/t42pro/{dtwod,rattach*}-*/`, kept in
 - **Owed:** the R100, R200, R400 and R500 families by review only (DTWOD proves their 2D engines; the attach's state
   and address space on them are the layer's own, but no RATTACH has run there); the R500's AVIVO cursor through the
   hooks; 15 bits (DTWOD has no 15-bit case); the owner's watch above.
+
+## AGP for the RV350 on t42pro's 855PM (design and code, branch `rv350agp`, 2026-12-17; not yet run on the PC)
+
+Today the RV350's ring and vertex area come through the AIC's GART by PCI cycles: about 48 MB/s (DTRI3's ring ways,
+326,701 and 492,684 triangles a second against the X550's 5.56 million over PCIe), and the transform engine stays off
+by default (GLQuake -28%, Quake 2 -41% with `DGL_TNL=1`, RV6 above). DPROBE found AGP 2.0 on the card (status
+4F000217: 1x/2x/4x, sideband, fast writes) with its command 00000200: AGP is not enabled. The aim: real AGP, and a
+measure of whether it pays.
+
+### What the sources say
+
+- **Intel's 855PM MCH datasheet** (252613-001, March 2003; read for facts), device 0: DID 3340h (device 1, the virtual
+  AGP bridge, 3341h). APBASE 10h, a prefetchable BAR whose bits 27:22 APSIZE hard-wires to 0. CAPPTR 34h = E4h, a
+  vendor capability, then the AGP one at A0h (ACAPID 00200002h, AGPSTAT A4h = 1F000217h: 32 requests, sideband, fast
+  writes, 1x/2x/4x; AGPCMD A8h: one rate bit, AGPEN bit 8, SBAEN bit 9, FWEN bit 4, the rest reserved). AGPM 51h bit 1
+  APEN: the aperture's global enable, 0 at reset, set "after the translation table in main DRAM has been initialized".
+  AGPCTRL B0h bit 7: the GTLB on; clearing it flushes the GTLB. APSIZE B4h bits 5:0: 111111b 4 MB down to 000000b
+  256 MB, "programmed by the MCH-specific BIOS before plug-and-play". ATTBASE B8h bits 31:12, "modified only when the
+  GTLB is disabled". TOM C4h (bits 15:4 = address bits 31:20). ERRSTS C8h: OOGF bit 4 (an AGP access outside the
+  aperture), IAAF bit 3 (outside it and into 640K-1M or above TOM), ITTEF bit 2 (an invalid table entry); ERRCMD CAh
+  enables an SERR for each, PCICMD bit 8 for all of device 0. 1.6: "AGP semantic cycles to DRAM are not snooped on the
+  host bus" (PCI semantic cycles are). 4.5.2: AGP PIPE#/SBA cycles "must reference main memory ... or Graphics
+  Aperture range ... not snooped ... even if they fall outside of the AGP aperture range"; out of main memory a read
+  returns address 0's data, a write is dropped. 4.3.2: a translated address must not be A0000h-FFFFFh. 4.1.8: the
+  aperture lies above the top of memory, "non-cacheable in the processor caches".
+- **FreeBSD's agp_intel.c and agp.c** (BSD-2-Clause, stable/14; facts only, no code taken): 0x33408086 is one of the
+  845-class bridges whose aperture AGPM bit 1 enables; a table entry is the page's physical address `| 0x17`; the TLB
+  flushed by writing AGPCTRL with bit 7 clear and then as it was; the GTLB enabled by `AGPCTRL | 0x80`; the aperture
+  halved when its table can't be had; one command to the bridge and the card, its request depth the least of theirs;
+  the table allocated write-combining.
+- **X.org's xf86-video-ati 6.14.6 radeon_dri.c** (MIT): its AGP mode quirk list has t42pro's own pair, host bridge
+  8086:3340 with the Mobility 9600 1002:4E50, subsystem 1014:0550: "Needs AGPMode 1" (Launchpad 195051), and the same
+  chip on 855GM boards at 1x too; fast writes off unless asked ("will probably hard lock your machine"); AGP_BASE the
+  aperture's bus address.
+- **Linux 2.6.29's DRM radeon_cp.c** (MIT): for AGP, AGP_BASE (and AGP_BASE_2 = 0 from the R200 on), MC_AGP_LOCATION
+  `((start + size - 1) & 0xffff0000) | (start >> 16)`, CP_RB_BASE the ring's address in that range, the PCI GART off,
+  BUS_CNTL's bus-master disable cleared (the RV350 included); COMMIT_RING a memory barrier before the write index.
+- **Not yet seen on t42pro:** the host bridge itself. No log here records 00:00.0 (GLOS's boot log lists the devices it
+  claims or keeps quiet; `glos pci`'s output wasn't kept). The 855PM is what the machine should have (DPROBE: Pentium M
+  6/13/6, ICH4-M); AGPPROBE reads it first.
+
+### What GLOS gives a program for AGP (GLOS main, read 2026-12-17)
+
+- **The bridge's AGP command, alone** (0:0.0's AGP capability +8): the system VM's writes are recorded and passed on
+  (`ndm_agp_sysvm`), a full-screen machine with the card is lent it (`agp_bridge_out`), one owner at a time; GLOS puts
+  it and the card's command back when the owner is switched away (written again on its return), at its end, or at a
+  system-VM session's end. "No GART is touched (none on this path)". Every other write a machine makes to 0:0.0 is
+  refused (`pci_cfg_out`: "not its card"); the system VM's other configuration writes go to the hardware as ever.
+- **No chipset knowledge**: nothing in GLOS reads APBASE, APSIZE or ATTBASE.
+- **Write-combining** (DRAW CACHE): in the system VM by the fixed MTRRs (64 KB units below 80000h, 16 KB to A0000h,
+  one owner); in a machine by the PAT's entry 1 (t42pro's log: `GLOS-PAT entry1=wc`) on whole pages of one of its DOS
+  blocks, one range a machine, given back at its end.
+- **Before AGP goes off under a machine** GLOS quiets the card with `mga_engine_quiet`, which is the Matrox's alone:
+  for a Radeon it returns at once.
+
+### The design
+
+`DGL_RADEON_AGP` (DOS-GL; never on by default until measured), or DTRI3's `agp=`:
+
+| | `1` (or `gart`): through the 855PM's GART | `direct`: AGP cycles to the block's own addresses |
+|---|---|---|
+| The bridge | its GART: APSIZE made 4 MB (the table one page; FreeBSD's halving, the base checked unmoved), ATTBASE the block's table page, the GTLB on, APEN on; its AGP command | its AGP command only |
+| Where it works | GLOS's system VM (a machine's writes to the GART are dropped; plain DOS has no DRAW CACHE) | GLOS's system VM, and a full-screen GLOS machine today (the AGP command is lent) |
+| Needs | a known bridge (8086:3340) with its aperture placed | the 855PM's 4.5.2, ERRCMD/PCICMD not raising SERR on an access outside the aperture, the block's pages one run below TOM and outside A0000h-FFFFFh |
+| The chip's range | 4 MB at the AIC's chip address (0x28000000 on t42pro), AGP_BASE the aperture's bus address | 8 MB there, AGP_BASE the ring's 4 MB boundary |
+
+- **The rate**: `DGL_RADEON_AGP_RATE=1|2|4` at most; else X.org's quirk for the pair (t42pro's: 1x), else the fastest
+  both status registers have. AGP 3.0 signalling is refused. Sideband only with `DGL_RADEON_AGP_SBA=1` and both having
+  it; fast writes never. The card's command carries the request depth (the least of both: the 855PM's 32).
+- **Coherency**: the 855PM doesn't snoop AGP reads, so the whole block (table, ring, spare page, vertex area) is made
+  write-combining by GLOS's DRAW CACHE before VDS locks it, in whole 64 KB units from a 64 KB boundary (the block
+  allocated 64 KB larger; 192 KB of conventional memory without a vertex area, where the AIC's way takes 76 KB). The
+  write index is written after the CPU's write-combining buffers are drained (`radeon_wr`: a `lock or` before a write
+  of CP_RB_WPTR while AGP fetches the ring; the DRM's barrier in COMMIT_RING); the start drains after the table and the
+  no-ops. Without DRAW CACHE (no GLOS, or GLOS refuses): no AGP.
+- **Fallbacks, each said** (`DGL-WARN DGL-RADEON agp (gart|direct) not used: <why>; the AIC's GART over PCI instead`):
+  not an AGP R300-family chip; no room in the chip's address space; no host bridge, no AGP capability on either end;
+  AGP 3.0, no rate in common; a bridge not known; the aperture unplaced; DOS hasn't the room in 64 KB units; DRAW CACHE
+  refused; any GART register not reading back what was written (a machine: GLOS drops the write); the aperture's base
+  moving as it shrank; the GTLB or APEN not staying on; the bridge's AGP command on already or not lent; the card's
+  command not taking; the direct checks; and the first fetch not arriving in 50 ms (said with the bridge's ERRSTS).
+  Every register written is put back first, then the AIC's way starts as before.
+- **Put back** at the stop (the CP stopped and the engine reset first): AIC_CNTL, BUS_CNTL, MC_AGP_LOCATION, AGP_BASE
+  and AGP_BASE_2 as found; the card's AGP command, then the bridge's; AGPM, the GTLB off, ATTBASE, APSIZE (APBASE
+  checked), AGPCTRL as found; VDS's locks; the block write-back again; DOS's block freed. An engine that stays stuck
+  through the recovery keeps everything as it is (a fetch in flight with AGP off may hang the bus); GLOS puts the AGP
+  command back at the session's end.
+- **Code**: `hal/src/agp.c` (`mga/agp.h`): the bridge read and decoded, the quirk list, the mode, the GART on, flushed
+  and off, AGP on and off, the direct checks; port-neutral (configuration by `mga_pci_read32/write32`), so GLOS's kernel
+  could build it. `cp.c`: `radeon_cp_init` tries the asked way, then its own (`cp_start`); the AGP steps cold. DOS-GL
+  links agp.o apart (gl/Makefile's DGL_APART), the cold steps' code, strings and state in the cold sections. Measured on
+  a DOS-GL example linked against main's and this branch's libraries: every hot function moves by the same +960 bytes
+  (15 cache lines; none relative to another), the data +10,752 bytes; GCC's choices in cp.c's hot code unchanged (the
+  drain sits in `radeon_wr`, not in `radeon_cp_flush`, whose inlining into `radeon_cp_advance` it would have changed).
+  Glide's runtime links agp.c too (cp.c's references) but never asks for AGP.
+- **Host test** `test_agp`: a model of t42pro's 855PM (the datasheet's register behaviours, APBASE's hard-wired bits)
+  and its card, with GLOS's three ways of taking writes (the system VM's, a machine's, not lent): decoding, the quirk,
+  the mode, the GART's order and its exact put-back, refusals leaving nothing changed, AGP's command order, the direct
+  checks.
+- **AGPPROBE** (`build/djgpp/AGPPROBE.EXE`, reads only): the bridge, its capability list, AGP status and command,
+  APBASE/APSIZE/ATTBASE/AGPCTRL/AGPM, TOM, ERRSTS/ERRCMD and PCICMD's SERR enable, the AGP bridge's windows, the card's
+  AGP status and command (configuration and the 0F5Ch/0F60h mirror) and AGP registers, GLOS's placement (SYS STAT's
+  machine, VDS), and what each way would do.
+
+### What GLOS would need (the GART in a machine; GLOS's call, not built here)
+
+A program in a machine can't have the GART (GLOS drops its writes to 0:0.0 but the AGP command, rightly). Proposed,
+for GLOS's review:
+
+1. **DRAW AGP** (a new DRAW call, its number GLOS's), `struct glos_agp { size, op, address, bytes, aperture, offset,
+   bridge, aperture_base, aperture_bytes, status_bridge, status_card }`:
+   - `op` INFO (any program): the bridge's ID and whether GLOS knows its GART, the aperture as found, both AGP status
+     words, and who holds AGP now.
+   - `op` MAP: the caller's own DOS memory `address`..`bytes` (whole pages in one DOS block, already DRAW CACHE
+     write-combining: refused otherwise, as AGP doesn't snoop) put into the aperture: GLOS owns the table (its own
+     memory, sized to the aperture as found, so no APSIZE change), writes the range's frames' entries, keeps those
+     frames locked while mapped, flushes the GTLB, sets ATTBASE/GTLB/APEN as needed; returns `offset`, the range's
+     first page's bus address in the aperture (what the card's AGP_BASE and range then point at). One owner, the same
+     rules as the AGP command's (the full-screen machine with the card, or the system VM's program); `GLOS_E_REFUSED`
+     another holds it, `GLOS_E_FUNCTION` a bridge GLOS doesn't know or no aperture, `GLOS_E_ARGUMENT` not such a range.
+   - `op` UNMAP: the entries back to a scratch page of GLOS's, the GTLB flushed, the frames unlocked.
+   - GLOS's own duties: at the owner's end or kill, the card quiet first, then the AGP command back, then the entries
+     dropped and the GTLB flushed before the frames go (GLOS's own note b of N6g.6c), the bridge's registers as GLOS
+     found them; at a switch-away the entries may stay (the frames are still the machine's), AGP off as today.
+   - `hal/src/agp.c` is written so that GLOS's kernel can build it (configuration access alone), as it builds
+     `rg/vramres.c` and `rg/settle.c`.
+   - The simpler alternative: lend the GART's four registers (APSIZE, ATTBASE, AGPCTRL, AGPM) to the AGP command's
+     owner the way the command is lent, kept and put back the same way; DOS-GL's GART way then works in a machine
+     unchanged, but GLOS must turn APEN and the GTLB off and ATTBASE back before the machine's frames go.
+2. **A Radeon in `agp_put_back`'s quiet** (needed by `direct` in a machine today, and by any AGP Radeon): its CP
+   stopped and idle (as `radeon_settle_regs`/`radeon_quiet_regs` do at a mode set) before the bridge's AGP command is
+   put back, where `mga_engine_quiet` returns at once for a card that isn't a Matrox.
+
+### The bench steps proposed (none run yet; the owner's OK, and DOS-GL's hold on t42pro, first)
+
+Each in C:\GLOS\DGL (run.py's area), the laptop on mains power, the owner told before the first writing step.
+
+1. **Read-only**: `AGPPROBE` in the system VM (bare name), then in a machine (`COMMAND /C AGPPROBE`): the bridge's ID
+   (the 855PM's 8086:3340 expected), the aperture as the BIOS left it, AGPSTAT/AGPCMD, ATTBASE/AGPCTRL/AGPM, TOM,
+   ERRSTS/ERRCMD and PCICMD's SERR enable, the card's AGP registers; the placement each way.
+2. **Read-only**: `glos pci` and `glos log` saved to ~/bench-archive/t42pro (the bridge, and GLOS's AGP lines).
+3. **Writing (AGP command only)**: `DTRI3 speed=1 agp=direct` in the system VM, 1x (the quirk's): the first fetch, the
+   three ways' triangles a second against today's (326,328 / 326,701 / 492,684), the cells checked; GLOS's log for
+   `GLOS-AGP system-vm on ...` and `off`. Skip it if AGPPROBE shows SERR enabled for an access outside the aperture.
+4. **Writing (the GART)**: `DTRI3 speed=1 agp=1` in the system VM, 1x: the same, through the aperture; AGPPROBE again
+   after it to see every GART register back as found.
+5. **Writing**: `DTRI3 ring=64 agp=1` (and `agp=direct`) with `tex=1`, `env=2`, `depth=1`: pictures by AGP, byte-exact
+   against the AIC's.
+6. **Writing**: the same `agp=direct` in a machine (`COMMAND /C DTRI3 ...`): GLOS's `GLOS-NDOS agp ... bridge=...`
+   lending, and `agp=1` there refused with its DGL-WARN (the GART not lent), the AIC's way after it.
+7. **Writing**: games with `DGL_RADEON_AGP=1` (system VM) and `=direct` (machine), CPU path and `DGL_TNL=1`: GLQuake
+   demo1, Quake 2 demo1, FW1/FW1H, Duke3D, each against the AIC's same build, two runs each, vsync off. Whether the
+   engine's default on the RV350 should change is the question these answer.
+8. **Writing, last and only with the owner's word**: 2x, then 4x (`DGL_RADEON_AGP_RATE=2`, `4`), each first by DTRI3
+   speed=1: X.org's quirk says this exact pair needs 1x (Launchpad 195051); a hang there is the likeliest.
+9. `DGL_RADEON_AGP_SBA=1` only if 1-7 pay and the owner wants it measured.
+
+### Risks
+
+- **A hang with no remote power**: t42pro's power is the owner's hand. The likeliest: a rate above 1x (the quirk);
+  then a first fetch by AGP that never completes holding the card's bus so that even its register reads hang (the
+  50 ms check can't help then); then SERR (an NMI) for an access outside the aperture or an invalid entry where the BIOS
+  enabled it (AGPPROBE shows ERRCMD and PCICMD first; the direct way refuses itself if so).
+- **Stale data by AGP**: AGP reads don't snoop; the block must really be write-combining (DRAW CACHE's answer is
+  trusted) and drained before each write index (radeon_wr). A wrong ring could wedge the engine: DTRI3's checked scenes
+  come before any game.
+- **GLOS putting AGP off under a fetching RV350** at a switch-away or a kill in a machine (`mga_engine_quiet` is the
+  Matrox's): don't switch away from a machine running `direct` until GLOS quiets a Radeon there.
+- **Left state after a crash**: a program that dies with AGP on leaves the GART's registers as it set them (the
+  aperture 4 MB, its table in freed memory, APEN on); GLOS's session end puts the AGP command back, and with AGP off the
+  bridge ignores AGP operations, but the registers stay until the next run puts back what it found (that run's "found").
+- **APSIZE after plug-and-play**: the datasheet expects the BIOS to set it; shrinking it is FreeBSD's way, and the base
+  is checked unmoved, but nothing else on t42pro reads the aperture's size meanwhile (GLOS doesn't).
+
+### On t42pro (2026-12-17, 22:20-22:45; system VM and machines, GLOS main 4d0d9464 + K3/K4, API 2.35)
+
+Results in ~/bench-archive/t42pro/agp-20261217 (each job's serial.log, `glos pci`, GLOS's log after).
+
+- **The bridge** (`glos pci`, AGPPROBE, the same in the system VM and in a machine): 0:0.0 **8086:3340 rev 03** (the
+  855PM), subsystem 1014:0529, PCICMD 0106 (SERR enabled globally), capabilities E4h (09) then A0h (AGP 2.0);
+  AGPSTAT 1F000217, **AGPCMD 00000001** (1x chosen by the BIOS, AGP off); APBASE D0000008 with **APSIZE 00: a 256 MB
+  aperture at D0000000-DFFFFFFF**, ATTBASE 0, AGPCTRL 0 (GTLB off), AGPM 00 (aperture off), AMTT 20, LPTT 10; TOM 8000
+  (2 GB), MCHCFG 0605, ERRSTS 0000, **ERRCMD 0000** (no SERR for any AGP error: the direct way allowed). 0:1.0 8086:3341,
+  memory window C0100000-C01FFFFF, prefetchable E0000000-E7FFFFFF. The card: status 4F000217, **command 00000200** (AGP
+  off, sideband enable set), MMIO mirror the same; AGP_BASE 0, AGP_BASE_2 0, AGP_CNTL 0, MC_AGP_LOCATION 27FF2000.
+- **PCI baseline** (DTRI3 speed=1, system VM): registers 11,028, the ring a packet a dword 325,728, the ring
+  3D_DRAW_IMMD_2 493,291 triangles a second (in a machine: 18,661 / 323,693 / 490,990).
+- **Every AGP attempt refused at the card's command**, the same in the system VM and in a machine, `direct` and `gart`:
+  `written 00000101/1f000101, read back 00000101/1f000301`. **The RV350's sideband enable (bit 9) stays set whatever
+  is written** (rate, enable and the request depth take). The 855PM takes PIPE# or sideband, not both (datasheet 1.6),
+  so on this laptop AGP is sideband's or nothing; Linux's, FreeBSD's and X.org's AGP code would all have chosen
+  sideband here (bridge, card and requested mode all have it). Sideband waits for the owner's word, so nothing was
+  measured by AGP. Each refusal put everything back and ran the AIC's way (494,291 and 494,535 IMMD_2 after the
+  refusal: the same as without), said by `DGL-WARN DGL-RADEON agp (...) not used` and a `DGL-RADEON agp commands` line;
+  the message now names the stuck sideband bit.
+- **What did run on silicon, put back exactly:** the GART's set-up (system VM, `agp=1`): the 256 MB aperture made 4 MB
+  at D0000000 with its base unmoved, ATTBASE the table at 00020000, the GTLB and APEN on, then all four registers and
+  APSIZE back; the block made write-combining by DRAW CACHE (system VM: `GLOS-MTRR set lin=20000 bytes=20000 type=1`,
+  then type 6; a machine: `GLOS-NDM wc on/off ... by=pat`); GLOS's lending (`GLOS-AGP system-vm on bridge=00000101
+  was=00000001 card-was=00000200` and `off`; in a machine `GLOS-NDOS agp ... bridge=00000101`, then `00000001`); a
+  machine's GART write refused (`GLOS-NDOS pci-write refused ... reg=b0`) and the `gart` way's refusal naming
+  `direct`. The final AGPPROBE matched the first on every bridge, AGP-bridge and card register (ERRSTS still 0000).
+- **Next, with the owner's word:** `DGL_RADEON_AGP_SBA=1` (or DTRI3's `sba=1`) at 1x, the bridge and the card both
+  sideband (host-tested on a model of this card), then the steps above from 3 on.
+
+### AGP 1x with sideband on t42pro (2026-12-17, 22:55-00:05; the owner's word for sideband)
+
+The card's sideband enable being fixed on, sideband on both ends (`DGL_RADEON_AGP_SBA=1`, DTRI3 `sba=1`) at the
+quirk's 1x; the rate stays 1x (2x and 4x wait for the owner's word). Results in
+~/bench-archive/t42pro/agp-20261217/sba (every job's serial.log and files, the scripts, the response files).
+
+- **The direct way works.** The first fetch, every DTRI3 scene and every game ran by AGP with no fault, in the system
+  VM and in machines (GLOS lending the bridge's command: `GLOS-NDOS agp ... bridge=00000301`, then `00000001`).
+- **DTRI3 speed=1** (20,000 triangles of 8 pixels, the ring's two ways), triangles a second:
+
+  | | PCI (the AIC's GART) | AGP 1x direct, sideband | |
+  |---|---|---|---|
+  | system VM, a register packet a dword | 325,728 | 1,321,964 | x4.06 |
+  | system VM, 3D_DRAW_IMMD_2 | 493,291 | 1,968,310 | x3.99 |
+  | machine, a register packet a dword | 323,693 | 1,327,404 | x4.10 |
+  | machine, 3D_DRAW_IMMD_2 | 490,990 | 1,925,298 | x3.92 |
+
+- **Pictures byte-exact** (DTRI3 `crc=1`, new: the screen's CRC-32 after the scene): the triangle, `tex=1` (its
+  texture uploaded through the ring), `env=2` and `depth=1` through the ring read the same by AGP as by PCI, in the
+  system VM and in a machine (5f84b227, 5f78574f, dc3b85b8, a521507d), every test passing. Quake 2's timedemo (fixed
+  time) shot its last frame byte-identical by AGP and by PCI, on the CPU path and with the engine alike; Duke3D's
+  demo 1 kept its game state (the hashes the Linux playback's, the player's place at v1.5's checkpoints) every run.
+- **Games** (system VM, the same binaries each way, linked against this branch: DOS-Ports 5738024b0's QDOSDGL, Q2DGL
+  and DUKEDGL, Fifth Wheel 0440e78; GLOS Bench's arguments: GLQuake demo1 640x480x16, Quake 2 demo1 640x480 fixed
+  time, FW1 800x600x16 and FW1H 800x600x32 high, zoom 2, 3,000 autopilot frames, Duke demo 1 Polymost 640x480x16;
+  `DGL_VSYNC=0`; two runs each, PCI and AGP alternated), frames a second (the `-dosbench` T line's; Duke's DUKE-TIMED):
+
+  | Game | CPU path: PCI | CPU path: AGP | | `DGL_TNL=1`: PCI | `DGL_TNL=1`: AGP | |
+  |---|---|---|---|---|---|---|
+  | GLQuake | 187.71 / 191.27 | 243.79 / 243.77 | +28.6% | 133.62 / 133.61 | 225.12 / 225.13 | +68.5% |
+  | Quake 2 | 103.63 / 105.87 | 153.09 / 153.07 | +46.1% | 60.32 / 60.32 | 138.78 / 138.78 | +130.1% |
+  | FW1 | 164.03 / 164.01 | 186.23 / 186.24 | +13.5% | 155.32 / 155.30 | 187.25 / 187.26 | +20.6% |
+  | FW1H | 103.25 / 103.25 | 112.51 / 112.51 | +9.0% | 91.50 / 91.50 | 110.09 / 110.09 | +20.3% |
+  | Duke3D demo 1 | 289.94 / 290.06 | 332.88 / 333.87 | +15.0% | 266.23 / 266.02 | 324.19 / 323.57 | +21.7% |
+
+  GLQuake's own timedemo figures: CPU 164.63 / 166.59 to 206.57 / 205.10, the engine 121.51 / 121.50 to 190.23 /
+  186.58. GLQuake in a machine (`COMMAND /C`): 191.19 by PCI, 243.61 by AGP. The engine's vertices went to video memory
+  (the frame buffer write-combining in the system VM: no vertex area), so AGP carried the ring alone; FW1 with the engine
+  draws 6,232 triangles a frame (its own paths) against 4,791, FW1H 6,770 against 5,253.
+- **The engine against the CPU path, both by AGP:** the CPU path still wins in GLQuake (243.8 / 225.1), Quake 2
+  (153.1 / 138.8), FW1H (112.5 / 110.1) and Duke (333.4 / 323.9); FW1 ties (186.2 / 187.3, the engine drawing 30% more
+  triangles). AGP closes most of the gap (GLQuake's engine was 29% behind, now 8%; Quake 2's 43%, now 9%).
+- **OOGF:** the direct way's cycles set ERRSTS bit 4 (an AGP access outside the aperture: datasheet 4.5.2; ERRCMD 0,
+  so no SERR). `agp_off` now clears the one it set (write 1; ERRCMD written back as read) when it was clear as AGP came
+  on; one already set is left (today's, from the first runs, stays until a reset), and a machine's write is refused by
+  GLOS (logged; the bit stays). Host-tested; on t42pro the bit was already set at every later run, so the clear wasn't
+  exercised there. The final AGPPROBE matched the first on every register but that bit.
+
+### Open: the GART way's hang (t42pro, 2026-12-17)
+
+`DTRI3 ring=64 agp=1 sba=1` in the system VM: the GART set up as designed (the aperture made 4 MB at D0000000, its
+base unmoved; the table at 00020000; the card's AGP_BASE D0000000, MC_AGP_LOCATION 283F2800), the first fetch (16
+no-ops at the ring's start, the table's entry 0) arrived, then the scene's packets never finished: `DTRI3-STATUS hung
+rbbm=84100140 after 1000014 us`. DTRI3's reset brought the engine back (00000140); AGP went off and everything was put
+back; no wedge, SSH alive. The bridge's ERRSTS showed no ITTEF (an invalid table entry) after it. Not investigated
+further (the owner's rule: stop at trouble; the GART way stays off). What differs from the direct way, which ran the
+same packets: the fetches go through the aperture and the GTLB, and past the ring's first page into the table's
+entries 1-15. Next, with the owner's OK: the scene again with the ring's read index and the bridge's ERRSTS logged at
+the hang (where in the ring the fetch stopped: a page boundary would point at the table's later entries or the GTLB),
+then the speed scene's packets alone; whether the 855PM's GTLB wants the table uncached rather than write-combining
+(FreeBSD maps it write-combining; Linux uncached).
+
+### Defaults (recommended)
+
+- **AGP for the RV350 on the 855PM: the direct way, 1x, sideband**, which gains 9-46% on the CPU path and 20-130%
+  with the engine, pictures byte-exact. Recommended on by default for that pair only (bridge 8086:3340, an RV350
+  whose sideband enable reads back fixed: sideband because the card leaves no choice), after: GLOS's `agp_put_back`
+  quieting a Radeon (a machine switched away or killed mid-fetch, AGP off under it), a DOS-GL conformance run by AGP
+  (not run yet), the merge tier, and the owner's word. Until then opt-in (`DGL_RADEON_AGP=direct
+  DGL_RADEON_AGP_SBA=1`). The GART way stays off (the hang above); other bridges keep the AIC's way.
+- **The RV350's engine stays off by default** (`DGL_TNL=1` to ask): with AGP it no longer loses much, but the CPU
+  path still wins on this Pentium M 1.8 in four games of five and ties in the fifth.

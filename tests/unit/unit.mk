@@ -129,6 +129,9 @@ build/host32/tests/%: tests/unit/%.c $(UNIT_COMMON) $$(UNIT_$$*) build/gen/stamp
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC32    $@"
 	$(Q)$(HOST_CC) $(HOST_CFLAGS32) -Itests/shim -o $@ $< $(UNIT_COMMON) $(UNIT_$*) -lm
+# (test_agp includes hal/src/agp.c itself, on its model of t42pro's 855PM and Mobility 9600: docs/radeon.md's AGP part)
+UNIT_test_agp :=
+build/host/tests/test_agp: hal/src/agp.c hal/include/mga/agp.h
 # (test_vds includes hal/src/vds.c itself, on its models of VDS hosts: vds_lock_map's ways)
 UNIT_test_vds :=
 build/host/tests/test_vds: hal/src/vds.c hal/include/mga/vds.h
