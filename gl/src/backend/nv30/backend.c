@@ -73,6 +73,10 @@ typedef struct {
     int      pitch;                     /* (D10b) bytes a row where pitch-linear (NPOT on the NV40, rectangles), else 0 */
     int      rect, cube;                /* (D10b) a rectangle texture (texel coordinates); a cube map (six faces) */
     uint32_t layer;                     /* (D10b) a cube face's bytes (its levels; 128-aligned, Mesa's) */
+    uint32_t mark;                      /* (tex_sub) the stream's place after the last draw that could read it: taken
+                                         * when it left a unit (unit_leaves) */
+    int      held;                      /* (tex_sub) on a unit since it was made (else no draw has read it) */
+    int      target;                    /* (tex_sub) drawn into by the card at some time (a framebuffer object's) */
 } xtex;
 
 static unsigned stamp;
@@ -157,11 +161,60 @@ static const xtex *cur_tx[2];           /* the copies the state sent draws with 
 static void flush(void);
 static void readback(dgl_texture *t);
 
+/* (tex_sub, 2026-12-18) The textures on the chip's units as the stream has them, each sent by unit_tex: a texture
+ * leaving its unit takes the stream's place then as its mark (the draws that read it are all before). An entry may
+ * name a texture the unit no longer has (a path that sets a unit itself, which goes through unit_leaves where it can):
+ * that one only waits longer. */
+static xtex *hw_tex[16];
+
+static void unit_leaves(int hw)
+{
+    if (hw_tex[hw]) {
+        hw_tex[hw]->mark = tnt2_mark();
+        hw_tex[hw] = NULL;
+    }
+}
+
+static void unit_holds(int hw, xtex *x)
+{
+    if (hw_tex[hw] != x) {
+        unit_leaves(hw);
+        hw_tex[hw] = x;
+        x->held = 1;
+    }
+}
+
+static void unit_off(int hw)
+{
+    unit_leaves(hw);
+    tnt2_rankine_unit_off(hw);
+}
+
+/* a copy that goes (freed): no unit's entry names it */
+static void units_forget(const xtex *x)
+{
+    int u;
+    for (u = 0; u < 16; u++)
+        if (hw_tex[u] == x)
+            hw_tex[u] = NULL;
+}
+
+static int unit_has(const xtex *x)
+{
+    int u;
+    for (u = 0; u < 16; u++)
+        if (hw_tex[u] == x)
+            return 1;
+    return 0;
+}
+
 static void tex_drop(dgl_texture *t)
 {
     xtex *x = (xtex *)t->be;
     if (x == cur_tx[0]) cur_tx[0] = NULL;
     if (x == cur_tx[1]) cur_tx[1] = NULL;
+    if (x)
+        units_forget(x);
     if (x && x->drawn)
         readback(t);                            /* (D10: what the card drew kept before its copy goes) */
     if (x) {
@@ -476,6 +529,8 @@ static xtex *prepare(dgl_texture *t)
         t->be = NULL;
         if (old == cur_tx[0]) cur_tx[0] = NULL;
         if (old == cur_tx[1]) cur_tx[1] = NULL;
+        if (old)
+            units_forget(old);
         free(old);
         x = (xtex *)calloc(1, sizeof *x);
         if (!x || room(size + 256u, &x->block, t) != 0) {
@@ -633,6 +688,7 @@ static int image_surface(const dgl_image *im, uint32_t *off, int *fmt, int mark,
             return -1;                          /* (D10b: swizzled levels and faces whose offsets the target takes) */
         if (mark) {                             /* (from now its texels are the card's: readback before GL reads) */
             x->drawn = 1;
+            x->target = 1;
             x->drawnl[im->face] |= (uint16_t)(1u << im->level);
         }
         *off = o, *fmt = x->fmt, *pitch = x->pitch;
@@ -953,6 +1009,7 @@ static xtex *unit_tex(int hw, int gl_unit, dgl_texture *t)
     int mip, min, mipf;
     if (!x)
         return NULL;
+    unit_holds(hw, x);
     mip = t->min_filter != GL_NEAREST && t->min_filter != GL_LINEAR && x->levels > 1;
     min = t->min_filter == GL_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_NEAREST || t->min_filter == GL_LINEAR_MIPMAP_LINEAR;
     mipf = !mip ? 0 : (t->min_filter == GL_NEAREST_MIPMAP_LINEAR || t->min_filter == GL_LINEAR_MIPMAP_LINEAR) ? 2 : 1;
@@ -1208,11 +1265,11 @@ static void validate(void)
         n++;
     }
     for (u = n; u < 2; u++)
-        tnt2_rankine_unit_off(u);
+        unit_off(u);
     if (!prog_mode && p_units) {                /* (D8: the units a program had past the fixed function's) */
         for (u = 2; u < nv_units; u++)
             if (p_units >> u & 1u)
-                tnt2_rankine_unit_off(u);
+                unit_off(u);
         p_units = 0;
     }
     cur_tx[0] = x[0], cur_tx[1] = x[1];
@@ -3101,7 +3158,7 @@ D79 static int pstate_frag(void)
         if (e->f.tex_units >> u & 1u) {
             dgl_texture *t = dgl_unit_target_texture((int)u, prog_target(prog, u));   /* (D10b: by the target) */
             if (!unit_tex((int)u, (int)u, t))
-                tnt2_rankine_unit_off((int)u);
+                unit_off((int)u);
             p_units |= 1u << u;
         }
     valid_ok = 0;                               /* (the fixed function's units sent again at its next validate) */
@@ -3453,8 +3510,8 @@ static void clear(GLbitfield mask)
         tnt2_rankine_stencil(0, GL_ALWAYS, 0, 0xFF, 0xFF, GL_KEEP, GL_KEEP, GL_KEEP);
         tnt2_rankine_blend(0, GL_ONE, GL_ZERO);
         tnt2_rankine_alpha_test(0, GL_ALWAYS, 0);
-        tnt2_rankine_unit_off(0);
-        tnt2_rankine_unit_off(1);
+        unit_off(0);
+        unit_off(1);
         layout(0, 0);
         program(0, none, env, 0, 0, 1, NULL);
         for (i = 0; i < 6; i++) {
@@ -3582,9 +3639,10 @@ static void resolve(void)
     tnt2_rankine_depth(0, GL_ALWAYS, 0);
     tnt2_rankine_stencil(0, GL_ALWAYS, 0, 0, 0, GL_KEEP, GL_KEEP, GL_KEEP);
     tnt2_rankine_color_mask(15);
+    unit_leaves(0);
     tnt2_rankine_unit_linear(0, ms_col, rg_tnt2.bpp == 32 ? TNT2_RK_X888 : TNT2_RK_565, rg_tnt2.width * 2,
                              rg_tnt2.height * (ms_n == 4 ? 2 : 1), ms_pitch);
-    tnt2_rankine_unit_off(1);
+    unit_off(1);
     memset(st, 0, sizeof st);
     memset(env, 0, sizeof env);
     st[0].env = TNT2_ENV_REPLACE;
@@ -3610,52 +3668,112 @@ static void resolve(void)
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
 
-/* A rectangle of a single-level texture (GLQuake's lightmaps) written in place into its swizzled texels once the engine
- * is idle, then the unit set again before the next triangle (Mesa's way on the NV30: the texture's state sent again,
- * no cache flush); anything else is made again whole at its next use (t->dirty). */
+/* (tex_sub) A swizzled level's rectangle of one- or two-byte texels (luminance, intensity, alpha; luminance-alpha)
+ * rounded out to whole 64-byte lines of the layout (8 x 8 texels of a byte, 8 x 4 of two: the swizzle's low bits),
+ * each line made in order and written as 16 dwords: write-combining's whole bursts. Texel by texel along GL's rows a
+ * line took eight partial writes, each its own transfer: p4cuda's 7600 GT, on a PCIe x1 link, took GLQuake's
+ * lightmaps at 21 MB/s, 217 us a rectangle. The texels round about go again as GL's copy has them, which is the card's
+ * (a texture the card drew into is read back first: tex_change). -1 where the level is under 8 texels a side (the
+ * caller's loops). */
+static int sub_lines(const xtex *tx, const dgl_level *l, int x, int y, int w, int h)
+{
+    static uint8_t ox[64], oy[64];
+    const int bw = 8, bh = tx->cpp == 1 ? 8 : 4, n = tx->cpp == 1 ? 64 : 32, c = tx->fmt == TNT2_RK_A8 ? 3 : 0;
+    const int x0 = x & ~(bw - 1), y0 = y & ~(bh - 1), x1 = (x + w + bw - 1) & ~(bw - 1), y1 = (y + h + bh - 1) & ~(bh - 1);
+    int bx, by, o;
+    if (tx->lw < 3 || tx->lh < 3 || (tx->cpp != 1 && tx->cpp != 2))
+        return -1;
+    if (!oy[63])                                /* (a line's offset o: x from its even bits, y from its odd ones) */
+        for (o = 0; o < 64; o++) {
+            ox[o] = (uint8_t)((o & 1) | (o >> 1 & 2) | (o >> 2 & 4));
+            oy[o] = (uint8_t)((o >> 1 & 1) | (o >> 2 & 2) | (o >> 3 & 4));
+        }
+    for (by = y0; by < y1; by += bh)
+        for (bx = x0; bx < x1; bx += bw) {
+            uint32_t line[16];
+            uint8_t *b = (uint8_t *)line;
+            volatile uint32_t *d = (volatile uint32_t *)(tnt2_fb + tx->base + swz(bx, by, tx->lw, tx->lh) * (uint32_t)tx->cpp);
+            const uint8_t *src = l->rgba + 4 * ((size_t)by * (size_t)l->w + (size_t)bx);
+            int i;
+            if (tx->cpp == 1)
+                for (o = 0; o < n; o++)
+                    b[o] = src[4 * (oy[o] * l->w + ox[o]) + c];
+            else
+                for (o = 0; o < n; o++) {
+                    const uint8_t *q = src + 4 * (oy[o] * l->w + ox[o]);
+                    b[2 * o] = q[0], b[2 * o + 1] = q[3];
+                }
+            for (i = 0; i < 16; i++)
+                d[i] = line[i];
+        }
+    return 0;
+}
+
+/* A rectangle of a single-level swizzled texture (GLQuake's lightmaps) written in place into its texels, then the
+ * unit set again before the next triangle (Mesa's way on the NV30: the texture's state sent again, no cache flush);
+ * anything else is made again whole at its next use (t->dirty). The engine needn't be idle (2026-12-18): a texture on
+ * no unit waits for its mark, the stream's place when it left the last one (hw_tex), and one never on a unit since it
+ * was made not at all; one on a unit now, or ever drawn into (its writes aren't marked), waits for every command as
+ * before. The mark is the layer's fence (the chip's read pointer 2,048 dwords past on the NV40 family, 1,024 on the
+ * NV30, or every command done), as the vertex streams' (sa_mark) and the NV1x's textures. One- and two-byte texels go
+ * in whole lines (sub_lines). DGL_NV30_TEXMARK=0: the old way (every command done first, texel by texel). (Until then
+ * GLQuake's demo1 on p4cuda's 7600 GT spent 13% of its time here: 17 us of each rectangle's 261 in the sync, the rest
+ * the writes.) */
 static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
+    static int marks = -1;
     xtex *tx = (xtex *)t->be;
     const dgl_level *l = &t->level[level];
     int i, j;
     if (!tx || level != 0 || tx->levels != 1 || tx->pal || !l->rgba || t->dirty || l->w != tx->w || l->h != tx->h ||
-        x < 0 || y < 0 || x + w > l->w || y + h > l->h || is_dxt(tx->fmt))
-        return 0;
+        x < 0 || y < 0 || x + w > l->w || y + h > l->h || is_dxt(tx->fmt) || tx->pitch)
+        return 0;           /* (a pitch-linear one, NPOT or a rectangle: made again; texels went in swizzled before) */
+    if (marks < 0) {
+        const char *e = getenv("DGL_NV30_TEXMARK");     /* (0: every command done first, texel by texel, as before
+                                                         * 2026-12-18) */
+        marks = !(e && e[0] == '0');
+    }
     flush();
-    {
+    if (!marks || tx->target || unit_has(tx)) {
         int o = PROF_SWITCH(PROF_D_DRAIN), r = tnt2_sync(1000000);
         PROF_BACK(o);
         if (r != 0)
             return 0;
+        dgl_texc.sub_sync++;
+    } else if (tx->held) {
+        int o = PROF_SWITCH(PROF_D_DRAIN), r = tnt2_mark_wait(tx->mark, 1000000);
+        PROF_BACK(o);
+        if (r != 0)
+            return 0;
     }
-    switch (tx->fmt) {
-    case TNT2_RK_L8: case TNT2_RK_I8: case TNT2_RK_A8: {
-        volatile uint8_t *d = tnt2_fb + tx->base;
-        const int c = tx->fmt == TNT2_RK_A8 ? 3 : 0;
-        for (j = y; j < y + h; j++)
-            for (i = x; i < x + w; i++)
-                d[swz(i, j, tx->lw, tx->lh)] = l->rgba[4 * (j * l->w + i) + c];
-        break;
-    }
-    case TNT2_RK_L8A8: {
-        volatile uint16_t *d = (volatile uint16_t *)(tnt2_fb + tx->base);
-        for (j = y; j < y + h; j++)
-            for (i = x; i < x + w; i++) {
-                const uint8_t *q = l->rgba + 4 * (j * l->w + i);
-                d[swz(i, j, tx->lw, tx->lh)] = (uint16_t)(q[0] | q[3] << 8);
-            }
-        break;
-    }
-    default:
-        tnt2_tex_sub_rgba8(tx->base, tx->fmt == TNT2_RK_565 ? TNT2_TEX_R5G6B5 : tx->fmt == TNT2_RK_1555 ? TNT2_TEX_A1R5G5B5
-                           : tx->fmt == TNT2_RK_4444 ? TNT2_TEX_A4R4G4B4 : TNT2_TEX_A8R8G8B8, tx->lw, tx->lh, x, y, w, h,
-                           l->rgba, l->w);
-        break;
-    }
+    if (!marks || sub_lines(tx, l, x, y, w, h) != 0)
+        switch (tx->fmt) {
+        case TNT2_RK_L8: case TNT2_RK_I8: case TNT2_RK_A8: {
+            volatile uint8_t *d = tnt2_fb + tx->base;
+            const int c = tx->fmt == TNT2_RK_A8 ? 3 : 0;
+            for (j = y; j < y + h; j++)
+                for (i = x; i < x + w; i++)
+                    d[swz(i, j, tx->lw, tx->lh)] = l->rgba[4 * (j * l->w + i) + c];
+            break;
+        }
+        case TNT2_RK_L8A8: {
+            volatile uint16_t *d = (volatile uint16_t *)(tnt2_fb + tx->base);
+            for (j = y; j < y + h; j++)
+                for (i = x; i < x + w; i++) {
+                    const uint8_t *q = l->rgba + 4 * (j * l->w + i);
+                    d[swz(i, j, tx->lw, tx->lh)] = (uint16_t)(q[0] | q[3] << 8);
+                }
+            break;
+        }
+        default:
+            tnt2_tex_sub_rgba8(tx->base, tx->fmt == TNT2_RK_565 ? TNT2_TEX_R5G6B5 : tx->fmt == TNT2_RK_1555 ?
+                               TNT2_TEX_A1R5G5B5 : tx->fmt == TNT2_RK_4444 ? TNT2_TEX_A4R4G4B4 : TNT2_TEX_A8R8G8B8,
+                               tx->lw, tx->lh, x, y, w, h, l->rgba, l->w);
+            break;
+        }
     (void)tnt2_fb[tx->base];
     valid_ok = 0;                               /* (the unit set again) */
     dgl_texc.sub_fast++;
-    dgl_texc.sub_sync++;
     return 1;
 }
 
@@ -3681,6 +3799,7 @@ static void tex_reset(uint32_t start, uint32_t end)
     dgl_texture *t;
     valid_ok = 0;
     cur_tx[0] = cur_tx[1] = NULL;
+    memset(hw_tex, 0, sizeof hw_tex);           /* (the copies go with the heap) */
     memset(rbs, 0, sizeof rbs);                 /* (D10: the renderbuffers' surfaces go with the heap) */
     memset(fbo_sent, 0, sizeof fbo_sent);
     for (i = 0; i < n; i++)
