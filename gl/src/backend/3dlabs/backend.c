@@ -1490,8 +1490,12 @@ static double screen_area(const pm2_vertex *t)
     float a[9][2], b[9][2];
     int n = 3, m, i, e;
     double s = 0;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 3; i++) {
+        if (!isfinite(t[i].x) || !isfinite(t[i].y))
+            return 0;           /* (a vertex at infinity, w near 0: inf/inf at the clip made the second's totals NaN,
+                                   NFS II's races on bench E, 2026-12-18; the statistics only) */
         a[i][0] = t[i].x, a[i][1] = t[i].y;
+    }
     for (e = 0; e < 4 && n; e++) {
         const int ax = e & 1;
         const float lim = e < 2 ? 0.0f : ax ? (float)rg_pm2.height : (float)rg_pm2.width;
@@ -1547,8 +1551,12 @@ static void strip(const sv *p, int n, float al, float ga)
         pieces++, cut->chip++;
         fill_px[sent_maps ? (sent_maps[sent_level < 0 ? 0 : sent_level].fmt == PM2_TF_CI8 ? 2 : 1) : 0]
                [op_of(recipe) != 0][dgl_gl.depth_test && rg_pm2.depth_bits] += screen_area(t);
-        fill_walk += fabs(((double)t[1].x - t[0].x) * ((double)t[2].y - t[0].y)
-                          - ((double)t[2].x - t[0].x) * ((double)t[1].y - t[0].y)) * 0.5;
+        {
+            const double w = fabs(((double)t[1].x - t[0].x) * ((double)t[2].y - t[0].y)
+                                  - ((double)t[2].x - t[0].x) * ((double)t[1].y - t[0].y)) * 0.5;
+            if (isfinite(w))
+                fill_walk += w;
+        }
     }
 }
 
