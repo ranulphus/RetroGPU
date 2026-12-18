@@ -181,7 +181,7 @@ D1's `rg_radeon_win_device`:
 | G3 | `gpu.c` off `mga_card()`: a per-card description (vendor, device, revision, BAR 0, BAR 2 and its size from PCI: 32 KB R300/R400, 64 KB R500, `rg_vram_measure`); `gpu_app_open`, `gpu_app_lock`, `gpu_fault`, `gpu_guards` and the views from it. Registers mapped only while the lock is held, as now | Loop A Matrox: `loopa-glwin` both paths, APITEST present (the Matrox path must not move) |
 | G4 | The handover on a Radeon: `rg_engine_settle(0x1002, ...)` for every take from a claimant (session, mode set, machine, kill, release, present limit), never the drain | host test of the handover's choice |
 | G5 | A Radeon `present_card` (up/desk: a 16- or 32-bit linear desktop on a Radeon the HAL knows; surface `d.phys - BAR0`; taken: a count of mode sets and sessions; block/ptr from G2; vendor 0x1002; regs_bytes BAR 2's); GPUWIN from it; `engine` OWNED for 0x1002; the bus master bit on at the claim | `pstate` host tests; APITEST present's checks for a vendor other than the Matrox's (host) |
-| G6 | rgdesk's lend: `rgdesk_down` at the claim and `rgdesk_up` only after the claim's settle; no `rgdesk_up` at mode sets or session ends while a claim is held; `ext_own` during the claim. Apart from W2: `app_turn` (a window's own mode) calls `rgdesk_down` and `rgdesk_up` | Loop A s3/ViRGE desktop (rgdesk unchanged without a claim) |
+| G6 | rgdesk's lend (a count, `rgdesk_lend(1/0)`): rgdesk down at the claim and up only after the claim's settle; mode sets and session ends leave it down while a claim is held; `ext_own` during the claim. Apart from W2: `app_turn` (a window's own mode) calls `rgdesk_down` and `rgdesk_up` | Loop A s3/ViRGE desktop (rgdesk unchanged without a claim) |
 | G7 | Docs: glwin-api §1-§3 and §10 (rgdesk now exists; the owned rule extends to it), API minor bumped for the record (DOS-GL tests GPUWIN and DRAW_GPU's answer by value, not the minor) | |
 
 No new structure or call is needed: DRAW_GPU's 2.28/2.30 fields carry the Radeon (`regs2` stays 0). Machines stay out
@@ -211,13 +211,25 @@ No new structure or call is needed: DRAW_GPU's 2.28/2.30 fields carry the Radeon
 - a VRAM read-back check of the lent blocks and the GART page (the plan's W2-W6 risk);
 - `GLOS-GPU gpuwin app=` with `engine=owned` in the log.
 
-## 6. Open points for GLOS
+## 6. Agreed with GLOS (2026-12-18, relayed by the coordinator)
 
-1. The heap's window: where and how large, inside `DEV_MAX`/`FB_MAX`. DOS-GL asks per 640x480x32 window for about
-   3.7 MB of buffers plus a heap of 1-16 MB.
-2. Whether `rgdesk_down`/`rgdesk_up` is enough for the lend, or rgdesk wants a lend flag of its own. The detach hides
-   no cursor: rgdesk has no cursor hook yet.
-3. The present limit (~100 ms) against DOS-GL's present: the drain before BEGIN, then the copies and a fence of 50 ms
-   at most inside it.
-4. The screen's pitch: the 2D engine needs a multiple of 64 bytes. t42pro's 1400x1050 VBE pitch (2800) gets the
-   software window until GLOS sets the pitch (4F06, `rg_radeon_pitch_bytes`).
+- **The engine owner, rules 1-4 of §2:** as written. Every take from a claimant settles and never drains; `lost`
+  moves; the registers stay unmapped until the lock is the app's again; at the claim's end the settle, then the
+  blocks freed, then rgdesk up.
+- **G1-G7:** in this order. GLOS fixes `app_turn`'s gap with G6. Machines stay out. The API minor for the record will
+  be 2.41 or later (2.39 is NEAR_PORT, 2.40 "May we end?").
+- **The heap's window:** up to 32 MB of the kernel's device space (`DEV_BASE`, 40 MB; free on a Radeon PC but for
+  the registers' 64 KB and a few NIC and HDA pages), mapped at the claim; G2 logs its size. The heap is the smaller of
+  that window and the measured VRAM after the screen and every reserved range. 640x480x32's 3.7 MB plus a 16 MB
+  texture heap fits. The LAYER ranges go into the claimant's view only, never into the kernel's window.
+- **The lend:** a lend count in rgdesk (`rgdesk_lend(1/0)`, G6), so that the mode-set and session-end paths, which
+  call `rgdesk_up` themselves, stay down while a claim holds the card.
+- **The present limit:** `PSTATE_LIMIT` 100 ms (past it `GLOS-GPU present-limit` ends the app); DOS-GL's drain before
+  BEGIN and the copies and a fence of at most 50 ms inside it fit.
+- **The screen's pitch:** G5. After the VBE mode set, when the attached module's `pitch_ok` refuses the BIOS's
+  pitch, GLOS asks 4F06 BL=02h for the next multiple of 64 bytes (2816 at 1400x1050x16), reads BX back and asks
+  `pitch_ok` again. If the BIOS refuses, the desktop stays CPU-drawn and DOS-GL's window is the software one. This
+  also gives t42pro's desktop the Radeon module at 1400x1050.
+- **Timing:** GLOS's side comes after its gate of 2026-12-18 (pm2desk, with rgdesk's radeon module, the base for G5
+  and G6) and its end-session kernel half. The bench waits for the owner's word: athlon64 is with DOS-Ports, and
+  t42pro needs the owner's OK.
