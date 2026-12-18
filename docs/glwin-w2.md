@@ -1,0 +1,223 @@
+# Windowed DOS-GL, W2: the Radeon R300 to R500 (a plan, 2026-12-18)
+
+This is step W2 of the approved plan "Windowed DOS-GL on every card: the app presents its own frames" (2026-12-12).
+On a Radeon R300 to R500 a DOS-GL program draws in a GLOS desktop window with its own engine and command processor
+(CP) ring. At each swap it copies its finished frame into the desktop through GLOS's visible rectangles, with the
+Radeon's 2D engine (DRAW_PRESENT_BEGIN and END, API 2.28). GLOS's side is GLOS's code; it is proposed here and agreed
+with GLOS.
+
+The cards: athlon64's X1650 Pro (RV530, PCI Express: the PCIe GART's table in VRAM) and t42pro's Mobility 9600 (RV350,
+AGP, run as PCI: the AIC GART's table in DOS memory). Loop A has no Radeon, so the proof is on these two cards.
+
+## 1. What exists (survey: RetroGPU 324ae49, GLOS main f8346a28)
+
+### DOS-GL's side
+
+- **The shared present path:**
+  - `hal/src/rg/glwin.c` (W0/W1, used by the Matrox since 23973ef): the pre-flight, the open (blocks, window, lock,
+    the device's attach, a check that the device's copy takes the screen), the present (drain, BEGIN, copies, fence,
+    END), the close.
+  - Every device plugs in through a `rg_glwin_dev` (`chip`, `layout`, `attach`, `resync_owned`) and its
+    `rg_win_hooks`.
+  - The Matrox's device is `mga_glwin.c`.
+- **The Radeon's hooks** (`win_radeon.c`, W0, never run on a card):
+  - `present_copy`: the 2D engine's `radeon_copy_from` to the screen, with the engine's rules (pitch a multiple of
+    64 bytes, up to 16320; x and y below 8191).
+  - `present_fence`: `radeon_sync`.
+  - `resync`: `radeon_cp_abandon`, `radeon_engine_setup`, then `radeon_cp_init` again.
+- **The Radeon device itself has no window.**
+  - `radeon.c`'s `window_ok` returns 0, `window_modes` returns none, `open_glos` returns 1.
+  - Its swap flips the CRTC, and its open sets a VBE mode.
+  - Its `probe` scans PCI and maps the BARs itself.
+- **The back ends** (`r300`, and `radeon` for R100/R200) never take GLOS's lock:
+  - No `DGL_GPU_ENTER` (only the Matrox back end has it).
+  - Their only answer to a ring that goes away is cplost (`radeon_cp_lost`, 324ae49): the 3D state and textures sent
+    again, then register writes for the rest of the run.
+- **GLOS's kernel builds:**
+  - `rg/settle.c` (Radeon settle and drain, the CP stopped either way: `radeon_quiet`);
+  - the Radeon attach (`radeon_attach.c`, kmod-radeon, GLOS's desktop through its loadable module), which refuses
+    while a CP runs;
+  - but not yet `rg/vramres.c`, which already holds the Radeon's reserved ranges:
+    - the R400 family's first MB, no target;
+    - the PCIe GART table 64 KB below the top on PCIe R300s and above;
+    - the R500's AVIVO cursor, 16 KB at the top;
+    - the card-dead marker's page.
+
+### GLOS's side (every gate is the Matrox's)
+
+- **GPUWIN:** `present.c` knows one card, `cards[] = { &mga_present_card }`, so a Radeon logs
+  `gpuwin-off why=no-card`.
+- **DRAW_GPU:** `gpu_app_open`, `gpu_app_lock`, `gpu_fault` and `gpu_guards` all start from `mga_card()`:
+  - registers fixed at 16 KB;
+  - vendor 0x102B.
+- **VRAM lending:** the Matrox's heap only (`m.heap`, `mga_app_vram`); no heap on any other card.
+  - Nothing calls `rg_vram_measure` or `rg_vram_reserved`.
+  - Nothing copies a Radeon app's blocks out or back.
+- **The handover:** `gpu.c` hands the engine over through `mga_handover` alone, so on a Radeon a session, mode set,
+  kill or present overrun settles nothing.
+  - `display.c` settles the Radeon only on its own paths: `radeon_settle` in the text mode, the desktop's mode set
+    and sessions; `display_card_drain` for a machine switched away.
+- **rgdesk** (the Radeon module, branch pm2desk, not on main) draws the desktop with the Radeon's 2D engine by
+  register writes:
+  - it never takes the GPU lock;
+  - it has no lend;
+  - it checks the CP only at its attach.
+- **The present path's CPU work** (the fill from the front block, `ext_own`) is Matrox-only too:
+  - `mga_vram_ptr`;
+  - `mga_engine_lent`.
+- The kernel's device mappings are 40 MB in all (`DEV_MAX`), and 20 MB at most for the framebuffer. A 128 MB aperture
+  can't be mapped whole.
+
+## 2. Who owns the engine: the design
+
+The Radeon has one engine and one CP. Three parties could write it:
+
+- the desktop's attach (rgdesk);
+- a windowed DOS-GL program's ring;
+- a full-screen program in a session.
+
+The Radeon's 2D register writes and a running CP can't be mixed:
+
+- the attach refuses while a CP runs;
+- DOS-GL's ring assumes nobody writes the engine between its packets.
+
+So W2 uses W1b's rule ("owned"), which is proven on the Matrox. The engine is the app's for the whole claim, and
+GLOS's desktop is drawn by the CPU meanwhile.
+
+1. **At the claim** (DRAW_GPU with `gpuwin` 1 granted on a Radeon):
+   1. GLOS detaches rgdesk (`rgdesk_down`: its sync, then the module's detach).
+   2. The desktop is then drawn by the CPU, with `ext_own` on, as `mga_engine_lend` does.
+   3. DRAW_GPU answers `engine = GLOS_GPU_ENGINE_OWNED`.
+2. **During the claim:**
+   - GLOS never draws with the engine.
+   - The present is a state, not a lock (glwin-api §4): between BEGIN and END GLOS writes no screen pixels, by CPU
+     or engine. Since rgdesk is down, the app's 2D copies have the engine to themselves.
+   - A mode set or a session's end that would call `rgdesk_up` leaves it down while the claim is held.
+3. **GLOS takes the engine back only** for a session, a mode set, a machine, another app's turn, the app's end or
+   kill, `GLOS_GPU_RELEASE`, or a present over its limit.
+   - It takes it at the app's safe point, or in a GLOS or DOS call (`want`, the watchdog).
+   - It then calls `rg_engine_settle(0x1002, device, regs, bus_master)`: the ring drained within its bound, else the
+     family's reset, and the CP stopped either way.
+   - `lost` moves.
+   - `rg_engine_drain` (which leaves the CP running) is never used for a claimant: its ring must stop.
+4. **At the claim's end:** the settle, then the app's blocks freed, then `rgdesk_up` (the attach finds the CP off and
+   the engine idle, and writes its 2D state again).
+
+When GLOS takes the engine back, the registers are unmapped from the app until it has the lock again, as on the Matrox
+(`gpu_fault`). So a program that touches the card without looking at the lock waits in the fault and can't race a
+session.
+
+**DOS-GL's answer to `lost`** (the lock's resync, `rg_glwin_dev.resync_owned`):
+
+1. The old ring is stopped:
+   - no recovery when the settle quieted it (cplost's test, CP_CSQ_CNTL not DOS-GL's mode);
+   - an ordinary stop when the CP is still DOS-GL's and the engine idle.
+2. MC_FB_LOCATION is read again, the 2D engine set up again (`radeon_engine_setup`), and a new ring started, with
+   the window's rules (below).
+3. The drawing layer is told through cplost's flags plus a new one, `radeon_cp_renewed` ("the ring is new, keep it").
+   The r300 back end's existing check (`radeon_cp_stuck || radeon_stalled` in `rb_begin` and `flush`) reaches its
+   cold `cp_lost_resync`, which sends the 3D state (`install`) and every texture again and keeps the ring.
+4. The first swap after a resync presents the front again (the last good frame), not the half-drawn back buffer.
+
+The lock is looked at in these places:
+
+- the window device's own entries (sync, swap, the 2D hooks, read-back);
+- the GL layer's `drain_with_hook` and `dgl_yield_maybe`, which already do it.
+
+The back ends' hot code is not changed. A ring that cp.c finds stopped by itself (the program touched the card through
+the fault before its next look) is made new in the window too, not left to register writes.
+
+**Rejected:**
+
+- **Sharing the engine between frames** (W1's way: the desktop draws with rgdesk while the app is quiet). Each turn
+  would cost a drain, a CP stop and a new ring. The attach would have to run beside a stopped ring each time.
+- **A `DGL_GPU_ENTER` in the r300 back end's `rb_begin` and `clear`**, as the Matrox back end has. It would be
+  correct, but the shift would move every later function: GLQuake moves 1-3% with layout alone. The fault and the
+  device-level looks cover the same cases, at one bad frame after a session.
+
+## 3. DOS-GL's part (branch `glwin2`)
+
+| Step | What | Test |
+|---|---|---|
+| D1 | `hal/src/rg/radeon_glwin.c` (cold): the Radeon's `rg_glwin_dev` and a window device table `rg_radeon_win_device` (see the list below) | `test_radeon_glwin` (fake GLOS, register model, real `cp.c`) |
+| D2 | `win_radeon.c`: the resync becomes D1's renew; `present_copy` and `present_fence` skip the frame a renew left half drawn | the same test |
+| D3 | `rg_win_hooks.window_dev`, the window table for a device whose full-screen table can't be a window's (cold data). `rg_window_device` returns it. `context.c`'s cold `backend_later` maps it to the Radeon's back end. `radeon.c` is not touched | `test_rgdev`, the same test |
+| D4 | The r300 back end's cold `cp_lost_resync`: the renewed case (state and textures again, ring kept); in a window, a lost ring made new | `test_radeon_glwin` |
+| D5 | Host tier; Matrox: `test_glwin` unchanged (`glwin.c` untouched), REGCRC not owed unless shared files change | `tools/regress.sh host` |
+
+D1's `rg_radeon_win_device`:
+
+- **`chip`:**
+  - **What it accepts:** DRAW_GPU's answer with vendor 1002, an ID in `RADEON_CHIP_LIST` of the R300 family (R100 and
+    R200 wait for W4), and `regs_bytes` of at least 32 KB.
+  - **Engine:** OWNED, or no window: the attach would race the ring.
+  - **PCI:** no PCI cycles. The PCIe GART comes from the ID (R300 family, not RV350), and the bus master bit is GLOS's.
+  - **The R500's cursor:** `cursor_reserved` set as `chip.c` sets it, so the GART table falls where vramres keeps it.
+- **`layout`:** a pitch of 32-pixel units (64 bytes at either depth, as the 2D and 3D engines want); Z16 at 16 bits,
+  Z24S8 at 32; a texture heap of 1 MB at least, 16 MB at most (`DGL_TEXHEAP_KB` overrides).
+- **`attach`:**
+  1. under the lock: the CP found off and the engine idle within 100 ms, else no window;
+  2. MC_FB_LOCATION read (the R500's through MC_IND);
+  3. the `rg_radeon` context in the blocks;
+  4. `radeon_engine_setup`;
+  5. the ring, with AGP off (the bridge is GLOS's) and the vertex area as full screen; on an AIC chip, only when the
+     chip's address space has room above the frame buffer (never `mc_make_room`, which stops the display), else
+     register writes;
+  6. the buffers cleared.
+- **Swap:** the present of the finished buffer, then the buffers exchanged, then quiet. No CRTC, no flip, no retrace.
+- **Close:** the ring stopped (its GART registers back, its DOS memory freed), then glwin's close. No text mode.
+- **The rest:**
+  - the 2D hooks, sync, idle and read-back take the lock first;
+  - no cursor;
+  - no full-screen modes or open;
+  - info and caps from DRAW_GPU's answer.
+
+## 4. GLOS's part, in order (GLOS's code)
+
+| Step | What | GLOS's tests |
+|---|---|---|
+| G1 | `rg/vramres.c` into the HAL list; `rg_vram_measure` and `rg_vram_reserved` called for the desktop's card | host build, `hal-kernel-check` |
+| G2 | One VRAM heap on every card (glwin-api §2), sized by `rg_vram_measure`, without the screen and every reserved range (LAYER and NO_TARGET both: neither is lent). The heap lies in one window the kernel maps (up to ~16-32 MB beside the screen, inside `DEV_MAX`), for the CPU's fills from a front block and the copy-out and back around sessions and mode sets. The LAYER ranges are mapped read-write into the claimant's view at their offsets from `base` (the PCIe GART table: DOS-GL's `cp.c` writes it there), and never copied | host test of the heap with the Radeon's ranges (X1650: 128 MB aperture; RV350: 64 MB) |
+| G3 | `gpu.c` off `mga_card()`: a per-card description (vendor, device, revision, BAR 0, BAR 2 and its size from PCI: 32 KB R300/R400, 64 KB R500, `rg_vram_measure`); `gpu_app_open`, `gpu_app_lock`, `gpu_fault`, `gpu_guards` and the views from it. Registers mapped only while the lock is held, as now | Loop A Matrox: `loopa-glwin` both paths, APITEST present (the Matrox path must not move) |
+| G4 | The handover on a Radeon: `rg_engine_settle(0x1002, ...)` for every take from a claimant (session, mode set, machine, kill, release, present limit), never the drain | host test of the handover's choice |
+| G5 | A Radeon `present_card` (up/desk: a 16- or 32-bit linear desktop on a Radeon the HAL knows; surface `d.phys - BAR0`; taken: a count of mode sets and sessions; block/ptr from G2; vendor 0x1002; regs_bytes BAR 2's); GPUWIN from it; `engine` OWNED for 0x1002; the bus master bit on at the claim | `pstate` host tests; APITEST present's checks for a vendor other than the Matrox's (host) |
+| G6 | rgdesk's lend: `rgdesk_down` at the claim and `rgdesk_up` only after the claim's settle; no `rgdesk_up` at mode sets or session ends while a claim is held; `ext_own` during the claim. Apart from W2: `app_turn` (a window's own mode) calls `rgdesk_down` and `rgdesk_up` | Loop A s3/ViRGE desktop (rgdesk unchanged without a claim) |
+| G7 | Docs: glwin-api §1-§3 and §10 (rgdesk now exists; the owned rule extends to it), API minor bumped for the record (DOS-GL tests GPUWIN and DRAW_GPU's answer by value, not the minor) | |
+
+No new structure or call is needed: DRAW_GPU's 2.28/2.30 fields carry the Radeon (`regs2` stays 0). Machines stay out
+(system-VM apps only, until N6g.6c).
+
+## 5. The bench run (athlon64's X1650 Pro first, then t42pro's RV350), on the owner's word
+
+**What it needs:**
+
+- a GLOS kernel from G1-G6 (kernel-only swap, then restore by `glos reboot`);
+- DOS-GL `glwin2`'s libGL, with the conformance programs and games relinked (FW1, GLQuake, Echoes);
+- `bench_glwin.py`.
+
+**Exits:**
+
+1. **Picture:** windowed conformance equals full-screen frames at 16 and 32 bits (`bench_glwin.py`).
+2. **Games:** FW1, GLQuake and Echoes windowed.
+3. **Speed:** at least 80% of full screen, or the reason written down.
+4. **Desktop interaction:** a window drag, cover and minimise over the GL window.
+5. **Session switch:** mid-run and back, with one bad frame at most and the ring renewed (`DGL-GLWIN` and
+   `DGL-RADEON` lines).
+6. **Kill:** mid-frame, followed by the settle, then the desktop drawn by rgdesk again.
+7. **Layout:** a full-screen A/B against main (`device.c`'s and the cold files' layout), alternating runs, 2 each.
+
+**First, read-only:**
+
+- a VRAM read-back check of the lent blocks and the GART page (the plan's W2-W6 risk);
+- `GLOS-GPU gpuwin app=` with `engine=owned` in the log.
+
+## 6. Open points for GLOS
+
+1. The heap's window: where and how large, inside `DEV_MAX`/`FB_MAX`. DOS-GL asks per 640x480x32 window for about
+   3.7 MB of buffers plus a heap of 1-16 MB.
+2. Whether `rgdesk_down`/`rgdesk_up` is enough for the lend, or rgdesk wants a lend flag of its own. The detach hides
+   no cursor: rgdesk has no cursor hook yet.
+3. The present limit (~100 ms) against DOS-GL's present: the drain before BEGIN, then the copies and a fence of 50 ms
+   at most inside it.
+4. The screen's pitch: the 2D engine needs a multiple of 64 bytes. t42pro's 1400x1050 VBE pitch (2800) gets the
+   software window until GLOS sets the pitch (4F06, `rg_radeon_pitch_bytes`).
