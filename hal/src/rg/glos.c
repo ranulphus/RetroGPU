@@ -147,6 +147,7 @@ static RG_COLD void gpu_take(void) { }  /* (the host's tests hold the page's `he
 int rg_glos_call(unsigned fn, void *s) { (void)fn; (void)s; return -1; }
 unsigned rg_glos_caps(void) { return 0; }
 int rg_glos_present(void) { return 0; }
+int rg_glos_minor(void) { return -1; }
 int rg_glos_fits(int w, int h) { (void)w; (void)h; return 0; }
 int rg_glos_full(unsigned glos_flags, int w, int h) { (void)glos_flags; (void)w; (void)h; return 0; }
 int rg_glos_win_create(void *w, unsigned glos_flags, int *full) { (void)w; (void)glos_flags; (void)full; return -1; }
