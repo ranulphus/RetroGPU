@@ -230,9 +230,12 @@ void radeon_mono(int x, int y, int w_, int h, const uint8_t *bits, int stride, u
     (void)bits, (void)stride, (void)fg, (void)bg, (void)f;
     note("mono %d %d %d %d", x, y, w_, h);
 }
+static int sync_fail;                   /* (radeon_sync times out) */
 int radeon_sync(uint32_t timeout_us)
 {
     note("sync");
+    if (sync_fail)
+        return -1;
     if (radeon_cp_running())
         return radeon_cp_idle_wait(timeout_us);
     return busy ? -1 : 0;
@@ -851,6 +854,17 @@ static void test_refused_open(void)
     CHECK_EQ(d->open_glos(&o, &out), -1);
     CHECK(strstr(rg_error(), "busy") != NULL);
     busy = 0;
+    /* the engine not idle after the clear, the ring started: the ring stopped and given back before the open fails */
+    fresh();
+    CHECK_EQ(d->window_ok(), 1);
+    sync_fail = 1;
+    CHECK_EQ(d->open_glos(&o, &out), -1);
+    sync_fail = 0;
+    CHECK(strstr(rg_error(), "not idle after") != NULL);
+    CHECK(!radeon_cp_running());
+    CHECK_EQ(dos_live, 0);
+    CHECK_EQ(G.releases, 1);
+    CHECK_EQ(G.nlive, 0u);
 }
 
 int unit_main(void)

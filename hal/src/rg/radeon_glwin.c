@@ -211,6 +211,10 @@ static RG_COLD int chip(const rg_glwin_gpu *g, int bpp)
     radeon.fb = g->base;
     radeon.mmio = g->regs;
     radeon_dead = radeon_stalled = 0;
+#if RG_LOG_LEVEL >= 1
+    radeon_log = rg_logf;                       /* (the layer's lines, as rg/radeon.c's probe sets them: the ring's DMA,
+                                                   a ring lost, the close's steps) */
+#endif
     return 0;
 }
 
@@ -324,11 +328,14 @@ static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened 
         RG_WARN(RG_COLD_STR("DGL-RADEON no room for the GART's range above the frame buffer (MC_FB_LOCATION %08lx): "
                             "register writes in the window"), (unsigned long)radeon_rd(RADEON_MC_FB_LOCATION));
     ring_start();
-    if (radeon_cp_running())
+    if (radeon_cp_running()) {
         RG_WARN(RG_COLD_STR("DGL-RADEON the command processor from a 64 KB ring in system memory (a GLOS window)"));
+        radeon_cp_say_dma();                    /* (what the card reads in system memory, as full screen says it) */
+    }
     st.active = 1;
     clear_buffers();
     if (radeon_sync(SYNC_US) != 0) {
+        radeon_cp_stop();                       /* (the ring given back before the open fails: glwin.c's close follows) */
         st.active = 0;
         rg_set_error(RG_COLD_STR("the engine not idle after the window's clear"));
         return -1;
