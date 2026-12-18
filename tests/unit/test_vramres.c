@@ -16,6 +16,7 @@
 #include "s3/virge.h"
 #include "s3/regs_virge.h"
 #include "3dlabs/regs_pm2.h"
+#include "sis/regs_sis6326.h"
 #include "mga/regs_mga.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -68,7 +69,7 @@ void sys_outb(uint16_t port, uint8_t v)
     case 0x3D4: crx = v; break;
     case 0x3D5: cr[crx] = v; break;
     case 0x3C4: srx = v; break;
-    case 0x3C5: sr[srx] = v; break;
+    case 0x3C5: sr[srx] = srx == 0x05 ? (v == 0x86 ? 0xA1 : 0x21) : v; break;  /* (SR05: the SiS's lock, A1h open) */
     default:    break;
     }
 }
@@ -665,6 +666,121 @@ static void test_settle_mga(void)
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, NULL, NULL), RG_SETTLE_UNKNOWN);
 }
 
+/* ---- The SiS 6326 (BAR 1's registers). The model: 82AA reads the engine's state (sis_state: 8030h idle with its
+   queue empty, 4000h busy with it not empty, C000h busy with it empty); a command word written there is seen at the
+   next clock read or wait (the settle waits a moment after each step) and the state put back; 8284 D31 is read only,
+   set while sis_d31 says; the scenario says what brings the engine back (sis_fix_by: 4 an enhanced colour expansion,
+   the P3's 2026-12-11; 8 the sequencer's synchronous reset; 0 nothing). */
+#define S_CMD (*(volatile uint16_t *)((volatile uint8_t *)regs + SIS_2D_CMD))
+#define S_IDLE 0x8030u
+static uint16_t sis_state;
+static int sis_d31, sis_fix_by, sis_cmds, sis_ece_cmds, sis_sr00_low;
+static void sis_watch(void)
+{
+    const uint16_t v = S_CMD;
+    if (v != sis_state) {                       /* (a command word written) */
+        sis_cmds++;
+        if (v & SIS_CMD_ECE) {
+            sis_ece_cmds++;
+            if (sis_fix_by == 4)
+                sis_d31 = 0, sis_state = S_IDLE;
+        }
+        S_CMD = sis_state;
+    }
+    if (!(sr[0x00] & 0x02)) {
+        sis_sr00_low = 1;
+        if (sis_fix_by == 8)
+            sis_state = S_IDLE, sis_d31 = 0;
+        S_CMD = sis_state;
+    }
+    REG(SIS_2D_DST) = (REG(SIS_2D_DST) & 0x7FFFFFFFu) | (sis_d31 ? 0x80000000u : 0u);
+}
+static void sis_go_idle(void) { sis_state = S_IDLE; S_CMD = S_IDLE; }
+static void sis_3d_go_idle(void) { REG(SIS_3D_STATUS) = 0x002000FFu; }
+static void sis_fresh(uint16_t state, int d31, int fix_by)
+{
+    fresh();
+    memset(sr, 0, sizeof sr);
+    sr[0x05] = 0x21, sr[0x00] = 0x03, sr[0x27] = 0x45, sr[0x2C] = 0x11, sr[0x0B] = 0x64;
+    sis_state = state, sis_d31 = d31, sis_fix_by = fix_by;
+    sis_cmds = sis_ece_cmds = sis_sr00_low = 0;
+    S_CMD = state;
+    REG(SIS_2D_DST) = 0x0012C000u | (d31 ? 0x80000000u : 0u);
+    on_tick = sis_watch;
+}
+/* the sequencer as the scenarios found it, the lock locked again */
+static int sis_regs_back(void)
+{
+    return sr[0x05] == 0x21 && sr[0x00] == 0x03 && sr[0x27] == 0x45 && sr[0x2C] == 0x11 && sr[0x0B] == 0x64
+           && (sr[0x39] & ~0x04) == 0;
+}
+
+static void test_settle_sis(void)
+{
+    /* idle (TSTATUS 0 with the 3D engine off: not looked at): nothing written, the lock as found */
+    sis_fresh(S_IDLE, 0, 0);
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, bus_master), RG_SETTLE_IDLE);
+    CHECK(sis_cmds == 0 && sis_regs_back() && bm_n == 0);
+    /* busy, done in 5 ms */
+    sis_fresh(0x4000u, 0, 0);
+    idle_at = clock_us + 5000, become_idle = sis_go_idle;
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK(sis_cmds == 0 && sis_regs_back());
+    /* the P3's stuck engine (82AA 8030, 8284 D31 set): 8284 written back, the fill, then the expansion clears it */
+    sis_fresh(S_IDLE, 1, 4);
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, bus_master), RG_SETTLE_RESET);
+    CHECK_EQ(sis_cmds, 2);
+    CHECK_EQ(sis_ece_cmds, 1);
+    CHECK(!sis_sr00_low && sis_regs_back());
+    CHECK((REG(SIS_2D_DST) & 0x3FFFFFu) == 0x3EFF00u);     /* (its expansion in the staging area) */
+    /* busy with its queue not empty: no command into it; the register steps, the sequencer's reset brings it back */
+    sis_fresh(0x4000u, 0, 8);
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(sis_cmds == 0 && sis_sr00_low && sis_regs_back());
+    /* busy with its queue empty, nothing helps: both commands sent, every step, dead; the sequencer as found */
+    sis_fresh(0xC000u, 0, 0);
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, NULL), RG_SETTLE_DEAD);
+    CHECK(sis_cmds == 2 && sis_ece_cmds == 1 && sis_sr00_low && sis_regs_back());
+    /* the 3D engine on (SR39 D2): its status counts */
+    sis_fresh(S_IDLE, 0, 0);
+    sr[0x39] = 0x04;
+    REG(SIS_3D_STATUS) = 0;
+    idle_at = clock_us + 3000, become_idle = sis_3d_go_idle;
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK(sis_cmds == 0 && sr[0x39] == 0x04 && sr[0x05] == 0x21);
+    /* the window not decoding (text mode): nothing read, nothing written */
+    sis_fresh(0xFFFFu, 0, 0);
+    REG(SIS_2D_QSTATUS) = 0xFFFFFFFFu;
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_UNKNOWN);
+    CHECK(sis_cmds == 0 && sis_regs_back());
+    on_tick = NULL;
+    CHECK_EQ(rg_engine_settle(0x1039, 0x5597, regs, NULL), RG_SETTLE_UNKNOWN);   /* (not the layer's chip) */
+    CHECK_EQ(rg_engine_settle(0x1039, 0x6326, NULL, NULL), RG_SETTLE_UNKNOWN);
+}
+
+/* rg_engine_drain on the SiS: waited for, nothing written to the engine; D31 alone after the wait is 3D's leftover */
+static void test_drain_sis(void)
+{
+    sis_fresh(S_IDLE, 0, 4);
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_IDLE);
+    sis_fresh(0x4000u, 0, 4);
+    idle_at = clock_us + 5000, become_idle = sis_go_idle;
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_DRAINED);
+    sis_fresh(S_IDLE, 1, 4);
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_DRAINED);
+    CHECK(sis_d31 == 1);                        /* (left set: nothing sent to clear it) */
+    sis_fresh(0xC000u, 0, 4);
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_DEAD);
+    sis_fresh(S_IDLE, 0, 0);
+    sr[0x39] = 0x04;
+    REG(SIS_3D_STATUS) = 0;
+    CHECK_EQ(rg_engine_drain(0x1039, 0x6326, regs), RG_SETTLE_DEAD);   /* (3D on and never idle) */
+    CHECK(sis_cmds == 0 && sr[0x05] == 0x21 && sr[0x39] == 0x04 && sr[0x27] == 0x45 && !sis_sr00_low);
+    on_tick = NULL;
+    CHECK_EQ(rg_engine_drain(0x1039, 0x0200, regs), RG_SETTLE_UNKNOWN);
+}
+
 int unit_main(void)
 {
     regs = calloc(1, REGS_BYTES);
@@ -678,6 +794,8 @@ int unit_main(void)
     test_settle_virge();
     test_drain_radeon();
     test_settle_pm2();
+    test_settle_sis();
+    test_drain_sis();
     test_settle_mga();
     free((void *)regs);
     return 0;
