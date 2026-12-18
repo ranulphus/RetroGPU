@@ -3412,8 +3412,55 @@ static void caps(dgl_caps *c)
 
 static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
 
-/* A rectangle of a single-level texture (GLQuake's lightmaps) written in place once the engine is idle; anything else
- * is made again whole at its next use (t->dirty). */
+/* tex_sub's rows, converted before the ring takes them (radeon_upload copies them into it): the heap's, made with the
+ * back end's tables. */
+#define UP_BYTES 65536u
+static uint32_t *up_rows;
+
+/* Rows y to y + h - 1 of a single-level texture's level, whole (the card's copy is GL's but where the rectangle
+ * changed, so the rest of each row goes again as it is), through the command stream: radeon_upload's host-data blits,
+ * after the drawing queued before them is done with the texture (the 3D engine waited for in the stream) and before
+ * the drawing after them (its R300 branch: the 2D cache flushed, the engine waited for, the texture cache's tags
+ * invalidated). No sync: the CPU goes on while the card draws. 0, or -1 when the stream can't take them (nothing sent:
+ * the caller writes them itself, with the engine idle). A chunk refused after others went (it can't be: the same
+ * alignment) is written by the CPU after a sync, which waits for those too. */
+static int sub_rows(const xtex *tx, const dgl_level *l, uint32_t pitch, int y, int h)
+{
+    static int off = -1;
+    const int per = (int)(UP_BYTES / pitch);
+    int r, j;
+    if (off < 0) {
+        const char *e = getenv("DGL_R300_TEXRING");     /* (0: the CPU's writes after a sync, as before 2026-12-18) */
+        off = e && e[0] == '0';
+    }
+    if (off || !up_rows || per < 1 || !radeon_cp_running() || tx->drawn || tx->fmt == R300_TEXF_Z24 ||
+        tx->fmt == R300_TEXF_Z16)       /* (a depth texture's stencil bytes stay the CPU path's: write_level's) */
+        return -1;
+    radeon_cp_reg(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);    /* (r300_draw's own, whatever DGL_R300_SETTLE) */
+    for (r = y; r < y + h; r += per) {
+        const int k = y + h - r < per ? y + h - r : per;
+        const uint32_t at = tx->base + (uint32_t)r * pitch, bytes = pitch * (uint32_t)k;
+        if ((uint32_t)l->w * (uint32_t)tx->cpp != pitch)
+            memset(up_rows, 0, bytes);
+        for (j = 0; j < k; j++)
+            put_texels((volatile uint8_t *)up_rows + (uint32_t)j * pitch, l->rgba + (size_t)(r + j) * (size_t)l->w * 4u,
+                       l->w, tx->fmt, tx->family);
+        if (radeon_upload(at, up_rows, bytes) != 0) {
+            volatile uint32_t *v = (volatile uint32_t *)(radeon.fb + at);
+            uint32_t i;
+            if (r == y || radeon_sync(1000000) != 0)
+                return -1;
+            for (i = 0; i < bytes / 4u; i++)
+                v[i] = up_rows[i];
+        }
+    }
+    return 0;
+}
+
+/* A rectangle of a single-level texture (GLQuake's lightmaps, ClassiCube's water and lava) written in place: its rows
+ * through the command stream (sub_rows), else by the CPU once the engine is idle; anything else is made again whole at
+ * its next use (t->dirty). (The CPU's alone until 2026-12-18: a sync each, mid-frame in GLQuake, ~290 us a rectangle
+ * on athlon64's X1650 Pro, a tenth of demo1's time.) */
 static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
     xtex *tx = (xtex *)t->be;
@@ -3425,6 +3472,12 @@ static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
         return 0;           /* (DXT's blocks: made again from the program's, glCompressedTexSubImage2DARB's included) */
     pitch = ((uint32_t)l->w * (uint32_t)tx->cpp + 31u) & ~31u;
     flush();
+    if (sub_rows(tx, l, pitch, y, h) == 0) {
+        valid_ok = 0;                           /* (the unit set again, as after the CPU's writes) */
+        dgl_texc.sub_fast++;
+        dgl_texc.sub_iload++;
+        return 1;
+    }
     if (radeon_sync(1000000) != 0)
         return 0;
     for (j = 0; j < h; j++)
@@ -3508,18 +3561,20 @@ static void stats(dgl_be_stats *s)
 int dgl_r300_wanted(void) { return (radeon.flags & RADEON_R300) != 0; }
 
 /* The big tables, made at the first context and kept (dgl_backend.tables): the draws' rebased indices and the vertex
- * programs' compile (110 KB as statics, in every program's image whatever its card; the CPU's batch stays static). */
+ * programs' compile (110 KB as statics, in every program's image whatever its card; the CPU's batch stays static), and
+ * tex_sub's rows (sub_rows). */
 static DGL_COLD int tables(void)
 {
-    void *a, *b, *c;
+    void *a, *b, *c, *d;
     if (fd_ibuf)
         return 0;
     a = malloc(R300_INDX_MAX_BE * sizeof *fd_ibuf), b = calloc(1, sizeof *tnl_prog), c = calloc(1, sizeof *tnl_vs);
-    if (!a || !b || !c) {
-        free(a), free(b), free(c);
+    d = malloc(UP_BYTES);
+    if (!a || !b || !c || !d) {
+        free(a), free(b), free(c), free(d);
         return -1;
     }
-    fd_ibuf = a, tnl_prog = b, tnl_vs = c;
+    fd_ibuf = a, tnl_prog = b, tnl_vs = c, up_rows = d;
     return 0;
 }
 

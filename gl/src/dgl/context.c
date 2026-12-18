@@ -88,25 +88,18 @@ static uint32_t be_tris_tnl(void)
 }
 static uint32_t stats_tnl0;
 
-/* Triangles set up by the CPU so far (the back end's count). */
+/* Triangles drawn so far (the back end's count): set up by the CPU and by the
+ * card's own setup (the G400's WARP, and every triangle of the back ends whose
+ * chip sets them up: the Radeons', the GeForces', the Rage 128's and the
+ * rest). DGL-STAT's tris/s, DGLStats.triangles and the profile's triangles.
+ * (The CPU's alone until 2026-12-18: tris/s read 0 on every card that sets
+ * triangles up itself, the X1650 Pro's ClassiCube among them.) */
 static uint32_t be_tris(void)
-{
-    dgl_be_stats bs;
-    dgl_be->stats(&bs);
-    return bs.tris;
-}
-
-#ifdef MGA_PROF
-/* ... and by the card's own setup too (the G400's WARP): the profile's
- * triangles. */
-static uint32_t stats_all0;
-static uint32_t be_tris_all(void)
 {
     dgl_be_stats bs;
     dgl_be->stats(&bs);
     return bs.tris + bs.tris_offloaded;
 }
-#endif
 static void dev_lost(void) { dgl_gl.dirty |= DGL_DIRTY_TARGET | DGL_DIRTY_RASTER | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG; }
 static void dev_log(const char *line) { DGL_ERR("%s", line); }
 
@@ -500,9 +493,6 @@ static void after_init(const DGLConfig *cp)
         stats_tris0 = be_tris();
         stats_tnl0 = be_tris_tnl();
 #ifdef MGA_PROF
-        stats_all0 = be_tris_all();
-#endif
-#ifdef MGA_PROF
         prof_start(stats_on);
 #endif
     }
@@ -823,7 +813,7 @@ static void swap_buffers(void)
             present0_us = stats.present_us;
 #ifdef MGA_PROF
             if (stats_on >= 2)
-                prof_report(be_tris_all() - stats_all0);
+                prof_report(be_tris() - stats_tris0);
 #endif
             if (stats_on >= 2) {
                 DGL_ERR("DGL-PRIMS begins=%lu skipped=%lu tris=%lu clipped=%lu zero=%lu culled=%lu seqs=%lu",
@@ -840,9 +830,6 @@ static void swap_buffers(void)
             stats_t0 = now;
             stats_tris0 = be_tris();
             stats_tnl0 = be_tris_tnl();
-#ifdef MGA_PROF
-            stats_all0 = be_tris_all();
-#endif
             stats_swaps0 = stats.swaps;
         }
     }
