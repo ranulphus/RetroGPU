@@ -1952,3 +1952,63 @@ Two things DOS-GL fixed on the way:
 - **DGL-STAT's tris/s** counted only the triangles the CPU set up (`dgl_be_stats.tris`): 0 on every back end whose
   chip sets them up itself (the Radeons', GeForces', the Rage 128's, ...). It now counts them all (`tris` +
   `tris_offloaded`, the profile's count already), and so does `DGLStats.triangles` (QDOS's timedemo record's tris).
+
+## A ring turned off under DOS-GL (t42pro's RV350, 2026-12-18)
+
+GLOS's first radeonhal kernel settled the card at a machine's switch away, and its settle quiets an idle engine's
+command processor (`rg/settle.c`'s `radeon_quiet`: `CP_CSQ_CNTL` to `CSQ_PRIDIS_INDDIS`, `SCRATCH_UMSK` 0,
+`RB_NO_UPDATE`). Back in the machine GLQuake's close (`radeon_text_mode`, `radeon_cp_stop`) waited a second for a read
+index that a disabled CP never moves, took the engine for stuck, recovered it (`radeon_engine_recover`) into "dead" and
+wrote the card-dead marker: GLOS then refuses mode sets and CP writes until a restart, on a card that was sound. GLOS
+now drains at the switch instead (its 1121ef5f); DOS-GL now tells the two apart, so that no one else's CP-off can end
+in a marker again.
+
+- **Lost or stuck** (`cp.c`'s `cp_lost`, cold: only where a wait for the ring has run out, `room`'s half second,
+  `radeon_cp_idle_wait`'s and `radeon_cp_fence_wait`'s time-outs, and `radeon_cp_abandon` before any recovery; nothing
+  on a drawing path, no register read a packet). `CP_CSQ_CNTL` (below 1000h: it answers whatever the engine does) reads
+  `cp.c`'s own mode while its ring runs (`CSQ_PRIBM_INDBM`: 40000000 at every archived close on t42pro with the ring); any other mode
+  means nothing fetches the ring. Then the ring is lost: `DGL-WARN DGL-RADEON the command processor was turned off under
+  DOS-GL (by GLOS's settle or another program): its ring lost` (once a run) and a `DGL-RADEON ring lost:` line (the
+  mode, the read and write indexes, the dwords never fetched, `RBBM_STATUS`); the write index put back to the read
+  index (nothing pending in a queue nobody fetches); the engine judged by `RBBM_STATUS` alone (`radeon_idle`, 100 ms
+  for what its FIFO holds).
+- **The engine idle: held, then stopped as at a close.** No recovery, nothing marked. Until the drawing layer answers
+  the ring is held (`radeon_cp_stuck`: nothing more queued, and nothing by register writes either, which with the state
+  the lost ring held would draw wrong or hang the 3D engine); `radeon_cp_lost`, `radeon_cp_stuck` and `radeon_stalled`
+  tell it, through the checks it already makes (no new test on a drawing path). Its answer, `radeon_cp_lost_stop`:
+  `stop_now` (the brief reset every stop has, the GART, bus mastering and AGP as found, the block freed) and the flags
+  cleared. A close that finds it (`radeon_cp_stop`, `radeon_cp_abandon`) does the same itself. Waits on a held ring
+  return at once (`radeon_cp_idle_wait` 0, the poll 1, a fence -1).
+- **The engine busy: stuck after all**, the recovery as before (`DGL-RADEON ring lost and the engine busy`), and the
+  marker where it fails: the marker stays for a real stuck engine. The mode cp.c's own with the ring not fetched is
+  stuck as before, with no line.
+- **The rest of the run: register writes**, not a new ring. Whoever turned the CP off wanted it off (a settle, AGP put
+  back at a switch, `rg/settle.c`'s quiet before a mode set), and DOS-GL can't tell whether it is done with the card; a
+  new ring means bus mastering, the GART and perhaps AGP behind its back, mid-run DOS memory and VDS, and the back
+  ends' fences and vertex areas counted again from 0. The register path asks nothing of the bus and draws the same
+  pictures (the conformance runs `DGL_RADEON_RING=0`). What the lost ring held never reached the chip, so the back end
+  sends everything again: DOS-GL's R300 back end (`stuck_end`) and R100/R200 one (`tnl_hung`, reached from `clear`'s
+  `radeon_stalled`) drop every texture's copy (made again at its next use: uploads went through the ring), set the 3D
+  state up from `r300_3d_init`/`radeon_3d_init` on (`install`) and turn the engine's own transform off (it needs the
+  ring): `DGL-WARN r300: the ring lost (...): register writes for the rest of the run, the state and N textures sent
+  again`. Glide's R300 back end (`stuck_check`) and R100 one (at the swap) set their 3D state up again and say that
+  textures downloaded since may be missing (Glide keeps no copy). A GLOS window's resync (`win_radeon.c`) abandons and
+  starts a new ring as before, now without a recovery for a lost one. The next program starts its ring as usual.
+- **`DGL_RADEON_TEST_CPOFF=n`** (tests only, `rg/radeon.c`, cold): at the n-th swap the ring drained (DOS-GL's own
+  sync: what GLOS's settle waits for), then `radeon_quiet`'s three writes, as GLOS's first kernel did; that swap's flip
+  and the drawing after it go into a ring nothing fetches. `test_cplost` (host) runs `cp.c` on a model of t42pro's
+  RV350: the close, mid-run in `room`, at a fence, in `radeon_cp_abandon`, a mode other than 0 (programmed I/O), the
+  engine busy (the recovery, and `radeon_dead` when it fails), and a stuck ring in cp.c's own mode (121 checks).
+  `DPROBE marker` reads the marker's 16 bytes alone (DPROBE-MARKER: the words, whether they are a marker, its CRC).
+- **On t42pro** (GLOS test kernel 1121ef5f, DOS-Ports' QDOSDGL linked against this library, GLOS Bench's Q1D1 demo1
+  timedemo, 640x480 16-bit, `DGL_VSYNC=0`): with `DGL_RADEON_TEST_CPOFF=300`, in the system VM (`vds none/0`) and in a
+  machine (`COMMAND /C`, `vds one/1`): the test line, the DGL-WARN line, `ring lost: CP_CSQ_CNTL 00000000 CP_RB_RPTR
+  00000000 write index 00003ffe (16382 dwords never fetched) RBBM_STATUS 00000140` (room's wait, the ring full), `the
+  engine idle ... no recovery, nothing marked`, the back end's line (77 textures), then register writes to the end
+  (about 37k triangles a second: the timedemo 39.72 and 39.71 fps), the close's `sync rc=0 recover=0`, the BIOS's mode
+  3, exit 0, no `the card marked dead` line; the next run in a machine 169.77 fps through the ring. At swap 966 of 969
+  the same (153.15 fps). CUBE (60 small frames) with `=50` found it at `glFinish`'s wait (13,436 dwords never fetched)
+  and its close took it (`command processor stopped, recover=0 dead=0`), the BIOS's mode 3, exit 0. Without the hook,
+  the timedemo against main's library (1a90ab2) and this one, alternately: in a machine 169.81, 169.83 against
+  169.80, 170.01; in the system VM 167.34, 169.15 against 169.09, 169.37. The card's last 16 bytes held a marker
+  (reason 1) before these runs, the 12-18 incident's (GLOS's test kernel can't read it), the same after each.

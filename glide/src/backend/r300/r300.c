@@ -61,11 +61,16 @@ static int nbatch, vfloats = 8;
  * calls, the ring's queue off and no more engine writes (radeon_dead: drawing dropped, the game left to finish). No
  * reset: a hung R300 3D engine stayed hung through one and the next writes froze bench F (docs/radeon.md, RX2). */
 static void trace_say(const char *line) { mg_line("%s", line); }
+static MGA_COLD void lost_resync(void);
 
 static void stuck_check(void)
 {
     if (!(radeon_cp_stuck || radeon_stalled) || radeon_dead)
         return;
+    if (radeon_cp_lost) {                       /* (not stuck: the ring turned off under the program, the engine idle) */
+        lost_resync();
+        return;
+    }
     mg_line("MGL-E r300: the engine stopped (%s; RBBM_STATUS %08lx, CP_RB_RPTR %08lx, CP_RB_WPTR %08lx): drawing "
             "stops, the engine not reset; switch the PC off and on to clear the card",
             radeon_cp_stuck ? "the ring not fetched for half a second" : "a wait for it ran out",
@@ -158,6 +163,24 @@ static void hs_reset(void)
 {
     memset(&hs, 0xFF, sizeof hs);
     hs.known = hs.kcol_ok = hs.fogcol_ok = 0;
+}
+
+/* The command processor turned off under the program (radeon_cp_lost: GLOS's settle or another program's; the engine
+ * idle, so not stuck: cp.c, docs/radeon.md "A ring turned off under DOS-GL"): the ring stopped as at a close (no
+ * recovery, no card-dead marker), the 3D state sent again by register writes from here, as the open sets it. Textures
+ * downloaded since it went off went into the lost ring, and Glide keeps no copy to send again: said. */
+static MGA_COLD void lost_resync(void)
+{
+    radeon_cp_lost_stop();                      /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
+    nbatch = 0;
+    mg_line("MGL-W r300: the ring lost (turned off under Glide, the engine idle): register writes from here; textures "
+            "downloaded since may be missing");
+    hs_reset();
+    r300_3d_init();
+    r300_perspective(1);
+    r300_fog(0, 0, 0, 0);
+    mg.dirty = ~0u;
+    mg.fogcol_valid = 0;
 }
 
 static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocation_t origin_location,

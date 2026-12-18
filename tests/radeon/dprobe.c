@@ -5,6 +5,11 @@
  * made.
  *
  *   DPROBE [nopll | pll]
+ *   DPROBE marker              the card-dead marker's 16 bytes alone (DPROBE-MARKER), nothing else read or written
+ *
+ * marker: the four words DOS-GL's radeon_mark_dead writes for GLOS when it gives up on a stuck engine (chip.c: BAR 0 +
+ * CONFIG_MEMSIZE - 16: "DGLD", "RADE", the reason, zlib's CRC-32 of the first 12 bytes), read through a mapping of the
+ * memory's last page; whether they are a marker, and its CRC. Test "marker" passes when there is none.
  *
  * Reads only, with one exception: the PLL registers are read through CLOCK_CNTL_INDEX (an index write selects one,
  * with the write-enable bit clear), and the index the BIOS left there is put back at the end. After every PLL
@@ -280,9 +285,46 @@ static void r500_lines(int bx, int dx, int modeset)
     }
 }
 
+/* DPROBE marker: the card-dead marker's words (chip.c's radeon_dead_marker_off and radeon_mark_dead), read only */
+static void marker_line(uint32_t bar0)
+{
+    const uint32_t m = rd(RADEON_CONFIG_MEMSIZE) & 0x1FFFFFFFu;
+    volatile const uint32_t *pg;
+    uint32_t w[4], crc = 0xFFFFFFFFu;
+    int i, k, is;
+    if (m < (1u << 20) || m > (256u << 20)) {
+        hx_test("marker", 1, "CONFIG_MEMSIZE %08lx: no marker place (1-256 MB)", (unsigned long)m);
+        return;
+    }
+    pg = (volatile const uint32_t *)sys_map_phys((bar0 & ~0xFu) + m - 4096u, 4096u);
+    if (!pg) {
+        hx_test("marker", 0, "the memory's last page at %08lx not mapped", (unsigned long)((bar0 & ~0xFu) + m - 4096u));
+        return;
+    }
+    for (i = 0; i < 4; i++)
+        w[i] = pg[(4096u - 16u) / 4u + (uint32_t)i];
+    for (i = 0; i < 12; i++) {
+        crc ^= (w[i / 4] >> (8 * (i % 4))) & 0xFFu;
+        for (k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc ^= 0xFFFFFFFFu;
+    is = w[0] == 0x444C4744u && w[1] == 0x45444152u;
+    hx_log("DPROBE-MARKER at=+0x%08lx words=%08lx %08lx %08lx %08lx (\"%c%c%c%c%c%c%c%c\") %s reason=%lu crc %s",
+           (unsigned long)(m - 16u), (unsigned long)w[0], (unsigned long)w[1], (unsigned long)w[2], (unsigned long)w[3],
+           (int)(w[0] & 0x7F) >= 32 ? (int)(w[0] & 0x7F) : '.', (int)(w[0] >> 8 & 0x7F) >= 32 ? (int)(w[0] >> 8 & 0x7F) : '.',
+           (int)(w[0] >> 16 & 0x7F) >= 32 ? (int)(w[0] >> 16 & 0x7F) : '.', (int)(w[0] >> 24 & 0x7F) >= 32 ? (int)(w[0] >> 24 & 0x7F) : '.',
+           (int)(w[1] & 0x7F) >= 32 ? (int)(w[1] & 0x7F) : '.', (int)(w[1] >> 8 & 0x7F) >= 32 ? (int)(w[1] >> 8 & 0x7F) : '.',
+           (int)(w[1] >> 16 & 0x7F) >= 32 ? (int)(w[1] >> 16 & 0x7F) : '.', (int)(w[1] >> 24 & 0x7F) >= 32 ? (int)(w[1] >> 24 & 0x7F) : '.',
+           is ? "a DOS-GL card-dead marker" : "no marker", (unsigned long)w[2],
+           crc == w[3] ? "matches" : "differs");
+    hx_test("marker", !is, is ? "the card marked dead (reason %lu, crc %s)" : "no card-dead marker", (unsigned long)w[2],
+            crc == w[3] ? "matches" : "differs");
+}
+
 int main(int argc, char **argv)
 {
-    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0, modeset = 0;
+    int bus, dev, found = 0, bx = 0, dx = 0, i, n = 0, nopll = 0, modeset = 0, marker = 0;
     unsigned rom_at = 0;
     uint16_t did = 0, list[160];
     uint32_t bar0, bar1, bar2, cmd, idx_was = 0;
@@ -290,7 +332,9 @@ int main(int argc, char **argv)
     char oem[64], vend[64], prod[64];
 
     for (i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "nopll"))
+        if (!strcmp(argv[i], "marker"))
+            marker = 1;
+        else if (!strcmp(argv[i], "nopll"))
             nopll = 1;
         else if (!strcmp(argv[i], "pll"))
             nopll = -1;
@@ -363,7 +407,15 @@ int main(int argc, char **argv)
     mmio = (volatile uint32_t *)sys_map_phys(bar2 & ~0xFu, RADEON_MMIO_BYTES);
     if (!mmio) {                                /* (the BIOS's name and the VBE modes are still worth having) */
         hx_test("regs", 0, "BAR2 not mapped");
+        if (marker)
+            hx_done(1);
         goto bios;
+    }
+    if (marker) {                               /* (the marker alone: no other register, no PLL, no BIOS call) */
+        hx_log("DPROBE-CP rbbm_status=%08lx cp_csq_cntl=%08lx", (unsigned long)rd(RADEON_RBBM_STATUS),
+               (unsigned long)rd(RADEON_CP_CSQ_CNTL));
+        marker_line(bar0);
+        hx_done(0);
     }
     hx_log("DPROBE-REG config_cntl=%08lx xstrap=%08lx bonds=%08lx memsize=%08lx aper0=%08lx aper1=%08lx aper_size=%08lx "
            "reg1=%08lx reg_aper_size=%08lx", (unsigned long)rd(RADEON_CONFIG_CNTL), (unsigned long)rd(RADEON_CONFIG_XSTRAP),
