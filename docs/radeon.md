@@ -1451,3 +1451,48 @@ the ring (`DGL_RADEON_VAREA=0`: 18 locks). Glide asks for no area and was unaffe
 - **Plain DOS** (no Radeon in 86Box: by construction and `test_vds`): without a memory manager nothing changes (no
   VDS: linear addresses, no locks); under EMM386 or QEMM conventional memory is normally mapped as it is (contiguous),
   so the block takes one 8103h lock where it took one a page, and the other ways remain where it isn't.
+
+## ClassiCube's frame a second, and sub-images through the stream on the R300 family (athlon64's X1650 Pro, 2026-12-18)
+
+ClassiCube 1.3.8 (DOS-Ports' CCDOS, single-player, GLOS direct mode) drew one frame a second on athlon64's X1650 Pro,
+its world ticking at full speed; Loop A's G450 had never shown it. The lead was `tex_sub`'s sync (40 sub-images a
+second, ClassiCube's water and lava, each after the engine went idle). Measured first:
+
+- **DOS-GL's share of the second was small.** `DGL_FRAMES`: frames of 1.0 s each, whole numbers of 75 Hz refreshes
+  (72 to 78); in them the texture calls 0.6 ms (40 sub-images, 15 us each: the engine idle at a tick's time), the
+  swap 5 to 400 ms, its drain 0.04 ms. A `PROF=1` build: 90% of the time outside the library (`app`), the swap 9%.
+- **The rest was ClassiCube waiting for its clock.** GLOS's trap profile over 10 s of it (`glos pmc prof`): 1.0
+  million INT 31h calls (7.5 s of the 10), 0.6 million invalid-opcode traps from V86 (2.2 s): DPMI 0300h's
+  reflections, a loop of DOS and BIOS calls. ClassiCube's DOS `Stopwatch_Measure` is DJGPP's `gettimeofday()`, which is
+  INT 21h 2Ch's time (its microseconds the hundredths times 10,000), and GLOS's own DOS answers 2Ch with whole seconds
+  (`kernel/ndos/dos21.c`: `dos_get(now, 0, ...)`, the hundredths always 0). A test program in the same mode
+  (DJGPP, 3 s): 2Ch moved 3 times, its DL 00 each time; INT 1Ah 00h and 0040:006C moved 54 times (18.2 a second). So
+  the game's frame time is 0 but once a second; `Game_RenderFrame` draws only when it isn't, and otherwise polls the
+  mouse, the keyboard and the clock again (INT 33h, 16h, 21h). Its ticks catch up (20 in the frame), so the world
+  keeps time. MS-DOS's 2Ch (Loop A) gives the tick's hundredths.
+- **With a clock that moves** (a diagnostic build only, not DOS-Ports': `Stopwatch_Measure` from `dglTimeNS`): 70
+  to 73 frames a second at the 75 Hz refresh (ClassiCube's default vsync), the same with this library and main's;
+  ClassiCube's `fpslimit=LimitNone` 211 to 365 (each run a new random world, so runs don't compare). **The fix is
+  GLOS's**: INT 21h 2Ch's hundredths (from the tick or the kernel's clock), so that every DJGPP program's
+  `gettimeofday()` (and `time()`-based waits) moves in hundredths, as under MS-DOS.
+
+Two things DOS-GL fixed on the way:
+
+- **Sub-images through the stream** (`tex_sub`'s `sub_rows`): a single-level texture's rows y to y + h - 1, whole,
+  converted into a 64 KB buffer and sent as `radeon_upload`'s host-data blits after a `WAIT_UNTIL` for the 3D engine
+  (r300_draw's own wait after every batch, kept whatever `DGL_R300_SETTLE` says); `radeon_upload`'s R300 branch
+  flushes the 2D cache, waits for it and invalidates the texture cache's tags before the next draw, which sets the
+  unit again. No sync: the CPU goes on. Exact: the draws queued before the change read the old texels, those after
+  the new (t18, t29); the rest of each row is GL's copy, which is the card's (a texture the card drew into is read
+  back by `tex_change` first, and one still marked drawn, a depth texture (its stencil bytes) or the ring stopped
+  keeps the CPU's way). `DGL_R300_TEXRING=0` keeps the CPU's writes after a sync, as before.
+  GLQuake demo1 (DOS-Ports' QDOSDGL, GLOS Bench's Q1D1 arguments, 640x480 16-bit, `DGL_VSYNC=0`, direct mode) spent
+  293 us waiting in each lightmap sub-image (the engine's queued drawing mid-frame, 10.5% of the demo; 23 us through
+  the stream): main's library 367.83, 367.74, 367.79 fps; this one with `DGL_R300_TEXRING=0` 370.32, 370.40, 370.44,
+  370.35, 370.47, 370.40; through the stream 383.71, 383.69, 383.68, 383.71, and 371.01, 370.93 (the first run of
+  each series). ClassiCube's 40 a second cost 15 us each either way (none mid-frame).
+  DOS-GL's conformance on athlon64, the tests with sub-images (t18, t19, t27, t29, t32, t39, t70, t84): every frame
+  exact at 16 bits and at 32 (`CT_BPP=32`).
+- **DGL-STAT's tris/s** counted only the triangles the CPU set up (`dgl_be_stats.tris`): 0 on every back end whose
+  chip sets them up itself (the Radeons', GeForces', the Rage 128's, ...). It now counts them all (`tris` +
+  `tris_offloaded`, the profile's count already), and so does `DGLStats.triangles` (QDOS's timedemo record's tris).
