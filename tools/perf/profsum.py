@@ -3,7 +3,7 @@
 
   profsum.py SERIAL.LOG... [--skip N]
 
-Reads MGL-PROF lines (MGA-Glide's build/ow-prof runtime, MGAGLIDE stats=N;
+Reads MGL-PROF lines and the MGL-PCONT after each (MGA-Glide's build/ow-prof runtime, MGAGLIDE stats=N;
 the triangles come from the MGL-STAT line before each) and DGL-PROF lines
 (DOS-GL's PROF=1 or PROF=2 build, DGL_STATS=2; tris= on the line itself),
 with the DGL-PFINE (PROF=2's stages) and DGL-PCNT lines (entries into each
@@ -36,6 +36,8 @@ def read(path, skip):
             if "tris" not in kv and tris_next is not None:
                 kv["tris"] = tris_next
             lines.append(kv)
+        elif "MGL-PCONT" in line and lines:         # the MGL-PROF line's second half (its stages past swap)
+            lines[-1].update({k: int(v) for k, v in PAIR.findall(line.split("PCONT", 1)[1])})
         elif "DGL-PFINE" in line and lines:         # PROF=2's stages, for the DGL-PROF line before it
             lines[-1].update({k: int(v) for k, v in PAIR.findall(line.split("PFINE", 1)[1])})
         elif "DGL-PCNT" in line and lines:          # entries and calls, for the DGL-PROF line before them

@@ -215,6 +215,7 @@ int main(int argc, char **argv)
         if (last_snap && (int)frame >= last_snap && op == MGA_API_grBufferSwap)
             break;
     }
+ended:
     hx_stat("glplay calls=%u frames=%u unknown=%u", calls, frame, unknown);
     if (frame > 1) {
         const double ms = (double)(tick1 - tick0) * 54.9254;
@@ -225,6 +226,13 @@ int main(int argc, char **argv)
     hx_done(0);
     return 0;
 truncated:
+    if (frame > 1) {
+        /* (a recording cut inside its last record, after whole frames: sr-389.bin ends so after 552,921 calls, its
+           389 frames whole. The frames before the cut are timed as at the trace's end; a replay that stops at a
+           listed frame never reads that far. The fleet's speed runs, 2026-12-18) */
+        hx_log("trace ends inside a record after %u calls, %u frames whole: timed to there", calls, frame);
+        goto ended;
+    }
     hx_test("trace", 0, "truncated after %u calls", calls);
     gl.grGlideShutdown();
     hx_done(HX_FAIL);
