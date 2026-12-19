@@ -11,6 +11,7 @@
 
 sis_chip sis;
 int sis_tq_wanted = 1;
+int sis_modes_24;
 sis_engine_state sis_stuck_state;
 int sis_found_3d_on;
 uint8_t sis_mode_sr21;
@@ -540,7 +541,8 @@ int sis_list_modes(sis_mode *out, int max)
             continue;
         }
         /* (supported, graphics, a linear frame buffer; packed 8 bits, or direct colour 15/16 bits: 15 when a 16-bit
-           mode has 5 green bits; the engine has no 32-bit 2D, and 24-bit packed only some of it) */
+           mode has 5 green bits; the engine has no 32-bit 2D, and 24-bit packed only some of it: those modes only
+           when asked for, sis_modes_24) */
         if ((mi[0] & 0x91) != 0x91) {
             d->not_lfb++;
             continue;
@@ -548,7 +550,8 @@ int sis_list_modes(sis_mode *out, int max)
         bpp = mi[25];
         if (bpp == 16 && mi[27] == 6 && mi[0x21] == 5)
             bpp = 15;
-        if (!((bpp == 8 && mi[27] == 4) || ((bpp == 15 || bpp == 16) && mi[27] == 6))) {
+        if (!((bpp == 8 && mi[27] == 4) || ((bpp == 15 || bpp == 16) && mi[27] == 6)
+              || (sis_modes_24 && bpp == 24 && mi[27] == 6))) {
             d->other_depth++;
             continue;
         }

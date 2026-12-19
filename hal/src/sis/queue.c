@@ -87,13 +87,22 @@ int sis_wait_over(sis_wait *w, uint32_t timeout_us, uint32_t min_polls)
  * the layer has set a mode the engine has had nothing to do (and in text mode the MMIO window may not decode: the
  * P3's first run read ffff there), so there is nothing to wait for. Each poll reads two or three registers: 2
  * polls a microsecond of the bound at least. */
+/* In GLOS's kernel (MGA_GLOS: its loadable sis module, rg/sis_dev.h's attach) the clock is the timer's ticks, which
+ * stand still with interrupts off: there a count of polls alone (16 a microsecond of the bound, several times the
+ * time at a PCI read or more each) ends the wait too. */
+#ifdef MGA_GLOS
+#define POLLS_OVER(w, us) ((w).polls >= (us) * 16u)
+#else
+#define POLLS_OVER(w, us) 0
+#endif
+
 static int wait_idle_polls(uint32_t timeout_us, const char *why)
 {
     sis_wait w = { 0, 0, 0 };
     for (;;) {
         if (!busy_now() && !busy_now())
             return 0;
-        if (sis_wait_over(&w, timeout_us, 2u * timeout_us)) {
+        if (sis_wait_over(&w, timeout_us, 2u * timeout_us) || POLLS_OVER(w, timeout_us)) {
             sis_dead = 1;
             sis_dead_why = why;
             sis_dead_status = sis_rd16(SIS_2D_CMD);

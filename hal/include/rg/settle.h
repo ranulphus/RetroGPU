@@ -26,7 +26,14 @@
  * them (as pm2_soft_reset does) but leaves MemConfig and BootAddress at the chip's reset values (259fffff, 31h on the
  * CT6610): after a RESET the caller writes the BIOS's back, with the memory clock they go with. The ViRGE/DX and /GX
  * and the Trio3D (5333:8A01, 8904): mmio is the new MMIO (the window + 16 MB, 64 KB, as rg_s3_attach maps it); a
- * RESET is CR66's engine reset, the display untouched (streams, CR33 and CR90/91 stay GLOS's mode's). */
+ * RESET is CR66's engine reset, the display untouched (streams, CR33 and CR90/91 stay GLOS's mode's). The SiS 6326
+ * (1039:6326): mmio is BAR 1 (64 KB); the chip has no engine reset, so a RESET is the first of the layer's recovery
+ * steps (sis/recover.c's, safest first: 8284 written back, a fill and an enhanced colour expansion in the layer's
+ * staging area at 3EFE00h-3F0000h - commands only into an empty queue -, the 3D engine, the engine's registers and the
+ * Turbo Queue each off and on, the sequencer's synchronous reset) after which it reads idle; its register window
+ * reading ffff (text mode, or SR0B D[6:5] and SR27 D6 put back by a program that ended): UNKNOWN, nothing written.
+ * bus_master unused (it has no bus mastering of its own). SR05's lock is opened for its sequencer registers and put
+ * back as found. */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
 /* The R500 family's last reset in rg_engine_settle (radeon/r500reset.h; RESET or DEAD), for the caller's log line:
@@ -38,7 +45,10 @@ extern uint32_t rg_settle_r500_status[4];
  * drain, with nothing written: IDLE or DRAINED (its command processor still on, for a machine switched away that comes
  * back), DEAD if it's still busy after the wait (then rg_engine_settle). Any other card: UNKNOWN. mmio: the register
  * BAR (BAR 2) as GLOS mapped it, the whole BAR: 64 KB on the R100-R200 and the R500, 32 KB on the R300/R400 (RV350:
- * RB3D_DSTCACHE_CTLSTAT at 4E4Ch is past 16 KB, and the settle's R300 reset writes it); the Rage 128: its 16 KB. */
+ * RB3D_DSTCACHE_CTLSTAT at 4E4Ch is past 16 KB, and the settle's R300 reset writes it); the Rage 128: its 16 KB. The
+ * SiS 6326 too (mmio its BAR 1, as the settle's): its 2D engine (and the 3D engine while SR39 D2 is on) waited for,
+ * nothing written to either (SR05's lock opened to read SR39, and put back); 8284 D31 set alone after the wait is 3D
+ * drawing's leftover, DRAINED; a window reading ffff, UNKNOWN. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio);
 
 #endif

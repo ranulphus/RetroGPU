@@ -41,11 +41,13 @@ family's is the first (`rg_s3_attach`, `make kmod-s3`: docs/s3.md, "The attach")
 (`rg_3dlabs_attach`, `make kmod-3dlabs`, at 8, 15, 16, 24 and 32 bits: docs/3dlabs.md, "The attach"), with
 `make kmod-3dlabs-modes` for GLOS's own modes on the Permedia 2 (`pm2_own_set`: its BIOS has no linear mode); the
 radeon family's the third (`rg_radeon_attach`, `make kmod-radeon`, R100 to R500 by register writes, at 8, 16 and 32
-bits: docs/radeon.md, "The attach"). A device's known 2D gaps are flags in its `rg_device.flags`, one each
+bits: docs/radeon.md, "The attach"); the sis family's the fourth (`rg_sis_attach`, `make kmod-sis`, the SiS 6326 at 8,
+15, 16 and 24 bits in the low 4 MB below its layer's area, with the settle's and drain's SiS entry: docs/sis.md, "The
+attach"). A device's known 2D gaps are flags in its `rg_device.flags`, one each
 (`RG_DEV_NO_MONO_TRANSPARENT`; `RG_DEV_IMAGE_SCREEN_ONLY`, the Radeon's images only into the screen the caller
 mapped), for the caller to draw those cases another way; a family's surface rules that GLOS's `gfx_mod` limits can't
 say are the family's own calls (the Permedia 2's pitches from TI's table: `rg_3dlabs_pitch_ok`; the Radeon's
-`rg_radeon_pitch_ok`, which `gfx_mod`'s limits can say).
+`rg_radeon_pitch_ok` and the SiS's `rg_sis_pitch_ok`, which `gfx_mod`'s limits can say).
 
 ## Paths, old and new
 

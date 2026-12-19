@@ -1,12 +1,7 @@
 /* settle.c - a card's engine brought to rest for GLOS's kernel (rg/settle.h; the windowed DOS-GL plan, W0): drained
  * within a bounded wait, else reset as the family's layer resets it, its command processor or queue stopped. Each
  * family's sequence is its layer's own (named below), on the registers GLOS mapped instead of the layer's mapping;
- * register names from the layers' headers. No C library: GLOS's kernel builds this file.
- *
- * Not here yet: the SiS 6326 (its recovery code, sis/recover.c, the reference: no engine reset exists in its data
- * sheet or in X.Org's driver; its steps, safest first: a longer wait, 8284 written back, a staging-area fill, an
- * enhanced colour expansion, the 3D engine off and on (SR39 D2), the engine's registers off and on (SR27 D6), the
- * Turbo Queue off and on (SR27 D7), the sequencer's synchronous reset (SR00 D1)). */
+ * register names from the layers' headers. No C library: GLOS's kernel builds this file. */
 #include "rg/settle.h"
 #include "mga/hal.h"
 #include "mga/mmio.h"
@@ -24,6 +19,7 @@
 #include "3dlabs/regs_pm2.h"
 #include "s3/virge.h"
 #include "s3/regs_virge.h"
+#include "sis/regs_sis6326.h"
 
 #define DRAIN_US    100000u             /* the wait for work already queued to finish */
 #define DRAIN_POLLS 400000u             /* ... bounded by reads too (each a bus cycle, ~0.3-1 us), whatever the clock */
@@ -524,6 +520,180 @@ static int virge_settle(volatile uint32_t *r)
     return RG_SETTLE_RESET;
 }
 
+/* ---- The SiS 6326 (1039:6326) ------------------------------------------------------------------------------------
+   mmio: BAR 1 (64 KB) as GLOS mapped it; the register window decodes only in a graphics mode with SR0B D[6:5] = 11
+   and SR27 D6, as a killed program leaves them (the layer's sis_map; one that ended put its engine to rest and the
+   bits back itself): a window reading ffff has nothing to read, and the answer is UNKNOWN (GLOS's guard's registers).
+   The engine has no reset in its data sheet or in X.Org's driver: recover.c's steps (the layer's, sis_recover, which
+   SISRESET proved on the P3) are tried in its order, safest first, each until the engine reads idle:
+     2 8284 written back with its own address (a register write, no command);
+     3 a one-row fill of 8 bytes in the layer's staging area (3EFF00h, off any screen the 4 MB holds below it);
+     4 an enhanced colour expansion there (its bits from 3EFE00h, whatever they are: the one thing seen to clear 8284
+       D31, which 3D drawing leaves set);
+     5 the 3D engine on and off (SR39 D2), as found after;
+     6 the engine's registers off and on (SR27 D6);
+     7 the Turbo Queue on and off (SR2C, SR27 D7), as found after;
+     8 the sequencer's synchronous reset (SR00 D1 low a moment).
+   Steps 3 and 4 are commands: sent only while the hardware queue reads empty (82AB D7), never into a full queue (it
+   holds the PCI bus). Idle: 82AB D6 clear (the engine and its queue), 8284 D31 clear (an enhanced colour expansion
+   done: X.Org waits on it after one; set alone it is 3D drawing's leftover, which step 4 clears), and with the 3D engine
+   on (SR39 D2) TSTATUS's idle-and-empty bit; twice running. SR05's lock is opened to read SR39 and for the steps'
+   sequencer writes, and put back as found. */
+#define SIS_SR_RESET 0x00u                  /* (SR00 D1: the sequencer's synchronous reset, low; D0 the asynchronous) */
+#define SIS_STEP_US  50000u                 /* each step's wait for idle */
+
+static uint8_t sis_sr_get(uint8_t i) { sys_outb(0x3C4, i); return sys_inb(0x3C5); }
+static void sis_sr_set(uint8_t i, uint8_t v) { sys_outb(0x3C4, i); sys_outb(0x3C5, v); }
+static uint8_t sis_lock_open(void)
+{
+    const uint8_t lock = sis_sr_get(SIS_SR_LOCK);
+    if (lock != 0xA1)
+        sis_sr_set(SIS_SR_LOCK, 0x86);
+    return lock;
+}
+static void sis_lock_back(uint8_t lock)
+{
+    if (lock != 0xA1)
+        sis_sr_set(SIS_SR_LOCK, 0x00);
+}
+
+static uint16_t sis_cmd_reg(const volatile uint32_t *r)
+{
+    return *(const volatile uint16_t *)((const volatile uint8_t *)r + SIS_2D_CMD);
+}
+
+/* arg: the 3D engine on (SR39 D2) */
+static int sis_idle_once(const volatile uint32_t *r, int d3)
+{
+    return !(sis_cmd_reg(r) & SIS_CMD_BUSY) && !(R(SIS_2D_DST) & SIS_2D_ECE_BUSY)
+           && (!d3 || (R(SIS_3D_STATUS) & SIS_3D_STATUS_IDLEQE));
+}
+static int sis_idle_regs(const volatile uint32_t *r, int d3) { return sis_idle_once(r, d3) && sis_idle_once(r, d3); }
+
+/* One command's general registers as the layer writes them (queue.c's order, the command word last as 16 bits, then
+   the dummy read), widths and heights as counts */
+static void sis_command(volatile uint32_t *r, uint32_t src, uint32_t dst, uint16_t spitch, uint16_t dpitch,
+                        uint16_t wbytes, uint16_t cmd)
+{
+    R(SIS_2D_SRC) = src;
+    R(SIS_2D_DST) = dst;
+    R(SIS_2D_PITCH) = (uint32_t)dpitch << 16 | spitch;
+    R(SIS_2D_WH) = (uint32_t)(wbytes - 1u);                 /* (one row) */
+    R(SIS_2D_FG) = (uint32_t)SIS_ROP_S << 24;
+    R(SIS_2D_BG) = (uint32_t)SIS_ROP_S << 24;
+    *(volatile uint16_t *)((volatile uint8_t *)r + SIS_2D_CMD) = cmd;
+    (void)R(SIS_2D_QSTATUS);
+}
+
+/* recover.c's step n (2-8) on GLOS's mapping */
+static void sis_step(volatile uint32_t *r, int n)
+{
+    const uint32_t scratch = 0x3E0000u + 0xFF00u;   /* (sis/sis6326.h's SIS_STAGING_OFF + FF00h: recover.c's place) */
+    uint8_t v, base;
+    switch (n) {
+    case 2:
+        R(SIS_2D_DST) = R(SIS_2D_DST) & 0x003FFFFFu;
+        break;
+    case 3:
+    case 4:
+        if (!(sis_cmd_reg(r) & SIS_CMD_QEMPTY))
+            break;                          /* (a queue not empty: no command into it) */
+        if (n == 3)
+            sis_command(r, 0, scratch, 8, 8, 8, SIS_CMD_BLT | SIS_CMD_SRC_BG | SIS_CMD_XINC | SIS_CMD_YINC);
+        else                                /* (24 bytes: 8 pixels at 24 bits, more at the other depths) */
+            sis_command(r, scratch - 0x100u, scratch, 8, 24, 24, SIS_CMD_COLEXP | SIS_CMD_ECE | SIS_CMD_SRC_FG |
+                        SIS_CMD_PAT_BG | SIS_CMD_XINC | SIS_CMD_YINC);
+        break;
+    case 5:
+        v = sis_sr_get(SIS_SR_3D);
+        sis_sr_set(SIS_SR_3D, (uint8_t)(v | 0x04));
+        sys_delay_us(2000);
+        sis_sr_set(SIS_SR_3D, v);
+        break;
+    case 6:
+        v = sis_sr_get(SIS_SR_ENGINE);
+        sis_sr_set(SIS_SR_ENGINE, (uint8_t)(v & ~0x40));
+        sys_delay_us(2000);
+        sis_sr_set(SIS_SR_ENGINE, (uint8_t)(v | 0x40));
+        break;
+    case 7:
+        v = sis_sr_get(SIS_SR_ENGINE), base = sis_sr_get(SIS_SR_TQ_BASE);
+        sis_sr_set(SIS_SR_TQ_BASE, (uint8_t)(0x3F0000u >> 15));     /* (SIS_TQ_OFF) */
+        sis_sr_set(SIS_SR_ENGINE, (uint8_t)(v | 0x80));
+        sys_delay_us(2000);
+        sis_sr_set(SIS_SR_ENGINE, v);
+        sis_sr_set(SIS_SR_TQ_BASE, base);
+        break;
+    default:
+        v = sis_sr_get(SIS_SR_RESET);
+        sis_sr_set(SIS_SR_RESET, (uint8_t)(v & ~0x02));
+        sys_delay_us(1000);
+        sis_sr_set(SIS_SR_RESET, (uint8_t)(v | 0x03));
+        break;
+    }
+    sys_delay_us(10);                       /* (a moment for the engine before it is read) */
+}
+
+/* The 3D engine's state (SR39 D2), SR05's lock opened for the read and left open for the steps: *lock as found */
+static int sis_3d_on(uint8_t *lock)
+{
+    *lock = sis_lock_open();
+    return (sis_sr_get(SIS_SR_3D) & 0x04) != 0;
+}
+
+static int sis_window_off(const volatile uint32_t *r)
+{
+    return sis_cmd_reg(r) == 0xFFFF && (R(SIS_2D_QSTATUS) & 0xFFFFu) == 0xFFFFu;
+}
+
+static int sis_settle(volatile uint32_t *r)
+{
+    uint8_t lock;
+    int d3, n, how = RG_SETTLE_DEAD;
+    if (sis_window_off(r))
+        return RG_SETTLE_UNKNOWN;
+    d3 = sis_3d_on(&lock);
+    if (sis_idle_regs(r, d3))
+        how = RG_SETTLE_IDLE;
+    else if (wait_idle(r, d3, sis_idle_regs, DRAIN_US))
+        how = RG_SETTLE_DRAINED;
+    else
+        for (n = 2; n <= 8; n++) {
+            sis_step(r, n);
+            d3 = (sis_sr_get(SIS_SR_3D) & 0x04) != 0;
+            if (wait_idle(r, d3, sis_idle_regs, SIS_STEP_US)) {
+                how = RG_SETTLE_RESET;
+                break;
+            }
+        }
+    sis_lock_back(lock);
+    return how;
+}
+
+/* Idle but for 8284 D31 (3D drawing's leftover when it stays set with nothing else busy) */
+static int sis_idle_but_d31(const volatile uint32_t *r, int d3)
+{
+    return !(sis_cmd_reg(r) & SIS_CMD_BUSY) && (!d3 || (R(SIS_3D_STATUS) & SIS_3D_STATUS_IDLEQE));
+}
+
+/* Left to finish, nothing written to the engine (SR05's lock opened to read SR39 and put back). 8284 D31 still set
+   after the wait with everything else idle is 3D drawing's leftover, not work (an expansion is done in far less):
+   DRAINED, its clearing left to the settle or the next program (the layer's sis_ece_flush). */
+static int sis_drain(volatile uint32_t *r)
+{
+    uint8_t lock;
+    int d3;
+    if (sis_window_off(r))
+        return RG_SETTLE_UNKNOWN;
+    d3 = sis_3d_on(&lock);
+    sis_lock_back(lock);
+    if (sis_idle_regs(r, d3))
+        return RG_SETTLE_IDLE;
+    if (wait_idle(r, d3, sis_idle_regs, DRAIN_US))
+        return RG_SETTLE_DRAINED;
+    return sis_idle_but_d31(r, d3) && sis_idle_but_d31(r, d3) ? RG_SETTLE_DRAINED : RG_SETTLE_DEAD;
+}
+
 /* ---- The entry --------------------------------------------------------------------------------------------------- */
 
 /* The Rage 128's queue finished: the engine idle with its FIFO's room back (r128_idle_regs) and the CCE neither
@@ -534,10 +704,12 @@ static int r128_drained_regs(const volatile uint32_t *r, int arg)
 }
 
 /* A Radeon's or a Rage 128's queued work waited for (bounded), nothing written: its command processor kept for a
-   machine that comes back (GLOS's switch away). Other vendors: UNKNOWN. */
+   machine that comes back (GLOS's switch away); a SiS 6326's engine likewise. Other vendors: UNKNOWN. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio)
 {
     volatile uint32_t *r = (volatile uint32_t *)mmio;
+    if (r && vendor == SIS6326_PCI_VENDOR)
+        return device == SIS6326_PCI_DEVICE ? sis_drain(r) : RG_SETTLE_UNKNOWN;
     if (!r || vendor != 0x1002u)
         return RG_SETTLE_UNKNOWN;
     if (R128_IS_CHIP(device)) {
@@ -593,6 +765,8 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
     case PM2_PCI_VENDOR_3DLABS:
         return device == PM2_PCI_PERMEDIA2 || device == PM2_PCI_PERMEDIA2V ? pm2_settle(r, bus_master)
                                                                             : RG_SETTLE_UNKNOWN;
+    case SIS6326_PCI_VENDOR:
+        return device == SIS6326_PCI_DEVICE ? sis_settle(r) : RG_SETTLE_UNKNOWN;
     default:
         return RG_SETTLE_UNKNOWN;
     }

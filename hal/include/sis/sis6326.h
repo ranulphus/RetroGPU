@@ -22,6 +22,7 @@
 #define SIS_STAGING_BYTES       0x10000u
 #define SIS_TQ_OFF              0x3F0000u
 #define SIS_CURSOR_OFF          0x3FFC00u
+#define SIS_TOP_BYTES           0x20000u    /* the layer's area, [SIS_STAGING_OFF, 4 MB): what GLOS's attach maps */
 
 typedef struct {
     int      bus, dev;
@@ -37,9 +38,19 @@ typedef struct {
     int      d3;                    /* 1 while the layer has the 3D engine on (SR39 D2): its idle counts too */
     volatile uint8_t *fb;
     volatile uint8_t *mmio;
+    volatile uint8_t *top;          /* the layer's area alone mapped, [SIS_STAGING_OFF, 4 MB), where fb is NULL (GLOS's
+                                       attach, rg/sis_dev.h: it maps no more of the card's memory); else NULL */
 } sis_chip;
 
 extern sis_chip sis;
+/* The card's memory at off as the CPU writes it: fb's, or (fb NULL) top's for the layer's area; NULL if not mapped */
+static inline volatile uint8_t *sis_card(uint32_t off)
+{
+    if (sis.fb)
+        return sis.fb + off;
+    return sis.top && off >= SIS_STAGING_OFF && off - SIS_STAGING_OFF < SIS_TOP_BYTES ? sis.top + (off - SIS_STAGING_OFF)
+                                                                                       : (volatile uint8_t *)0;
+}
 /* 1 once a wait on the engine ran out: from then on the layer neither writes the engine's registers nor waits on
  * them (a full queue holds the PCI bus), and sis_dead_why names the wait */
 extern int sis_dead;
@@ -108,9 +119,12 @@ extern int sis_found_3d_on;         /* SR39 D2 was on as found (an earlier progr
 extern char sis_found_fixed[128];
 
 typedef struct {
-    uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 */
+    uint16_t mode, width, height, bpp, pitch_bytes;     /* bpp 8, 15 or 16 (24, packed, with sis_modes_24) */
 } sis_mode;
 int  sis_list_modes(sis_mode *out, int max);
+/* 1: sis_list_modes takes the BIOS's 24-bit packed modes too (the 2D engine's fills, copies and blits at 24: SISTWOD
+ * and SATTACH ask for them by name; DOS-GL's device and Glide's never set it). 0 by default. */
+extern int sis_modes_24;
 /* Why the last sis_list_modes found what it did (the probes log it) */
 typedef struct {
     int      bios_state;            /* 1: the calls ran with SR05, SR0B's window and SR27 D[7:4] as found */
@@ -217,10 +231,11 @@ extern unsigned sis_2d_quirks;
 #define SIS_WAIT_US       500000u   /* each wait's bound */
 
 /* engine2d.c: 2D drawing with the ViRGE layer's calls' meaning (s3/virge.h): a target in the low 4 MB (off and
- * pitch_bytes multiples of 8, the pitch under 4096; bpp 8, 15 or 16: the engine takes the depth from the mode, so
- * the target's depth is the mode's), a clip (inclusive-exclusive) trimming everything; colours are pixel values of
- * the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first byte. Images and
- * mono bitmaps go through the staging area (written by the CPU, then a blit or an enhanced colour expansion). */
+ * pitch_bytes multiples of 8, the pitch under 4096; bpp 8, 15, 16 or 24 (packed): the engine takes the depth from
+ * the mode, so the target's bytes a pixel are the mode's), a clip (inclusive-exclusive) trimming everything; colours
+ * are pixel values of the target's format; mono rows stride bytes apart, the leftmost pixel in bit 7 of a row's first
+ * byte. Images and mono bitmaps go through the staging area (written by the CPU a row at a time, sis_card's, then a
+ * blit or an enhanced colour expansion). */
 void sis_set_target(uint32_t off, int pitch_bytes, int bpp);
 void sis_set_clip(int x0, int y0, int x1, int y1);
 void sis_fill(int x, int y, int w, int h, uint32_t value);
