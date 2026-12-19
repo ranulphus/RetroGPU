@@ -89,8 +89,9 @@ void dgl_ffv_key_make(dgl_ffv_key *k);
 /* The program for k into p, its constants into t (cleared first); 0, or -1 when it doesn't fit */
 int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t);
 
-/* The fixed-function vertex program for GL's state now, from a small cache: its program, its table (updated: lo
- * and hi as dgl_ptable_update's) and a serial a card's compiled copy is keyed by */
+/* The fixed-function vertex program for GL's state now, from a cache of 16 by key (the least recently used made
+ * again): its program, its table (updated: lo and hi as dgl_ptable_update's) and a serial a card's compiled copy is
+ * keyed by (new at each program made) */
 typedef struct {
     dgl_ffv_key key;
     pir_prog prog;
@@ -99,6 +100,10 @@ typedef struct {
 } dgl_ffv_entry;
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi);
 extern unsigned long dgl_ffv_built;     /* (how many it has made: DGL-TNLSTAT's ffv_built) */
+/* The programs the NV30 and R300 back ends keep compiled on the card (their TNL_VPC), keyed by the serial and the draw's
+ * sets: Fifth Wheel's frame with shadow maps draws by 10 (gl/docs/dx9.md, "The fixed function's program caches";
+ * test_ffvcache models the tables) */
+#define DGL_TNL_PROGRAMS 16
 
 /* ---- The fixed function's fragments as a program (progfff.c; D8) ------------------------------------------------ */
 

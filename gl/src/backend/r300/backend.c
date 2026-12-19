@@ -1370,9 +1370,12 @@ static int rb_fast(GLenum mode, GLsizei count, const GLint *idx, GLint first)
  * GLQuake (130.7 fps against the CPU's 182.6 with write-combining) and Quake 2 (59.5 against 101.0), and won only
  * Fifth Wheel's FW1 with write-combining (189.9 against 172.3; uncached 92.1); FW1H level (105.8, 106.1). DGL_TNL=0:
  * never. */
-#define TNL_VPC 8
+#define TNL_VPC DGL_TNL_PROGRAMS                 /* (programs resident: 16, gl_prog.h; 8 thrashed under Fifth Wheel's
+                                                 * shadow maps) */
 #define TNL_STAGE 3999                          /* (floats staged: whole triangles of up to 5 streams of four) */
-typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, ok, kbase; int imap[PIR_VI_COUNT]; } tnl_vpc;
+/* (serial 0: an empty entry, the generator's and the ARB programs' serials counting from 1; imap: each input's stream,
+ * -1 none; 64 bytes, the 16 in the bytes the 8 had before (tnl_vpcs), so no static after them moves) */
+typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ni, kbase; int8_t imap[PIR_VI_COUNT]; } tnl_vpc;
 /* (kbase, D10b: the slot the program's constants start at, above 0 by its most negative relative offset: the PVS's
  * constant index is unsigned, so pal[A0.x - 3] with pal at 0 can't be encoded; Mesa's rc_emulate_negative_addressing
  * moves the offset into the ARL instead) */
@@ -1385,7 +1388,9 @@ static int rel_shift(const pir_prog *p)
                 m = p->ins[i].s[k].index;
     return -m;
 }
-static tnl_vpc vpc[TNL_VPC];
+static union { tnl_vpc e[TNL_VPC]; char was[8 * 164]; } tnl_vpcs;     /* (164: the entry's size with 8 of them) */
+#define vpc (tnl_vpcs.e)
+_Static_assert(sizeof tnl_vpcs == 8 * 164, "the programs' table in the bytes it had");
 static int vpc_next, vp_slot_next = 16, tcl_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace;
 static unsigned tcl_valid_n;
 static float tcl_last[7];
@@ -2207,11 +2212,14 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         return 0;
     }
     sig = nunits | (nunits > 0 ? unit_src[0] << 2 : 0) | (nunits > 1 ? unit_src[1] << 3 : 0) | (fogging ? 16 : 0);
-    for (i = 0; i < TNL_VPC; i++)
-        if (vpc[i].ok && vpc[i].serial == e->serial && vpc[i].sig == sig) {
-            c = &vpc[i];
-            break;
-        }
+    c = tcl_cur >= 0 ? &vpc[tcl_cur] : vpc;  /* (the program on first: most draws', before the 16 are looked through;
+                                                 * an empty entry's serial 0 never matches) */
+    if (c->serial != e->serial || c->sig != sig)
+        for (c = NULL, i = 0; i < TNL_VPC; i++)
+            if (vpc[i].serial == e->serial && vpc[i].sig == sig) {
+                c = &vpc[i];
+                break;
+            }
     if (!c) {
         const int fam = (radeon.flags & RADEON_R500) ? R500VS_FAMILY_R5XX : R500VS_FAMILY_R3XX;
         const int room = (radeon.flags & RADEON_R500) ? R500VS_MAX_INST : R300VS_MAX_INST;
@@ -2242,7 +2250,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
                 return 0;
             }
             for (i = 0; i < TNL_VPC; i++)
-                vpc[i].ok = 0;                  /* (the slots used again: the loads follow the draws in the ring) */
+                vpc[i].serial = 0;              /* (the slots used again: the loads follow the draws in the ring) */
             vp_slot_next = 16;
             tcl_cur = tconst_of = -1;
         }
@@ -2254,8 +2262,9 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         vpc_next = (vpc_next + 1) % TNL_VPC;
         c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs->n, c->kconst = tnl_vs->kconst;
         c->kbase = 0;
-        c->nconst = e->table.n, c->ni = ni, c->ok = 1;
-        memcpy(c->imap, imap, sizeof imap);
+        c->nconst = e->table.n, c->ni = ni;
+        for (i = 0; i < PIR_VI_COUNT; i++)
+            c->imap[i] = (int8_t)imap[i];
         if (!tnl_now)
             flush();                            /* (the CPU path's triangles first) */
         r300_tcl_load(c->slot, tnl_vs->w, tnl_vs->n);
@@ -2646,11 +2655,14 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
            (int)(f->in_temp[PIR_FI_FOGC] >= 0) << 2;
     for (k = 0; k < 8; k++)
         sig |= (int)(f->in_temp[PIR_FI_TEX0 + k] >= 0) << (3 + k);
-    for (i = 0; i < TNL_VPC; i++)
-        if (vpc[i].ok && vpc[i].serial == serial && vpc[i].sig == sig) {
-            c = &vpc[i];
+    for (i = -1; i < TNL_VPC; i++) {           /* (the program on first: most draws'; then the 16. An empty entry's
+                                                 * serial 0 never matches) */
+        ci = i < 0 ? tcl_cur : i;
+        if (ci >= 0 && vpc[ci].serial == serial && vpc[ci].sig == sig) {
+            c = &vpc[ci];
             break;
         }
+    }
     if (!c) {
         const int fam = (radeon.flags & RADEON_R500) ? R500VS_FAMILY_R5XX : R500VS_FAMILY_R3XX;
         const int room = (radeon.flags & RADEON_R500) ? R500VS_MAX_INST : R300VS_MAX_INST;
@@ -2686,7 +2698,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
                 return 0;
             }
             for (i = 0; i < TNL_VPC; i++)
-                vpc[i].ok = 0;
+                vpc[i].serial = 0;
             vp_slot_next = 16;
             tcl_cur = tconst_of = -1;
         }
@@ -2697,8 +2709,9 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
         c->serial = serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vs->n, c->kconst = tnl_vs->kconst;
-        c->nconst = ntab, c->ni = ni, c->ok = 1, c->kbase = kb;
-        memcpy(c->imap, imap, sizeof imap);
+        c->nconst = ntab, c->ni = ni, c->kbase = kb;
+        for (i = 0; i < PIR_VI_COUNT; i++)
+            c->imap[i] = (int8_t)imap[i];
         r300_tcl_load(c->slot, tnl_vs->w, tnl_vs->n);
         vp_slot_next += tnl_vs->n;
         tnl_vs_made++;

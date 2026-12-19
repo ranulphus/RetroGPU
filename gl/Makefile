@@ -276,7 +276,7 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe r128env tnt2env savageenv
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe r128env tnt2env savageenv ffvcache
 # (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
 UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
 build/host/test_virgebe: src/backend/s3/backend.c $(MGAHAL)/hal/include/s3/virge.h
@@ -324,6 +324,9 @@ UNIT_assembly := src/gl/vertex.c src/gl/fogcoord.c src/gl/texq.c src/gl/buffer.c
 UNIT_alpha0 := $(UNIT_assembly)
 UNIT_fogcoord := $(UNIT_progff) src/gl/lists.c
 UNIT_texq := $(UNIT_progff) src/gl/lists.c src/gl/attrib.c src/gl/ext.c
+# (ffvcache: the generator's cache under Fifth Wheel's frames, and the NV30 and R300 back ends' tables of compiled
+# programs modelled with the cards' own compilers)
+UNIT_ffvcache := $(UNIT_texq) $(MGAHAL)/hal/src/nvidia/nv40vp.c $(MGAHAL)/hal/src/radeon/r500vs.c
 UNIT_pixpack := src/gl/pixpack.c src/gl/texconv.c src/backend/mga/texconv.c $(UNIT_matrix)
 build/host/test_%: tests/unit/test_%.c tests/unit/unit.c tests/unit/unit.h $$(UNIT_$$*) $(wildcard src/gl/*.h)
 	@mkdir -p $(dir $@)
