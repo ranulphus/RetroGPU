@@ -26,6 +26,8 @@
  * cold (MGA_COLD, its strings and state too); the write index's drain is radeon_wr's (chip.c). */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#include "radeon/regs_r300.h"
+#include "radeon/regs_r500.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
 #include "mga/agp.h"
@@ -60,6 +62,11 @@ static void cp_wc_drain(void);
 static void cp_wc_drain(void) { }
 #endif
 #define COMMIT_DW   256u                /* the write index given to the chip at least this often */
+#if defined(__GNUC__)                   /* (cold code nothing in this file calls: compiled for size, its callers alike) */
+#define CP_SMALL __attribute__((cold))
+#else
+#define CP_SMALL
+#endif
 /* Whole packets only (2026-12-19). The chip is given a write index only where a packet ends, and wptr is that mark: it
  * moves past a packet only once all of it is in the ring (radeon_cp_advance after the caller has filled a reservation
  * holding whole packets; radeon_cp_out after copying whole packets, no wait or register access inside the copy), so
@@ -69,7 +76,8 @@ static void cp_wc_drain(void) { }
  * given. No caller splits a packet across calls: one written as two (engine2d.c's host-data upload until 2026-12-19)
  * could go to the chip half written, and a program frozen there (GLOS's late take stops it at its next register
  * access) or killed left the command processor waiting inside the packet for dwords that never came, RPTR == WPTR,
- * the engine stuck through every reset (athlon64's X1650 Pro; docs/radeon.md, "Whole packets"). */
+ * the engine stuck through every reset (athlon64's X1650 Pro; docs/radeon.md, "Whole packets"). The same holds for a
+ * port fed over several packets after its index register: whole units only (radeon_out_unit). */
 
 static int running;
 static volatile uint32_t *ring;
@@ -885,7 +893,7 @@ void radeon_cp_out(const uint32_t *d, int n)
  * the head and the data, given to the ring only once all of it is in (engine2d.c's host-data upload, whose head and
  * data went as two radeon_cp_out calls until 2026-12-19). Dropped whole when the ring can't take it (stuck). Cold:
  * once a packet, out of the drawing paths' layout. */
-MGA_COLD void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd)
+MGA_COLD CP_SMALL void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd)
 {
     uint32_t *p = radeon_cp_reserve(nh + nd);
     int i;
@@ -900,7 +908,7 @@ MGA_COLD void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *
 
 /* n contiguous dwords at the write index, for a caller to fill and then radeon_cp_advance(n): the end of the ring
  * padded with no-ops first when they wouldn't fit before it. NULL when the command processor isn't running. */
-MGA_HOT uint32_t *radeon_cp_reserve(int n)
+MGA_HOT MGA_NOINLINE uint32_t *radeon_cp_reserve(int n)
 {
     if (!running || n <= 0 || n > (int)ring_dw / 2)
         return NULL;
@@ -918,7 +926,7 @@ MGA_HOT uint32_t *radeon_cp_reserve(int n)
     return (uint32_t *)&ring[wptr];
 }
 
-MGA_HOT void radeon_cp_advance(int n)
+MGA_HOT MGA_NOINLINE void radeon_cp_advance(int n)
 {
     wptr = (wptr + (uint32_t)n) & ring_mask;
     if (((wptr - wptr_given) & ring_mask) >= COMMIT_DW)
@@ -934,7 +942,7 @@ MGA_HOT void radeon_cp_reg(uint32_t reg, uint32_t v)
 
 /* A drawing-engine register: a packet while the command processor runs, else the register itself with room in
  * the FIFO first. */
-MGA_HOT void radeon_out(uint32_t reg, uint32_t v)
+MGA_HOT MGA_NOINLINE void radeon_out(uint32_t reg, uint32_t v)
 {
     if (running) {
         radeon_cp_reg(reg, v);
@@ -949,6 +957,45 @@ MGA_HOT void radeon_out(uint32_t reg, uint32_t v)
             }
     }
     radeon_wr(reg, v);
+}
+
+/* The R300 family's upload ports, fed after their index registers (r300tri.c's writes of them come here): the GA's
+ * GA_US_VECTOR_DATA (the R500's fragment program, 6 dwords an instruction, and its constants, 4 dwords) and the VAP's
+ * PVS_UPLOAD_DATA (vertex program instructions and constants, 4 dwords each). Each port's unit goes to the ring whole:
+ * room for all of it reserved at its first dword, each dword written there as its own type-0 packet (as before), and
+ * the write index moved past them only at its last, so the chip is never given part of one (cp.c's rule, for
+ * operations as for packets). One packet a dword, a unit could reach the chip in part (a commit once 256 dwords waited,
+ * or a wait for room), and a program frozen there (GLOS's late take) or killed left the port waiting for the rest, the
+ * engine stuck: GA_BUSY, RBBM_STATUS 94000140 on athlon64's X1650 Pro with TEXCUBE frozen mid-frame (2026-12-19). Any
+ * other register as radeon_out; the ring stopped, everything as radeon_out (register writes). Cold: state uploads, not
+ * the drawing paths' writes. Its one word of state, initialised so it sits in .data's room (no .bss moved): the open
+ * port's data register (bits 8 up; all ones: none), its unit in dwords (4-7), the dwords of it written (0-3). The
+ * ring stuck at a unit's start (no room in half a second): the port forgotten, the unit's dwords then dropped one by
+ * one as every write to a stuck ring is. */
+static uint32_t unit_state = 0xFFFFFFFFu;
+
+MGA_COLD CP_SMALL void radeon_out_unit(uint32_t reg, uint32_t v)
+{
+    const uint32_t st = unit_state, n = st & 15u, len = st >> 4 & 15u;
+    if (running && reg == st >> 8) {
+        if (!n && !radeon_cp_reserve(2 * (int)len)) {
+            unit_state = 0xFFFFFFFFu;           /* (the ring stuck: the rest dropped as every write now is) */
+            return;
+        }
+        ring[wptr + 2u * n] = RADEON_CP_PACKET0(reg, 0), ring[wptr + 2u * n + 1u] = v;
+        if (n + 1u < len) {
+            unit_state = st + 1u;
+            return;
+        }
+        unit_state = st & ~15u;
+        radeon_cp_advance(2 * (int)len);
+        return;
+    }
+    if (reg == R500_GA_US_VECTOR_INDEX)
+        unit_state = (uint32_t)R500_GA_US_VECTOR_DATA << 8 | ((v & R500_GA_US_VECTOR_INDEX_TYPE_CONST) ? 4u : 6u) << 4;
+    else if (reg == R300_VAP_PVS_VECTOR_INDX_REG)
+        unit_state = (uint32_t)R300_VAP_PVS_UPLOAD_DATA << 8 | 4u << 4;
+    radeon_out(reg, v);
 }
 
 /* The caches purged and the engines waited for in the stream (the DRM's radeon_do_cp_idle) */

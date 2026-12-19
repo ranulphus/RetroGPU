@@ -395,3 +395,14 @@ a kill there left the command processor inside the packet for good. Each packet 
 (`radeon_cp_out_parts`), the hot layout unchanged; every other writer already wrote whole packets. The audit, the
 rule, the layout and the host test (`test_cppacket`): docs/radeon.md, "Whole packets". On silicon: the kit
 /srv/bulk/glwin-games/w2fix2 (with a full-screen GLQuake A/B, `ab/`), waiting for GLOS's next diagnostics build.
+
+### 7.6 Whole units at the upload ports (after the w2fix2 kit's extra switch 7a, 2026-12-19)
+
+On GLOS w2 31ec3865 with w2fix2, switches 7a, 7b and 8 passed; an extra 7a stuck the X1650 again (a late take,
+TEXCUBE frozen mid-frame: `RBBM_STATUS` 10000140 as GLOS's wait began, 94000140 after ten drains). With packets whole,
+the cause was r300tri.c feeding the GA's and the VAP's upload ports (the R500's fragment program and constants, the
+vertex programs and their constants) one packet a dword, so part of an instruction could reach the chip. Each unit now
+reaches the ring whole (`radeon_out_unit`); the R100's and R200's TCL ports already went whole. The hot layout and
+every program's `.data` stay as in w2fix2. docs/radeon.md, "Whole units at the upload ports". On silicon: the kit
+/srv/bulk/glwin-games/w2fix3 (with the full-screen GLQuake A/B, `ab/`).
+

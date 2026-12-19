@@ -100,16 +100,20 @@ static RG_COLD int bytes_of(int bpp) { return bpp == 32 ? 4 : 2; }
 #define LIST_ROOM 64u                   /* PCI functions taken from GLOS's list (athlon64 has 30) */
 
 /* The chips the layer drives (radeon.h's list, chip.c's table), their names in the table itself: a table in the cold
-   data and a loop, not a chain of tests (GCC made it a switch whose jump table went into DJGPP's .text) */
+   data and a loop, not a chain of tests (GCC made it a switch whose jump table went into DJGPP's .text). The flags in
+   16 bits (every RADEON_* chip flag is below 1 << 16: checked here), 44 bytes an entry */
 static const struct {
     uint16_t id;
-    unsigned flags;
+    uint16_t flags;
     char name[40];
 } chips_[] MGA_COLD_DATA = {
 #define CHIP_ENTRY(i, f, n) { i, f, n },
     RADEON_CHIP_LIST(CHIP_ENTRY)
 #undef CHIP_ENTRY
 };
+#define CHIP_FLAGS_FIT(i, f, n) && (f) <= 0xFFFFu
+typedef char chip_flags_fit[(1 RADEON_CHIP_LIST(CHIP_FLAGS_FIT)) ? 1 : -1];
+#undef CHIP_FLAGS_FIT
 
 /* A chip the layer drives, by its ID: its name and flags; NULL for another ID */
 static RG_COLD const char *chip_by_id(unsigned id, unsigned *flags)

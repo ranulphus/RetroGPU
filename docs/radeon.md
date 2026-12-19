@@ -2172,3 +2172,62 @@ landing in the unfrozen runs. The upload as it was, in the same sweeps: 1,590 of
 ways on its own (the commit after the head, the data's wait for room); 1fc63b9's engine2d.c fails the test.
 `radeon_cp_out_parts` with the ring stuck, or asked for more than half the ring, writes nothing.
 
+
+### Whole units at the upload ports (after the w2fix2 kit's extra switch 7a, 2026-12-19)
+
+On GLOS w2 31ec3865 with the w2fix2 kit, switches 7a, 7b and 8 passed; an extra 7a stuck the X1650 again
+(`DGL_STATS=1`, a late take, `ends=0`): `RBBM_STATUS` 10000140 (idle) as GLOS's wait began, then 94000140 after ten
+drains, TEXCUBE frozen mid-frame. With every packet whole, the cause was an operation over several packets.
+r300tri.c fed the chip's upload ports one type-0 packet a dword:
+
+- the R500's GA: GA_US_VECTOR_INDEX, then GA_US_VECTOR_DATA: the fragment program (`us_program`: 6 dwords an
+  instruction), the environment colours (`r300_env_color`) and the program's constants (`r300_fprog_consts`): 4 a
+  constant;
+- the VAP (the whole R300 family): VAP_PVS_VECTOR_INDX_REG, then PVS_UPLOAD_DATA: the layouts' pass-through programs
+  (`r300_layout_vec`, `r300_tri0_state`), the transform's programs (`r300_tcl_load`) and constants (`r300_tcl_const`):
+  4 dwords each.
+
+A commit (256 dwords waiting) or a wait for room between two of a unit's packets, then a take or a kill, left the port
+holding part of an instruction for good: `GA_BUSY`. TEXCUBE changes its fragment program and constants between objects
+at about 1,300 frames a second; GLQuake idles between frames.
+
+The R100's and R200's TCL ports (SE_TCL_VECTOR and SCALAR, index then data: tcl.c, r200tcl.c) already went whole: the
+index by one packet, the data in ONE_REG_WR table packets of at most 64 floats, whole vectors (every caller sends
+multiples of 4). No other index-and-data port goes through the ring. The operations of several packets in the list
+above (`radeon_mono`'s host data with the ring running, `r300_tri0_draw` and `DGL_R300_IMMD=0`'s SE_PORT_DATA0,
+`DGL_TEST_STICK`) are as they were: none in a game's path.
+
+**The change**: r300tri.c's writes of the two ports and their index registers go to `radeon_out_unit` (cp.c, cold), by
+two macros, `pout` and `poutf` (the same calls, another callee). It takes the unit from the index register's write (the
+GA's 6 or 4 by the index's type bit, the VAP's 4), reserves room for the whole unit at its first dword, writes each dword
+in place as its own type-0 packet (the stream the chip sees is the one before), and moves the write index past the unit
+only at its last (`radeon_cp_advance`). With the ring stuck at a unit's start it forgets the port, and the unit's
+dwords go the way of every write to a stuck ring (dropped). Any other register goes as `radeon_out`, and with the ring
+stopped everything does. Its state is one word in cp.o's `.data`, in room the section already had. `radeon_cp_reserve`,
+`radeon_cp_advance` and `radeon_out` are marked `MGA_NOINLINE`, so the cold code calls them rather than copying them
+(their code unchanged, byte for byte), and the two cold functions this branch added to cp.c (`radeon_out_unit`,
+`radeon_cp_out_parts`) are compiled for size (`cold`; nothing in cp.c calls them, so no caller's code changes).
+
+**Layout** (DJGPP, against b6975a2's objects, the w2fix2 kit's build):
+- cp.o: `.text`, `.text.hot` and `.data` byte for byte the same, but for the new word in `.data`'s room after
+  `purge_at` (which stays at 0); `.bss` the same; the cold code 160 bytes longer.
+- r300tri.o: `.text` the same size, every instruction from 0x280 on the same; `us_program`, `tri0_target` and `zb_emit`
+  in another order within the first 0x280 bytes (the compiler's order once `us_program`'s callee changed). The X1650's
+  GLQuake A/B covers it.
+- radeon_glwin.o (all cold): its chip table's flags in 16 bits (44 bytes an entry, every RADEON_* chip flag below
+  1 << 16, checked at compile time): its cold data 208 bytes shorter, its code and behaviour the same.
+- Every other object the same. So the cold code and data together are 48 bytes shorter than b6975a2's, which keeps
+  every program's `.data` and `.bss` where the w2fix2 kit had them (QDOSDGL's code ended 8 bytes below a 512-byte
+  boundary; TEXCUBE's 88 above one).
+
+**Tests** (host): `test_cppacket`'s model now also follows the ports, from every type-0 packet's registers (the
+GA's unit by its index's type, the VAP's 4, the R100's and R200's TCL vectors 4), a write index that leaves one inside a
+unit counted as a cut. With r300tri.c, r500fp.c, tcl.c and r200tcl.c linked, each at 149 placements (141 against the
+commit, 8 rings nearly full: room's wait mid-work, the ring's end padded), frozen at every register access: TEXCUBE's
+churn on the R500 (an object at a time: a lightmap, the layout's program, the fixed function's fragment program, the
+environment colour, the fragment constants, a vertex program and its constants, a triangle) 7,004 freezes, on the
+RV350 6,669, the TCL's constants on the R100 and the R200 1,141 each: no torn packet, no cut unit. The ports fed one
+packet a dword (the same streams by `radeon_out`, as before): 1,577 of 4,064 freezes cut; b6975a2's r300tri.c fails the
+test (the R500's churn 2,620 cut, the RV350's 1,822). gl's `test_r500fp` (its model of the R500's GA) takes the new
+call as its register writes.
+

@@ -422,6 +422,9 @@ int  radeon_cp_running(void);
 void radeon_cp_out(const uint32_t *d, int n);
 /* (one packet whose head and data lie apart, nh + nd dwords: written whole, then given to the ring) */
 void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd);
+/* (a register write as radeon_out, the R300 family's upload ports, GA_US_VECTOR_DATA and PVS_UPLOAD_DATA after their
+ * index registers, given to the chip a whole instruction or constant at a time) */
+void radeon_out_unit(uint32_t reg, uint32_t v);
 uint32_t radeon_cp_word(uint32_t at);       /* the ring's word at a position, for a stuck engine's dump */
 void radeon_cp_reg(uint32_t reg, uint32_t v);
 uint32_t *radeon_cp_reserve(int n);     /* n contiguous dwords at the write index to fill (NULL: not running) */
