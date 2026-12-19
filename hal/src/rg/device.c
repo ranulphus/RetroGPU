@@ -93,22 +93,34 @@ const rg_device *rg_choose(const char *want) { return rg_choose_from(devices, ND
    names are (in getenv's place, with its argument: that function's code kept its size) */
 RG_COLD const char *rg_device_env(const char *var) { return rg_device_alias(getenv(var)); }
 
+/* (W2) A device offered for a GLOS window: its window hooks' window_dev where it has one (the Radeon's), else its own
+   table, if that one's window_ok says so; else NULL. Cold: it runs once a window is asked for (rg_window_device keeps
+   its size and place). */
+static RG_COLD const rg_device *window_offer(const rg_device *d)
+{
+    if (d->win && d->win->window_dev)
+        d = d->win->window_dev;
+    return d->window_ok && d->window_ok() ? d : NULL;
+}
+
 /* The device GLOS can give a window to (its window_ok), or NULL: the one
    DGL_DEVICE names if it can (DGL_DEVICE=mem: the software renderer's window
    on a desktop the Matrox device could draw in too), else the first that can
    (the Matrox device on a Matrox card's 16-bit desktop; the memory device,
-   the software renderer, on any other: gl/docs/backends.md B3). */
+   the software renderer, on any other: gl/docs/backends.md B3); a device's
+   window table of its own where it has one (the Radeon's: window_offer). */
 const rg_device *rg_window_device(void)
 {
     const char *want = rg_device_env("DGL_DEVICE");
+    const rg_device *d;
     int i;
     if (want && *want)
         for (i = 0; i < NDEV; i++)
-            if (!strcmp(devices[i]->name, want) && devices[i]->window_ok && devices[i]->window_ok())
-                return devices[i];
+            if (!strcmp(devices[i]->name, want) && (d = window_offer(devices[i])) != NULL)
+                return d;
     for (i = 0; i < NDEV; i++)
-        if (devices[i]->window_ok && devices[i]->window_ok())
-            return devices[i];
+        if ((d = window_offer(devices[i])) != NULL)
+            return d;
     return NULL;
 }
 

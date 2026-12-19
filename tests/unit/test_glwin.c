@@ -276,7 +276,7 @@ static int d_present_copy(const rg_surface *src, const rg_screen *dst, int x, in
     return r ? r : D.copy_ret;
 }
 static int d_present_fence(void) { note("FENCE"); return 0; }
-static const rg_win_hooks d_win = { d_resync, d_present_copy, d_present_fence };
+static const rg_win_hooks d_win = { d_resync, d_present_copy, d_present_fence, NULL };
 
 static int d_surface(int which, rg_surface *s)
 {

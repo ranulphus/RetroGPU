@@ -3120,13 +3120,26 @@ static void install(void)
  * the chip: the ring stopped as at a close (no recovery, no card-dead marker), then everything sent again by register
  * writes for the rest of the run: every texture's copy made again at its next use (uploads went through the ring), the
  * 3D state from r300_3d_init on (install), the engine's own transform off (it needs the ring). Not restarted: whoever
- * turned it off wanted it off (a settle, AGP put back), and the register path asks nothing of the bus. */
+ * turned it off wanted it off (a settle, AGP put back), and the register path asks nothing of the bus.
+ * In a GLOS window (the windowed-GL plan's W2, RetroGPU's docs/glwin-w2.md) the engine is the program's for its claim,
+ * and GLOS stops the ring only when it takes the engine for a session, a mode set or a machine, then gives it back:
+ * the ring is made new. Either the window's lock found it so first (rg_radeon_win_device's resync: radeon_cp_renewed
+ * with the flags, the new ring running) or cp.c's waits did (the program touched the card before its next look:
+ * rg_radeon_glwin_renew makes it new here). The state and textures go again as above, through the new ring, the
+ * engine's transform kept. */
 static DGL_COLD void cp_lost_resync(void)
 {
-    int i, n = dgl_texture_count(), dropped = 0;
+    int i, n = dgl_texture_count(), dropped = 0, renewed = radeon_cp_renewed;
     dgl_texture *t;
-    radeon_cp_lost_stop();                      /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
-    tnl_on = 0;
+    if (renewed) {                              /* (made new by the window's resync: kept) */
+        radeon_cp_renewed = 0;
+        radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    } else {
+        radeon_cp_lost_stop();                  /* (radeon_cp_lost, _stuck and radeon_stalled cleared) */
+        renewed = rg_lock.on && rg_radeon_glwin_renew() == 0;      /* (a GLOS window's: a new ring) */
+    }
+    if (!renewed)
+        tnl_on = 0;
     nbatch = 0;
     for (i = 0; i < n; i++)
         if ((t = dgl_texture_nth(i)) && t->be) {
@@ -3134,8 +3147,12 @@ static DGL_COLD void cp_lost_resync(void)
             dropped++;
         }
     install();
-    DGL_WARN("DGL-WARN r300: the ring lost (turned off under DOS-GL, the engine idle): register writes for the rest of "
-             "the run, the state and %d textures sent again", dropped);
+    if (renewed)
+        DGL_WARN(MGA_COLD_STR("DGL-WARN r300: the ring made new in a GLOS window (the GPU lock came back): the state "
+                              "and %d textures sent again"), dropped);
+    else
+        DGL_WARN("DGL-WARN r300: the ring lost (turned off under DOS-GL, the engine idle): register writes for the "
+                 "rest of the run, the state and %d textures sent again", dropped);
 }
 
 /* (D10b) A framebuffer object's surface filled in the clip c: by the 2D engine where its pitch is a whole number of

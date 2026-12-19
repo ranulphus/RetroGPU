@@ -50,4 +50,11 @@ uint32_t rg_radeon_pitch_bytes(uint32_t width, uint32_t bpp);
  * targets so refused. 0 and 0 when the caller keeps to the rule (GLOS's rgdesk, with the module's limits, does). */
 void rg_radeon_attach_skips(uint32_t *calls, uint32_t *targets);
 
+/* radeon_glwin.c (the windowed-GL plan's W2, docs/glwin-w2.md): the Radeon's GLOS window, its table rg/device.h's
+ * rg_radeon_win_device. rg_radeon_glwin_renew: for a drawing layer that found its ring lost in a window (cp.c's waits:
+ * radeon_cp_lost without radeon_cp_renewed) after radeon_cp_lost_stop: the lock taken, the 2D engine set up again and
+ * a new ring, the four flags cleared; 0 with the ring running (the layer sends its state and textures again and keeps
+ * it), -1 (no window, or no ring: register writes). */
+int rg_radeon_glwin_renew(void);
+
 #endif

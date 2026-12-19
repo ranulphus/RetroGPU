@@ -9,10 +9,12 @@
  * - Pre-flight (the device's window_ok, before a size is known): VERSION lists DRAW 12 and 13 and sets
  *   GLOS_MACHINE_GPUWIN (never the minor version: GLOS 2.28's definitions came before its calls); CORE_INIT;
  *   DRAW_GPU asking for the present path (gpuwin 1 in the request) answers gpuwin 1; the screen is 565 or x888; the
- *   device takes the chip DRAW_GPU describes. DRAW_GPU's `engine` (W1b, GLOS's next minor; asked at its size, an older
- *   GLOS leaves it 0): GLOS_GPU_ENGINE_OWNED when GLOS leaves the engine the program's between its safe points (its
- *   desktop drawn by the CPU meanwhile), so the device may run its rings and set-up engines in the window as full
- *   screen, drained before each BEGIN (the Matrox: the WARP and its DMA ring); else the W1 window, set up by the CPU.
+ *   device takes the chip DRAW_GPU describes (a device's refusal of the chip, the Matrox's of a Radeon, is that
+ *   device's alone: another device asking starts the pre-flight again, W2). DRAW_GPU's `engine` (W1b, GLOS's next
+ *   minor; asked at its size, an older GLOS leaves it 0): GLOS_GPU_ENGINE_OWNED when GLOS leaves the engine the
+ *   program's between its safe points (its desktop drawn by the CPU meanwhile), so the device may run its rings and
+ *   set-up engines in the window as full screen, drained before each BEGIN (the Matrox: the WARP and its DMA ring; the
+ *   Radeon: its CP ring, W2); else the W1 window, set up by the CPU.
  *   The answer is kept for the open, so a "no" is known before DOS-GL picks the window's device (rg_window_device):
  *   the software window then (the memory device's), or the Matrox's compositor window. A "no" after DRAW_GPU said yes
  *   (or at the open) gives the card back (DRAW_GPU_UNLOCK with GLOS_GPU_RELEASE).
@@ -61,6 +63,9 @@ typedef struct {
     volatile uint8_t *base;             /* the program's blocks, each at its offset in the card's memory from here */
     int owned;                          /* (W1b) DRAW_GPU's engine OWNED: the engine the program's between its safe
                                            points (its rings and set-up engines may run in the window) */
+    rg_screen scr;                      /* (W2) the screen as DRAW_GPU describes it (base NULL), for a device whose 2D
+                                           copy has rules for it (the Radeon's pitch): refused at the pre-flight, the
+                                           software window is DOS-GL's choice, not a failed open */
 } rg_glwin_gpu;
 
 /* The buffers a device wants at a size and depth. */

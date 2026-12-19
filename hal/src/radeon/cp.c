@@ -429,6 +429,7 @@ static void stop_now(void)
  * draw wrong or hang the 3D engine) and radeon_cp_lost, radeon_cp_stuck and radeon_stalled set for the drawing layer,
  * whose next check of those calls radeon_cp_lost_stop and sends its state and textures again by register writes. */
 int radeon_cp_lost MGA_COLD_BSS;
+int radeon_cp_renewed MGA_COLD_BSS;     /* (radeon.h: a GLOS window's ring made new; radeon_glwin.c sets it) */
 static int lost_said MGA_COLD_BSS, lost_busy MGA_COLD_BSS;
 
 static MGA_COLD int cp_lost(void)

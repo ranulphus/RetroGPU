@@ -86,11 +86,16 @@ union gpu_ask {                         /* (the request and its answer, the engi
 #endif
 _Static_assert(GLOS_GPU_RELEASE == 1, "GLOS_GPU_RELEASE");
 
-/* The pre-flight's answer (pre_): 0 not asked; PRE_OK (g_ holds what DRAW_GPU gave); PRE_SOFT (why_); PRE_NOAPP */
+/* The pre-flight's answer (pre_): 0 not asked; PRE_OK (g_ holds what DRAW_GPU gave); PRE_SOFT (why_); PRE_NOAPP;
+   PRE_CHIP (why_): pre_dev_'s chip() refused DRAW_GPU's card, a refusal that device's alone (W2: the Matrox's opt-in
+   pre-flight on a Radeon's desktop, DGL_GLWIN=present set, mustn't cost the Radeon its window), so another device's
+   pre-flight starts again */
 #define PRE_OK    1
 #define PRE_SOFT  2
 #define PRE_NOAPP 3
+#define PRE_CHIP  4
 static int pre_;
+static const rg_glwin_dev *pre_dev_;
 
 static struct glw {
     const rg_glwin_dev *d;
@@ -353,10 +358,14 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
     char name[32];
     int r;
     if (pre_ == PRE_OK && g_) {
+        if (g_->d != d) {               /* (another device's present path: not this one's) */
+            rg_set_error(RG_COLD_STR("the present path is the %s device's"), g_->d->dev->name);
+            return RG_GLWIN_SOFT;
+        }
         *bpp = g_->bpp;
         return 0;
     }
-    if (pre_ == PRE_SOFT)
+    if (pre_ == PRE_SOFT || (pre_ == PRE_CHIP && pre_dev_ == d))
         return RG_GLWIN_SOFT;
     if (pre_ == PRE_NOAPP)
         return 1;
@@ -426,8 +435,13 @@ RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
         rg_set_error(RG_COLD_STR("near pointers unavailable"));
         return soft_release();
     }
-    if (d->chip(&gg, (int)scr.bpp) != 0)
-        return soft_release();          /* (the device's reason) */
+    gg.scr = scr;
+    if (d->chip(&gg, (int)scr.bpp) != 0) {
+        soft_release();                 /* (the device's reason) */
+        pre_ = PRE_CHIP;                /* (... and its alone) */
+        pre_dev_ = d;
+        return RG_GLWIN_SOFT;
+    }
     if (!(g_ = calloc(1, sizeof *g_))) {
         rg_set_error(RG_COLD_STR("no memory"));
         return soft_release();

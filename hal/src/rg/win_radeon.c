@@ -1,6 +1,7 @@
 /* win_radeon.c - the Radeon device's hooks (R100 to R500) for a GLOS window the program presents itself
- * (rg/device.h's rg_win_hooks; the windowed DOS-GL plan, W0: written, not yet called on a card; W2 on athlon64's X1650,
- * W4 on the T42's M7). A file of its own (rg/radeon.c's functions keep their order); cold, after all other code. */
+ * (rg/device.h's rg_win_hooks; the windowed DOS-GL plan, W0; W2 on athlon64's X1650 and t42pro's RV350 through
+ * radeon_glwin.c, docs/glwin-w2.md; W4 on the T42's M7). A file of its own (rg/radeon.c's functions keep their
+ * order); cold, after all other code. */
 #include "rg/device.h"
 #include "rg/radeon_dev.h"
 #include "radeon/radeon.h"
@@ -74,4 +75,6 @@ const rg_win_hooks rg_radeon_win MGA_COLD_DATA = {
     .resync = win_resync,
     .present_copy = win_present_copy,
     .present_fence = win_present_fence,
+    .window_dev = &rg_radeon_win_device,        /* (W2: the window's own table, radeon_glwin.c; its resync the owned
+                                                   one, radeon_glwin.c's renew, this file's resync W0's) */
 };
