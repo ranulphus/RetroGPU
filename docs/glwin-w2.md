@@ -314,3 +314,36 @@ at 16 bits.
   `DGL_STATS=1` (the present's times and the ring waits); conformance in a window at 16 and 32 bits again (the pairs'
   frames exact). If the pairs don't move the copies' time, the next suspect is where GLOS lends the blocks (top-down
   from 32 MB): full screen with `DGL_RADEON_VRAM=28-128` puts its buffers there.
+
+### 7.3 GLOS's take, made cooperative and without the copy (agreed with GLOS, 2026-12-19)
+
+A take that stopped a live ring left the RV530's GA stuck past any reset, twice on athlon64. GLOS now waits up to 1 s
+for `quiet` before it takes, and copies none of the claimant's blocks: after `lost`, the blocks keep their offsets but
+their contents are undefined.
+
+- **`quiet`, audited.** The Radeon window sets it only with the ring fetched to the last dword given and the engine
+  idle: at the swap's end, after the present's fence, checked (`quiet_if_idle`). The read-back (`w_read`) no longer sets
+  it: a take there would leave the blocks undefined. Three places can still leave `quiet` at 1 with ring work in
+  flight, and none of them can be fixed in cold code:
+  - after the swap, the r300 back end's drawing of the next frame goes into the ring without looking at the lock (the
+    plan's "Rejected" choice: no `DGL_GPU_ENTER` in its hot code), so `quiet` stays 1 until the next look (the next
+    swap's drain, or a device entry);
+  - `glTexImage2D` and `glTexSubImage2D` set `quiet` at their start (`texture.c`) in the middle of a frame;
+  - `context.c`'s `opened` sets it right after `install` has queued the 3D state.
+
+  So `quiet` is a hint, not a promise. The safety net is the settle's own test: `rg/settle.c`'s Radeon idle test now
+  also requires, with the CP on, the ring fetched to its write index (RPTR = WPTR within the ring's size from
+  RB_BUFSZ). Before, an engine idle between packets with dwords still in the ring counted as idle, and the CP was
+  stopped with work given: a live ring stopped. GLOS unmaps the registers before the settle, so the program can't extend
+  the ring while the settle waits for it (100 ms, then the family's reset). `rg_engine_drain` uses the same test.
+- **No copy:** a renew no longer presents the old front. The swap after it presents nothing; the frame drawn across the
+  take is dropped and the next one presented. `rg_radeon_glwin_blocks_lost` says once that a renew happened, and the r300
+  back end's `cp_lost_resync` then gives up the levels a framebuffer object drew and its renderbuffers' drawing, without
+  reading them back: GL's own copies stand. It says so in a DGL-WARN line once a run ("render-to-texture results lost at
+  a GLOS session switch"). The depth and back buffers need nothing: the take comes at a quiet point, between frames.
+- **Host tests:**
+  - `test_radeon_glwin`: a take with the blocks scribbled, no present after the renew, the next frame presented,
+    `quiet` left 0 with the engine busy, no `quiet` during a read-back, and the blocks-lost answer once.
+  - `test_vramres`: the settle with dwords left in the ring waits for the fetch, then stops the CP; the old settle.c
+    fails that case.
+  - The back end's drop itself is reviewed, not host-tested: no host test links the r300 back end.

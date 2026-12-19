@@ -34,13 +34,15 @@
  *   the BIOS left it (cp.c's aic_range_above, asked here first: its fallback, mc_make_room, moves MC_FB_LOCATION with
  *   the display stopped, under GLOS's desktop); else register writes;
  * - the swap: the finished buffer presented (glwin.c: the drain, BEGIN, win_radeon.c's 2D copies into the screen, the
- *   fence, END), the buffers exchanged, quiet. No CRTC, flip or retrace;
+ *   fence, END), the buffers exchanged, quiet only with the ring empty and the engine idle (GLOS's take waits for it).
+ *   No CRTC, flip or retrace;
  * - the lock moving (`lost`: GLOS took the engine for a session, a mode set, a machine, and settled it: the ring
  *   drained or reset, its command processor stopped either way): the old ring stopped (cplost's test first: no
  *   recovery for a ring GLOS quieted), MC_FB_LOCATION read again, the 2D engine set up, a new ring; the drawing layer
  *   told by cplost's flags with radeon_cp_renewed ("the ring is new: keep it"), its next check sending its 3D state and
- *   textures again; the next swap presents the front again (the frame drawn across the take never reached the chip
- *   whole);
+ *   textures again (texture levels the card drew, a framebuffer object's, given up: GLOS's take copies none of the
+ *   blocks, so their contents are undefined from it); the next swap presents nothing (the frame drawn across the take
+ *   is dropped, the next one shown);
  * - the close: the ring stopped (its GART's registers as found, its DOS memory freed) while the lock is the program's,
  *   then glwin.c's close (the blocks, the window, the lock). No text mode.
  * The lock is looked at (RG_GPU_ENTER) by every entry of this table that touches the engine, and by DOS-GL's drain and
@@ -77,7 +79,10 @@ static struct {
     int presenting;                     /* a window open */
     int said;                           /* the software window's DGL-WARN line given */
     int ring;                           /* the window's ring wanted (the attach's rule) */
-    int skip;                           /* a renew since the last present: the next swap presents the front again */
+    int skip;                           /* a renew since the last swap: the next swap presents nothing (GLOS's take
+                                           copies no block: their contents undefined from the take) */
+    unsigned skipped;                   /* swaps that presented nothing for it */
+    int lost;                           /* a renew since rg_radeon_glwin_blocks_lost last said so */
     unsigned renews;
     uint32_t timeouts;
     rg_open hooks;
@@ -468,6 +473,7 @@ static RG_COLD void renew(void)
     }
     w.renews++;
     w.skip = 1;
+    w.lost = 1;
     if (radeon_dead)
         return;
     radeon.fb_location = fb_location();
@@ -490,6 +496,13 @@ RG_COLD int rg_radeon_glwin_renew(void)
     radeon_cp_renewed = 0;
     radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;      /* (the caller sends its state and textures again) */
     return radeon_cp_running() ? 0 : -1;
+}
+
+RG_COLD int rg_radeon_glwin_blocks_lost(void)
+{
+    const int r = w.presenting && w.lost;
+    w.lost = 0;
+    return r;
 }
 
 static const rg_glwin_dev radeon_glwin MGA_COLD_DATA = {
@@ -579,9 +592,9 @@ static RG_COLD void w_close(void)
     if (st.active) {
         /* (said always, once: the CPU's waits for the chip inside the frames, the room in the ring and the vertex
            area's fences, beside glwin.c's present times; under GLOS's 160-character split) */
-        RG_ERR(RG_COLD_STR("DGL-RADEON window: ring waits %lu for %lu ms, %u renews, %lu sync timeouts"),
-               (unsigned long)radeon_cp_waits, (unsigned long)(radeon_cp_wait_us / 1000u), w.renews,
-               (unsigned long)w.timeouts);
+        RG_ERR(RG_COLD_STR("DGL-RADEON window: ring waits %lu for %lu ms, %u renews (%u frames dropped), %lu sync "
+                           "timeouts"), (unsigned long)radeon_cp_waits, (unsigned long)(radeon_cp_wait_us / 1000u),
+               w.renews, w.skipped, (unsigned long)w.timeouts);
         if (rg_lock.on && *rg_lock.held && *rg_lock.lost == rg_lock.seen) {
             RG_GPU_ENTER();
             radeon_cp_stop();                   /* (drained, the GART's registers as found, the DOS memory freed) */
@@ -605,8 +618,21 @@ static RG_COLD int w_surface(int which, rg_surface *s)
     return 0;
 }
 
-/* The finished buffer presented (the back one; single-buffered the front), then the two exchanged, then quiet. After a
-   renew the front again (the last whole frame), the buffers kept. */
+/* Quiet (GLOS's share->quiet: GLOS may take the engine without waiting) only with the ring fetched to its last dword
+   given, nothing given that wasn't (wptr is what the chip was told), and the engine idle; else left 0, and GLOS's
+   cooperative take waits (W2, 2026-12-19: a take that stopped a live ring left the RV530's GA stuck past any reset). */
+static RG_COLD void quiet_if_idle(void)
+{
+    const int empty = radeon_cp_running() ? (radeon_rd(RADEON_CP_RB_RPTR) & (RING_BYTES / 4u - 1u)) == radeon_cp_wptr()
+                                          : 1;
+    if (empty && radeon_idle())
+        RG_GPU_QUIET();
+}
+
+/* The finished buffer presented (the back one; single-buffered the front), then the two exchanged, then quiet (above).
+   After a renew nothing presented: GLOS's take copied none of the blocks (W2, agreed with GLOS 2026-12-19), so the
+   front's and the back's contents are undefined from the take; the frame drawn across it is dropped and the next one
+   presented, the buffers kept (the front shown again would be the undefined block). */
 static RG_COLD int w_swap(int vsync)
 {
     rg_surface s;
@@ -614,15 +640,20 @@ static RG_COLD int w_swap(int vsync)
     (void)vsync;
     if (!st.active)
         return 0;
-    RG_GPU_ENTER();                             /* (a renew here is this swap's: before the buffer is chosen) */
-    back = st.double_buffer && !w.skip;
-    w.skip = 0;
+    RG_GPU_ENTER();                             /* (a renew here is this swap's: before anything is presented) */
+    if (w.skip) {
+        w.skip = 0;
+        w.skipped++;
+        quiet_if_idle();
+        return RG_SWAP_TARGET;
+    }
+    back = st.double_buffer;
     if (w_surface(back ? RG_SURF_BACK : RG_SURF_FRONT, &s) != 0)
         return 0;
     rg_glwin_present(&s);
     if (back)
         st.front_is_a = !st.front_is_a;
-    RG_GPU_QUIET();                             /* (the program's own work until its next look) */
+    quiet_if_idle();                            /* (the present's fence: the copies done, the ring empty) */
     return RG_SWAP_TARGET;
 }
 
@@ -687,8 +718,8 @@ static RG_COLD int w_read(int front, int x, int y, int ww, int h, uint8_t *rgba,
     int i, j;
     if (!st.active)
         return -1;
-    (void)w_sync();
-    RG_GPU_QUIET();                             /* (the CPU's work from here) */
+    (void)w_sync();                             /* (not quiet while the CPU reads the blocks: a take now would leave
+                                                   them undefined, GLOS copying none) */
     fb = radeon.fb + rg_radeon_color_off(front);
     for (j = 0; j < h; j++, rgba += stride) {
         const int sy = y + j;
@@ -802,6 +833,7 @@ static RG_COLD int w_window_modes(rg_mode *out, int max) { (void)out, (void)max;
 static RG_COLD int w_open_glos(const rg_open *o, rg_opened *out) { (void)o, (void)out; return 1; }
 static RG_COLD void w_close(void) { }
 RG_COLD int rg_radeon_glwin_renew(void) { return -1; }
+RG_COLD int rg_radeon_glwin_blocks_lost(void) { return 0; }
 
 const rg_device rg_radeon_win_device MGA_COLD_DATA = {
     .name = name_,

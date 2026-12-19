@@ -470,6 +470,8 @@ static void glos_take(int quiet)
 {
     share.held = 0;
     share.lost++;
+    memset(view + (1u << 20), 0xA5, 5u << 20);  /* (no block copied out and back: their contents undefined, W2 2026-12-19;
+                                                   the GART's table, a range GLOS keeps, as it was) */
     if (quiet) {
         regs[RADEON_CP_CSQ_CNTL / 4] = RADEON_CSQ_PRIDIS_INDDIS;
         regs[RADEON_SCRATCH_UMSK / 4] = 0;
@@ -765,14 +767,18 @@ static void test_lost(void)
     const rg_device *d = open_x1650(640, 480, 16, 0);
     uint32_t front, back;
     unsigned locks;
+    int ends;
     if (!d)
         return;
     front = rg_radeon_color_off(1), back = rg_radeon_color_off(0);
-    (void)back;
-    /* GLOS took the engine for a session, quieted the CP (its settle) and gave it back: the next swap's look renews */
+    /* GLOS took the engine for a session at the program's quiet, quieted the CP (its settle) and gave it back, copying
+       none of the blocks (their contents undefined): the next swap's look renews, and that swap presents nothing */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);  /* (no take yet) */
     glos_take(1);
     frees = 0;
     locks = (unsigned)G.locks;
+    ends = G.ends;
+    share.quiet = 0;
     CLEAR();
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
     if (getenv("UNIT_VERBOSE"))
@@ -784,15 +790,35 @@ static void test_lost(void)
     CHECK_EQ(regs[RADEON_CP_CSQ_CNTL / 4], RADEON_CSQ_PRIBM_INDBM);
     CHECK_EQ(w.renews, 1u);
     CHECK(radeon_cp_renewed && radeon_cp_lost && radeon_stalled && !radeon_cp_stuck);
-    CHECK_EQ(G.end_front, front);               /* (the front again: the frame across the take never whole) */
+    CHECK_EQ(G.ends, ends);                     /* (no present: not the front, undefined since the take, nor the frame
+                                                   drawn across it) */
+    CHECK(strstr(ev, "BEGIN") == NULL && strstr(ev, "copyfrom") == NULL && strstr(ev, "END") == NULL);
+    CHECK_EQ(w.skipped, 1u);
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 1); /* (the drawing layer told, once: the r300 back end's cp_lost_resync gives
+                                                   up what only the card held, a framebuffer object's levels) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);
     CHECK_EQ(rg_radeon_color_off(1), front);    /* (the buffers kept) */
+    CHECK_EQ(share.quiet, 1u);                  /* (the new ring empty, the engine idle) */
     CHECK(strstr(ev, "setup 16 1280") != NULL);
     CHECK_EQ(bad_writes, 0);
     /* the drawing layer's answer (the r300 back end's cp_lost_resync): flags cleared, the ring kept */
     radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
     CLEAR();
-    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next swap: the back buffer again, the front after it) */
-    CHECK_EQ(G.end_front, rg_radeon_color_off(1));
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next swap: the frame drawn after the renew, the back buffer) */
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_radeon_color_off(1), back);     /* (exchanged) */
+    /* quiet only with the engine idle and the ring empty: a swap that leaves the engine busy leaves it 0 */
+    w.skip = 1;
+    busy = 1;
+    share.quiet = 0;
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(share.quiet, 0u);
+    busy = 0;
+    w.skip = 1;
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(share.quiet, 1u);
+    CHECK_EQ(w.skipped, 3u);
 
     /* the lock moved with the CP left running and idle (GLOS's turn without a settle): an ordinary stop */
     glos_take(0);
@@ -830,6 +856,7 @@ static void test_lost(void)
     CHECK(!rg_radeon.active);
     CHECK_EQ(bad_writes, 0);
     CHECK_EQ(rg_radeon_glwin_renew(), -1);      /* (no window) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);
 }
 
 static void test_enter(void)
@@ -864,7 +891,8 @@ static void test_enter(void)
     CLEAR();
     CHECK_EQ(d->read(1, 0, 0, 4, 4, px, 16), 0);
     CHECK(strncmp(ev, "LOCK sync", 9) == 0);
-    CHECK_EQ(*rg_lock.quiet, 1u);               /* (read back by the CPU: quiet) */
+    CHECK_EQ(*rg_lock.quiet, 0u);               /* (read back by the CPU, not quiet: a take now would leave the
+                                                   blocks undefined, GLOS copying none) */
     /* no full-screen open, no mode list but the window's, no cursor */
     CHECK_EQ(d->open(&(rg_open){ .width = 640, .height = 480 }, &(rg_opened){ 0 }), -1);
     CHECK(d->cursor_load == NULL && d->flip_poll == NULL && d->async_swap == NULL);

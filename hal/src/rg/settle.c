@@ -130,11 +130,19 @@ static int nv_settle(volatile uint32_t *r, int arch)
 /* ---- The Radeons (R100 to R500) --------------------------------------------------------------------------------- */
 
 static int radeon_room(uint32_t st) { return (st & RADEON_RBBM_FIFOCNT_MASK) >= 64; }
+/* radeon_idle's test, and with the command processor on its ring fetched to the write index (cp.c's idle wait's: the
+   engine reads idle between packets while dwords already given wait in the ring, and a ring stopped then is a live
+   one stopped: athlon64's X1650 Pro, whose GA a take stuck past any reset twice, 2026-12-19). The ring's size from
+   CP_RB_CNTL's RB_BUFSZ (2 << n dwords), the indices compared within it. */
 static int radeon_idle_regs(const volatile uint32_t *r, int arg)
 {
     const uint32_t st = R(RADEON_RBBM_STATUS);
     (void)arg;
-    return radeon_room(st) && !(st & RADEON_RBBM_ACTIVE);      /* (radeon_idle's) */
+    if (!radeon_room(st) || (st & RADEON_RBBM_ACTIVE))
+        return 0;
+    if (R(RADEON_CP_CSQ_CNTL) & RADEON_CSQ_MODE_MASK)
+        return ((R(RADEON_CP_RB_RPTR) ^ R(RADEON_CP_RB_WPTR)) & ((2u << (R(RADEON_CP_RB_CNTL) & 0x3Fu)) - 1u)) == 0;
+    return 1;
 }
 
 /* The command processor off and nothing written back to the host's memory (GLOS's radeon_quiet_regs; cp.c sets the
