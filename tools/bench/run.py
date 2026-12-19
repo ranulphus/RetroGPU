@@ -296,6 +296,9 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
     if drive_of(pc) != "C" or base_of(pc):
         # (the hx shim's frames and files: C:\OUT unless HX_OUT says otherwise; programs' own paths are theirs)
         run += ["SET HX_OUT=%s" % dos_dir(pc, "OUT")]
+        # (DOS-GL's frame captures too: DGL_SNAP without DGL_SNAPDIR wrote to the library's own default, the root's
+        # C:\OUT, outside p4cuda's C:\BENCH on 2026-12-18; a --set DGL_SNAPDIR after this still wins)
+        run += ["SET DGL_SNAPDIR=%s" % dos_dir(pc, "OUT")]
     if a.direct and not upload:
         # (a direct-mode program's COM1 lines never reach GLOS's log: they go to files, fetched with C:\OUT; on_drive
         # moves them with OUT)
