@@ -1897,14 +1897,17 @@ the hang (where in the ring the fetch stopped: a page boundary would point at th
 then the speed scene's packets alone; whether the 855PM's GTLB wants the table uncached rather than write-combining
 (FreeBSD maps it write-combining; Linux uncached).
 
-### Defaults (recommended)
+### Defaults
 
-- **AGP for the RV350 on the 855PM: the direct way, 1x, sideband**, which gains 9-46% on the CPU path and 20-130%
-  with the engine, pictures byte-exact. Recommended on by default for that pair only (bridge 8086:3340, an RV350
-  whose sideband enable reads back fixed: sideband because the card leaves no choice), after: GLOS's `agp_put_back`
-  quieting a Radeon (a machine switched away or killed mid-fetch, AGP off under it), a DOS-GL conformance run by AGP
-  (done 2026-12-18: every test and frame as by PCI, above), the merge tier, and the owner's word. Until then opt-in (`DGL_RADEON_AGP=direct
-  DGL_RADEON_AGP_SBA=1`). The GART way stays off (the hang above); other bridges keep the AIC's way.
+- **AGP for the RV350 on the 855PM: the direct way, 1x, sideband, ON BY DEFAULT for that pair alone** (the owner's
+  word, 2026-12-18), which gains 9-46% on the CPU path and 20-130% with the engine, pictures byte-exact (conformance
+  every test and frame as by PCI at 16 and 32 bits, above). The pair: the host bridge 8086:3340 (0:0.0's first word)
+  and a chip with RADEON_RV350; sideband because that card's enable reads back fixed on. rg/radeon.c's `agp_default`:
+  in plain DOS always; under GLOS only from API 2.39, the first sure to settle a Radeon before it takes a machine's
+  AGP back (GLOS's agpsettle and radeonhal, GLOS main f8346a28; 2.38 kernels can't be told apart, so an older GLOS
+  logs "agp not by default" and keeps the AIC's GART). `DGL_RADEON_AGP=0` turns it off; `=direct`/`=1` and
+  `DGL_RADEON_AGP_SBA` as before for any other pair. Any refusal falls back to the AIC's GART as before. The GART way
+  stays off (the hang above); other bridges keep the AIC's way.
 - **The RV350's engine stays off by default** (`DGL_TNL=1` to ask): with AGP it no longer loses much, but the CPU
   path still wins on this Pentium M 1.8 in four games of five and ties in the fifth.
 
