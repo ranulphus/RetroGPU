@@ -820,6 +820,9 @@ void r300_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const
     uint32_t *p;
     int i, w = 0;
     TR('V', n, addr[0], stride[0]);
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_probe_vbpntr(n, esize, stride, addr);
+#endif
     if (!(p = radeon_cp_reserve(1 + words)))
         return;
     p[w++] = RADEON_CP_PACKET3(0x2F00u, (uint32_t)(words - 1));
@@ -854,6 +857,9 @@ void r300_draw_vbuf(uint32_t prim, uint32_t count)
 {
     uint32_t *p;
     TR('B', prim, count, 0);
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_probe_draw(prim, count, count - 1u, count - 1u);
+#endif
     out(R300_VAP_VF_MAX_VTX_INDX, count - 1u);
     out(R300_VAP_VF_MIN_VTX_INDX, 0);
     if (!(p = radeon_cp_reserve(2)))
@@ -876,6 +882,15 @@ int r300_draw_indices(uint32_t prim, const int32_t *idx, int n, uint32_t vmax)
     if (n <= 0 || n > R300_INDX_MAX)
         return -1;
     TR('I', prim, (uint32_t)n, vmax);
+#if defined(RADEON_FREEZE_PROBE)
+    {
+        uint32_t top = 0;
+        for (i = 0; i < n; i++)
+            if ((uint32_t)idx[i] > top)
+                top = (uint32_t)idx[i];
+        radeon_probe_draw(prim, (uint32_t)n, vmax, top);
+    }
+#endif
     out(R300_VAP_VF_MAX_VTX_INDX, vmax);
     out(R300_VAP_VF_MIN_VTX_INDX, 0);
     if (!(p = radeon_cp_reserve(2 + dw)))

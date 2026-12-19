@@ -320,6 +320,9 @@ static int swap(int vsync)
 {
     uint32_t show;
     const int armed = async_armed;
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_cp_probe_frame();
+#endif
     async_armed = 0;
     if (!st.active || !st.double_buffer)
         return 0;

@@ -48,6 +48,12 @@ endif
 ifeq ($(REGCRC),1)
 DJ_CFLAGS += -DMGA_TRACE_MMIO=1 -DMGA_REGCRC=1
 endif
+# PROBE=1: the Radeon's freeze probe (hal/src/radeon/cp.c, docs/radeon.md "The freeze probe"): after every Kth write of
+# the ring's write index (DGL_RADEON_FREEZE=K), nothing written for 30 ms, then the engine looked at. A test build
+# only; building without PROBE=1 again returns to the normal library (build/prof_mode).
+ifeq ($(PROBE),1)
+DJ_CFLAGS += -DRADEON_FREEZE_PROBE=1
+endif
 
 # The shared HAL (PRD D15) goes into libGL.a so consumers link only -lGL. Its
 # objects are built here, under build/*/mgahal/ (the root's hal/ is only read).
@@ -157,7 +163,7 @@ build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
 build/prof_mode: FORCE
 	@mkdir -p $(dir $@)
-	@echo '$(PROF) $(REGCRC)' | cmp -s - $@ || echo '$(PROF) $(REGCRC)' > $@
+	@echo '$(PROF) $(REGCRC) $(PROBE)' | cmp -s - $@ || echo '$(PROF) $(REGCRC) $(PROBE)' > $@
 
 # Generated: stubs for the GL 1.1 functions not implemented, and the
 # dglGetProcAddress table (tools/gen_stubs.py; files rewritten only on change).

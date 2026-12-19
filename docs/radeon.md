@@ -2236,3 +2236,43 @@ packet a dword (the same streams by `radeon_out`, as before): 1,577 of 4,064 fre
 test (the R500's churn 2,620 cut, the RV350's 1,822). gl's `test_r500fp` (its model of the R500's GA) takes the new
 call as its register writes.
 
+
+## The freeze probe (a test build; 2026-12-19, branch `w2fix`)
+
+With w2fix3 on GLOS 474e33b5, TEXCUBE in a window (the engine's transform, ~1,100 frames a second) paused by GLOS at
+an arbitrary trap mid-frame left the X1650 at 94000140 54 ms later, the CP idle with `RPTR == WPTR`, nothing
+recovering it: every packet and upload unit whole, yet some given index still leaves the GA waiting. The probe looks
+for that moment on silicon.
+
+- **Build**: `make -C gl PROBE=1 lib examples` (gl/Makefile: `-DRADEON_FREEZE_PROBE=1`, folded into
+  `build/prof_mode` like `PROF=1`, so going back without it rebuilds the normal library); a program linked against
+  that library carries the probe. The normal build's objects are byte for byte the same with and without the probe's
+  source (every part of it under the flag; `radeon_cp_flush`'s definition is written `(radeon_cp_flush)` so the probe's
+  macro can't touch it).
+- **What it does** (cp.c): every `radeon_cp_flush()` goes through `radeon_cp_flush_at(__FILE__, __LINE__)`, so each
+  given index has its caller (room's wait, the 256-dword commit in `radeon_cp_out` or `radeon_cp_advance`, the purge
+  before a sync, the back end's swap or sync, ...). After every Kth given index (`DGL_RADEON_FREEZE=K`, 1 when unset,
+  0 off) nothing is written for 30 ms; then `RBBM_STATUS`, `CP_RB_RPTR` and `CP_CSQ_STAT` are read. Fetched to the
+  index and the engine still busy is a hit, said once a call site and frame (the frame counted at the device's swap,
+  full screen or windowed; at most 64 said): the status (`GA_BUSY` named), the caller, the 48 dwords before the index
+  (`DGL-RADEON freeze tail`), the last ten packets that start in them (`freeze packets`: type, register or opcode,
+  count; decoded from the last given index at least 48 back, every given index being a packet's end), the dwords
+  written and not given and a port's open unit, the GART's entries for the ring's page and the vertex area,
+  `PCIE_TX_GART_CNTL` and `PCIE_TX_GART_ERROR`, the GART's, the vertex area's and video memory's ranges, the frame
+  buffer's write-combining (`sys_wc_state`), and the last `3D_LOAD_VBPNTR`'s streams (each stream's address and the
+  last byte of its highest vertex, each said to fall in the ring, the vertex area, the GART's other entries, video
+  memory, or nowhere mapped) with the last draw's count, `VF_MAX_VTX_INDX` and largest index (r300tri.c's hooks,
+  under the flag). Then the program goes on; the next probe or flush to find the engine idle says how long after (or
+  that it was still busy a second on). Not fetched to the index after 30 ms is counted as still fetching. Totals and
+  each call site's hits at the ring's stop.
+- **The GART, read for the coordinator's question**: the R300 family's PCIe GART entries are the page's physical
+  address >> 8 | 0xC (readable, writable; bit 0, unsnooped, clear), so the chip's reads of the ring and the vertex
+  area in DOS memory are snooped; `PCIE_TX_GART_CNTL` is `EN | UNMAPPED_ACCESS_DISCARD` with `DISCARD_RD_ADDR` the
+  frame buffer's start, so a fetch outside the GART's range reads there instead (hence the streams' ranges in the
+  log). A CLFLUSH comparison of the tail would show nothing on write-back memory (the flush writes the line back), so
+  it isn't made.
+- **Tests** (host): `test_cpprobe`, cp.c built with the probe on a model whose engine waits after a marked write until
+  more is given (or for good): every Kth index probed (unset, 7, 0), nothing written in the 30 ms, a hit's lines (the
+  caller's file and line, `GA_BUSY`, the tail, the last packets with the waiting write last, the GART line, a stream
+  nowhere mapped, the draw), the engine idle after more is given and said, still busy a second on, once a site and
+  frame, still fetching counted, the totals and each site's hits; every line within GLOS's 256 bytes.

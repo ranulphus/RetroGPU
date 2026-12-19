@@ -661,6 +661,9 @@ static RG_COLD int w_swap(int vsync)
     rg_surface s;
     int back;
     (void)vsync;
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_cp_probe_frame();
+#endif
     if (!st.active)
         return 0;
     RG_GPU_ENTER();                             /* (a renew here is this swap's: before anything is presented) */

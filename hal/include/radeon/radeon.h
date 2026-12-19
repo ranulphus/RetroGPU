@@ -430,6 +430,14 @@ void radeon_cp_reg(uint32_t reg, uint32_t v);
 uint32_t *radeon_cp_reserve(int n);     /* n contiguous dwords at the write index to fill (NULL: not running) */
 void radeon_cp_advance(int n);          /* ... and given to the ring */
 void radeon_cp_flush(void);
+#if defined(RADEON_FREEZE_PROBE)
+/* (the freeze probe's build: every flush through the probe, its caller's file and line with it; cp.c) */
+void radeon_cp_flush_at(const char *file, int line);
+#define radeon_cp_flush() radeon_cp_flush_at(__FILE__, __LINE__)
+void radeon_cp_probe_frame(void);
+void radeon_probe_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const uint32_t addr[6]);
+void radeon_probe_draw(uint32_t prim, uint32_t count, uint32_t vmax, uint32_t maxidx);
+#endif
 int  radeon_cp_idle_wait(uint32_t timeout_us);
 int  radeon_cp_idle_poll(void);         /* (not waiting: the purge queued once, then 1 when fetched and idle) */
 void radeon_cp_stop(void);
