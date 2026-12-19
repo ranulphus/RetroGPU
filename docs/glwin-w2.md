@@ -385,3 +385,13 @@ Conformance in a window (bench_glwin.py, desktops 800x600x16 and 800x600x32): PA
 on the ring, none in the software window; 123 and 127 frames identical to full screen. No settle, watchdog, hang or
 stuck-card line all session. GLOS's take-in-END wasn't exercised: no takes were made (the coordinator's rule while
 GLOS fixes its race).
+
+### 7.5 Whole packets to the ring (after GLOS w2 4dc4e4a5's session switch 7a, 2026-12-19)
+
+Switch 7a (a late take) stuck the X1650 again: `take app=2 at=late`, ten drains run out, `RBBM_STATUS` 94000140, no
+reset clearing it. The ring's only writer that split a packet across calls was engine2d.c's host-data upload
+(`radeon_upload`: GLQuake's lightmaps through the stream since 12-18), whose head could reach the chip alone; a take or
+a kill there left the command processor inside the packet for good. Each packet now goes in one cold call
+(`radeon_cp_out_parts`), the hot layout unchanged; every other writer already wrote whole packets. The audit, the
+rule, the layout and the host test (`test_cppacket`): docs/radeon.md, "Whole packets". On silicon: the kit
+/srv/bulk/glwin-games/w2fix2 (with a full-screen GLQuake A/B, `ab/`), waiting for GLOS's next diagnostics build.

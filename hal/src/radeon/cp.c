@@ -60,6 +60,16 @@ static void cp_wc_drain(void);
 static void cp_wc_drain(void) { }
 #endif
 #define COMMIT_DW   256u                /* the write index given to the chip at least this often */
+/* Whole packets only (2026-12-19). The chip is given a write index only where a packet ends, and wptr is that mark: it
+ * moves past a packet only once all of it is in the ring (radeon_cp_advance after the caller has filled a reservation
+ * holding whole packets; radeon_cp_out after copying whole packets, no wait or register access inside the copy), so
+ * the flush, room's wait and the COMMIT_DW commit, which give the chip wptr, never stop inside a packet. Each writer
+ * reserves room for its whole packet before writing any of it: room's wait then holds no part of a packet (all it
+ * commits is whole), and the room it waits for (at most half the ring) always comes once the chip fetches what it was
+ * given. No caller splits a packet across calls: one written as two (engine2d.c's host-data upload until 2026-12-19)
+ * could go to the chip half written, and a program frozen there (GLOS's late take stops it at its next register
+ * access) or killed left the command processor waiting inside the packet for dwords that never came, RPTR == WPTR,
+ * the engine stuck through every reset (athlon64's X1650 Pro; docs/radeon.md, "Whole packets"). */
 
 static int running;
 static volatile uint32_t *ring;
@@ -852,6 +862,9 @@ static int room(int n)
     return room_wait(n);
 }
 
+/* n dwords of whole packets (one or more: never part of one, cp.c's rule above). (More than half the ring is cut to
+ * half, which would give the chip part of a packet: no caller comes near it, the largest being engine2d.c's R200
+ * colour expansion at 4,106 dwords against the 64 KB ring's 8,192; left so to keep the drawing paths' layout.) */
 void radeon_cp_out(const uint32_t *d, int n)
 {
     if (!running)
@@ -866,6 +879,23 @@ void radeon_cp_out(const uint32_t *d, int n)
     }
     if (((wptr - wptr_given) & ring_mask) >= COMMIT_DW)
         radeon_cp_flush();
+}
+
+/* One packet whose head (nh dwords) and data (nd) lie apart, written whole: room for all of it reserved first, then
+ * the head and the data, given to the ring only once all of it is in (engine2d.c's host-data upload, whose head and
+ * data went as two radeon_cp_out calls until 2026-12-19). Dropped whole when the ring can't take it (stuck). Cold:
+ * once a packet, out of the drawing paths' layout. */
+MGA_COLD void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd)
+{
+    uint32_t *p = radeon_cp_reserve(nh + nd);
+    int i;
+    if (!p)
+        return;
+    for (i = 0; i < nh; i++)
+        p[i] = head[i];
+    for (i = 0; i < nd; i++)
+        p[nh + i] = data[i];
+    radeon_cp_advance(nh + nd);
 }
 
 /* n contiguous dwords at the write index, for a caller to fill and then radeon_cp_advance(n): the end of the ring

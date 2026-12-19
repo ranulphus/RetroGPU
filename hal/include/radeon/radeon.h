@@ -417,7 +417,11 @@ void radeon_fill_masked(int x, int y, int w, int h, uint32_t value, uint32_t mas
 extern uint32_t radeon_cp_gart_start;
 int  radeon_cp_init(const uint32_t *pairs, uint32_t bytes);
 int  radeon_cp_running(void);
+/* The chip is given whole packets only (cp.c): a call of radeon_cp_out, or a radeon_cp_reserve and its
+ * radeon_cp_advance, holds whole packets, never part of one (half the ring at most) */
 void radeon_cp_out(const uint32_t *d, int n);
+/* (one packet whose head and data lie apart, nh + nd dwords: written whole, then given to the ring) */
+void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd);
 uint32_t radeon_cp_word(uint32_t at);       /* the ring's word at a position, for a stuck engine's dump */
 void radeon_cp_reg(uint32_t reg, uint32_t v);
 uint32_t *radeon_cp_reserve(int n);     /* n contiguous dwords at the write index to fill (NULL: not running) */

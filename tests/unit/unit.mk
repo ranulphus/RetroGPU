@@ -153,6 +153,11 @@ build/host/tests/test_cplost: hal/src/radeon/cp.c hal/include/radeon/radeon.h ha
 UNIT_test_r500reset :=
 build/host/tests/test_r500reset: hal/src/radeon/engine2d.c hal/src/radeon/nocp.c hal/include/radeon/r500reset.h \
                                  hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
+# (test_cppacket includes hal/src/radeon/cp.c itself and links engine2d.c, on its model of a command processor that
+# parses what it is given: whole packets only, a program frozen at any register access, docs/radeon.md "Whole packets")
+UNIT_test_cppacket := hal/src/radeon/engine2d.c
+build/host/tests/test_cppacket: hal/src/radeon/cp.c hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h \
+                                hal/include/radeon/r500reset.h
 # (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
 UNIT_test_pm2_dma := hal/src/mode/timing.c
 build/host/tests/test_pm2_dma: hal/src/3dlabs/fifo.c hal/src/3dlabs/dma.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h
