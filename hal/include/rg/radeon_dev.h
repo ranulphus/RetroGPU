@@ -56,5 +56,8 @@ void rg_radeon_attach_skips(uint32_t *calls, uint32_t *targets);
  * a new ring, the four flags cleared; 0 with the ring running (the layer sends its state and textures again and keeps
  * it), -1 (no window, or no ring: register writes). */
 int rg_radeon_glwin_renew(void);
+/* 1 once after each renew (GLOS took the engine: its take copies none of the window's blocks, so what only the card held
+ * there, a framebuffer object's drawing, is undefined from it), then 0 until the next; 0 outside a window. */
+int rg_radeon_glwin_blocks_lost(void);
 
 #endif

@@ -31,6 +31,11 @@ static void outf(uint32_t reg, float f)
     out(reg, v.u);
 }
 
+/* (the upload ports, GA_US_VECTOR_INDEX/DATA and PVS_VECTOR_INDX_REG/UPLOAD_DATA: their index and data through
+ * radeon_out_unit, which gives the chip each instruction or constant whole, never part of one: cp.c) */
+#define pout(reg, v) radeon_out_unit((reg), (v))
+#define poutf(reg, f) do { union { float f_; uint32_t u_; } pv_; pv_.f_ = (f); pout((reg), pv_.u_); } while (0)
+
 /* The engine's defaults: RADEONInit3DEngine's R300 part, without its preloaded vertex programs (RX2 loads its
  * own) and with one quad pipe (an RV3xx). */
 /* The last 32 of the layer's calls (an op letter and three numbers), for a stall's report (r300_trace_dump). */
@@ -87,9 +92,9 @@ static void code_offset(uint32_t v)
 static void us_program(const uint32_t *w, int n, int pixsize)
 {
     int i;
-    out(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_INSTR | 0u);
+    pout(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_INSTR | 0u);
     for (i = 0; i < n * 6; i++)
-        out(R500_GA_US_VECTOR_DATA, w[i]);
+        pout(R500_GA_US_VECTOR_DATA, w[i]);
     out(R500_US_CONFIG, R500_ZERO_TIMES_ANYTHING_EQUALS_ZERO);
     out(R500_US_PIXSIZE, (uint32_t)(pixsize < 1 ? 1 : pixsize));
     out(R500_US_FC_CTRL, 0);
@@ -295,10 +300,10 @@ void r300_3d_init(void)
  * through X.org's VECTOR_DATA_REG, 0x2204, the instructions ran but every input read the first stream) */
 static void pvs(uint32_t dst, uint32_t s0, uint32_t s1, uint32_t s2)
 {
-    out(R300_VAP_PVS_UPLOAD_DATA, dst);
-    out(R300_VAP_PVS_UPLOAD_DATA, s0);
-    out(R300_VAP_PVS_UPLOAD_DATA, s1);
-    out(R300_VAP_PVS_UPLOAD_DATA, s2);
+    pout(R300_VAP_PVS_UPLOAD_DATA, dst);
+    pout(R300_VAP_PVS_UPLOAD_DATA, s0);
+    pout(R300_VAP_PVS_UPLOAD_DATA, s1);
+    pout(R300_VAP_PVS_UPLOAD_DATA, s2);
 }
 
 #define SRC_IN(n, x, y, z, w) (R300_PVS_SRC_REG_TYPE(R300_PVS_SRC_REG_INPUT) | R300_PVS_SRC_OFFSET(n) |              \
@@ -347,7 +352,7 @@ void r300_tri0_state(uint32_t off, int pitch_bytes, int w, int h)
     out(R300_VAP_PVS_CODE_CNTL_0, (0u << R300_PVS_FIRST_INST_SHIFT) | (0u << R300_PVS_XYZW_VALID_INST_SHIFT) |
                                   (1u << R300_PVS_LAST_INST_SHIFT));
     out(R300_VAP_PVS_CODE_CNTL_1, 1u << R300_PVS_LAST_VTX_SRC_INST_SHIFT);
-    out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(0));
+    pout(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(0));
     pvs(DST_OUT(0), SRC_IN(0, R300_PVS_SRC_SELECT_X, R300_PVS_SRC_SELECT_Y, R300_PVS_SRC_SELECT_Z, R300_PVS_SRC_SELECT_W),
         SRC_ZERO(0), SRC_ZERO(0));
     pvs(DST_OUT(1), SRC_IN(1, R300_PVS_SRC_SELECT_X, R300_PVS_SRC_SELECT_Y, R300_PVS_SRC_SELECT_Z, R300_PVS_SRC_SELECT_W),
@@ -640,7 +645,7 @@ void r300_layout_vec(int nvec)
     out(R300_VAP_PVS_CODE_CNTL_0, (0u << R300_PVS_FIRST_INST_SHIFT) | (0u << R300_PVS_XYZW_VALID_INST_SHIFT) |
                                   ((uint32_t)(ns - 1) << R300_PVS_LAST_INST_SHIFT));
     out(R300_VAP_PVS_CODE_CNTL_1, (uint32_t)(ns - 1) << R300_PVS_LAST_VTX_SRC_INST_SHIFT);
-    out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(0));
+    pout(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(0));
     for (k = 0; k < ns; k++)
         pvs(DST_OUT(k), SRC_IN(k, R300_PVS_SRC_SELECT_X, R300_PVS_SRC_SELECT_Y, R300_PVS_SRC_SELECT_Z, R300_PVS_SRC_SELECT_W),
             SRC_ZERO(k), SRC_ZERO(k));
@@ -676,7 +681,7 @@ void r300_tcl_load(int base, const uint32_t *w, int n)
     lay_forget();
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
-    out(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(base));
+    pout(R300_VAP_PVS_VECTOR_INDX_REG, R300_PVS_VECTOR_INST_INDEX(base));
     for (i = 0; i < n; i++)
         pvs(w[4 * i], w[4 * i + 1], w[4 * i + 2], w[4 * i + 3]);
 }
@@ -686,10 +691,10 @@ void r300_tcl_const(int index, const float (*v)[4], int n)
 {
     int i, c;
     out(R300_VAP_PVS_STATE_FLUSH_REG, 0);
-    out(R300_VAP_PVS_VECTOR_INDX_REG, (R500 ? 1024u : 512u) + (uint32_t)index);
+    pout(R300_VAP_PVS_VECTOR_INDX_REG, (R500 ? 1024u : 512u) + (uint32_t)index);
     for (i = 0; i < n; i++)
         for (c = 0; c < 4; c++)
-            outf(R300_VAP_PVS_UPLOAD_DATA, v[i][c]);
+            poutf(R300_VAP_PVS_UPLOAD_DATA, v[i][c]);
 }
 
 /* The program at base .. base + n - 1 in use (constants 0 .. nconst - 1); its inputs ni streams of four floats into
@@ -815,6 +820,9 @@ void r300_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const
     uint32_t *p;
     int i, w = 0;
     TR('V', n, addr[0], stride[0]);
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_probe_vbpntr(n, esize, stride, addr);
+#endif
     if (!(p = radeon_cp_reserve(1 + words)))
         return;
     p[w++] = RADEON_CP_PACKET3(0x2F00u, (uint32_t)(words - 1));
@@ -849,6 +857,9 @@ void r300_draw_vbuf(uint32_t prim, uint32_t count)
 {
     uint32_t *p;
     TR('B', prim, count, 0);
+#if defined(RADEON_FREEZE_PROBE)
+    radeon_probe_draw(prim, count, count - 1u, count - 1u);
+#endif
     out(R300_VAP_VF_MAX_VTX_INDX, count - 1u);
     out(R300_VAP_VF_MIN_VTX_INDX, 0);
     if (!(p = radeon_cp_reserve(2)))
@@ -871,6 +882,15 @@ int r300_draw_indices(uint32_t prim, const int32_t *idx, int n, uint32_t vmax)
     if (n <= 0 || n > R300_INDX_MAX)
         return -1;
     TR('I', prim, (uint32_t)n, vmax);
+#if defined(RADEON_FREEZE_PROBE)
+    {
+        uint32_t top = 0;
+        for (i = 0; i < n; i++)
+            if ((uint32_t)idx[i] > top)
+                top = (uint32_t)idx[i];
+        radeon_probe_draw(prim, (uint32_t)n, vmax, top);
+    }
+#endif
     out(R300_VAP_VF_MAX_VTX_INDX, vmax);
     out(R300_VAP_VF_MIN_VTX_INDX, 0);
     if (!(p = radeon_cp_reserve(2 + dw)))
@@ -1294,9 +1314,9 @@ void r300_env_color(int u, const float *rgba)
     int i;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     if (R500) {                                 /* (the R500's constants: IEEE floats through the vector port) */
-        out(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_CONST | (uint32_t)u);
+        pout(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_CONST | (uint32_t)u);
         for (i = 0; i < 4; i++)
-            outf(R500_GA_US_VECTOR_DATA, rgba[i]);
+            poutf(R500_GA_US_VECTOR_DATA, rgba[i]);
         return;
     }
     for (i = 0; i < 4; i++)
@@ -1677,10 +1697,10 @@ void r300_fprog_consts(const float (*k)[4], int n)
     int i, c;
     out(RADEON_WAIT_UNTIL, RADEON_WAIT_3D_IDLECLEAN);
     if (R500) {                                 /* (the R500's: IEEE floats through the vector port, in turn) */
-        out(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_CONST | 0u);
+        pout(R500_GA_US_VECTOR_INDEX, R500_GA_US_VECTOR_INDEX_TYPE_CONST | 0u);
         for (i = 0; i < n; i++)
             for (c = 0; c < 4; c++)
-                outf(R500_GA_US_VECTOR_DATA, k[i][c]);
+                poutf(R500_GA_US_VECTOR_DATA, k[i][c]);
         return;
     }
     for (i = 0; i < n; i++)

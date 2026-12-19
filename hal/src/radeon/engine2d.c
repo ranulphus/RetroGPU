@@ -503,7 +503,12 @@ void radeon_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, ui
  * half row first when off is 32 bytes into a row, whole rows, a half row last. off and bytes multiples of 32
  * (texture levels: 32-byte aligned, rows padded to 32 bytes); data bytes / 4 dwords. Each packet's surface starts
  * at the kilobyte below its first row, so rows never count high. 0, or -1 (the command processor not running:
- * the caller writes video memory itself, with the engine idle). */
+ * the caller writes video memory itself, with the engine idle).
+ * Each packet goes to the ring whole (radeon_cp_out_parts). Written as two radeon_cp_out calls, its head and then
+ * its data, the head could go to the chip alone (the second call's wait for room, or the first's commit once 256
+ * dwords waited): a program frozen there by GLOS's late take, or killed, left the command processor waiting inside
+ * the packet for data that never came, the engine stuck through every reset (athlon64's X1650 Pro at a session
+ * switch, 2026-12-19; GLQuake's lightmaps go this way since 12-18). */
 static void upload_rows(uint32_t off, int x, int w, int rows, const uint32_t *data)
 {
     uint32_t p[10], rem = off & 1023u, dwords = (uint32_t)(w / 4) * (uint32_t)rows;
@@ -519,8 +524,7 @@ static void upload_rows(uint32_t off, int x, int w, int rows, const uint32_t *da
     p[7] = (uint32_t)y << 16 | (uint32_t)x;
     p[8] = (uint32_t)rows << 16 | (uint32_t)w;
     p[9] = dwords;
-    radeon_cp_out(p, 10);
-    radeon_cp_out(data, (int)dwords);
+    radeon_cp_out_parts(p, 10, data, (int)dwords);
 }
 
 int radeon_upload(uint32_t off, const uint32_t *data, uint32_t bytes)

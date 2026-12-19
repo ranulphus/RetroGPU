@@ -160,6 +160,18 @@ build/host/tests/test_cplost: hal/src/radeon/cp.c hal/include/radeon/radeon.h ha
 UNIT_test_r500reset :=
 build/host/tests/test_r500reset: hal/src/radeon/engine2d.c hal/src/radeon/nocp.c hal/include/radeon/r500reset.h \
                                  hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
+# (test_cppacket includes hal/src/radeon/cp.c itself and links engine2d.c, r300tri.c, r500fp.c, tcl.c and r200tcl.c, on
+# its model of a command processor that parses what it is given: whole packets and whole units at the upload ports
+# only, a program frozen at any register access, docs/radeon.md "Whole packets")
+UNIT_test_cppacket := hal/src/radeon/engine2d.c hal/src/radeon/r300tri.c hal/src/radeon/r500fp.c hal/src/radeon/tcl.c \
+                      hal/src/radeon/r200tcl.c
+build/host/tests/test_cppacket: hal/src/radeon/cp.c hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h \
+                                hal/include/radeon/r500reset.h hal/include/radeon/regs_r300.h hal/include/radeon/regs_r500.h
+# (test_cpprobe includes hal/src/radeon/cp.c itself, built with the freeze probe (gl/Makefile's PROBE=1), on its model
+# of an engine left waiting: docs/radeon.md "The freeze probe")
+UNIT_test_cpprobe :=
+UNIT_CFLAGS_test_cpprobe := -DRADEON_FREEZE_PROBE=1
+build/host/tests/test_cpprobe: hal/src/radeon/cp.c hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
 # (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
 UNIT_test_pm2_dma := hal/src/mode/timing.c
 build/host/tests/test_pm2_dma: hal/src/3dlabs/fifo.c hal/src/3dlabs/dma.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h

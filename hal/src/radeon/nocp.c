@@ -10,6 +10,10 @@ int radeon_cp_running(void) { return 0; }
 int radeon_cp_agp, radeon_cp_agp_rate_on;   /* (cp.c's: never AGP here; chip.c's write of the ring's index reads it) */
 void radeon_cp_reg(uint32_t reg, uint32_t v) { (void)reg, (void)v; }
 void radeon_cp_out(const uint32_t *d, int n) { (void)d, (void)n; }
+void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd)
+{
+    (void)head, (void)nh, (void)data, (void)nd;
+}
 void radeon_cp_flush(void) { }
 int radeon_cp_idle_wait(uint32_t timeout_us) { (void)timeout_us; return -1; }
 void radeon_cp_stop(void) { }

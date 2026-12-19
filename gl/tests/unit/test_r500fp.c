@@ -65,6 +65,12 @@ void radeon_out(uint32_t reg, uint32_t v)
         forbidden++;
 }
 
+/* (cp.c's radeon_out_unit: the upload ports' units whole in the ring; here every register is the model's at once) */
+void radeon_out_unit(uint32_t reg, uint32_t v)
+{
+    radeon_out(reg, v);
+}
+
 /* ---- The interpreter ------------------------------------------------------------------------------------------ */
 
 static vec T[128], H0;                  /* the temps; the output */

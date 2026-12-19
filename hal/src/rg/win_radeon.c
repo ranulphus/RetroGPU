@@ -6,6 +6,7 @@
 #include "rg/radeon_dev.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#include <stdlib.h>
 
 #define st rg_radeon
 
@@ -30,6 +31,20 @@ static RG_COLD void win_resync(void)
     radeon_engine_setup(st.bpp, st.pitch_bytes);
     if (ring && radeon_cp_init(NULL, 0x10000u) == 0)
         radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, seen);
+}
+
+/* (W2, 2026-12-19) A 32-bit present copied as pairs of 16-bit pixels: the same bytes (a SRCCOPY between surfaces of
+ * one data type moves the bits as they are), x and the width doubled, the rows' bytes and the pitches as they were.
+ * Athlon64's X1650 Pro presented a 32-bit window at 52% of full screen (GLQuake 137 fps against 266; 96% at 16 bits):
+ * by DGL_STATS the present ~1.5 ms a frame there against ~0.1 at 16 bits, and full screen's own 32-bit cost is its
+ * 2D engine's masked depth clear, so the 2D engine's 32-bit path is the likely one; its 16-bit path moved the 16-bit
+ * window's frames at full speed. 1: the pairs (a rectangle whose doubled x stays within the scissors' 8191);
+ * DGL_RADEON_COPY32=1: the 32-bit copy as before (the A/B). */
+static RG_COLD int as_pairs(const rg_surface *src, const rg_screen *dst, int x, int w, int dx)
+{
+    const char *e = getenv(MGA_COLD_STR("DGL_RADEON_COPY32"));
+    return src->bpp == 32 && !(e && *e == '1') && 2u * (uint32_t)(dx + w) + (dst->off & 1023u) / 2u <= 0x1FFFu &&
+           2u * (uint32_t)(x + w) + (src->off & 1023u) / 2u <= 0x1FFFu;
 }
 
 /* The pitch-and-offset words (radeon_exa.c's RADEONGetOffsetPitch, engine2d.c's pitch_offset): the pitch in 64-byte
@@ -57,6 +72,12 @@ static RG_COLD int win_present_copy(const rg_surface *src, const rg_screen *dst,
         (uint32_t)(x + w) + (src->off & 1023u) / bytes > 0x1FFFu || dy + h > 0x1FFF || y + h > 0x1FFF)
         return RG_PRESENT_ERANGE;
     RG_GPU_ENTER();
+    if (as_pairs(src, dst, x, w, dx)) {         /* (above) */
+        radeon_set_target(dst->off, dst->pitch_bytes, 16);
+        radeon_set_clip(2 * dx, dy, 2 * (dx + w), dy + h);
+        radeon_copy_from(src->off, src->pitch_bytes, 2 * x, y, 2 * dx, dy, 2 * w, h);
+        return 0;
+    }
     radeon_set_target(dst->off, dst->pitch_bytes, (int)dst->bpp);
     radeon_set_clip(dx, dy, dx + w, dy + h);
     radeon_copy_from(src->off, src->pitch_bytes, x, y, dx, dy, w, h);

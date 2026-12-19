@@ -1,8 +1,10 @@
 /* test_radeon_glwin.c - the Radeon's GLOS window (hal/src/rg/radeon_glwin.c; the windowed-GL plan's W2,
  * docs/glwin-w2.md) against a fake GLOS and a model of the card, with the real glwin.c, win_radeon.c and cp.c (the
  * ring's start, stop and lost tests: included here, as test_cplost does) and vramres.c (the ranges GLOS keeps):
- * - the pre-flight: a desktop without a Radeon on PCI never sees this device's DRAW_GPU (a Matrox's desktop is never
- *   claimed by it); each refusal (GLOS's card not the Radeon found, an R100 or R200, the engine not the program's, too
+ * - the pre-flight: the Radeon found in GLOS's list of PCI functions (SYS STAT), never by the ports, which an app can't
+ *   reach: SDL's order, the program an app before dglInit (the W2 run's SDL games got the software window, silently),
+ *   gets the window; the ports only where GLOS gives no list, and a word said when neither finds the card; a desktop
+ *   without a Radeon on PCI never sees this device's DRAW_GPU (a Matrox's desktop is never claimed by it); each refusal (GLOS's card not the Radeon found, an R100 or R200, the engine not the program's, too
  *   few registers mapped, a screen pitch the 2D engine can't take, DGL_GLWIN=soft) sends the program to the software
  *   window, with the card given back where DRAW_GPU had said yes; another device's refusal of the chip (the Matrox's
  *   opt-in path on a Radeon's desktop) doesn't cost the Radeon its window;
@@ -192,10 +194,13 @@ int agp_direct_ok(const agp_bridge *b, const uint32_t *phys, int pages, const ch
 
 /* ---- The layer's 2D and set-up (engine2d.c's and chip.c's), as events ----------------------------------------- */
 static struct { uint32_t pci_id; unsigned flags; const char *name; int present; } pci;
+static int glos_app;                    /* the program a GLOS app (the fake GLOS's CORE_INIT said yes) */
 
+/* chip.c's scan by the configuration ports (CF8h, CFCh): an app reaches no port, GLOS answering FFh for each (its
+   kernel/app/dev.c), so a scan after the program became an app finds nothing */
 int radeon_find(void)
 {
-    if (!pci.present)
+    if (!pci.present || glos_app)
         return -1;
     memset(&radeon, 0, sizeof radeon);
     radeon.bus = 1, radeon.dev = 0;
@@ -262,6 +267,10 @@ static struct {
     int presenting, calls_in_present, ends;
     unsigned gen, end_front, end_pitch;
     int origin_x, origin_y;
+    int inits, already;                 /* CORE_INITs asked; answered GLOS_E_INIT, GLOS_WHY_ALREADY */
+    int stat_calls, stat_err;           /* SYS STAT's PCI list asked; refused with this error (0: given) */
+    int begin_err;                      /* BEGIN's answer when set (GLOS_E_REFUSED: END outside a present) */
+    int take_in_end, end_takes;         /* takes GLOS will make inside END (its safe point); made */
 } G;
 
 static const void *ds_tab[16];
@@ -286,6 +295,46 @@ void *rg_glos_ptr(unsigned linear)
 int rg_glos_full(unsigned glos_flags, int w_, int h) { (void)glos_flags, (void)w_, (void)h; return 0; }
 int rg_glos_fits(int w_, int h) { return w_ <= 1024 && h <= 768; }
 
+/* GLOS's list of PCI functions (SYS STAT, GLOS_STAT_PCI): athlon64's bridges and HDA, and the Radeon on PCI */
+static int pci_list(struct glos_sys_stat *q)
+{
+    static const struct { unsigned char bus, dev, fn, cls, sub; unsigned short vendor, device; } fixed[] = {
+        { 0, 0, 0, 6, 0, 0x1106, 0x0204 }, { 0, 2, 0, 6, 4, 0x1106, 0xA238 }, { 4, 1, 0, 4, 3, 0x1106, 0x3288 } };
+    struct glos_sys_pci *out = ds_ptr(q->buffer), e;
+    unsigned i, n = 0;
+    G.stat_calls++;
+    if (G.stat_err)
+        return G.stat_err;
+    if (q->kind != GLOS_STAT_PCI || !out)
+        return GLOS_E_ARGUMENT;
+    for (i = 0; i < 5; i++) {
+        memset(&e, 0, sizeof e);
+        e.size = sizeof e;
+        e.irq = 0xFF;
+        if (i < 3) {
+            e.bus = fixed[i].bus, e.dev = fixed[i].dev, e.fn = fixed[i].fn;
+            e.class_code = fixed[i].cls, e.subclass = fixed[i].sub;
+            e.vendor = fixed[i].vendor, e.device = fixed[i].device;
+        } else if (pci.present) {               /* (the Radeon, then its second function: a display, not VGA) */
+            e.bus = 2, e.dev = 0, e.fn = (unsigned char)(i - 3);
+            e.class_code = 3, e.subclass = i == 3 ? 0 : 0x80;
+            e.vendor = 0x1002, e.device = (unsigned short)(i == 3 ? pci.pci_id : 0x71E6);
+        } else
+            continue;
+        if ((n + 1) * sizeof e > q->room) {
+            q->length = (n + 1) * (unsigned)sizeof e;
+            q->count = n;
+            return GLOS_E_ROOM;
+        }
+        out[n++] = e;
+    }
+    q->length = n * (unsigned)sizeof e;
+    q->count = n;
+    return 0;
+}
+
+static void glos_take(int quiet);
+
 int rg_glos_call(unsigned fn, void *s)
 {
     unsigned i;
@@ -299,8 +348,18 @@ int rg_glos_call(unsigned fn, void *s)
         v->functions[GLOS_AREA_DRAW][0] |= 1u << 12 | 1u << 13;
         return 0;
     }
-    if (fn == GLOS_CORE_INIT)
+    if (fn == GLOS_CORE_INIT) {                 /* (an app from the first; again: "already", as GLOS's init()) */
+        G.inits++;
+        if (glos_app) {
+            ((struct glos_init *)s)->why = GLOS_WHY_ALREADY;
+            G.already++;
+            return GLOS_E_INIT;
+        }
+        glos_app = 1;
         return 0;
+    }
+    if (fn == GLOS_SYS_STAT)
+        return pci_list(s);
     if (fn == GLOS_DRAW_GPU) {
         struct glos_gpu *g = s;
         note("GPU");
@@ -378,6 +437,8 @@ int rg_glos_call(unsigned fn, void *s)
         struct glos_present_begin *b = s;
         struct glos_rect_xywh r;
         note("BEGIN");
+        if (G.begin_err)
+            return G.begin_err;
         b->flags = 0;
         b->origin_x = G.origin_x, b->origin_y = G.origin_y;
         b->surf_offset = G.surf_off, b->surf_pitch = G.surf_pitch, b->surf_w = G.surf_w, b->surf_h = G.surf_h;
@@ -398,6 +459,13 @@ int rg_glos_call(unsigned fn, void *s)
         G.presenting = 0;
         G.ends++;
         G.end_front = e->front_offset, G.end_pitch = e->front_pitch;
+        if (G.take_in_end) {                    /* (GLOS's safe point: the engine taken and given back in the call) */
+            G.take_in_end--;
+            G.end_takes++;
+            note("TAKE");
+            glos_take(1);                       /* (held cleared, lost moved, the CP quieted, the blocks scribbled) */
+            share.held = 1;                     /* (the engine the program's again before END returns) */
+        }
         return 0;
     }
     note("?%x", fn);
@@ -415,11 +483,31 @@ static void glos_take(int quiet)
 {
     share.held = 0;
     share.lost++;
+    memset(view + (1u << 20), 0xA5, 5u << 20);  /* (no block copied out and back: their contents undefined, W2 2026-12-19;
+                                                   the GART's table, a range GLOS keeps, as it was) */
     if (quiet) {
         regs[RADEON_CP_CSQ_CNTL / 4] = RADEON_CSQ_PRIDIS_INDDIS;
         regs[RADEON_SCRATCH_UMSK / 4] = 0;
         regs[RADEON_CP_RB_CNTL / 4] |= RADEON_RB_NO_UPDATE;
     }
+}
+
+/* ---- The log (rg_logf's lines: the DGL-WARN ones the program's log has) ------------------------------------------ */
+static char logbuf[8192];
+static void logline(const char *line)
+{
+    if (strlen(logbuf) + strlen(line) + 2 < sizeof logbuf) {
+        strcat(logbuf, line);
+        strcat(logbuf, "\n");
+    }
+}
+static int log_count(const char *what)
+{
+    int n = 0;
+    const char *p;
+    for (p = logbuf; (p = strstr(p, what)) != NULL; p += strlen(what))
+        n++;
+    return n;
 }
 
 /* ---- The cases ------------------------------------------------------------------------------------------------ */
@@ -439,6 +527,8 @@ static void fresh(void)
     memset(regs, 0, sizeof regs);
     memset(pcie, 0, sizeof pcie);
     memset(ds_tab, 0, sizeof ds_tab);
+    glos_app = 0;
+    logbuf[0] = 0;
     radeon_cp_forget();
     radeon_cp_lost = radeon_cp_stuck = radeon_stalled = radeon_cp_renewed = radeon_dead = 0;
     regs[RADEON_MC_FB_LOCATION / 4] = 0x1FFF0000u;
@@ -673,6 +763,15 @@ static void test_swap(void)
     CHECK_EQ(rg_radeon.pitch_bytes, 320 * 4);
     CHECK_EQ(rg_radeon.depth_bits, 24);
     CHECK_EQ(rg_radeon.z_pitch_bytes, 320 * 4);
+    /* its present: the 32-bit frame copied as pairs of 16-bit pixels (win_radeon.c: the same bytes) */
+    back = rg_radeon_color_off(0);
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    snprintf(want, sizeof want, "sync BEGIN target 0 4096 16 clip 200 50 328 98 copyfrom %x 1280 0 0 200 50 128 48 "
+             "sync END %x", (unsigned)back, (unsigned)back);
+    CHECK_STR(ev, want);
+    if (strcmp(ev, want))
+        printf("  got: %s\n", ev);
     d->close();
 }
 
@@ -681,14 +780,18 @@ static void test_lost(void)
     const rg_device *d = open_x1650(640, 480, 16, 0);
     uint32_t front, back;
     unsigned locks;
+    int ends;
     if (!d)
         return;
     front = rg_radeon_color_off(1), back = rg_radeon_color_off(0);
-    (void)back;
-    /* GLOS took the engine for a session, quieted the CP (its settle) and gave it back: the next swap's look renews */
+    /* GLOS took the engine for a session at the program's quiet, quieted the CP (its settle) and gave it back, copying
+       none of the blocks (their contents undefined): the next swap's look renews, and that swap presents nothing */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);  /* (no take yet) */
     glos_take(1);
     frees = 0;
     locks = (unsigned)G.locks;
+    ends = G.ends;
+    share.quiet = 0;
     CLEAR();
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
     if (getenv("UNIT_VERBOSE"))
@@ -700,15 +803,35 @@ static void test_lost(void)
     CHECK_EQ(regs[RADEON_CP_CSQ_CNTL / 4], RADEON_CSQ_PRIBM_INDBM);
     CHECK_EQ(w.renews, 1u);
     CHECK(radeon_cp_renewed && radeon_cp_lost && radeon_stalled && !radeon_cp_stuck);
-    CHECK_EQ(G.end_front, front);               /* (the front again: the frame across the take never whole) */
+    CHECK_EQ(G.ends, ends);                     /* (no present: not the front, undefined since the take, nor the frame
+                                                   drawn across it) */
+    CHECK(strstr(ev, "BEGIN") == NULL && strstr(ev, "copyfrom") == NULL && strstr(ev, "END") == NULL);
+    CHECK_EQ(w.skipped, 1u);
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 1); /* (the drawing layer told, once: the r300 back end's cp_lost_resync gives
+                                                   up what only the card held, a framebuffer object's levels) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);
     CHECK_EQ(rg_radeon_color_off(1), front);    /* (the buffers kept) */
+    CHECK_EQ(share.quiet, 1u);                  /* (the new ring empty, the engine idle) */
     CHECK(strstr(ev, "setup 16 1280") != NULL);
     CHECK_EQ(bad_writes, 0);
     /* the drawing layer's answer (the r300 back end's cp_lost_resync): flags cleared, the ring kept */
     radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
     CLEAR();
-    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next swap: the back buffer again, the front after it) */
-    CHECK_EQ(G.end_front, rg_radeon_color_off(1));
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next swap: the frame drawn after the renew, the back buffer) */
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_radeon_color_off(1), back);     /* (exchanged) */
+    /* quiet only with the engine idle and the ring empty: a swap that leaves the engine busy leaves it 0 */
+    w.skip = 1;
+    busy = 1;
+    share.quiet = 0;
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(share.quiet, 0u);
+    busy = 0;
+    w.skip = 1;
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(share.quiet, 1u);
+    CHECK_EQ(w.skipped, 3u);
 
     /* the lock moved with the CP left running and idle (GLOS's turn without a settle): an ordinary stop */
     glos_take(0);
@@ -746,6 +869,95 @@ static void test_lost(void)
     CHECK(!rg_radeon.active);
     CHECK_EQ(bad_writes, 0);
     CHECK_EQ(rg_radeon_glwin_renew(), -1);      /* (no window) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);
+}
+
+/* GLOS's take at its safe point, inside PRESENT_END (which comes after the fence every frame, whatever BEGIN said): the
+   swap looks at the lock as END returns, so the take is resynchronised (a new ring, blocks_lost) before the next
+   frame's first ring write; no swap skipped (nothing was drawn across the take), the old front never presented */
+static void test_take_in_end(void)
+{
+    const rg_device *d;
+    rg_open o = opts(640, 480, 16);
+    rg_opened out;
+    uint32_t back, f;
+    int ends;
+    const char *t, *u;
+    d = open_x1650(640, 480, 16, 0);
+    if (!d)
+        return;
+    back = rg_radeon_color_off(0);
+    G.take_in_end = 1;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    if (getenv("UNIT_VERBOSE"))
+        printf("  take in END: %s\n", ev);
+    CHECK_EQ(G.end_takes, 1);
+    CHECK_EQ(G.end_front, back);                /* (this frame presented before the take: copies fenced, then END) */
+    t = strstr(ev, "TAKE"), u = strstr(ev, "setup 16 1280");
+    CHECK(t != NULL && u != NULL && t < u);     /* (the resync in the swap, after END: the ring made new) */
+    CHECK_EQ(w.renews, 1u);
+    CHECK_EQ(w.skip, 0);                        /* (nothing drawn across the take: the next frame presented) */
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    CHECK(radeon_cp_renewed && radeon_cp_lost);  /* (the drawing layer's next check: state and textures again) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 1);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    /* the next frame's first ring write goes to the new ring, fetched */
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, 0x1234u);
+    CHECK_EQ(radeon_cp_idle_wait(100000u), 0);
+    CHECK(!radeon_cp_lost && !radeon_cp_stuck);
+    /* ... and that frame presented from the back buffer, then the buffers exchanged */
+    ends = G.ends;
+    f = rg_radeon_color_off(0);
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    CHECK_EQ(G.end_front, f);
+    CHECK_EQ(rg_radeon_color_off(1), f);
+    /* BEGIN refused (GLOS on the screen): END outside the present still comes, and its take is resynchronised too */
+    G.begin_err = GLOS_E_REFUSED;
+    G.take_in_end = 1;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK(strstr(ev, "copyfrom") == NULL);
+    CHECK_EQ(G.end_takes, 2);
+    CHECK_EQ(w.renews, 2u);
+    CHECK_EQ(w.skip, 0);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    G.begin_err = 0;
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    ends = G.ends;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next frame presented) */
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    d->close();
+    CHECK_EQ(bad_writes, 0);
+
+    /* the open's first present: a take in its END resynchronised before open_glos returns (before the drawing layer's
+       state goes into the ring), the first frame presented */
+    fresh();
+    d = &rg_radeon_win_device;
+    CHECK_EQ(d->window_ok(), 1);
+    G.take_in_end = 1;
+    CHECK_EQ(d->open_glos(&o, &out), 0);
+    CHECK_EQ(G.end_takes, 1);
+    CHECK_EQ(w.renews, 1u);
+    CHECK_EQ(w.skip, 0);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    CHECK_EQ(share.quiet, 1u);                  /* (the new ring empty, the engine idle) */
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    ends = G.ends;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    d->close();
+    CHECK_EQ(bad_writes, 0);
 }
 
 static void test_enter(void)
@@ -780,7 +992,8 @@ static void test_enter(void)
     CLEAR();
     CHECK_EQ(d->read(1, 0, 0, 4, 4, px, 16), 0);
     CHECK(strncmp(ev, "LOCK sync", 9) == 0);
-    CHECK_EQ(*rg_lock.quiet, 1u);               /* (read back by the CPU: quiet) */
+    CHECK_EQ(*rg_lock.quiet, 0u);               /* (read back by the CPU, not quiet: a take now would leave the
+                                                   blocks undefined, GLOS copying none) */
     /* no full-screen open, no mode list but the window's, no cursor */
     CHECK_EQ(d->open(&(rg_open){ .width = 640, .height = 480 }, &(rg_opened){ 0 }), -1);
     CHECK(d->cursor_load == NULL && d->flip_poll == NULL && d->async_swap == NULL);
@@ -812,7 +1025,7 @@ static void test_aic(void)
     CHECK_EQ(radeon.fb_location, 0u);           /* (MC_FB_LOCATION's start, 1fff0000's low half: 0) */
     CHECK(radeon_cp_varea == NULL);             /* (the RV350's transform off by default: no vertex area) */
     CHECK_EQ(bad_writes, 0);
-    CHECK_EQ(pci_reads, 1);                     /* (radeon_find's alone: no bus-master read on AGP) */
+    CHECK_EQ(pci_reads, 0);                     /* (found in GLOS's list; no bus-master read on AGP: no PCI cycle) */
     d->close();
     CHECK_EQ(regs[RADEON_MC_AGP_LOCATION / 4], 0x27FF2000u);   /* (as found) */
     CHECK(!(regs[RADEON_AIC_CNTL / 4] & RADEON_PCIGART_TRANSLATE_EN));
@@ -829,6 +1042,92 @@ static void test_aic(void)
     CHECK_EQ(regs[RADEON_MC_FB_LOCATION / 4], 0xFFFF0000u);
     CHECK(strstr(ev, "fill 0 0 640 480 0") != NULL);           /* (cleared by register writes) */
     d->close();
+}
+
+/* SDL's GLOS video driver's order (gl/tools/sdl/patches/0008, 0012): the program made an app at SDL's video start
+   (GLOS_BecomeApp's CORE_INIT), then dglSetWaitHook and dglInit, whose dgl_glos_want and window pick each ask
+   rg_window_device (window_ok twice), then the open and the swaps. An app reaches no port, so chip.c's scan finds
+   nothing there (the W2 run's PrBoom, FW1 and Echoes: the software window, no line said): the Radeon is GLOS's list's. */
+static void test_sdl_order(void)
+{
+    const rg_device *d = &rg_radeon_win_device;
+    struct glos_init in;
+    rg_open o = opts(640, 480, 16);
+    rg_opened out;
+
+    fresh();
+    memset(&in, 0, sizeof in);
+    in.size = sizeof in, in.major = GLOS_MAJOR;
+    CHECK_EQ(rg_glos_call(GLOS_CORE_INIT, &in), 0);    /* (SDL's GLOS_BecomeApp) */
+    CHECK_EQ(radeon_find(), -1);                        /* (what the pre-flight's scan saw from here: nothing) */
+    pci_reads = 0;
+    CHECK_EQ(d->window_ok(), 1);                        /* (dgl_glos_want's rg_window_device) */
+    CHECK_EQ(d->window_ok(), 1);                        /* (dglInit's) */
+    CHECK_EQ(G.gpu_calls, 1);
+    CHECK_EQ(G.claims, 1);
+    CHECK_EQ(G.already, 1);                             /* (glwin.c's CORE_INIT: "already an app", taken) */
+    CHECK_EQ(G.stat_calls, 1);                          /* (GLOS's list asked once) */
+    CHECK_EQ(pci_reads, 0);                             /* (no port touched) */
+    CHECK_EQ(radeon.device_id, 0x71C6);
+    CHECK((radeon.flags & RADEON_PCIE) && (radeon.flags & RADEON_R500));       /* (PCIe from the ID) */
+    CHECK_EQ(log_count("DGL-WARN GLWIN"), 0);
+    CHECK_EQ(d->open_glos(&o, &out), 0);
+    CHECK(radeon_cp_running());
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK(strstr(ev, "BEGIN") != NULL && strstr(ev, "copyfrom") != NULL && strstr(ev, "END") != NULL);
+    CHECK_EQ(log_count("DGL-WARN GLWIN"), 0);
+    d->close();
+
+    /* t42pro's RV350, AGP: found the same way, no PCIe GART from its ID */
+    fresh();
+    glos_app = 1;
+    pci.pci_id = G.device = 0x4E50, G.regs_bytes = 0x8000;
+    CHECK_EQ(d->window_ok(), 1);
+    CHECK(!(radeon.flags & RADEON_PCIE) && (radeon.flags & RADEON_RV350));
+    CHECK_EQ(pci_reads, 0);
+
+    /* No Radeon in GLOS's list (a Matrox's desktop): not looked for by the ports, nothing said */
+    fresh();
+    glos_app = 1;
+    pci.present = 0;
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(G.gpu_calls, 0);
+    CHECK_EQ(log_count("DGL-WARN"), 0);
+
+    /* GLOS refusing its list: an app has no way to find the card; said once, the next device's window */
+    fresh();
+    glos_app = 1;
+    G.stat_err = GLOS_E_FUNCTION;
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(G.gpu_calls, 0);
+    CHECK_EQ(log_count("DGL-WARN GLWIN no Radeon looked for"), 1);
+    /* ... and a program not yet an app (GLQuake's order: glwin.c's CORE_INIT is the first) by the ports */
+    fresh();
+    G.stat_err = GLOS_E_FUNCTION;
+    CHECK_EQ(d->window_ok(), 1);
+    CHECK_EQ(pci_reads, 1);
+    CHECK_EQ(G.claims, 1);
+    CHECK_EQ(log_count("DGL-WARN"), 0);
+
+    /* Every fall-back to the software window on a Radeon's desktop said once: DGL_GLWIN asking for it, a refusal after
+       DRAW_GPU */
+    fresh();
+    setenv("DGL_GLWIN", "soft", 1);
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(G.gpu_calls, 0);
+    CHECK_EQ(log_count("DGL-WARN GLWIN DGL_GLWIN=soft"), 1);
+    unsetenv("DGL_GLWIN");
+    fresh();
+    glos_app = 1;
+    G.engine = 0;
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(d->window_ok(), 0);
+    CHECK_EQ(log_count("DGL-WARN GLWIN no present path"), 1);
+    CHECK(strstr(logbuf, "OWNED") != NULL);
+    CHECK_EQ(G.releases, 1);
 }
 
 static void test_refused_open(void)
@@ -867,15 +1166,34 @@ static void test_refused_open(void)
     CHECK_EQ(G.nlive, 0u);
 }
 
+/* Plain DOS, no GLOS (Loop A's conformance on a Matrox, 12-19): the pre-flight asks GLOS nothing (rg_glos_call's gate
+   is unset there: a call would jump through nothing), the card found by the configuration ports or not at all. */
+static void test_no_glos(void)
+{
+    fresh();
+    G.machine = 0;
+    (void)rg_radeon_win_device.window_ok();
+    CHECK_EQ(G.stat_calls, 0);
+    fresh();
+    G.machine = 0;
+    pci.present = 0;
+    CHECK_EQ(rg_radeon_win_device.window_ok(), 0);
+    CHECK_EQ(G.stat_calls, 0);
+}
+
 int unit_main(void)
 {
     radeon_log = say;
+    rg_set_log(logline);
     rg_set_error("%s", "");
+    test_no_glos();
     test_preflight();
     test_two_devices();
+    test_sdl_order();
     test_open_pcie();
     test_swap();
     test_lost();
+    test_take_in_end();
     test_enter();
     test_aic();
     test_refused_open();

@@ -2033,7 +2033,7 @@ settled (0, idle): it depends on where the engine was.
   rasteriser (21), the texture units (22, 23, 25), the pixel backend (24). The X700's 84000140 after a run killed by
   run.py's time-out (2026-12-01) was the same. A plausible way there: a kill between a draw
   packet's header and its end (`radeon_cp_out` commits the write index after any call once 256 dwords wait, and some
-  packets are written by two calls), the CP left waiting inside the packet, the drain running out, the settle's quiet
+  packets are written by two calls: one was, found and made whole 12-19, "Whole packets" below), the CP left waiting inside the packet, the drain running out, the settle's quiet
   turning the CP off, the VAP finishing the vertices it had, the GA holding part of a primitive for good.
 - **Why no reset took it**: every reset here was X.org's `RADEONEngineReset` (its R300/AVIVO branch for the R300
   family: bits 0-6 by the R100's names, CP HI SE RE PP E2 RB, then CP HI E2, then `RB3D_DSTCACHE_MODE` bit 17) or
@@ -2101,3 +2101,178 @@ settled (0, idle): it depends on where the engine was.
     settle=new force=1`) found 94000140 and the new settle RESET it in 103 ms (94000140, 10000140, 10000140,
     10000140); its check couldn't set a mode (GLOS: `radeon-dead-refused int10=4f02`: its own dead flag), so one
     `glos reboot` (08:21, back in 30 s) for GLOS's flag; then DTRI3 `ring=64` PASS and status 10000140.
+
+## Whole packets (athlon64's X1650 Pro at a GLOS session switch, 2026-12-19; branch `w2fix`)
+
+GLOS w2 4dc4e4a5's session switch 7a (a late take: GLOS unmaps a claimant's registers and stops it at its next
+register access) left the X1650 Pro stuck again: `take app=2 at=late`, ten drains run out, `RBBM_STATUS` 94000140, no
+reset clearing it. The coordinator's reading: cp.c gives the chip the write index once 256 dwords wait
+(`COMMIT_DW`, in `radeon_cp_out` and `radeon_cp_advance`) and at every turn of room's wait; a packet written in pieces
+could be given half written, and a program stopped there (frozen by the take, or killed) leaves the command processor
+waiting inside the packet for dwords never given, `RPTR == WPTR`, the engine stuck (`R5STUCK tear=torn` makes the same
+state on purpose, 12-19 morning above).
+
+**Every writer of the ring** (the HAL's Radeon files; the back ends in `gl/src/backend/r300` and `radeon` and the
+`rg/` devices write only by `radeon_cp_reg`/`radeon_out`, one packet a call, and call `radeon_cp_flush` or
+`_flush_some` between calls):
+
+| Writer | Packets | How written |
+| --- | --- | --- |
+| cp.c: `radeon_cp_reg` (so `radeon_out`: every register write of tri.c, r200tri.c, r300tri.c, tcl.c, engine2d.c while the ring runs), `radeon_cp_fence`, the start's `ISYNC_CNTL` | type 0, 2 dwords | one `radeon_cp_out` |
+| cp.c: `queue_purge` | three type-0, 6 dwords | one `radeon_cp_out` |
+| cp.c: the start's 16 no-ops; `radeon_cp_reserve`'s padding at the ring's end | type 2, 1 dword each | whole by nature |
+| tri.c `prim` (R100 3D_DRAW_IMMD), r200tri.c `r200_prim` (3D_DRAW_IMMD_2) | one, the vertices in it | one reservation |
+| r300tri.c `r300_draw` (3D_DRAW_IMMD_2, about 4,000 dwords a packet), `r300_draw_indices` (DRAW_INDX_2, its indices in it), `r300_draw_vbuf`, `r300_vbpntr` | one | one reservation each |
+| tcl.c `table` (type-0 runs, 256 registers a packet), the material, `radeon_tcl_draw` (LOAD_VBPNTR + DRAW_VBUF), the indexed draws' pieces | one or two | one reservation each |
+| r200tcl.c `table`, `arrays` (LOAD_VBPNTR), DRAW_VBUF_2, DRAW_INDX_2 + INDX_BUFFER (the draw and the buffer feeding it), DRAW_INDX / RNDR_GEN_INDX with indices | one or two | one reservation each |
+| engine2d.c: the R200's colour expansion (CNTL_HOSTDATA_BLT, up to 4,106 dwords) | one | one `radeon_cp_out` |
+| **engine2d.c `upload_rows`** (`radeon_upload`'s CNTL_HOSTDATA_BLT, up to 266 dwords: GLQuake's lightmaps and ClassiCube's water through the stream since 12-18, `tex_sub` on the R300 back end; the R100 back end's sub-images) | one | **its 10-dword head by one `radeon_cp_out`, its data by a second** |
+
+`upload_rows` was the one packet written across calls. Its head went to the chip alone whenever the first call's
+commit fell after it (246 dwords or more waiting) or the second call waited for room (it gives everything written, the
+head included); a take or a kill before the data's own commit then left the command processor inside the packet.
+GLQuake's dynamic lightmaps send them mid-frame (demo1: about one sub-image a frame, each a packet or more).
+
+Operations of several whole packets, where an engine (not the CP) waits for the rest if the program stops between
+them: engine2d.c's `radeon_mono` on the R100, R300, R400 and R500 families with the ring running (DST_HEIGHT_WIDTH,
+then each dword to HOST_DATA0-7 / HOST_DATA_LAST as its own packet: the 2D engine waits for its data; no DOS-GL caller,
+the `rg/` devices' mono only, and GLOS's attach runs without a ring); r300tri.c's `r300_tri0_draw` (DTRI3's) and
+`r300_draw` with `DGL_R300_IMMD=0` (a test switch: SE_VF_CNTL with WALK_DATA, then each float to SE_PORT_DATA0 as its
+own packet: the VAP waits for vertices); tri.c's `radeon_test_stick` (`DGL_TEST_STICK=1`: 3 vertices more claimed than
+sent, on purpose). None is in a game's path; left as they are (a change would want silicon first).
+
+**The change**: `upload_rows` gives its packet to `radeon_cp_out_parts` (cp.c, cold): room for the head and the data
+reserved first, both copied in, then `radeon_cp_advance`. **The packet-end mark is the write index itself**: cp.c moves
+`wptr` past a packet only once all of it is in the ring (`radeon_cp_advance` after a reservation of whole packets;
+`radeon_cp_out` after copying whole packets, with no wait or register access inside the copy), and the flush, room's
+wait and the `COMMIT_DW` commit give the chip `wptr`. With no caller splitting a packet, a separate `wptr_safe` would
+equal `wptr` wherever the chip is given an index: a store a packet and a load a flush, for nothing. Room's wait runs
+before any of a packet is written, so it holds no part of one and commits only whole packets; the room it waits for
+(a packet is at most half the ring) always comes once the chip fetches what it was given. The rule is written at cp.c's
+`COMMIT_DW` and at the calls' declarations (radeon.h): a call of `radeon_cp_out`, or a reservation and its advance,
+holds whole packets. (`radeon_cp_out` still cuts a call of more than half the ring to half, which would tear the
+packet: no caller comes near it, the largest being the R200's colour expansion at 4,106 dwords against the 64 KB
+ring's 8,192; left so to keep the drawing paths' code where it was.)
+
+**Layout** (DJGPP, against 1fc63b9's objects, the w2fix kit's build): no object's `.text`, `.data`, `.bss` or
+`.text.hot` changed size and no symbol in them moved; engine2d.o's code is the same size, its call now
+`radeon_cp_out_parts`; cp.o's cold section 208 bytes longer. Linked (TEXCUBE, the same library otherwise): no code
+symbol before the cold code moved; the cold code after cp.o's 208 bytes on; `.data` and `.bss` start where they did
+wherever the code's end had 208 bytes before the next 512-byte boundary (QDOSDGL had 216, FWHEEL 496, ECHOES 336, T02
+456), 512 bytes later otherwise (TEXCUBE: 120).
+
+**Tests** (host): `test_cppacket`, the real cp.c and engine2d.c on a model of a command processor that parses what it is
+given at each write of `CP_RB_WPTR` (type 0 and 3 by their counts, type 2 one dword; a write index inside a packet
+counted as torn) and carries out the host-data blits into a model of video memory; a freeze is a longjmp out at the
+program's Nth register access, the access not made. `radeon_upload`'s packets (a half row, a kilobyte, rows across
+kilobytes with half rows at both ends) after rings filled to each of 141 places against the commit and to 8 rings
+nearly full (the chip fetching 8 dwords a read: room's wait mid-upload, the ring's end padded mid-upload), frozen at
+every one of their register accesses: 2,525 freezes, the chip's write index at a packet's end every time, every byte
+landing in the unfrozen runs. The upload as it was, in the same sweeps: 1,590 of 2,460 freezes torn, each of the two
+ways on its own (the commit after the head, the data's wait for room); 1fc63b9's engine2d.c fails the test.
+`radeon_cp_out_parts` with the ring stuck, or asked for more than half the ring, writes nothing.
+
+
+### Whole units at the upload ports (after the w2fix2 kit's extra switch 7a, 2026-12-19)
+
+On GLOS w2 31ec3865 with the w2fix2 kit, switches 7a, 7b and 8 passed; an extra 7a stuck the X1650 again
+(`DGL_STATS=1`, a late take, `ends=0`): `RBBM_STATUS` 10000140 (idle) as GLOS's wait began, then 94000140 after ten
+drains, TEXCUBE frozen mid-frame. With every packet whole, the cause was an operation over several packets.
+r300tri.c fed the chip's upload ports one type-0 packet a dword:
+
+- the R500's GA: GA_US_VECTOR_INDEX, then GA_US_VECTOR_DATA: the fragment program (`us_program`: 6 dwords an
+  instruction), the environment colours (`r300_env_color`) and the program's constants (`r300_fprog_consts`): 4 a
+  constant;
+- the VAP (the whole R300 family): VAP_PVS_VECTOR_INDX_REG, then PVS_UPLOAD_DATA: the layouts' pass-through programs
+  (`r300_layout_vec`, `r300_tri0_state`), the transform's programs (`r300_tcl_load`) and constants (`r300_tcl_const`):
+  4 dwords each.
+
+A commit (256 dwords waiting) or a wait for room between two of a unit's packets, then a take or a kill, left the port
+holding part of an instruction for good: `GA_BUSY`. TEXCUBE changes its fragment program and constants between objects
+at about 1,300 frames a second; GLQuake idles between frames.
+
+The R100's and R200's TCL ports (SE_TCL_VECTOR and SCALAR, index then data: tcl.c, r200tcl.c) already went whole: the
+index by one packet, the data in ONE_REG_WR table packets of at most 64 floats, whole vectors (every caller sends
+multiples of 4). No other index-and-data port goes through the ring. The operations of several packets in the list
+above (`radeon_mono`'s host data with the ring running, `r300_tri0_draw` and `DGL_R300_IMMD=0`'s SE_PORT_DATA0,
+`DGL_TEST_STICK`) are as they were: none in a game's path.
+
+**The change**: r300tri.c's writes of the two ports and their index registers go to `radeon_out_unit` (cp.c, cold), by
+two macros, `pout` and `poutf` (the same calls, another callee). It takes the unit from the index register's write (the
+GA's 6 or 4 by the index's type bit, the VAP's 4), reserves room for the whole unit at its first dword, writes each dword
+in place as its own type-0 packet (the stream the chip sees is the one before), and moves the write index past the unit
+only at its last (`radeon_cp_advance`). With the ring stuck at a unit's start it forgets the port, and the unit's
+dwords go the way of every write to a stuck ring (dropped). Any other register goes as `radeon_out`, and with the ring
+stopped everything does. Its state is one word in cp.o's `.data`, in room the section already had. `radeon_cp_reserve`,
+`radeon_cp_advance` and `radeon_out` are marked `MGA_NOINLINE`, so the cold code calls them rather than copying them
+(their code unchanged, byte for byte), and the two cold functions this branch added to cp.c (`radeon_out_unit`,
+`radeon_cp_out_parts`) are compiled for size (`cold`; nothing in cp.c calls them, so no caller's code changes).
+
+**Layout** (DJGPP, against b6975a2's objects, the w2fix2 kit's build):
+- cp.o: `.text`, `.text.hot` and `.data` byte for byte the same, but for the new word in `.data`'s room after
+  `purge_at` (which stays at 0); `.bss` the same; the cold code 160 bytes longer.
+- r300tri.o: `.text` the same size, every instruction from 0x280 on the same; `us_program`, `tri0_target` and `zb_emit`
+  in another order within the first 0x280 bytes (the compiler's order once `us_program`'s callee changed). The X1650's
+  GLQuake A/B covers it.
+- radeon_glwin.o (all cold): its chip table's flags in 16 bits (44 bytes an entry, every RADEON_* chip flag below
+  1 << 16, checked at compile time): its cold data 208 bytes shorter, its code and behaviour the same.
+- Every other object the same. So the cold code and data together are 48 bytes shorter than b6975a2's, which keeps
+  every program's `.data` and `.bss` where the w2fix2 kit had them (QDOSDGL's code ended 8 bytes below a 512-byte
+  boundary; TEXCUBE's 88 above one).
+- Linked (the w2fix3 kit from bb9a895 against w2fix2's programs from b6975a2): in QDOSDGL, FWHEEL, ECHOES, T02 and
+  TEXCUBE the only code symbols before the cold code that moved are r300tri.o's three; `.data` and `.bss` start where
+  they did in every program, PRBOOMP's by its sections, and no data symbol moved. QDOSDGL's code now ends 56 bytes
+  below its 512-byte boundary. Against the w2fix kit (1fc63b9): QDOSDGL's, FWHEEL's, ECHOES's and T02's `.data` and
+  `.bss` where they were; PRBOOMP's and TEXCUBE's 512 bytes later (since b6975a2's cold code).
+
+**Tests** (host): `test_cppacket`'s model now also follows the ports, from every type-0 packet's registers (the
+GA's unit by its index's type, the VAP's 4, the R100's and R200's TCL vectors 4), a write index that leaves one inside a
+unit counted as a cut. With r300tri.c, r500fp.c, tcl.c and r200tcl.c linked, each at 149 placements (141 against the
+commit, 8 rings nearly full: room's wait mid-work, the ring's end padded), frozen at every register access: TEXCUBE's
+churn on the R500 (an object at a time: a lightmap, the layout's program, the fixed function's fragment program, the
+environment colour, the fragment constants, a vertex program and its constants, a triangle) 7,004 freezes, on the
+RV350 6,669, the TCL's constants on the R100 and the R200 1,141 each: no torn packet, no cut unit. The ports fed one
+packet a dword (the same streams by `radeon_out`, as before): 1,577 of 4,064 freezes cut; b6975a2's r300tri.c fails the
+test (the R500's churn 2,620 cut, the RV350's 1,822). gl's `test_r500fp` (its model of the R500's GA) takes the new
+call as its register writes.
+
+
+## The freeze probe (a test build; 2026-12-19, branch `w2fix`)
+
+With w2fix3 on GLOS 474e33b5, TEXCUBE in a window (the engine's transform, ~1,100 frames a second) paused by GLOS at
+an arbitrary trap mid-frame left the X1650 at 94000140 54 ms later, the CP idle with `RPTR == WPTR`, nothing
+recovering it: every packet and upload unit whole, yet some given index still leaves the GA waiting. The probe looks
+for that moment on silicon.
+
+- **Build**: `make -C gl PROBE=1 lib examples` (gl/Makefile: `-DRADEON_FREEZE_PROBE=1`, folded into
+  `build/prof_mode` like `PROF=1`, so going back without it rebuilds the normal library); a program linked against
+  that library carries the probe. The normal build's objects are byte for byte the same with and without the probe's
+  source (every part of it under the flag; `radeon_cp_flush`'s definition is written `(radeon_cp_flush)` so the probe's
+  macro can't touch it).
+- **What it does** (cp.c): every `radeon_cp_flush()` goes through `radeon_cp_flush_at(__FILE__, __LINE__)`, so each
+  given index has its caller (room's wait, the 256-dword commit in `radeon_cp_out` or `radeon_cp_advance`, the purge
+  before a sync, the back end's swap or sync, ...). After every Kth given index (`DGL_RADEON_FREEZE=K`, 1 when unset,
+  0 off) nothing is written for 30 ms; then `RBBM_STATUS`, `CP_RB_RPTR` and `CP_CSQ_STAT` are read. Fetched to the
+  index and the engine still busy is a hit, said once a call site and frame (the frame counted at the device's swap,
+  full screen or windowed; at most 64 said): the status (`GA_BUSY` named), the caller, the 48 dwords before the index
+  (`DGL-RADEON freeze tail`), the last ten packets that start in them (`freeze packets`: type, register or opcode,
+  count; decoded from the last given index at least 48 back, every given index being a packet's end), the dwords
+  written and not given and a port's open unit, the GART's entries for the ring's page and the vertex area,
+  `PCIE_TX_GART_CNTL` and `PCIE_TX_GART_ERROR`, the GART's, the vertex area's and video memory's ranges, the frame
+  buffer's write-combining (`sys_wc_state`), and the last `3D_LOAD_VBPNTR`'s streams (each stream's address and the
+  last byte of its highest vertex, each said to fall in the ring, the vertex area, the GART's other entries, video
+  memory, or nowhere mapped) with the last draw's count, `VF_MAX_VTX_INDX` and largest index (r300tri.c's hooks,
+  under the flag). Then the program goes on; the next probe or flush to find the engine idle says how long after (or
+  that it was still busy a second on). Not fetched to the index after 30 ms is counted as still fetching. Totals and
+  each call site's hits at the ring's stop.
+- **The GART, read for the coordinator's question**: the R300 family's PCIe GART entries are the page's physical
+  address >> 8 | 0xC (readable, writable; bit 0, unsnooped, clear), so the chip's reads of the ring and the vertex
+  area in DOS memory are snooped; `PCIE_TX_GART_CNTL` is `EN | UNMAPPED_ACCESS_DISCARD` with `DISCARD_RD_ADDR` the
+  frame buffer's start, so a fetch outside the GART's range reads there instead (hence the streams' ranges in the
+  log). A CLFLUSH comparison of the tail would show nothing on write-back memory (the flush writes the line back), so
+  it isn't made.
+- **Tests** (host): `test_cpprobe`, cp.c built with the probe on a model whose engine waits after a marked write until
+  more is given (or for good): every Kth index probed (unset, 7, 0), nothing written in the 30 ms, a hit's lines (the
+  caller's file and line, `GA_BUSY`, the tail, the last packets with the waiting write last, the GART line, a stream
+  nowhere mapped, the draw), the engine idle after more is given and said, still busy a second on, once a site and
+  frame, still fetching counted, the totals and each site's hits; every line within GLOS's 256 bytes.

@@ -26,6 +26,8 @@
  * cold (MGA_COLD, its strings and state too); the write index's drain is radeon_wr's (chip.c). */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#include "radeon/regs_r300.h"
+#include "radeon/regs_r500.h"
 #include "mga/sys.h"
 #include "mga/vds.h"
 #include "mga/agp.h"
@@ -60,6 +62,22 @@ static void cp_wc_drain(void);
 static void cp_wc_drain(void) { }
 #endif
 #define COMMIT_DW   256u                /* the write index given to the chip at least this often */
+#if defined(__GNUC__)                   /* (cold code nothing in this file calls: compiled for size, its callers alike) */
+#define CP_SMALL __attribute__((cold))
+#else
+#define CP_SMALL
+#endif
+/* Whole packets only (2026-12-19). The chip is given a write index only where a packet ends, and wptr is that mark: it
+ * moves past a packet only once all of it is in the ring (radeon_cp_advance after the caller has filled a reservation
+ * holding whole packets; radeon_cp_out after copying whole packets, no wait or register access inside the copy), so
+ * the flush, room's wait and the COMMIT_DW commit, which give the chip wptr, never stop inside a packet. Each writer
+ * reserves room for its whole packet before writing any of it: room's wait then holds no part of a packet (all it
+ * commits is whole), and the room it waits for (at most half the ring) always comes once the chip fetches what it was
+ * given. No caller splits a packet across calls: one written as two (engine2d.c's host-data upload until 2026-12-19)
+ * could go to the chip half written, and a program frozen there (GLOS's late take stops it at its next register
+ * access) or killed left the command processor waiting inside the packet for dwords that never came, RPTR == WPTR,
+ * the engine stuck through every reset (athlon64's X1650 Pro; docs/radeon.md, "Whole packets"). The same holds for a
+ * port fed over several packets after its index register: whole units only (radeon_out_unit). */
 
 static int running;
 static volatile uint32_t *ring;
@@ -74,6 +92,13 @@ static int pcie_gart;                   /* (the PCIe GART: an R300-family chip o
                                            RV350) takes the AIC's, as the R100s: Linux's r300_startup, D6) */
 static uint32_t saved_agp_loc_aic;      /* (MC_AGP_LOCATION as found, an AGP R300 on the AIC's GART) */
 static int aic_r300;
+#if defined(RADEON_FREEZE_PROBE)
+static volatile uint32_t *probe_tbl;            /* (the freeze probe's: the GART's table as cp_start wrote it, its
+                                                   entries for the ring and the vertex area) */
+static int probe_ring_pages, probe_va_pages;
+static uint32_t unit_state;                     /* (radeon_out_unit's, defined below) */
+static void probe_totals(void);
+#endif
 #define R300_GART_TABLE_BYTES RADEON_GART_TABLE_BYTES     /* (radeon.h) */
 
 static uint32_t pcie_rd(uint32_t i)
@@ -578,6 +603,9 @@ static int cp_start(const uint32_t *pairs, uint32_t bytes, int agp)
     TRACE("VDS: the block's locks, the way (0 no VDS, 1 at once, 2 scatter/gather, 3 runs, 4 pages)", (uint32_t)blk_locks,
           (uint32_t)blk_how);
     t = pcie_gart ? (volatile uint32_t *)(radeon.fb + tbl_off) : (volatile uint32_t *)(blk + (tbl - lin));
+#if defined(RADEON_FREEZE_PROBE)
+    probe_tbl = t, probe_ring_pages = (int)(bytes / 4096u), probe_va_pages = (int)(vbytes / 4096u);
+#endif
     pages = (int)(bytes / 4096u);
     for (i = 0; i < 1024; i++) {                /* (the ring, the vertex area after it; entries past both: the ring's
                                                  * first page, never anything else's) */
@@ -791,7 +819,7 @@ void radeon_cp_flush_some(uint32_t n)
 
 /* The ring's new dwords to the chip (the ring is ordinary memory: x86 keeps these stores before the uncached write
  * of the index; the read after it posts the write, as the DRM's COMMIT_RING). */
-MGA_HOT void radeon_cp_flush(void)
+MGA_HOT void (radeon_cp_flush)(void)          /* (in parentheses: the freeze probe's build makes the name a macro) */
 {
     if (!running || wptr == wptr_given)
         return;
@@ -800,6 +828,248 @@ MGA_HOT void radeon_cp_flush(void)
     /* (no read after it: a posted write reaches the chip by itself, and every wait reads a register first; the
      * read the DRM's COMMIT_RING does cost ~1 us every 256 dwords, ~100 cycles a triangle on the P3) */
 }
+
+#if defined(RADEON_FREEZE_PROBE)
+/* The freeze probe (a test build only: -DRADEON_FREEZE_PROBE, gl/Makefile's PROBE=1; docs/radeon.md, "The freeze
+ * probe"). After every Kth write of the write index (DGL_RADEON_FREEZE=K, 1 when unset, 0 off), nothing more is written
+ * for 30 ms; then RBBM_STATUS, CP_RB_RPTR and CP_CSQ_STAT are read. The ring fetched to the index given and the engine
+ * still busy (GA_BUSY above all: a program paused by GLOS left the X1650 at 94000140) is a hit, said once a call site
+ * and frame (at most 64 times): the status, who gave the index (radeon_cp_flush's caller, file and line), the last 48
+ * dwords given with the packets in them, the dwords written and not given, the GART's entries and PCIe GART
+ * registers, the frame buffer's write-combining, the last vertex pointers and draw. Then the program goes on, and the
+ * first flush after it to find the engine idle says how long that took (or that it was still busy a second on). Totals
+ * at the ring's stop. */
+#include <stdio.h>
+#include <stdlib.h>
+#define PROBE_SITES 32
+#define PROBE_LOGS  64
+static struct { const char *file; int line; unsigned long hits, frame_said; } probe_site[PROBE_SITES];
+static int probe_sites;
+static long probe_k = -1;
+static unsigned long probe_flushes, probe_taken, probe_busy, probe_ga, probe_fetching, probe_said, probe_frames;
+static unsigned long probe_back_idle, probe_back_busy, probe_back_hit;
+static int probe_back;                          /* (a hit said: waiting to see the engine idle) */
+static uint32_t probe_back_t0, probe_last_given[8];
+static unsigned probe_ngiven;
+static struct { int n, have_draw; uint32_t esize[6], stride[6], addr[6], prim, count, vmax, maxidx; } probe_vb;
+
+void radeon_cp_probe_frame(void) { probe_frames++; }
+
+void radeon_probe_vbpntr(int n, const uint32_t esize[6], const uint32_t stride[6], const uint32_t addr[6])
+{
+    int i;
+    probe_vb.n = n > 6 ? 6 : n;
+    for (i = 0; i < probe_vb.n; i++)
+        probe_vb.esize[i] = esize[i], probe_vb.stride[i] = stride[i], probe_vb.addr[i] = addr[i];
+}
+
+void radeon_probe_draw(uint32_t prim, uint32_t count, uint32_t vmax, uint32_t maxidx)
+{
+    probe_vb.have_draw = 1, probe_vb.prim = prim, probe_vb.count = count, probe_vb.vmax = vmax, probe_vb.maxidx = maxidx;
+}
+
+static const char *probe_base(const char *f)
+{
+    const char *b = f;
+    for (; *f; f++)
+        if (*f == '/' || *f == '\\')
+            b = f + 1;
+    return b;
+}
+
+/* (where a chip address falls: the ring or the vertex area through the GART, the rest of the GART's range (the ring's
+ * first page), video memory, or nowhere mapped (UNMAPPED_ACCESS_DISCARD)) */
+static const char *probe_where(uint32_t a)
+{
+    if (radeon_cp_gart_start && a - radeon_cp_gart_start < ring_dw * 4u)
+        return "ring";
+    if (radeon_cp_varea_bytes && a - radeon_cp_varea_gart < radeon_cp_varea_bytes)
+        return "varea";
+    if (radeon_cp_gart_start && a - radeon_cp_gart_start < GART_BYTES)
+        return "gart-other";
+    if (a - radeon.fb_location < radeon.vram_bytes)
+        return "vram";
+    return "UNMAPPED";
+}
+
+/* The packets given from the last given index at or before 48 dwords back (every given index is a packet's end) up to
+ * the index given: the last ones that start in the last 48 and fit a line, in order (TORN where one runs past it) */
+static void probe_packets(uint32_t given)
+{
+    char line[200];
+    uint32_t at = given, n, h, back, pk_at[48], pk_h[48];
+    unsigned i, np = 0, first;
+    size_t k = 0;
+    int torn = 0;
+    for (i = 0; i < 8 && i < probe_ngiven; i++) {   /* (the newest given index 48 or more back, else the oldest kept) */
+        at = probe_last_given[(probe_ngiven - 1u - i) & 7u];
+        if (((given - at) & ring_mask) >= 48u)
+            break;
+    }
+    while (at != given) {
+        h = ring[at];
+        n = (h >> 30) == 2u ? 1u : (h >> 30) == 1u ? 3u : ((h >> 16) & 0x3FFFu) + 2u;
+        back = (given - at) & ring_mask;
+        if (back <= 48u && np < 48u)
+            pk_at[np] = back, pk_h[np] = h, np++;
+        if (n > back) {
+            torn = 1;
+            break;
+        }
+        at = (at + n) & ring_mask;
+    }
+    first = np > 10u ? np - 10u : 0u;               /* (the last ten: 18 characters each at most) */
+    line[0] = 0;
+    for (i = first; i < np; i++) {
+        h = pk_h[i];
+        if ((h >> 30) == 0u)
+            k += (size_t)snprintf(line + k, sizeof line - k, " -%lu:p0 %04lx+%lu%s", (unsigned long)pk_at[i],
+                                  (unsigned long)((h & 0x7FFFu) << 2), (unsigned long)((h >> 16) & 0x3FFFu) + 1ul,
+                                  (h & RADEON_CP_ONE_REG_WR) ? "1r" : "");
+        else if ((h >> 30) == 3u)
+            k += (size_t)snprintf(line + k, sizeof line - k, " -%lu:p3 %02lx+%lu", (unsigned long)pk_at[i],
+                                  (unsigned long)((h >> 8) & 0xFFu), (unsigned long)((h >> 16) & 0x3FFFu) + 1ul);
+        else
+            k += (size_t)snprintf(line + k, sizeof line - k, " -%lu:p%lu", (unsigned long)pk_at[i],
+                                  (unsigned long)(h >> 30));
+    }
+    RADEON_SAY("DGL-RADEON freeze packets (%u start in the last 48, the last %u):%s%s", np, np - first, line,
+               torn ? " TORN" : "");
+}
+
+static void probe_hit(const char *file, int line, uint32_t given, uint32_t st, uint32_t csq)
+{
+    int i, s;
+    for (s = 0; s < probe_sites; s++)
+        if (probe_site[s].file == file && probe_site[s].line == line)
+            break;
+    if (s == probe_sites && probe_sites < PROBE_SITES)
+        probe_site[probe_sites].file = file, probe_site[probe_sites].line = line, probe_sites++;
+    if (s < probe_sites) {
+        probe_site[s].hits++;
+        if (probe_site[s].frame_said == probe_frames + 1u)
+            return;                             /* (said already this frame from here) */
+        probe_site[s].frame_said = probe_frames + 1u;
+    }
+    if (probe_said >= PROBE_LOGS)
+        return;
+    probe_said++;
+    RADEON_SAY("DGL-RADEON freeze hit %lu at %s:%d after 30 ms (probe %lu, frame %lu): RBBM_STATUS %08lx%s CP_RB_RPTR = "
+               "WPTR %lx CP_CSQ_STAT %08lx; written, not given %lu (a port's unit open: %lu)", probe_busy,
+               probe_base(file), line, probe_taken, probe_frames, (unsigned long)st, (st & (1u << 26)) ? " GA_BUSY" : "",
+               (unsigned long)given, (unsigned long)csq, (unsigned long)((wptr - wptr_given) & ring_mask),
+               (unsigned long)((unit_state >> 8) == 0xFFFFFFu ? 0u : unit_state & 15u));
+    for (i = 48; i > 0; i -= 8)
+        RADEON_SAY("DGL-RADEON freeze tail -%d: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", i,
+                   (unsigned long)ring[(given - (uint32_t)i) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 1u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 2u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 3u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 4u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 5u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 6u) & ring_mask],
+                   (unsigned long)ring[(given - (uint32_t)i + 7u) & ring_mask]);
+    probe_packets(given);
+    if (probe_tbl) {
+        const int rp = (int)((given * 4u) / 4096u);
+        RADEON_SAY("DGL-RADEON freeze gart: entry %d (the ring's line) %08lx, varea first %08lx last %08lx, past both "
+                   "%08lx; PCIE_TX_GART_CNTL %08lx GART_ERROR %08lx; range %08lx-%08lx varea %08lx+%lx vram %08lx+%lx; "
+                   "fb write-combining %d", rp, (unsigned long)probe_tbl[rp],
+                   (unsigned long)(probe_va_pages ? probe_tbl[probe_ring_pages] : 0u),
+                   (unsigned long)(probe_va_pages ? probe_tbl[probe_ring_pages + probe_va_pages - 1] : 0u),
+                   (unsigned long)probe_tbl[(probe_ring_pages + probe_va_pages) & 1023],
+                   (unsigned long)(pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_CNTL) : 0u),
+                   (unsigned long)(pcie_gart ? pcie_rd(RADEON_PCIE_TX_GART_ERROR) : 0u),
+                   (unsigned long)radeon_cp_gart_start, (unsigned long)(radeon_cp_gart_start + GART_BYTES - 1u),
+                   (unsigned long)radeon_cp_varea_gart, (unsigned long)radeon_cp_varea_bytes,
+                   (unsigned long)radeon.fb_location, (unsigned long)radeon.vram_bytes, sys_wc_state);
+    }
+    for (i = 0; i < probe_vb.n; i++) {
+        const uint32_t top = probe_vb.vmax > probe_vb.maxidx ? probe_vb.vmax : probe_vb.maxidx;
+        const uint32_t end = probe_vb.addr[i] + probe_vb.stride[i] * top + probe_vb.esize[i] - 1u;
+        RADEON_SAY("DGL-RADEON freeze vbpntr %d/%d: %08lx (%s) stride %lu size %lu, vertex %lu's last byte %08lx (%s)",
+                   i, probe_vb.n, (unsigned long)probe_vb.addr[i], probe_where(probe_vb.addr[i]),
+                   (unsigned long)probe_vb.stride[i], (unsigned long)probe_vb.esize[i], (unsigned long)top,
+                   (unsigned long)end, probe_where(end));
+    }
+    if (probe_vb.have_draw)
+        RADEON_SAY("DGL-RADEON freeze draw: prim %lx count %lu VF_MAX_VTX_INDX %lu largest index %lu",
+                   (unsigned long)probe_vb.prim, (unsigned long)probe_vb.count, (unsigned long)probe_vb.vmax,
+                   (unsigned long)probe_vb.maxidx);
+    probe_back = 1, probe_back_t0 = sys_time_us(), probe_back_hit = probe_busy;
+}
+
+/* (after a hit: the engine idle again, and how soon; or a second gone, still busy) */
+static void probe_back_check(void)
+{
+    const uint32_t st = radeon_rd(RADEON_RBBM_STATUS), dt = sys_time_us() - probe_back_t0;
+    if (!(st & RADEON_RBBM_ACTIVE)) {
+        probe_back = 0, probe_back_idle++;
+        RADEON_SAY("DGL-RADEON freeze hit %lu: the engine idle %lu ms after going on", probe_back_hit,
+                   (unsigned long)(dt / 1000u));
+    } else if (dt > 1000000u) {
+        probe_back = 0, probe_back_busy++;
+        RADEON_SAY("DGL-RADEON freeze hit %lu: the engine still busy a second after going on (RBBM_STATUS %08lx)",
+                   probe_back_hit, (unsigned long)st);
+    }
+}
+
+void radeon_cp_flush_at(const char *file, int line)
+{
+    uint32_t given, t0, st, rp, csq;
+    if (probe_back && running)
+        probe_back_check();
+    if (!running || wptr == wptr_given)
+        return;
+    (radeon_cp_flush)();
+    given = wptr_given;
+    probe_last_given[probe_ngiven++ & 7u] = given;
+    if (probe_k < 0) {
+        const char *e = getenv("DGL_RADEON_FREEZE");
+        probe_k = e && *e ? atol(e) : 1;
+        if (probe_k < 0)
+            probe_k = 0;
+        RADEON_SAY("DGL-RADEON freeze probe: every %ld given write index (DGL_RADEON_FREEZE), 30 ms each", probe_k);
+    }
+    if (!probe_k || ++probe_flushes % (unsigned long)probe_k)
+        return;
+    probe_taken++;
+    t0 = sys_time_us();
+    while (sys_time_us() - t0 < 30000u)
+        ;                                       /* (nothing written: the chip left with what it was given) */
+    st = radeon_rd(RADEON_RBBM_STATUS);
+    rp = radeon_rd(RADEON_CP_RB_RPTR) & ring_mask;
+    csq = radeon_rd(RADEON_CP_CSQ_STAT);
+    if (rp != given) {
+        probe_fetching++;                       /* (still fetching after 30 ms: the totals say how often) */
+        return;
+    }
+    rptr_seen = rp;
+    if (probe_back)
+        probe_back_check();                     /* (a hit before: idle now, or a second gone) */
+    if (!(st & RADEON_RBBM_ACTIVE))
+        return;
+    probe_busy++;
+    if (st & (1u << 26))
+        probe_ga++;
+    if (!probe_back)
+        probe_hit(file, line, given, st, csq);
+}
+
+static void probe_totals(void)
+{
+    int s;
+    if (probe_back)
+        probe_back_check();
+    RADEON_SAY("DGL-RADEON freeze probe totals: every %ld, %lu write indexes given, %lu probes, %lu busy after 30 ms "
+               "(%lu GA_BUSY), %lu still fetching; %lu said; after them the engine idle %lu times, busy a second on %lu",
+               probe_k, probe_flushes, probe_taken, probe_busy, probe_ga, probe_fetching, probe_said, probe_back_idle,
+               probe_back_busy);
+    for (s = 0; s < probe_sites; s++)
+        RADEON_SAY("DGL-RADEON freeze probe site %s:%d: %lu hits", probe_base(probe_site[s].file), probe_site[s].line,
+                   probe_site[s].hits);
+}
+#endif
 
 /* Room for n dwords (and the one that keeps the write index off the read index); given up only when the read index
  * stops moving for half a second (the engine stuck: the next sync's time-out reports it). */
@@ -852,6 +1122,9 @@ static int room(int n)
     return room_wait(n);
 }
 
+/* n dwords of whole packets (one or more: never part of one, cp.c's rule above). (More than half the ring is cut to
+ * half, which would give the chip part of a packet: no caller comes near it, the largest being engine2d.c's R200
+ * colour expansion at 4,106 dwords against the 64 KB ring's 8,192; left so to keep the drawing paths' layout.) */
 void radeon_cp_out(const uint32_t *d, int n)
 {
     if (!running)
@@ -868,9 +1141,26 @@ void radeon_cp_out(const uint32_t *d, int n)
         radeon_cp_flush();
 }
 
+/* One packet whose head (nh dwords) and data (nd) lie apart, written whole: room for all of it reserved first, then
+ * the head and the data, given to the ring only once all of it is in (engine2d.c's host-data upload, whose head and
+ * data went as two radeon_cp_out calls until 2026-12-19). Dropped whole when the ring can't take it (stuck). Cold:
+ * once a packet, out of the drawing paths' layout. */
+MGA_COLD CP_SMALL void radeon_cp_out_parts(const uint32_t *head, int nh, const uint32_t *data, int nd)
+{
+    uint32_t *p = radeon_cp_reserve(nh + nd);
+    int i;
+    if (!p)
+        return;
+    for (i = 0; i < nh; i++)
+        p[i] = head[i];
+    for (i = 0; i < nd; i++)
+        p[nh + i] = data[i];
+    radeon_cp_advance(nh + nd);
+}
+
 /* n contiguous dwords at the write index, for a caller to fill and then radeon_cp_advance(n): the end of the ring
  * padded with no-ops first when they wouldn't fit before it. NULL when the command processor isn't running. */
-MGA_HOT uint32_t *radeon_cp_reserve(int n)
+MGA_HOT MGA_NOINLINE uint32_t *radeon_cp_reserve(int n)
 {
     if (!running || n <= 0 || n > (int)ring_dw / 2)
         return NULL;
@@ -888,7 +1178,7 @@ MGA_HOT uint32_t *radeon_cp_reserve(int n)
     return (uint32_t *)&ring[wptr];
 }
 
-MGA_HOT void radeon_cp_advance(int n)
+MGA_HOT MGA_NOINLINE void radeon_cp_advance(int n)
 {
     wptr = (wptr + (uint32_t)n) & ring_mask;
     if (((wptr - wptr_given) & ring_mask) >= COMMIT_DW)
@@ -904,7 +1194,7 @@ MGA_HOT void radeon_cp_reg(uint32_t reg, uint32_t v)
 
 /* A drawing-engine register: a packet while the command processor runs, else the register itself with room in
  * the FIFO first. */
-MGA_HOT void radeon_out(uint32_t reg, uint32_t v)
+MGA_HOT MGA_NOINLINE void radeon_out(uint32_t reg, uint32_t v)
 {
     if (running) {
         radeon_cp_reg(reg, v);
@@ -919,6 +1209,45 @@ MGA_HOT void radeon_out(uint32_t reg, uint32_t v)
             }
     }
     radeon_wr(reg, v);
+}
+
+/* The R300 family's upload ports, fed after their index registers (r300tri.c's writes of them come here): the GA's
+ * GA_US_VECTOR_DATA (the R500's fragment program, 6 dwords an instruction, and its constants, 4 dwords) and the VAP's
+ * PVS_UPLOAD_DATA (vertex program instructions and constants, 4 dwords each). Each port's unit goes to the ring whole:
+ * room for all of it reserved at its first dword, each dword written there as its own type-0 packet (as before), and
+ * the write index moved past them only at its last, so the chip is never given part of one (cp.c's rule, for
+ * operations as for packets). One packet a dword, a unit could reach the chip in part (a commit once 256 dwords waited,
+ * or a wait for room), and a program frozen there (GLOS's late take) or killed left the port waiting for the rest, the
+ * engine stuck: GA_BUSY, RBBM_STATUS 94000140 on athlon64's X1650 Pro with TEXCUBE frozen mid-frame (2026-12-19). Any
+ * other register as radeon_out; the ring stopped, everything as radeon_out (register writes). Cold: state uploads, not
+ * the drawing paths' writes. Its one word of state, initialised so it sits in .data's room (no .bss moved): the open
+ * port's data register (bits 8 up; all ones: none), its unit in dwords (4-7), the dwords of it written (0-3). The
+ * ring stuck at a unit's start (no room in half a second): the port forgotten, the unit's dwords then dropped one by
+ * one as every write to a stuck ring is. */
+static uint32_t unit_state = 0xFFFFFFFFu;
+
+MGA_COLD CP_SMALL void radeon_out_unit(uint32_t reg, uint32_t v)
+{
+    const uint32_t st = unit_state, n = st & 15u, len = st >> 4 & 15u;
+    if (running && reg == st >> 8) {
+        if (!n && !radeon_cp_reserve(2 * (int)len)) {
+            unit_state = 0xFFFFFFFFu;           /* (the ring stuck: the rest dropped as every write now is) */
+            return;
+        }
+        ring[wptr + 2u * n] = RADEON_CP_PACKET0(reg, 0), ring[wptr + 2u * n + 1u] = v;
+        if (n + 1u < len) {
+            unit_state = st + 1u;
+            return;
+        }
+        unit_state = st & ~15u;
+        radeon_cp_advance(2 * (int)len);
+        return;
+    }
+    if (reg == R500_GA_US_VECTOR_INDEX)
+        unit_state = (uint32_t)R500_GA_US_VECTOR_DATA << 8 | ((v & R500_GA_US_VECTOR_INDEX_TYPE_CONST) ? 4u : 6u) << 4;
+    else if (reg == R300_VAP_PVS_VECTOR_INDX_REG)
+        unit_state = (uint32_t)R300_VAP_PVS_UPLOAD_DATA << 8 | 4u << 4;
+    radeon_out(reg, v);
 }
 
 /* The caches purged and the engines waited for in the stream (the DRM's radeon_do_cp_idle) */
@@ -996,6 +1325,9 @@ void radeon_cp_stop(void)
 {
     if (!running)
         return;
+#if defined(RADEON_FREEZE_PROBE)
+    probe_totals();
+#endif
     /* (a ring that never drains: the hard recovery, not the brief reset, which can leave a stuck engine stuck with
      * bus mastering on and its ring freed under it; DTWOD's run 7 on the RV280 wedged the P3's session past the kill
      * hotkey that way or another, 2026-12-04) */

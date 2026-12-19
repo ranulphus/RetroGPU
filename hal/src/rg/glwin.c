@@ -3,6 +3,7 @@
  * rg_win_hooks (win_*.c). Cold: no drawing path runs any of it; its strings are in the cold data (RG_COLD_STR) and its
  * few statics in sections of their own (-fdata-sections: after every object's data), its state allocated. */
 #include "rg/glwin.h"
+#include "mga/sys.h"                    /* (sys_time_us: the present's times) */
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -233,8 +234,10 @@ static RG_COLD void present(const rg_surface *s, int first)
     rg_screen scr;
     unsigned i = 0, n, gen_end = 0;
     int r, tries, refused = 0, copy_err = 0, fence_err = 0, moved = 0;
+    uint32_t t0 = sys_time_us(), t1, t2, t3 = 0, t4 = 0, t5;    /* (the times: no GLOS call, no line) */
     if ((first ? h->present_fence() : g->d->dev->sync()) != 0)  /* the frame finished: nothing in flight at BEGIN */
         g->st.drain_errors++;
+    t1 = sys_time_us();
     for (tries = 0;; tries++) {
         memset(&b, 0, sizeof b);
         b.size = sizeof b;
@@ -250,6 +253,7 @@ static RG_COLD void present(const rg_surface *s, int first)
             break;
         g->st.room_grown++;
     }
+    t2 = sys_time_us();
     if (r == GLOS_E_REFUSED)            /* (no present open, as OBSCURED: the rectangles held stay the generation's) */
         g->st.refused++;
     else if (r != 0) {                  /* (no present open: END names the front, GLOS fills the window from it) */
@@ -288,8 +292,10 @@ static RG_COLD void present(const rg_surface *s, int first)
                     break;
             }
             g->st.rects += i;
+            t3 = sys_time_us();
             if (i && h->present_fence() != 0)
                 fence_err = 1;
+            t4 = sys_time_us();
         }
     }
     memset(&e, 0, sizeof e);
@@ -300,6 +306,18 @@ static RG_COLD void present(const rg_surface *s, int first)
     e.front_pitch = (unsigned)s->pitch_bytes;
     r = rg_glos_call(GLOS_DRAW_PRESENT_END, &e);
     /* (no present open from here) */
+    t5 = sys_time_us();
+    g->st.timed++;
+    g->st.us_drain += t1 - t0;
+    g->st.us_begin += t2 - t1;
+    if (t4) {                           /* (copies queued and fenced) */
+        g->st.us_copy += t3 - t2;
+        g->st.us_fence += t4 - t3;
+    }
+    g->st.us_end += t5 - (t4 ? t4 : t2);
+    g->st.us_total += t5 - t0;
+    if (t5 - t0 > g->st.us_max)
+        g->st.us_max = t5 - t0;
     if (r != 0) {
         g->st.end_errors++;
         if (!(g->said & SAID_END))
@@ -558,7 +576,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     out->fit = RG_COLD_STR("window");
     out->display_width = o->width;
     out->display_height = o->height;
-    RG_INFO(RG_COLD_STR("DGL-GLWIN %dx%dx%d engine=%s pitch=%d front=%lx back=%lx z=%lx heap=%lx..%lx screen=%lx/%d"),
+    RG_ERR(RG_COLD_STR("DGL-GLWIN %dx%dx%d engine=%s pitch=%d front=%lx back=%lx z=%lx heap=%lx..%lx screen=%lx/%d"),
             o->width, o->height, bpp, g_->owned ? RG_COLD_STR("owned") : RG_COLD_STR("shared"), l.pitch_px, (unsigned long)g_->b.front_off, (unsigned long)g_->b.back_off,
             (unsigned long)g_->b.z_off, (unsigned long)g_->b.heap_off, (unsigned long)g_->b.heap_end,
             (unsigned long)g_->scr.off, g_->scr.pitch_bytes);
@@ -580,12 +598,16 @@ RG_COLD void rg_glwin_close(int unlock)
     if (g_ && g_->window) {
         if (rg_lock.on && *rg_lock.held)
             g_->d->dev->win->present_fence();   /* (the engine idle before its blocks go) */
-        RG_INFO(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu refused=%lu again=%lu same=%lu rects=%lu room=%lu/%lu "
-                            "no_gpu=%lu lock_moved=%lu errors=%lu/%lu/%lu/%lu/%lu"), g_->st.presents,
-                g_->st.obscured, g_->st.refused, g_->st.again, g_->st.same, g_->st.rects, g_->st.room_grown, g_->st.room_end, g_->st.no_gpu,
-                g_->st.lock_moved,
-                g_->st.copy_errors, g_->st.fence_errors, g_->st.begin_errors, g_->st.end_errors,
-                g_->st.drain_errors);
+        /* (always said, once a window, each line under the 160 characters at which GLOS splits an app's lines) */
+        const rg_glwin_stats *t = &g_->st;
+        const unsigned long n = t->timed ? t->timed : 1;
+        RG_ERR(RG_COLD_STR("DGL-GLWIN presents=%lu obscured=%lu refused=%lu again=%lu same=%lu rects=%lu room=%lu/%lu "
+                           "no_gpu=%lu lock_moved=%lu errors=%lu/%lu/%lu/%lu/%lu"), t->presents, t->obscured,
+               t->refused, t->again, t->same, t->rects, t->room_grown, t->room_end, t->no_gpu, t->lock_moved,
+               t->copy_errors, t->fence_errors, t->begin_errors, t->end_errors, t->drain_errors);
+        RG_ERR(RG_COLD_STR("DGL-GLWIN us a present: drain %lu begin %lu copies %lu fence %lu end %lu; longest %lu; "
+                           "%lu ms in %lu"), t->us_drain / n, t->us_begin / n, t->us_copy / n, t->us_fence / n,
+               t->us_end / n, t->us_max, t->us_total / 1000u, t->timed);
     }
     drop();
     if (unlock && rg_lock.on) {

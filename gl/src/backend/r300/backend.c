@@ -3126,10 +3126,13 @@ static void install(void)
  * the ring is made new. Either the window's lock found it so first (rg_radeon_win_device's resync: radeon_cp_renewed
  * with the flags, the new ring running) or cp.c's waits did (the program touched the card before its next look:
  * rg_radeon_glwin_renew makes it new here). The state and textures go again as above, through the new ring, the
- * engine's transform kept. */
+ * engine's transform kept. GLOS's take copies none of the window's blocks (W2, agreed with GLOS 2026-12-19): their
+ * contents are undefined from it, so what the card alone held, the levels a framebuffer object drew (`drawn`) and its
+ * renderbuffers', is given up, not read back: GL's own copy stands, said once a run. */
 static DGL_COLD void cp_lost_resync(void)
 {
-    int i, n = dgl_texture_count(), dropped = 0, renewed = radeon_cp_renewed;
+    static int lost_said MGA_COLD_BSS;
+    int i, n = dgl_texture_count(), dropped = 0, renewed = radeon_cp_renewed, lost = 0;
     dgl_texture *t;
     if (renewed) {                              /* (made new by the window's resync: kept) */
         radeon_cp_renewed = 0;
@@ -3140,6 +3143,23 @@ static DGL_COLD void cp_lost_resync(void)
     }
     if (!renewed)
         tnl_on = 0;
+    if (rg_lock.on && rg_radeon_glwin_blocks_lost()) {         /* (a GLOS window's take: none of it read back) */
+        for (i = 0; i < n; i++)
+            if ((t = dgl_texture_nth(i)) && t->be && ((xtex *)t->be)->drawn) {
+                ((xtex *)t->be)->drawn = 0;
+                memset(((xtex *)t->be)->drawnl, 0, sizeof ((xtex *)t->be)->drawnl);
+                lost++;
+            }
+        for (i = 0; i < RBS; i++)
+            if (rbs[i].mem && rbs[i].drawn) {
+                rbs[i].drawn = 0;
+                lost++;
+            }
+        if (lost && !lost_said)
+            DGL_WARN(MGA_COLD_STR("DGL-WARN r300: render-to-texture results lost at a GLOS session switch (%d "
+                                  "surfaces: GL's own copies used)"), lost);
+        lost_said |= lost != 0;
+    }
     nbatch = 0;
     for (i = 0; i < n; i++)
         if ((t = dgl_texture_nth(i)) && t->be) {
