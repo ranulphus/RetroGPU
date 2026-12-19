@@ -15,6 +15,8 @@
 #include "nvidia/tnt2.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#define RADEON_R500_RESET_BODY              /* (the R500's reset, shared with radeon/engine2d.c) */
+#include "radeon/r500reset.h"
 #include "rage/r128.h"
 #include "rage/regs_r128.h"
 #include "savage/savage.h"
@@ -228,6 +230,40 @@ static void radeon_recover(volatile uint32_t *r, unsigned flags, void (*bus_mast
     radeon_reset(r, flags);
 }
 
+/* The R500 family's (radeon/r500reset.h: the units' reset with the GA's and the VAP's bits, which the sequence above
+   never sets, the CP's after it, their clocks forced on meanwhile): first its brief form with 100 ms for the engine to
+   be idle; then, bus mastering off, held half a second each with 200 ms. Idle after either: the brief reset above (the
+   2D cache's flush and RB3D_DSTCACHE_MODE, registers behind the FIFO, written only now) and bus mastering as found.
+   Else DEAD, bus mastering left off (the next program's ring start turns it on again: cp.c). What RBBM_STATUS read at
+   each step of the last reset is kept for the caller's log (rg/settle.h). */
+uint32_t rg_settle_r500_status[4];
+
+static int radeon_settle_r500(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
+{
+    radeon_r500_reset_log log;
+    unsigned i;
+    int idle = radeon_r500_reset(r, 0, DRAIN_US / 1000u, &log);
+    for (i = 0; i < 4u; i++)
+        rg_settle_r500_status[i] = log.status[i];
+    if (idle) {
+        radeon_reset(r, flags);
+        if (wait_idle(r, 0, radeon_idle_regs, DRAIN_US))
+            return RG_SETTLE_RESET;
+    }
+    if (bus_master)
+        bus_master(0);
+    sys_delay_us(1000u);
+    idle = radeon_r500_reset(r, 500000u, 2u * DRAIN_US / 1000u, &log);
+    for (i = 0; i < 4u; i++)
+        rg_settle_r500_status[i] = log.status[i];
+    if (!idle)
+        return RG_SETTLE_DEAD;
+    if (bus_master)
+        bus_master(1);
+    radeon_reset(r, flags);
+    return wait_idle(r, 0, radeon_idle_regs, DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
+}
+
 static int radeon_settle(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
 {
     if (radeon_idle_regs(r, 0)) {
@@ -239,6 +275,8 @@ static int radeon_settle(volatile uint32_t *r, unsigned flags, void (*bus_master
         return RG_SETTLE_DRAINED;
     }
     radeon_quiet(r);
+    if (flags & RADEON_R500)
+        return radeon_settle_r500(r, flags, bus_master);
     radeon_reset(r, flags);
     if (wait_idle(r, 0, radeon_idle_regs, DRAIN_US))
         return RG_SETTLE_RESET;
