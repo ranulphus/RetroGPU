@@ -129,11 +129,19 @@ static void tri(float *v, float x0, float y0, float x1, float y1, float x2, floa
     }
 }
 
-/* The ring started and one triangle drawn by it and checked (DTRI3's ring path): 1 drawn, 0 not */
+/* The screen cleared by the 2D engine, then the ring started and one triangle drawn by it and checked (DTRI3's ring
+ * path, in its order): 1 drawn, 0 not */
 static int ring_triangle(int pitch, const char *test)
 {
     float v[24];
     uint32_t px;
+    radeon_set_target(0, pitch, 32);
+    radeon_set_clip(0, 0, W, H);
+    radeon_fill(0, 0, W, H, 0);
+    if (radeon_sync(500000) != 0) {
+        hx_test(test, 0, "the 2D clear never finished");
+        return 0;
+    }
     if (radeon_cp_init(NULL, 65536u) != 0) {
         hx_test(test, 0, "the command processor didn't start");
         return 0;
@@ -141,9 +149,6 @@ static int ring_triangle(int pitch, const char *test)
     r300_immd = 1;
     r300_3d_init();
     r300_tri0_state(0, pitch, W, H);
-    radeon_set_target(0, pitch, 32);
-    radeon_set_clip(0, 0, W, H);
-    radeon_fill(0, 0, W, H, 0);
     tri(v, 100, 80, 560, 120, 300, 420, 0.0f, 1.0f, 0.0f);
     r300_draw(v, 3);
     if (radeon_sync(1000000) != 0) {
