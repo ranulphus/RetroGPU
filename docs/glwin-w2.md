@@ -355,3 +355,33 @@ their contents are undefined.
   never presented. `test_radeon_glwin`'s fake GLOS takes inside END: in a presented frame, after a refused BEGIN, and at
   the open. Without the look, those cases fail 21 checks. The quiet rules and the settle's ring test stay for GLOS's
   fallback path.
+
+### 7.4 athlon64 with the fixes (2026-12-19 evening, GLOS w2 fe9bf561, kit /srv/bulk/glwin-games/w2fix from 1fc63b9)
+
+At 16 bits, on the 800x600x16 desktop (fps, two runs each, windowed against full screen):
+
+| Program | Window | Full screen | Ratio | Before (window) |
+|---|---|---|---|---|
+| GLQuake demo1 | 370.4, 370.4 | 388.0, 387.8 | 95.5% | 370 |
+| PrBoom | 211.2, 215.2 | 174.6, 176.0 | 121% | 8.8 |
+| FW1 | 161.7, 161.7 | 164.7, 164.7 | 98% | 27 |
+| Echoes | 213.9, 214.2 | 214.5, 214.6 | 99.8% | 8.5 |
+
+Every window was the Radeon's own, owned, with its ring (`GLOS-GPU gpuwin`, "DOS-GL on ATI Radeon X1650 Pro (RV530)").
+A present costs about 0.11 ms (drain 2 µs, BEGIN 7-15, copies 2-4, fence 100, END 2-4).
+
+At 32 bits, GLQuake gets 136.8 and 136.3 fps with the pairs against 136.1 and 136.2 with `DGL_RADEON_COPY32=1`, and
+259.6 and 259.5 full screen. The cause isn't DOS-GL's copy: **GLOS refuses every BEGIN on the 32-bit desktop**
+(presents=0, refused=971 a run; in the conformance windows, 1 present against 3971 refusals over 92 windows at 32 bits,
+against 10574 presents and 20 refusals over 96 windows at 16 bits). So no copy runs, and GLOS fills the window from the
+front block itself each frame. The program's ring waits grow meanwhile, from 1.6 ms a frame full screen to 3.0 ms
+windowed. 7.2's reading (the 2D engine's 32-bit path) was wrong: the 1.5 ms "present" was GLOS's fill around it.
+Which of present_begin's refusals holds at 32 bits is GLOS's to find (none is logged): `!gpu_app_holds`,
+`users || wanted || gpu_kernel_waiting()`, a failed `desk_trylock`, or the later `!gpu_app_engine || pstate_begin`.
+The pairs copy is kept: frames stay exact, it ran only once on silicon, and it is still to be measured once BEGIN
+succeeds at 32 bits.
+
+Conformance in a window (bench_glwin.py, desktops 800x600x16 and 800x600x32): PASS, 88 claims each, all owned and
+on the ring, none in the software window; 123 and 127 frames identical to full screen. No settle, watchdog, hang or
+stuck-card line all session. GLOS's take-in-END wasn't exercised: no takes were made (the coordinator's rule while
+GLOS fixes its race).
