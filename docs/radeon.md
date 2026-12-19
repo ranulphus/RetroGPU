@@ -2219,6 +2219,11 @@ stopped everything does. Its state is one word in cp.o's `.data`, in room the se
 - Every other object the same. So the cold code and data together are 48 bytes shorter than b6975a2's, which keeps
   every program's `.data` and `.bss` where the w2fix2 kit had them (QDOSDGL's code ended 8 bytes below a 512-byte
   boundary; TEXCUBE's 88 above one).
+- Linked (the w2fix3 kit from bb9a895 against w2fix2's programs from b6975a2): in QDOSDGL, FWHEEL, ECHOES, T02 and
+  TEXCUBE the only code symbols before the cold code that moved are r300tri.o's three; `.data` and `.bss` start where
+  they did in every program, PRBOOMP's by its sections, and no data symbol moved. QDOSDGL's code now ends 56 bytes
+  below its 512-byte boundary. Against the w2fix kit (1fc63b9): QDOSDGL's, FWHEEL's, ECHOES's and T02's `.data` and
+  `.bss` where they were; PRBOOMP's and TEXCUBE's 512 bytes later (since b6975a2's cold code).
 
 **Tests** (host): `test_cppacket`'s model now also follows the ports, from every type-0 packet's registers (the
 GA's unit by its index's type, the VAP's 4, the R100's and R200's TCL vectors 4), a write index that leaves one inside a
