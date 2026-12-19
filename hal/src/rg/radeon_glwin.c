@@ -571,11 +571,17 @@ static RG_COLD int w_window_modes(rg_mode *out, int max)
     return n;
 }
 
+static RG_COLD void after_end(void);
+static RG_COLD void quiet_if_idle(void);
+
 static RG_COLD int w_open_glos(const rg_open *o, rg_opened *out)
 {
     const int r = rg_glwin_open(&radeon_glwin, o, out);
     if (r == 0) {
         w.presenting = 1;
+        after_end();                            /* (the open's first present's END: a take there resynchronised before
+                                                   the drawing layer's state goes into the ring) */
+        quiet_if_idle();
         return 0;
     }
     if (r != RG_GLWIN_SOFT)
@@ -629,6 +635,19 @@ static RG_COLD void quiet_if_idle(void)
         RG_GPU_QUIET();
 }
 
+/* After a present's END, which comes after the fence each frame whatever BEGIN said: GLOS's safe point, where it takes a
+   Radeon claimant's engine when it wants it (proposed to GLOS 2026-12-19), giving it back before END returns, `lost`
+   moved. The lock looked at at once, so such a take is resynchronised (the ring made new, blocks_lost set) before the
+   next frame's first draw, which the r300 back end makes without a look of its own. Nothing was drawn across a take
+   there: the next frame is whole, and presented (no swap skipped for it). */
+static RG_COLD void after_end(void)
+{
+    const unsigned r = w.renews;
+    RG_GPU_ENTER();
+    if (w.renews != r)
+        w.skip = 0;
+}
+
 /* The finished buffer presented (the back one; single-buffered the front), then the two exchanged, then quiet (above).
    After a renew nothing presented: GLOS's take copied none of the blocks (W2, agreed with GLOS 2026-12-19), so the
    front's and the back's contents are undefined from the take; the frame drawn across it is dropped and the next one
@@ -653,6 +672,7 @@ static RG_COLD int w_swap(int vsync)
     rg_glwin_present(&s);
     if (back)
         st.front_is_a = !st.front_is_a;
+    after_end();
     quiet_if_idle();                            /* (the present's fence: the copies done, the ring empty) */
     return RG_SWAP_TARGET;
 }

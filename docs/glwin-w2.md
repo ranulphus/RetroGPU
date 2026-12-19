@@ -347,3 +347,11 @@ their contents are undefined.
   - `test_vramres`: the settle with dwords left in the ring waits for the fetch, then stops the CP; the old settle.c
     fails that case.
   - The back end's drop itself is reviewed, not host-tested: no host test links the r300 back end.
+- **The take at GLOS's safe point (proposed to GLOS, 2026-12-19):** GLOS takes a Radeon claimant's engine only inside
+  its PRESENT_END, which comes after the fence every frame whatever BEGIN said, and gives it back before END returns,
+  with `lost` moved. The swap looks at the lock as soon as END returns (`after_end`), and so does the open after its
+  first present. A take there is therefore resynchronised before the next frame's first ring write: the ring is made
+  new and blocks_lost is set. No swap is skipped for it, since nothing was drawn across the take, and the old front is
+  never presented. `test_radeon_glwin`'s fake GLOS takes inside END: in a presented frame, after a refused BEGIN, and at
+  the open. Without the look, those cases fail 21 checks. The quiet rules and the settle's ring test stay for GLOS's
+  fallback path.

@@ -269,6 +269,8 @@ static struct {
     int origin_x, origin_y;
     int inits, already;                 /* CORE_INITs asked; answered GLOS_E_INIT, GLOS_WHY_ALREADY */
     int stat_calls, stat_err;           /* SYS STAT's PCI list asked; refused with this error (0: given) */
+    int begin_err;                      /* BEGIN's answer when set (GLOS_E_REFUSED: END outside a present) */
+    int take_in_end, end_takes;         /* takes GLOS will make inside END (its safe point); made */
 } G;
 
 static const void *ds_tab[16];
@@ -330,6 +332,8 @@ static int pci_list(struct glos_sys_stat *q)
     q->count = n;
     return 0;
 }
+
+static void glos_take(int quiet);
 
 int rg_glos_call(unsigned fn, void *s)
 {
@@ -433,6 +437,8 @@ int rg_glos_call(unsigned fn, void *s)
         struct glos_present_begin *b = s;
         struct glos_rect_xywh r;
         note("BEGIN");
+        if (G.begin_err)
+            return G.begin_err;
         b->flags = 0;
         b->origin_x = G.origin_x, b->origin_y = G.origin_y;
         b->surf_offset = G.surf_off, b->surf_pitch = G.surf_pitch, b->surf_w = G.surf_w, b->surf_h = G.surf_h;
@@ -453,6 +459,13 @@ int rg_glos_call(unsigned fn, void *s)
         G.presenting = 0;
         G.ends++;
         G.end_front = e->front_offset, G.end_pitch = e->front_pitch;
+        if (G.take_in_end) {                    /* (GLOS's safe point: the engine taken and given back in the call) */
+            G.take_in_end--;
+            G.end_takes++;
+            note("TAKE");
+            glos_take(1);                       /* (held cleared, lost moved, the CP quieted, the blocks scribbled) */
+            share.held = 1;                     /* (the engine the program's again before END returns) */
+        }
         return 0;
     }
     note("?%x", fn);
@@ -859,6 +872,94 @@ static void test_lost(void)
     CHECK_EQ(rg_radeon_glwin_blocks_lost(), 0);
 }
 
+/* GLOS's take at its safe point, inside PRESENT_END (which comes after the fence every frame, whatever BEGIN said): the
+   swap looks at the lock as END returns, so the take is resynchronised (a new ring, blocks_lost) before the next
+   frame's first ring write; no swap skipped (nothing was drawn across the take), the old front never presented */
+static void test_take_in_end(void)
+{
+    const rg_device *d;
+    rg_open o = opts(640, 480, 16);
+    rg_opened out;
+    uint32_t back, f;
+    int ends;
+    const char *t, *u;
+    d = open_x1650(640, 480, 16, 0);
+    if (!d)
+        return;
+    back = rg_radeon_color_off(0);
+    G.take_in_end = 1;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    if (getenv("UNIT_VERBOSE"))
+        printf("  take in END: %s\n", ev);
+    CHECK_EQ(G.end_takes, 1);
+    CHECK_EQ(G.end_front, back);                /* (this frame presented before the take: copies fenced, then END) */
+    t = strstr(ev, "TAKE"), u = strstr(ev, "setup 16 1280");
+    CHECK(t != NULL && u != NULL && t < u);     /* (the resync in the swap, after END: the ring made new) */
+    CHECK_EQ(w.renews, 1u);
+    CHECK_EQ(w.skip, 0);                        /* (nothing drawn across the take: the next frame presented) */
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    CHECK(radeon_cp_renewed && radeon_cp_lost);  /* (the drawing layer's next check: state and textures again) */
+    CHECK_EQ(rg_radeon_glwin_blocks_lost(), 1);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    /* the next frame's first ring write goes to the new ring, fetched */
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    radeon_cp_reg(RADEON_GUI_SCRATCH_REG0, 0x1234u);
+    CHECK_EQ(radeon_cp_idle_wait(100000u), 0);
+    CHECK(!radeon_cp_lost && !radeon_cp_stuck);
+    /* ... and that frame presented from the back buffer, then the buffers exchanged */
+    ends = G.ends;
+    f = rg_radeon_color_off(0);
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    CHECK_EQ(G.end_front, f);
+    CHECK_EQ(rg_radeon_color_off(1), f);
+    /* BEGIN refused (GLOS on the screen): END outside the present still comes, and its take is resynchronised too */
+    G.begin_err = GLOS_E_REFUSED;
+    G.take_in_end = 1;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK(strstr(ev, "copyfrom") == NULL);
+    CHECK_EQ(G.end_takes, 2);
+    CHECK_EQ(w.renews, 2u);
+    CHECK_EQ(w.skip, 0);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    G.begin_err = 0;
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    ends = G.ends;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next frame presented) */
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    d->close();
+    CHECK_EQ(bad_writes, 0);
+
+    /* the open's first present: a take in its END resynchronised before open_glos returns (before the drawing layer's
+       state goes into the ring), the first frame presented */
+    fresh();
+    d = &rg_radeon_win_device;
+    CHECK_EQ(d->window_ok(), 1);
+    G.take_in_end = 1;
+    CHECK_EQ(d->open_glos(&o, &out), 0);
+    CHECK_EQ(G.end_takes, 1);
+    CHECK_EQ(w.renews, 1u);
+    CHECK_EQ(w.skip, 0);
+    CHECK_EQ(*rg_lock.lost, rg_lock.seen);
+    CHECK(radeon_cp_running() && regs[RADEON_CP_CSQ_CNTL / 4] == RADEON_CSQ_PRIBM_INDBM);
+    CHECK_EQ(share.quiet, 1u);                  /* (the new ring empty, the engine idle) */
+    radeon_cp_renewed = 0, radeon_cp_lost = radeon_cp_stuck = radeon_stalled = 0;
+    ends = G.ends;
+    CLEAR();
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(G.ends, ends + 1);
+    CHECK(strstr(ev, "copyfrom") != NULL);
+    d->close();
+    CHECK_EQ(bad_writes, 0);
+}
+
 static void test_enter(void)
 {
     const rg_device *d = open_x1650(320, 200, 0, 0);
@@ -1076,6 +1177,7 @@ int unit_main(void)
     test_open_pcie();
     test_swap();
     test_lost();
+    test_take_in_end();
     test_enter();
     test_aic();
     test_refused_open();
