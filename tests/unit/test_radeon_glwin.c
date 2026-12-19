@@ -1166,11 +1166,27 @@ static void test_refused_open(void)
     CHECK_EQ(G.nlive, 0u);
 }
 
+/* Plain DOS, no GLOS (Loop A's conformance on a Matrox, 12-19): the pre-flight asks GLOS nothing (rg_glos_call's gate
+   is unset there: a call would jump through nothing), the card found by the configuration ports or not at all. */
+static void test_no_glos(void)
+{
+    fresh();
+    G.machine = 0;
+    (void)rg_radeon_win_device.window_ok();
+    CHECK_EQ(G.stat_calls, 0);
+    fresh();
+    G.machine = 0;
+    pci.present = 0;
+    CHECK_EQ(rg_radeon_win_device.window_ok(), 0);
+    CHECK_EQ(G.stat_calls, 0);
+}
+
 int unit_main(void)
 {
     radeon_log = say;
     rg_set_log(logline);
     rg_set_error("%s", "");
+    test_no_glos();
     test_preflight();
     test_two_devices();
     test_sdl_order();

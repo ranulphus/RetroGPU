@@ -180,7 +180,7 @@ static RG_COLD int found(void)
         return w.found;
     w.found = -1;
 #if defined(GLOS_STAT_PCI)
-    if ((r = from_glos_list(&w.chip, &w.list_err)) == 0)
+    if (rg_glos_caps() && (r = from_glos_list(&w.chip, &w.list_err)) == 0)    /* (no GLOS, no call: its gate unset) */
         w.found = 1;
 #endif
     if (r < 0 && radeon_find() == 0) {
