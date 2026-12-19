@@ -301,6 +301,7 @@ static void test_settle_nv(void)
 }
 
 static void radeon_go_idle(void) { REG(RADEON_RBBM_STATUS) = 64; }
+static void radeon_ring_fetched(void) { REG(RADEON_CP_RB_RPTR) = REG(RADEON_CP_RB_WPTR); }
 static void radeon_room_back(void) { REG(RADEON_RBBM_STATUS) = 64 | RADEON_RBBM_ACTIVE; idle_at = clock_us + 1000; become_idle = radeon_go_idle; }
 
 /* athlon64's X1650 Pro after the kill of 2026-12-18 (RBBM_STATUS 94000140: the geometry assembler busy, the FIFO
@@ -364,6 +365,32 @@ static void test_settle_radeon(void)
     CHECK_EQ(rg_engine_settle(0x1002, 0x5159, regs, bus_master), RG_SETTLE_IDLE);
     CHECK(REG(RADEON_CP_CSQ_CNTL) == RADEON_CSQ_PRIDIS_INDDIS && REG(RADEON_SCRATCH_UMSK) == 0);
     CHECK_EQ(REG(RADEON_CP_RB_CNTL), 0x10 | RADEON_RB_NO_UPDATE);
+    /* the engine idle between packets with dwords given still in the ring (the CP on, its read index behind the write
+       index: athlon64's ring, RB_CNTL 0804090d, 16384 dwords): not idle until the CP has fetched them, then stopped (a
+       live ring never stopped, 2026-12-19) */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64;
+    REG(RADEON_CP_CSQ_CNTL) = 0x80000000u, REG(RADEON_CP_RB_CNTL) = 0x0804090Du;
+    REG(RADEON_CP_RB_WPTR) = 0x1200u, REG(RADEON_CP_RB_RPTR) = 0x1100u;
+    idle_at = clock_us + 10000, become_idle = radeon_ring_fetched;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK_EQ(REG(RADEON_CP_RB_RPTR), 0x1200u);
+    CHECK_EQ(REG(RADEON_CP_CSQ_CNTL), RADEON_CSQ_PRIDIS_INDDIS);
+    CHECK_EQ(bm_n, 0);
+    /* ... the indices compared within the ring's size (the read index's bits above it the chip's own): fetched */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64;
+    REG(RADEON_CP_CSQ_CNTL) = 0x80000000u, REG(RADEON_CP_RB_CNTL) = 0x0804090Du;
+    REG(RADEON_CP_RB_WPTR) = 0x1200u, REG(RADEON_CP_RB_RPTR) = 0x5200u;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, bus_master), RG_SETTLE_IDLE);
+    /* ... and rg_engine_drain waits for the ring too, its CP kept on */
+    fresh();
+    REG(RADEON_RBBM_STATUS) = 64;
+    REG(RADEON_CP_CSQ_CNTL) = 0x80000000u, REG(RADEON_CP_RB_CNTL) = 0x0804090Du;
+    REG(RADEON_CP_RB_WPTR) = 0x40u, REG(RADEON_CP_RB_RPTR) = 0x3FC0u;
+    idle_at = clock_us + 5000, become_idle = radeon_ring_fetched;
+    CHECK_EQ(rg_engine_drain(0x1002, 0x71C6, regs), RG_SETTLE_DRAINED);
+    CHECK_EQ(REG(RADEON_CP_CSQ_CNTL), 0x80000000u);
     /* busy (the CP left running), done in 20 ms: drained, then its CP stopped */
     fresh();
     REG(RADEON_RBBM_STATUS) = 10 | RADEON_RBBM_ACTIVE, REG(RADEON_CP_CSQ_CNTL) = 0x10000000u;
