@@ -119,10 +119,13 @@ void rg_glwin_close(int unlock);
 const char *rg_glwin_why(void);         /* why the last pre-flight or open said RG_GLWIN_SOFT */
 void rg_glwin_refused(const char *instead);     /* "DGL-WARN GLWIN no present path (why): instead" */
 
-/* Counts since the open (the host test's, and the DGL-GLWIN line at close). */
+/* Counts since the open (the host test's, and the DGL-GLWIN lines at close). The times (sys_time_us, microseconds,
+ * summed over `timed` swaps' presents whatever BEGIN said): the drain before BEGIN, BEGIN, the copies' queueing, the
+ * fence after them, END; the longest present; all of them (a device's rg_stats present_us: DGL_STATS's present_ms). */
 typedef struct {
     unsigned long presents, obscured, refused, again, same, room_grown, room_end, no_gpu, lock_moved, copy_errors,
                   fence_errors, begin_errors, end_errors, drain_errors, rects;
+    unsigned long timed, us_drain, us_begin, us_copy, us_fence, us_end, us_max, us_total;
 } rg_glwin_stats;
 void rg_glwin_get_stats(rg_glwin_stats *s);
 

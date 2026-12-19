@@ -7,8 +7,17 @@
  * in the full-screen table's place (rg_radeon_win's window_dev) and whose drawing back end is the full-screen table's
  * (DOS-GL's context.c). Its drawing is the same layer's on the same context (rg_radeon: the back ends read their
  * offsets and pitch from it), in blocks GLOS lends:
- * - the pre-flight (window_ok): a Radeon the layer knows on PCI (radeon_find, configuration reads only, before any
- *   claim, so that a Matrox's desktop is never claimed by this device's DRAW_GPU), then glwin.c's (VERSION, CORE_INIT,
+ * - the pre-flight (window_ok): a Radeon the layer knows on PCI, before any claim, so that a Matrox's desktop is never
+ *   claimed by this device's DRAW_GPU: found in GLOS's own list of PCI functions (SYS STAT's GLOS_STAT_PCI, which any
+ *   program may ask, an app or not), not by the configuration ports, which an app can't reach (GLOS's
+ *   kernel/app/dev.c: every IN and OUT of an app traps, and a port it doesn't model reads FFh). SDL's GLOS driver
+ *   makes the program an app at its video start, before its dglInit, so radeon_find's port reads found no card there
+ *   and every SDL program had the software window without a word (athlon64's W2 run, 2026-12-19: PrBoom 8.8 fps, FW1
+ *   27, Echoes 8.5; GLQuake, made an app by glwin.c's own CORE_INIT after the scan, had the Radeon's). radeon_find
+ *   only where GLOS gives no list (a program that isn't an app yet reaches the ports); a DGL-WARN line when neither
+ *   finds a card while GLOS offers GPUWIN, and for DGL_GLWIN asking for the software window on a Radeon's desktop. The
+ *   PCIe GART from the ID, not the capability list: of the R300-family chips the layer knows, all but the AGP RV350s
+ *   are PCI Express (the R500s on AGP boards too: behind their bridge chip). Then glwin.c's (VERSION, CORE_INIT,
  *   DRAW_GPU asking for the present path); the chip from DRAW_GPU's answer: GLOS's card the one found, an R300-family
  *   chip, the engine the program's (GLOS_GPU_ENGINE_OWNED: GLOS's desktop driver, rgdesk, down for the claim's life;
  *   anything else would race the ring), 32 KB of registers mapped, the screen's pitch and offset the 2D engine's
@@ -62,8 +71,9 @@ static const char name_[] MGA_COLD_DATA = "radeon";    /* (a literal would be in
 #define COORD_MAX   8191u
 
 static struct {
-    int found;                          /* radeon_find at the first window_ok: 1 a Radeon the layer knows, -1 none */
-    radeon_chip chip;                   /* ... its PCI fields (its flags with RADEON_PCIE from its capability list) */
+    int found;                          /* found() at the first window_ok: 1 a Radeon the layer knows, -1 none */
+    radeon_chip chip;                   /* ... its PCI fields (its flags with RADEON_PCIE: found()'s rule) */
+    int list_err;                       /* (found -1) GLOS's PCI list refused with this error (0: it had no Radeon) */
     int presenting;                     /* a window open */
     int said;                           /* the software window's DGL-WARN line given */
     int ring;                           /* the window's ring wanted (the attach's rule) */
@@ -80,6 +90,97 @@ static RG_COLD int wanted(void)         /* (DGL_GLWIN unset or "present": the pr
 }
 
 static RG_COLD int bytes_of(int bpp) { return bpp == 32 ? 4 : 2; }
+
+#if defined(GLOS_STAT_PCI)
+#define LIST_ROOM 64u                   /* PCI functions taken from GLOS's list (athlon64 has 30) */
+
+/* The chips the layer drives (radeon.h's list, chip.c's table), their names in the table itself: a table in the cold
+   data and a loop, not a chain of tests (GCC made it a switch whose jump table went into DJGPP's .text) */
+static const struct {
+    uint16_t id;
+    unsigned flags;
+    char name[40];
+} chips_[] MGA_COLD_DATA = {
+#define CHIP_ENTRY(i, f, n) { i, f, n },
+    RADEON_CHIP_LIST(CHIP_ENTRY)
+#undef CHIP_ENTRY
+};
+
+/* A chip the layer drives, by its ID: its name and flags; NULL for another ID */
+static RG_COLD const char *chip_by_id(unsigned id, unsigned *flags)
+{
+    unsigned k;
+    for (k = 0; k < sizeof chips_ / sizeof chips_[0]; k++)
+        if (chips_[k].id == id) {
+            *flags = chips_[k].flags;
+            return chips_[k].name;
+        }
+    return NULL;
+}
+
+/* The first Radeon the layer drives (a display controller, class 0300h, as radeon_find takes it) in GLOS's list of
+   PCI functions: SYS STAT's GLOS_STAT_PCI, for any program, an app or not, no port touched; its records one after
+   another, each its own size first, read as far as the fields this knows (API 2.33's rule). 0 with *c filled (its
+   flags with RADEON_PCIE for every R300-family chip but the AGP RV350s), 1 when the list has none, -1 when GLOS
+   refused the list (*err its error). */
+static RG_COLD int from_glos_list(radeon_chip *c, int *err)
+{
+    struct glos_sys_pci list[LIST_ROOM];
+    struct glos_sys_stat q;
+    const unsigned char *p = (const unsigned char *)list;
+    uint32_t at = 0, size;
+    unsigned i, flags;
+    const char *name;
+    int r;
+    memset(list, 0, sizeof list);
+    memset(&q, 0, sizeof q);
+    q.size = sizeof q;
+    q.kind = GLOS_STAT_PCI;
+    q.buffer = RG_GLOS_DS(list);
+    q.room = sizeof list;
+    if ((r = rg_glos_call(GLOS_SYS_STAT, &q)) != 0 && r != GLOS_E_ROOM) {
+        *err = r;                       /* (GLOS_E_ROOM: the whole records that fitted, read below) */
+        return -1;
+    }
+    for (i = 0; i < q.count && at + sizeof size <= q.length && at + sizeof size <= sizeof list; i++, at += size) {
+        struct glos_sys_pci e;
+        memcpy(&size, p + at, sizeof size);
+        if (size < sizeof e || at + size > q.length || at + size > sizeof list)
+            break;
+        memcpy(&e, p + at, sizeof e);
+        if (e.vendor != RADEON_PCI_VENDOR || e.class_code != 3 || e.subclass != 0 || !(name = chip_by_id(e.device, &flags)))
+            continue;
+        memset(c, 0, sizeof *c);
+        c->bus = e.bus, c->dev = e.dev;
+        c->device_id = e.device;
+        c->flags = flags | ((flags & RADEON_R300) && !(flags & RADEON_RV350) ? RADEON_PCIE : 0u);
+        c->name = name;
+        return 0;
+    }
+    return 1;
+}
+#endif
+
+/* The Radeon this device may claim (w.found and w.chip; looked for once): in GLOS's list where GLOS gives one, else by
+   the configuration ports (radeon_find: its flags with the capability list's RADEON_PCIE), which reach the card only
+   from a program GLOS hasn't made an app yet. A list without a Radeon: none (a Matrox's desktop), no port read. */
+static RG_COLD int found(void)
+{
+    int r = -1;
+    if (w.found)
+        return w.found;
+    w.found = -1;
+#if defined(GLOS_STAT_PCI)
+    if ((r = from_glos_list(&w.chip, &w.list_err)) == 0)
+        w.found = 1;
+#endif
+    if (r < 0 && radeon_find() == 0) {
+        w.chip = radeon;
+        w.found = 1;
+        w.list_err = 0;
+    }
+    return w.found;
+}
 
 /* The engine idle within us microseconds and within twice as many register reads (radeon_attach.c's rule) */
 static RG_COLD int idle_within(uint32_t us)
@@ -406,15 +507,21 @@ static RG_COLD int w_window_ok(void)
     int bpp, r;
     if (w.presenting)
         return 1;
-    if (!wanted())
+    if (found() < 0) {                          /* (no Radeon here: silent; no way to tell while GPUWIN is offered: said) */
+        if (w.list_err && !w.said && (rg_glos_caps() & GLOS_MACHINE_GPUWIN)) {
+            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN no Radeon looked for: GLOS's PCI list refused (error %d) and the PCI "
+                                "ports read nothing (a GLOS app reaches none): the next device's window"), w.list_err);
+            w.said = 1;
+        }
         return 0;
-    if (!w.found) {
-        w.found = radeon_find() == 0 ? 1 : -1;
-        if (w.found > 0)
-            w.chip = radeon;
     }
-    if (w.found < 0)
+    if (!wanted()) {                            /* (DGL_GLWIN asking for another window: said once) */
+        if (!w.said && (rg_glos_caps() & GLOS_MACHINE_DESKTOP))
+            RG_WARN(RG_COLD_STR("DGL-WARN GLWIN DGL_GLWIN=%s on the %s: the software window"),
+                    getenv(RG_COLD_STR("DGL_GLWIN")), w.chip.name);
+        w.said = 1;
         return 0;
+    }
     r = rg_glwin_preflight(&radeon_glwin, &bpp);
     if (r == 0)
         return 1;
@@ -470,6 +577,11 @@ static RG_COLD int w_open_glos(const rg_open *o, rg_opened *out)
 static RG_COLD void w_close(void)
 {
     if (st.active) {
+        /* (said always, once: the CPU's waits for the chip inside the frames, the room in the ring and the vertex
+           area's fences, beside glwin.c's present times; under GLOS's 160-character split) */
+        RG_ERR(RG_COLD_STR("DGL-RADEON window: ring waits %lu for %lu ms, %u renews, %lu sync timeouts"),
+               (unsigned long)radeon_cp_waits, (unsigned long)(radeon_cp_wait_us / 1000u), w.renews,
+               (unsigned long)w.timeouts);
         if (rg_lock.on && *rg_lock.held && *rg_lock.lost == rg_lock.seen) {
             RG_GPU_ENTER();
             radeon_cp_stop();                   /* (drained, the GART's registers as found, the DOS memory freed) */
@@ -637,8 +749,11 @@ static RG_COLD void w_info(rg_info *i)
 
 static RG_COLD void w_stats(rg_stats *s)
 {
+    rg_glwin_stats g;
     memset(s, 0, sizeof *s);
     s->timeouts = w.timeouts;
+    rg_glwin_get_stats(&g);
+    s->present_us = (uint32_t)g.us_total;      /* (the presents' time: DGL_STATS's present_ms, a second's) */
 }
 
 static RG_COLD void w_crash(void)

@@ -67,6 +67,10 @@ static struct {
     unsigned winvram_off;
 } G;
 
+/* The clock (sys_time_us): 10 us a reading, so every timed step of a present takes some */
+static uint32_t clk;
+uint32_t sys_time_us(void) { return clk += 10u; }
+
 /* DS offsets: tokens for the pointers glwin.c gives (a 64-bit host's pointers don't fit GLOS's 32-bit fields) */
 static const void *ds_tab[16];
 unsigned rg_glos_ds(const void *p)
@@ -460,6 +464,11 @@ static void test_swap_order(void)
     CHECK_EQ(st.presents, 3);
     CHECK_EQ(st.same, 2);                       /* (the generation unchanged: GLOS didn't write the rectangles again) */
     CHECK_EQ(st.rects, 6);
+    /* each present timed (the open's too): the drain, BEGIN, the copies, the fence and END, their sum the whole */
+    CHECK_EQ(st.timed, 3);
+    CHECK(st.us_drain > 0 && st.us_begin > 0 && st.us_copy > 0 && st.us_fence > 0 && st.us_end > 0);
+    CHECK_EQ(st.us_drain + st.us_begin + st.us_copy + st.us_fence + st.us_end, st.us_total);
+    CHECK(st.us_max > 0 && st.us_max <= st.us_total);
 }
 
 static void test_same_and_gen(void)
@@ -496,6 +505,8 @@ static void test_obscured(void)
     CHECK_EQ(G.end_front, D.b.back_off);
     rg_glwin_get_stats(&st);
     CHECK_EQ(st.obscured, 1);
+    CHECK_EQ(st.timed, 2);                      /* (timed whatever BEGIN said; copies and fence the open's alone) */
+    CHECK_EQ(st.us_drain + st.us_begin + st.us_copy + st.us_fence + st.us_end, st.us_total);
     /* shown again with PRESENT_AGAIN: the whole frame, as every present */
     G.flags = GLOS_PRESENT_AGAIN;
     G.gen = 7;

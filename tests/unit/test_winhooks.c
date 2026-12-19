@@ -19,6 +19,7 @@
 #include "savage/savage.h"
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 /* ---- The log --------------------------------------------------------------------------------------------- */
 
@@ -229,6 +230,26 @@ static void test_radeon(void)
     radeon_dead = 1;
     CHECK_EQ(k->present_copy(&b, &d, 0, 0, 8, 8, 0, 0), RG_PRESENT_ESTATE);
     radeon_dead = 0;
+    /* (W2) 32 bits: copied as pairs of 16-bit pixels (the same bytes: x and the width doubled, the pitches kept) */
+    b = sf(0x400000, 2560, 32, 640, 480);
+    d = scr(32, 0, 3200, 800, 600);
+    CLEAR();
+    CHECK_EQ(k->present_copy(&b, &d, 0, 0, 640, 480, 120, 80), 0);
+    CHECK_STR(log_, "target 0 3200 16;clip 240 80 1520 560;copy 400000 2560 0 0 240 80 1280 480;");
+    CLEAR();
+    CHECK_EQ(k->present_copy(&b, &d, 10, 20, 30, 40, 130, 100), 0);   /* (a rectangle of it) */
+    CHECK_STR(log_, "target 0 3200 16;clip 260 100 320 140;copy 400000 2560 20 20 260 100 60 40;");
+    d = scr(32, 0x3FC, 16320, 4080, 64);                                /* (doubled, past the scissors' 8191: */
+    CLEAR();                                                            /* the 32-bit copy) */
+    CHECK_EQ(k->present_copy(&b, &d, 0, 0, 8, 8, 4000, 0), 0);
+    CHECK_STR(log_, "target 3fc 16320 32;clip 4000 0 4008 8;copy 400000 2560 0 0 4000 0 8 8;");
+    setenv("DGL_RADEON_COPY32", "1", 1);                                /* (the A/B: the 32-bit copy) */
+    d = scr(32, 0, 3200, 800, 600);
+    CLEAR();
+    CHECK_EQ(k->present_copy(&b, &d, 0, 0, 640, 480, 120, 80), 0);
+    CHECK_STR(log_, "target 0 3200 32;clip 120 80 760 560;copy 400000 2560 0 0 120 80 640 480;");
+    unsetenv("DGL_RADEON_COPY32");
+    b = sf(0x400000, 1280, 16, 640, 480);
     /* resync: the CP abandoned, the 2D engine set up, the CP from a new ring, the flips' count given back */
     cp_running = 1;
     CLEAR();

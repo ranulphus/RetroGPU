@@ -254,3 +254,63 @@ No new structure or call is needed: DRAW_GPU's 2.28/2.30 fields carry the Radeon
 - **Timing:** GLOS's side comes after its gate of 2026-12-18 (pm2desk, with rgdesk's radeon module, the base for G5
   and G6) and its end-session kernel half. The bench waits for the owner's word: athlon64 is with DOS-Ports, and
   t42pro needs the owner's OK.
+
+## 7. The first bench run (athlon64's X1650 Pro, 2026-12-19) and its fixes (branch `w2fix`)
+
+Exit 1 passed: conformance in a window 88/88 at 16 and 32 bits, frames identical to full screen; 198 claims, all
+settled at exit. Two faults (logs: /srv/bulk/w2-bench/).
+
+### 7.1 The SDL programs got the software window, silently
+
+PrBoom 8.8 fps windowed against 175 full screen, FW1 27 against 165, Echoes 8.5 against 213, each "DOS-GL on
+Software", with no `GLOS-GPU gpuwin` and no DGL-WARN line. GLQuake had the Radeon's present path.
+
+- **Cause:** the pre-flight's first step (`w_window_ok`) found the card with `radeon_find`: PCI configuration reads
+  through CF8h and CFCh. An app reaches no port: GLOS traps every IN and OUT of an app and answers a port it doesn't
+  model with FFh (GLOS's `kernel/app/dev.c`). SDL's GLOS driver makes the program an app at its video start, before
+  `dglInit` (`GLOS_BecomeApp`); GLQuake becomes one only at `glwin.c`'s own CORE_INIT, after the scan. So in an SDL
+  program the scan found nothing and `w_window_ok` returned 0 before its pre-flight began: no DRAW_GPU, so no claim,
+  and no refusal to report. `rg_window_device` went on to the memory device. (The `GLOS-APP refuse why=already` line
+  in those logs is the software window's own CORE_INIT, `mem.c`'s, not the pre-flight's.)
+- **Fix (`radeon_glwin.c`, cold):** the Radeon is looked for in GLOS's own list of PCI functions (SYS STAT,
+  `GLOS_STAT_PCI`: any program may ask it, app or not, and no port is touched). The PCIe GART comes from the ID, as §3
+  planned: every R300-family chip the layer knows is PCI Express except the AGP RV350s. `radeon_find` is used only when
+  GLOS gives no list. Two silent fall-backs now print a DGL-WARN line, once: neither way finds a card while GLOS offers
+  GPUWIN; DGL_GLWIN asks for the software window on a Radeon's desktop. The DGL-WARN line for a refusal after the
+  pre-flight is unchanged.
+- **Host test:** `test_radeon_glwin`'s SDL order: the program made an app first (the fake GLOS's ports now read
+  nothing for an app, and its CORE_INIT answers "already"), then `window_ok` twice as `dgl_glos_want` and `dglInit`
+  ask, the open and a swap. It fails against the old pre-flight (22 checks) and passes with the fix.
+
+### 7.2 32-bit speed in a window: 52% of full screen
+
+GLQuake demo1 at 640x480: 137 fps windowed against 266 full screen on the 800x600x32 desktop; 370 against 387 (96%)
+at 16 bits.
+
+- **What the order is:** on the R500, full screen drains every frame too: `async_swap` is off on the R500, so
+  `swap_buffers` waits for the frame in both cases. The window adds the present after the drain: a second sync (the
+  engine is already idle), BEGIN, the copies, the fence, and END. The fence before END can't be moved: after END GLOS
+  may draw over the window (a moved window, the pointer), so a copy still in flight would break "GLOS writes no screen
+  pixels during a present". With one in-order ring there's no ordering that keeps the copies' wait off the CPU, so the
+  ordering isn't where 3.5 ms a frame goes.
+- **Measured from DGL_STATS (diag32-win/full):** the drain is ~0.35 ms a frame in both. With the same CPU work, the
+  window's 7.06 ms a frame comes to ~1.5 ms more of the CPU waiting for room in the ring inside the frame, plus ~1.5 ms
+  for the present. At 16 bits the whole difference is 0.12 ms. Full screen itself costs 1.18 ms more a frame at
+  32 bits than at 16, nearly all of it ring waits. The 32-bit work in each frame is done by the 2D engine (the Z24S8
+  depth clear, a masked fill) and so is the window's copy. The likely cost is the 2D engine's 32-bit path, which the
+  16-bit window doesn't use.
+- **Fix (`win_radeon.c`, cold):** a 32-bit present is copied as pairs of 16-bit pixels: the same bytes (a SRCCOPY
+  between surfaces of one data type moves bits unchanged), with x and the width doubled and the pitches unchanged.
+  The frames stay exact. A rectangle whose doubled x would pass the scissors' 8191 uses the 32-bit copy.
+  `DGL_RADEON_COPY32=1` gives the old copy for the A/B.
+- **Instrumentation (cold) to prove it:**
+  - The DGL-GLWIN open line (block offsets) and close lines are always printed, each line shorter than the 160
+    characters at which GLOS splits an app's lines.
+  - A new close line gives microseconds a present: drain, BEGIN, copies, fence, END, the longest, the total.
+  - The window's `rg_stats.present_us`, so DGL_STATS's present_ms shows the presents' time each second.
+  - A `DGL-RADEON window:` line at close gives the CPU's ring waits.
+- **Owed (athlon64):** the SDL games windowed with a relinked kit (the claim, `DGL-GLWIN ... engine=owned`, the
+  Radeon as GL_RENDERER); GLQuake at 32 bits windowed, pairs against `DGL_RADEON_COPY32=1`, alternating, 2 each,
+  `DGL_STATS=1` (the present's times and the ring waits); conformance in a window at 16 and 32 bits again (the pairs'
+  frames exact). If the pairs don't move the copies' time, the next suspect is where GLOS lends the blocks (top-down
+  from 32 MB): full screen with `DGL_RADEON_VRAM=28-128` puts its buffers there.
