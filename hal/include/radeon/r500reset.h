@@ -5,8 +5,9 @@
  * settle.c (no file added to GLOS's own list of the HAL's files) and the layer with engine2d.c.
  *
  * Why the R500 has its own: after DOS-Ports' `glos kill` of Need for Speed II mid-race (2026-12-18, its ring running)
- * GLOS's settle returned DEAD, and the next program found RBBM_STATUS 94000140: GUI_ACTIVE (31), RBBM_HIBUSY (28),
- * GA_BUSY (26), HIRQ_ON_RBB (8), the FIFO's 64 slots all free - the geometry assembler busy, no other unit (the VAP,
+ * GLOS's settle returned DEAD, and the next program found RBBM_STATUS 94000140: GUI_ACTIVE (31), GA_BUSY (26), the
+ * FIFO's 64 slots all free (RBBM_HIBUSY and HIRQ_ON_RBB, 28 and 8, are the status read itself: an idle X1650 reads
+ * 10000140) - the geometry assembler busy, no other unit (the VAP,
  * the rasteriser, the texture units, the render backends, the 2D engine, the command stream all idle). The layer's
  * resets are X.org's RADEONEngineReset (its R300 and AVIVO branch too), which pulses RBBM_SOFT_RESET's bits 0-6 by the
  * R100's names (CP, HI, SE, RE, PP, E2, RB); on the R300 family bit 2 is the VAP's and the GA's is bit 13, which no
@@ -17,8 +18,10 @@
  *
  * The sequence (radeon_r500_reset), every register it touches below 1000h (RBBM, the CP's ring registers, the PLL's
  * index and data): never one behind the command FIFO, whose writes hold the bus when it is full, and no read of a 3D
- * unit's register while one may be stuck (a host read a stuck unit doesn't answer stays outstanding: HIRQ_ON_RBB and
- * RBBM_HIBUSY in 94000140 may be the old reset's own read of RB3D_DSTCACHE_MODE).
+ * unit's register while one may be stuck (a host read a stuck unit doesn't answer could stay outstanding).
+ * On athlon64 (2026-12-19, R5STUCK: a draw packet torn mid-ring, the CP then off as the settle's quiet leaves it) the
+ * old sequence left 94000140 every time, and this one brought it back every time (d4110140 or 94000140 to 10000140)
+ * in its brief form, 103 ms: the units' reset cleared the VAP and the GA, the CP's its command stream.
  *   1. The command processor off (CP_CSQ_CNTL 0) and its ring's read and write indices both 0 (CP_RB_CNTL's
  *      RB_RPTR_WR_ENA, CP_RB_RPTR_WR, CP_RB_WPTR: Linux's asic resets' first step), so nothing is pending in a ring
  *      when the CP comes out of its reset.
@@ -48,7 +51,7 @@
                                      RADEON_SOFT_RESET_PP | RADEON_SOFT_RESET_E2 | RADEON_SOFT_RESET_RB | \
                                      R300_SOFT_RESET_GA)
 /* RBBM_STATUS on the R300 family (rv515d.h), for the logs: bits 0-6 the FIFO's free slots, 31 GUI_ACTIVE */
-#define R300_RBBM_HIRQ_ON_RBB       (1u << 8)   /* a host's register request on the register bus, not yet answered */
+#define R300_RBBM_HIRQ_ON_RBB       (1u << 8)   /* a host's register request on the register bus (the read itself) */
 #define R300_RBBM_CP_CMDSTRM_BUSY   (1u << 16)
 #define R300_RBBM_VAP_BUSY          (1u << 20)
 #define R300_RBBM_GA_BUSY           (1u << 26)

@@ -2023,12 +2023,12 @@ by an earlier program". `glos reboot` brought it back (a warm restart, the card 
 settled (0, idle): it depends on where the engine was.
 
 - **94000140** (the R300 family's bits, Linux 6.6's `rv515d.h`): bits 0-6 = 64, the FIFO's slots all free (no write
-  holds the bus); bit 8 `HIRQ_ON_RBB`, a host's register request on the register bus not yet answered; bit 26
-  `GA_BUSY`, the geometry assembler (after the VAP: primitives assembled for set-up and the rasteriser); bit 28
-  `RBBM_HIBUSY`, the host interface busy; bit 31 `GUI_ACTIVE`. Every other unit idle: the command stream (16; the CP
+  holds the bus); bit 26 `GA_BUSY`, the geometry assembler (after the VAP: primitives assembled for set-up and the
+  rasteriser); bit 31 `GUI_ACTIVE`. Bits 8 (`HIRQ_ON_RBB`, a host's request on the register bus) and 28
+  (`RBBM_HIBUSY`) are the status read itself: the idle X1650 reads 10000140. Every other unit idle: the command stream (16; the CP
   was off), the 2D engine (17, 18), the render backends (18, 19), the VAP and its vertex fetcher (20, 30), the
   rasteriser (21), the texture units (22, 23, 25), the pixel backend (24). The X700's 84000140 after a run killed by
-  run.py's time-out (2026-12-01) was the same without `RBBM_HIBUSY`. A plausible way there: a kill between a draw
+  run.py's time-out (2026-12-01) was the same. A plausible way there: a kill between a draw
   packet's header and its end (`radeon_cp_out` commits the write index after any call once 256 dwords wait, and some
   packets are written by two calls), the CP left waiting inside the packet, the drain running out, the settle's quiet
   turning the CP off, the VAP finishing the vertices it had, the GA holding part of a primitive for good.
@@ -2038,8 +2038,8 @@ settled (0, idle): it depends on where the engine was.
   which nothing set. Linux's own resets for these chips (`r300_asic_reset` for the R300 and R400 families,
   `rs600_asic_reset` for the RS600, RV515 and R520 families - the RV530 among them) hold VAP | GA half a second, then
   the CP alone, and call it good when `GA_BUSY` and `VAP_BUSY` are clear (read for the facts only, no code taken).
-  The old settle's brief reset also read `RB3D_DSTCACHE_MODE` (behind the FIFO) with the engine
-  busy, a host read a stuck unit may never answer: perhaps 94000140's `HIRQ_ON_RBB` and `RBBM_HIBUSY`; and its
+  The old settle's brief reset also read `RB3D_DSTCACHE_MODE` (behind the FIFO) with the engine busy (a host read a
+  stuck unit might never answer); and its
   recovery turned bus mastering back on whenever the FIFO had room, stuck or not.
 - **Not missing**: the CP stopped before the engine (all of them do); the host data path's reset (`HOST_PATH_CNTL`
   is X.org's R100 branch only; `RBBM_SOFT_RESET`'s HDP bit "unexpected behaviour on some machines"); the memory
@@ -2078,4 +2078,23 @@ settled (0, idle): it depends on where the engine was.
   off mid-stream), `wait=S` for a real `glos kill`, then `settle=old|new|both` (main 324ae49's `settle.c` is built in
   beside as `rg_engine_settle_old`) and `recover=1` (DOS-GL's), a check triangle by a fresh ring if idle, `leave=1` to
   leave a stuck engine for the next program's start-up recovery. Stuck at the end: no BIOS mode set, no card-dead
-  marker, nothing behind the FIFO. Not run on silicon yet (phase 2, the owner's go-ahead).
+  marker, nothing behind the FIFO.
+- **On athlon64** (2026-12-19 08:18-08:23, GLOS f8346a28, `run.py --direct`, the binaries of 6ebf6fb; CUBEOLD is
+  main 324ae49's CUBE):
+  - `R5STUCK status` (idle): `RBBM_STATUS` 10000140; `CP_DYN_CNTL`, `E2_DYN_CNTL`, `IDCT_DYN_CNTL` 0f3ff01a as the BIOS
+    leaves them (dynamic: `FORCEON` clear); R520 `MC_STATUS` 3. DTRI3 `ring=64` PASS.
+  - `tear=torn settle=both`: d4110140 after the tear (CP command stream, VAP, VAP_VF, GA busy); the old settle DEAD
+    in 1405 ms leaving **94000140, the 12-18 status**; the new one RESET in 103 ms (its brief form): before 94000140,
+    after the units' reset 10000140, after the CP's 10000140, end 10000140; a fresh ring's triangle right; mode 3;
+    GLOS's own end settle 0.
+  - `tear=torn settle=new`: RESET in 103 ms: before d4110140, units 90010140 (the command stream still busy), CP
+    10000140, end 10000140; the check triangle right.
+  - DOS-GL's start-up recovery, one session: `R5STUCK tear=torn settle=old leave=1` (94000140 left), CUBEOLD refused
+    ("the card's engine is stuck, left so by an earlier program (RBBM_STATUS 94000140)", 12-19 00:09's words), CUBE
+    recovered (`DGL-RADEON r500 reset: RBBM_STATUS 94000140, 10000140 after the units' reset, 10000140 after the CP's,
+    10000140 after 0 ms more (idle)`), drew its 60 frames, exit 0; GLOS's end settle 0.
+  - GLOS's own kill: `tear=torn settle=none wait=120`, run.py's `glos kill` at 45 s: GLOS's log "the card settled
+    next" and no `settle=` line, the session's end in mode 62 (its DEAD, silent, as 12-18). The next job (`tear=none
+    settle=new force=1`) found 94000140 and the new settle RESET it in 103 ms (94000140, 10000140, 10000140,
+    10000140); its check couldn't set a mode (GLOS: `radeon-dead-refused int10=4f02`: its own dead flag), so one
+    `glos reboot` (08:21, back in 30 s) for GLOS's flag; then DTRI3 `ring=64` PASS and status 10000140.
