@@ -237,6 +237,7 @@ int  radeon_sync(uint32_t timeout_us);  /* 0 when the engine is idle and its cac
 int  radeon_idle(void);                 /* 1: the engine is idle now */
 int  radeon_engine_reset(void);         /* (X.org's RADEONEngineReset, without its PLL accesses); -1: still busy */
 int  radeon_engine_recover(void);       /* after a hang: 0 when the engine came back, else radeon_dead is set */
+int  radeon_engine_recover_r100(void);  /* (its R100 to R400 families' part; the R500's: radeon/r500reset.h) */
 extern uint32_t radeon_recover_status;  /* (RBBM_STATUS after the recovery's resets, for the log) */
 extern int radeon_recover_waited;       /* (how the engine came back: 0 bus mastering off, 1 on) */
 extern unsigned radeon_recovers;        /* (radeon_engine_recover's runs: the close's log says whether one ran) */
@@ -407,6 +408,7 @@ int radeon_rv530_zpipes(void);              /* (D10b) the RV530's Z pipes: 1 or 
 uint32_t radeon_r300_tile_config(void);
 /* The card's PCI command register: its bus master bit set (where it wasn't), the register as it was returned. */
 uint32_t radeon_pci_bus_master(void);
+uint32_t radeon_pci_bus_master_set(int on);  /* (its bit set or cleared, the register as it was returned) */
 void radeon_fill_masked(int x, int y, int w, int h, uint32_t value, uint32_t mask);    /* (only mask's bits written) */
 extern uint32_t radeon_cp_gart_start;
 int  radeon_cp_init(const uint32_t *pairs, uint32_t bytes);

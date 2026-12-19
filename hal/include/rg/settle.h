@@ -29,6 +29,11 @@
  * RESET is CR66's engine reset, the display untouched (streams, CR33 and CR90/91 stay GLOS's mode's). */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
+/* The R500 family's last reset in rg_engine_settle (radeon/r500reset.h; RESET or DEAD), for the caller's log line:
+ * RBBM_STATUS before it, after the units' soft reset, after the command processor's, and at its wait's end (all 0 until
+ * one ran). Its DEAD leaves bus mastering off (as the Permedia 2's): no more fetches by an engine stuck mid-stream. */
+extern uint32_t rg_settle_r500_status[4];
+
 /* A Radeon (R100 to R500, 1002:any id the layer knows) or a Rage 128 left to finish what it has queued, bounded as the settle's
  * drain, with nothing written: IDLE or DRAINED (its command processor still on, for a machine switched away that comes
  * back), DEAD if it's still busy after the wait (then rg_engine_settle). Any other card: UNKNOWN. mmio: the register

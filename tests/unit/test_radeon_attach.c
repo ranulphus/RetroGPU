@@ -241,6 +241,8 @@ static int vram_written;
 void radeon_vram_written(uint32_t last) { (void)last; vram_written++; }
 uint32_t radeon_mc_rd(uint32_t reg) { return reg == 0x04 ? mc_ind_fb : 0u; }
 uint32_t radeon_r300_tile_config(void) { return 0x11u; }
+uint32_t radeon_pci_bus_master_set(int on) { (void)on; return 7u; }     /* (the R500's recovery: test_r500reset's) */
+radeon_log_fn *radeon_log;
 
 #include "../../hal/src/radeon/engine2d.c"
 #include "../../hal/src/radeon/nocp.c"

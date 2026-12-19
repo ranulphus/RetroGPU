@@ -141,6 +141,11 @@ build/host/tests/test_vds: hal/src/vds.c hal/include/mga/vds.h
 # told from a stuck engine, docs/radeon.md "A ring turned off under DOS-GL")
 UNIT_test_cplost :=
 build/host/tests/test_cplost: hal/src/radeon/cp.c hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
+# (test_r500reset includes hal/src/radeon/engine2d.c and nocp.c itself, on its model of athlon64's X1650 Pro with its
+# geometry assembler stuck (RBBM_STATUS 94000140): the R500's reset, radeon/r500reset.h, and DOS-GL's recovery with it)
+UNIT_test_r500reset :=
+build/host/tests/test_r500reset: hal/src/radeon/engine2d.c hal/src/radeon/nocp.c hal/include/radeon/r500reset.h \
+                                 hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
 # (test_pm2_dma includes fifo.c and dma.c itself, on its model of the chip's DMA controller)
 UNIT_test_pm2_dma := hal/src/mode/timing.c
 build/host/tests/test_pm2_dma: hal/src/3dlabs/fifo.c hal/src/3dlabs/dma.c hal/include/3dlabs/pm2.h hal/include/3dlabs/regs_pm2.h

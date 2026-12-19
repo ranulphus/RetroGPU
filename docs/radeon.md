@@ -2012,3 +2012,70 @@ in a marker again.
   the timedemo against main's library (1a90ab2) and this one, alternately: in a machine 169.81, 169.83 against
   169.80, 170.01; in the system VM 167.34, 169.15 against 169.09, 169.37. The card's last 16 bytes held a marker
   (reason 1) before these runs, the 12-18 incident's (GLOS's test kernel can't read it), the same after each.
+
+## The R500's reset (athlon64's X1650 Pro, 2026-12-19; branch `r500reset`)
+
+At 22:58 on 12-18 DOS-Ports ended Need for Speed II mid-race with `glos kill` (direct mode, DOS-GL's ring running).
+GLOS main f8346a28's session end called `rg_engine_settle(0x1002, 0x71C6, ...)`: not idle, the 100 ms drain ran out,
+`radeon_quiet`, the brief reset, 100 ms, the recovery, 200 ms: `RG_SETTLE_DEAD`. At 00:09 the next DOS-GL program found
+`RBBM_STATUS` 94000140 and its own recovery (`radeon_engine_recover`) left it so: "the card's engine is stuck, left so
+by an earlier program". `glos reboot` brought it back (a warm restart, the card on the bus). Earlier kills that evening
+settled (0, idle): it depends on where the engine was.
+
+- **94000140** (the R300 family's bits, Linux 6.6's `rv515d.h`): bits 0-6 = 64, the FIFO's slots all free (no write
+  holds the bus); bit 8 `HIRQ_ON_RBB`, a host's register request on the register bus not yet answered; bit 26
+  `GA_BUSY`, the geometry assembler (after the VAP: primitives assembled for set-up and the rasteriser); bit 28
+  `RBBM_HIBUSY`, the host interface busy; bit 31 `GUI_ACTIVE`. Every other unit idle: the command stream (16; the CP
+  was off), the 2D engine (17, 18), the render backends (18, 19), the VAP and its vertex fetcher (20, 30), the
+  rasteriser (21), the texture units (22, 23, 25), the pixel backend (24). The X700's 84000140 after a run killed by
+  run.py's time-out (2026-12-01) was the same without `RBBM_HIBUSY`. A plausible way there: a kill between a draw
+  packet's header and its end (`radeon_cp_out` commits the write index after any call once 256 dwords wait, and some
+  packets are written by two calls), the CP left waiting inside the packet, the drain running out, the settle's quiet
+  turning the CP off, the VAP finishing the vertices it had, the GA holding part of a primitive for good.
+- **Why no reset took it**: every reset here was X.org's `RADEONEngineReset` (its R300/AVIVO branch for the R300
+  family: bits 0-6 by the R100's names, CP HI SE RE PP E2 RB, then CP HI E2, then `RB3D_DSTCACHE_MODE` bit 17) or
+  Linux's `r100_asic_reset` order with the same bits. On the R300 family bit 2 is the VAP's, and the GA's is bit 13,
+  which nothing set. Linux's own resets for these chips (`r300_asic_reset` for the R300 and R400 families,
+  `rs600_asic_reset` for the RS600, RV515 and R520 families - the RV530 among them) hold VAP | GA half a second, then
+  the CP alone, and call it good when `GA_BUSY` and `VAP_BUSY` are clear (read for the facts only, no code taken).
+  The old settle's brief reset also read `RB3D_DSTCACHE_MODE` (behind the FIFO) with the engine
+  busy, a host read a stuck unit may never answer: perhaps 94000140's `HIRQ_ON_RBB` and `RBBM_HIBUSY`; and its
+  recovery turned bus mastering back on whenever the FIFO had room, stuck or not.
+- **Not missing**: the CP stopped before the engine (all of them do); the host data path's reset (`HOST_PATH_CNTL`
+  is X.org's R100 branch only; `RBBM_SOFT_RESET`'s HDP bit "unexpected behaviour on some machines"); the memory
+  controller's reset (Linux's `rs600_asic_reset` does it, only between `rv515_mc_stop` and `_resume`, the display
+  stopped: not here, and the MC's own status can't be idle with the display reading); the RB3D/ZB cache purges (the
+  DRM: "don't flush or purge cache here or lockup" on the R300 family; the next ring start flushes and frees them).
+- **The R500's sequence** (`radeon/r500reset.h`, one body, static in `rg/settle.c` and `radeon/engine2d.c`: GLOS's
+  file list unchanged): the CP off and its ring's indices 0 (`CP_RB_CNTL`'s `RB_RPTR_WR_ENA`, `CP_RB_RPTR_WR`,
+  `CP_RB_WPTR`: Linux's first step); the CP's, the 2D engine's and IDCT's clocks forced on (PLL `CP_DYN_CNTL`,
+  `E2_DYN_CNTL`, `IDCT_DYN_CNTL` bit 0, as Linux's `rv515_clock_startup`; the BIOS leaves them dynamic, and a gated unit
+  takes no reset); `RBBM_SOFT_RESET` = HI VAP RE PP E2 RB GA held, then 0; the CP's alone held as long, then 0; the
+  indices 0 again; a bounded wait (reads a millisecond apart, by count); the clocks and the PLL index as found. Every
+  register it touches is below 1000h. Bus mastering, and the layer's brief reset (the caches' flush, registers behind
+  the FIFO), stay with the callers, only once idle.
+  - `rg_engine_settle` on an R500: drained as before; else the sequence's brief form (pulses) and 100 ms; else bus
+    mastering off, the sequence held 500 ms each and 200 ms; idle after either: the brief reset, bus mastering as
+    found, `RG_SETTLE_RESET`. Else `RG_SETTLE_DEAD` with bus mastering left off (the next ring start turns it on:
+    `cp.c`). `rg_settle_r500_status[4]` keeps `RBBM_STATUS` before, after the units' reset, after the CP's and at the
+    end, for GLOS's log line.
+  - `radeon_engine_recover` on an R500 (cold, `r500_recover`): bus mastering off at the PCI command register
+    (`radeon_pci_bus_master_set`: `BUS_CNTL` is `PCIE_INDEX` there), the held sequence with 2 s, then bus mastering
+    as found and `radeon_engine_reset`; else `radeon_dead`, bus mastering left off. `DGL-RADEON r500 reset:` says the
+    four statuses, `RBBM_SOFT_RESET` as found and the three clock controls. DOS-GL's start-up check (`rg/radeon.c`),
+    its close and `radeon_cp_abandon` reach it as before.
+  - The R100 to R400 families: unchanged, register for register (`test_r500reset`'s CRCs of each one's recovery
+    trace are 324ae49's; `rg/settle.c`'s text for them untouched). The R300 and R400 families want the GA's bit too
+    (Linux's `r300_asic_reset`, and the X700's 84000140): to follow once the X1650 has proved the sequence.
+  - Layout: `radeon_engine_recover`'s old body stays where it was as `radeon_engine_recover_r100`, the new entry and
+    everything else new cold: in DOS-GL's conformance T02 (DJGPP, the same build ID) no `.text` symbol before the cold
+    section moved; `.data` and `.bss` start 1536 bytes later (the cold section grew).
+- **Tests** (host): `test_r500reset` (on a model of the stuck GA: the order, the bits, the holds, nothing at 1000h or
+  above, the bounds, DOS-GL's recovery, the other families' traces); `test_vramres` (the settle's R500 path: RESET with
+  bus mastering off then on, DEAD with it left off; the X700 in the same state still DEAD, its sequence unchanged).
+- **`R5STUCK`** (`tests/radeon/r5stuck.c`, GLOS's window mark): `status` reads only; else a tear with the ring running
+  (`torn`: a 3D_DRAW_IMMD_2 of 300 vertices given 3.5; `vtx`: `VAP_VTX_SIZE` 12 for 8-float vertices; `cpoff`: the CP
+  off mid-stream), `wait=S` for a real `glos kill`, then `settle=old|new|both` (main 324ae49's `settle.c` is built in
+  beside as `rg_engine_settle_old`) and `recover=1` (DOS-GL's), a check triangle by a fresh ring if idle, `leave=1` to
+  leave a stuck engine for the next program's start-up recovery. Stuck at the end: no BIOS mode set, no card-dead
+  marker, nothing behind the FIFO. Not run on silicon yet (phase 2, the owner's go-ahead).

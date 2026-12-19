@@ -342,7 +342,7 @@ DJ_SRC_ELCRPROB := tests/sis/elcrprobe.c
 # mark itself, not a message naming it).
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
-            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE)
+            SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE R5STUCK.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -421,6 +421,17 @@ DJ_SRC_DTRI0 := tests/radeon/dtri0.c build/djgpp/libradeon.a
 DJ_SRC_DTRI3 := tests/radeon/dtri3.c build/djgpp/libradeon.a
 # DTRI (RD2: RTRI's scenes against OpenGL's rules: Gouraud, Z, blending, textures, fog).
 DJ_SRC_DTRI := tests/radeon/dtri.c build/djgpp/libradeon.a
+# R5STUCK (docs/radeon.md, "The R500's reset"): the R500's engine stopped mid-frame on purpose, then GLOS's settle on it,
+# this tree's and main 324ae49's (GLOS main f8346a28's: its settle.c taken from git and built beside, its entries
+# renamed rg_engine_settle_old and rg_engine_drain_old), and DOS-GL's recovery.
+R5STUCK_OLD := 324ae49
+build/djgpp/r5stuck/settle_old.c:
+	@mkdir -p $(dir $@)
+	$(Q)git show $(R5STUCK_OLD):hal/src/rg/settle.c > $@
+build/djgpp/r5stuck/settle_old.o: build/djgpp/r5stuck/settle_old.c
+	$(Q)echo "  DJCC    $< ($(R5STUCK_OLD)'s settle.c)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Drg_engine_settle=rg_engine_settle_old -Drg_engine_drain=rg_engine_drain_old -c -o $@ $<
+DJ_SRC_R5STUCK := tests/radeon/r5stuck.c hal/src/rg/settle.c build/djgpp/r5stuck/settle_old.o build/djgpp/libradeon.a
 # DMIP (which mipmap level the chip takes, by footprint).
 DJ_SRC_DMIP := tests/radeon/dmip.c build/djgpp/libradeon.a
 # DTRI32 (8888 with Z24S8: coverage, Z, blending, the stencil, the alpha test, three texture units).
@@ -557,6 +568,8 @@ build/djgpp/DCOPY.EXE: tests/radeon/dcopy.c build/djgpp/libradeon.a
 build/djgpp/DTRI0.EXE: tests/radeon/dtri0.c build/djgpp/libradeon.a
 build/djgpp/DTRI3.EXE: tests/radeon/dtri3.c build/djgpp/libradeon.a
 build/djgpp/DTRI.EXE: tests/radeon/dtri.c build/djgpp/libradeon.a
+build/djgpp/R5STUCK.EXE: tests/radeon/r5stuck.c hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
+                          build/djgpp/r5stuck/settle_old.o build/djgpp/libradeon.a
 build/djgpp/DMIP.EXE: tests/radeon/dmip.c build/djgpp/libradeon.a
 build/djgpp/DTRI32.EXE: tests/radeon/dtri32.c build/djgpp/libradeon.a
 build/djgpp/DWC.EXE: tests/radeon/dwc.c build/djgpp/libradeon.a

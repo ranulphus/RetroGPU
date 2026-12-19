@@ -302,6 +302,58 @@ static void test_settle_nv(void)
 static void radeon_go_idle(void) { REG(RADEON_RBBM_STATUS) = 64; }
 static void radeon_room_back(void) { REG(RADEON_RBBM_STATUS) = 64 | RADEON_RBBM_ACTIVE; idle_at = clock_us + 1000; become_idle = radeon_go_idle; }
 
+/* athlon64's X1650 Pro after the kill of 2026-12-18 (RBBM_STATUS 94000140: the geometry assembler busy, the FIFO
+   empty), brought back only by a soft reset with the GA's bit (13) held over a delay (seen by the clock's tick: a
+   pulse with no delay between its write and its clear isn't), idle once that reset is let go; ga_never: not even so */
+static int ga_held, ga_never;
+static void ga_model(void)
+{
+    if (REG(RADEON_RBBM_SOFT_RESET) & (1u << 13))
+        ga_held = 1;
+    else if (ga_held && !ga_never)
+        REG(RADEON_RBBM_STATUS) = 0x00000140u;
+}
+
+/* The R500 family's settle (radeon/r500reset.h; its sequence itself: test_r500reset): the brief form first, then the
+   held one with bus mastering off; the R300 and R400 families' sequence as it was (no GA bit) */
+static void test_settle_r500(void)
+{
+    fresh();
+    ga_held = ga_never = 0;
+    REG(RADEON_RBBM_STATUS) = 0x94000140u, REG(RADEON_CP_CSQ_CNTL) = 0x40000000u, REG(RADEON_CP_RB_CNTL) = 0x20Bu;
+    REG(RADEON_CP_RB_WPTR) = 0x1234u;
+    on_tick = ga_model;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, bus_master), RG_SETTLE_RESET);
+    CHECK(bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);           /* (off for the held resets, then as found) */
+    CHECK_EQ(rg_settle_r500_status[0], 0x94000140u);
+    CHECK_EQ(rg_settle_r500_status[1], 0x00000140u);                /* (idle after the units' held reset) */
+    CHECK_EQ(rg_settle_r500_status[3], 0x00000140u);
+    CHECK_EQ(REG(RADEON_CP_CSQ_CNTL), RADEON_CSQ_PRIDIS_INDDIS);
+    CHECK_EQ(REG(RADEON_CP_RB_WPTR), 0);                            /* (the ring's indices 0) */
+    CHECK_EQ(REG(RADEON_CP_RB_CNTL), 0x20Bu | RADEON_RB_NO_UPDATE);
+    CHECK_EQ(REG(RADEON_BUS_CNTL), 0);                              /* (PCIE_INDEX there: never written) */
+    CHECK_EQ(REG(RADEON_RBBM_SOFT_RESET), 0);
+    /* stuck through both: dead, bus mastering left off */
+    fresh();
+    ga_held = 0, ga_never = 1;
+    REG(RADEON_RBBM_STATUS) = 0x94000140u;
+    on_tick = ga_model;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK(bm_n == 1 && bm_log[0] == 0);
+    CHECK_EQ(rg_settle_r500_status[3], 0x94000140u);
+    CHECK_EQ(REG(RADEON_BUS_CNTL), 0);
+    /* the X700 (an R400) in the same state: its sequence unchanged, never the GA's bit (dead, bus mastering back on as
+       it was: radeon_recover's room check) - the R500's sequence for it waits for the X1650's proof on silicon */
+    fresh();
+    ga_held = ga_never = 0;
+    REG(RADEON_RBBM_STATUS) = 0x94000140u;
+    on_tick = ga_model;
+    CHECK_EQ(rg_engine_settle(0x1002, 0x5E4B, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK_EQ(ga_held, 0);
+    CHECK(bm_n == 2 && bm_log[0] == 0 && bm_log[1] == 1);
+    on_tick = NULL;
+}
+
 static void test_settle_radeon(void)
 {
     uint64_t t0;
@@ -342,6 +394,7 @@ static void test_settle_radeon(void)
     REG(RADEON_RBBM_STATUS) = RADEON_RBBM_ACTIVE;
     CHECK_EQ(rg_engine_settle(0x1002, 0x71C6, regs, NULL), RG_SETTLE_DEAD);
     CHECK_EQ(REG(RADEON_BUS_CNTL), 0);                                 /* (not on the R300 family: PCI Express) */
+    test_settle_r500();
 }
 
 static void r128_go_idle(void) { REG(R128_GUI_STAT) = 64; }

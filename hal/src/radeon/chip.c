@@ -32,6 +32,15 @@ uint32_t radeon_pci_bus_master(void)
     return cmd;
 }
 
+/* (cold: the R500's recovery, engine2d.c) The bus master bit set (on) or cleared, the register as it was returned */
+MGA_COLD uint32_t radeon_pci_bus_master_set(int on)
+{
+    const uint32_t cmd = pci_read32(radeon.bus, radeon.dev, 0x04);
+    sys_outl(0xCF8, 0x80000000u | ((uint32_t)radeon.bus << 16) | ((uint32_t)radeon.dev << 11) | 0x04u);
+    sys_outl(0xCFC, (cmd & 0xFFFFu & ~4u) | (on ? 4u : 0u));
+    return cmd;
+}
+
 int radeon_dead;
 int radeon_stalled;
 

@@ -6,6 +6,8 @@
  * the clip here, in software, so the engine's scissors stay at their widest. */
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
+#define RADEON_R500_RESET_BODY              /* (the R500's reset, shared with GLOS's settle: rg/settle.c) */
+#include "radeon/r500reset.h"
 #include "mga/sys.h"
 #include <string.h>
 
@@ -149,13 +151,48 @@ int radeon_engine_reset(void)
     return radeon_idle() ? 0 : -1;
 }
 
+/* radeon_engine_recover on the R500 family (radeon/r500reset.h, the sequence GLOS's settle runs too: the units' soft
+ * reset with the GA's and the VAP's bits, the CP's after it, each held half a second, their clocks forced on
+ * meanwhile; athlon64's X1650 Pro stayed at RBBM_STATUS 94000140, its geometry assembler busy, through the R100
+ * family's sequence below): bus mastering off at the PCI command register first (BUS_CNTL is PCIE_INDEX there), 2 s
+ * for the engine to be idle after it; idle: bus mastering as found, then the usual brief reset; else radeon_dead, bus
+ * mastering left off (the next ring start turns it on: cp.c). Its statuses said (DGL-RADEON r500 reset). */
+static MGA_COLD int r500_recover(void)
+{
+    radeon_r500_reset_log log;
+    const uint32_t cmd = radeon_pci_bus_master_set(0);
+    int idle;
+    sys_delay_us(1000u);
+    idle = radeon_r500_reset((volatile uint32_t *)radeon.mmio, 500000u, 2000u, &log);
+    radeon_recover_status = log.status[3];
+    radeon_recover_waited = 0;
+    RADEON_SAY(MGA_COLD_STR("DGL-RADEON r500 reset: RBBM_STATUS %08lx, %08lx after the units' reset, %08lx after the "
+                            "CP's, %08lx after %lu ms more (%s); RBBM_SOFT_RESET was %08lx, CP/E2/IDCT_DYN_CNTL %08lx "
+                            "%08lx %08lx"), (unsigned long)log.status[0], (unsigned long)log.status[1],
+               (unsigned long)log.status[2], (unsigned long)log.status[3], (unsigned long)log.waited_ms,
+               idle ? MGA_COLD_STR("idle") : MGA_COLD_STR("STILL BUSY"), (unsigned long)log.soft_reset,
+               (unsigned long)log.dyn[0], (unsigned long)log.dyn[1], (unsigned long)log.dyn[2]);
+    if (!idle) {
+        radeon_dead = 1;                /* (bus mastering left off) */
+        return -1;
+    }
+    (void)radeon_pci_bus_master_set((cmd & 4u) != 0);
+    if (radeon_engine_reset() != 0) {
+        (void)radeon_pci_bus_master_set(0);
+        radeon_dead = 1;
+        return -1;
+    }
+    return 0;
+}
+
 /* After a hang (a fence or a sync not reached in a second): the order of Linux's r100_asic_reset (the radeon KMS
  * driver, MIT): the command processor's queue off, the chip's bus mastering off, the engines' soft reset held half a
  * second, then the command processor's, then the check that the setup, raster, texture and pixel engines are idle.
  * (The brief reset above left the P3's 7500 stuck: setup engine busy, the FIFO full.) Then, the engine idle with an
  * empty FIFO, bus mastering back and the usual reset; else radeon_dead, bus mastering left off (a stuck engine
- * fetches nothing more from memory the program may free). */
-int radeon_engine_recover(void)
+ * fetches nothing more from memory the program may free). The R100 to the R400 families' (radeon_engine_recover's,
+ * below, for them: this function where it always was among the drawing code, so that no function after it moves). */
+int radeon_engine_recover_r100(void)
 {
     const uint32_t eng = RADEON_SOFT_RESET_HI | RADEON_SOFT_RESET_SE | RADEON_SOFT_RESET_RE | RADEON_SOFT_RESET_PP |
                          RADEON_SOFT_RESET_E2 | RADEON_SOFT_RESET_RB;
@@ -211,6 +248,18 @@ int radeon_engine_recover(void)
         return -1;
     }
     return 0;
+}
+
+/* (cold) The recovery: the R500 family's own (r500_recover, after the same first steps as above: the count, the
+ * card-dead flag cleared, the CP's queue off), the others' as before (radeon_engine_recover_r100) */
+MGA_COLD int radeon_engine_recover(void)
+{
+    if (!(radeon.flags & RADEON_R500) || !radeon.mmio)
+        return radeon_engine_recover_r100();
+    radeon_recovers++;
+    radeon_dead = 0;
+    radeon_wr(RADEON_CP_CSQ_CNTL, RADEON_CSQ_PRIDIS_INDDIS);
+    return r500_recover();
 }
 
 void radeon_set_target(uint32_t off, int pitch_bytes, int bpp)
