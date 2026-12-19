@@ -1631,9 +1631,18 @@ static void resolve(void);
  * path. The programs sit at slots from 16 (the CPU path's pass-through at 0), several resident by the generator's
  * serial and the sets' mapping; constants from 0, all of them on a program change, else the groups that moved. */
 #define TNL_STAGE 2000                  /* (floats staged a packet) */
-#define TNL_VPC 8                       /* (programs resident) */
+#define TNL_VPC DGL_TNL_PROGRAMS        /* (programs resident: 16, gl_prog.h; 8 thrashed under Fifth Wheel's shadow
+                                         * maps) */
 #define TNL_ATTRS 0x30du                /* (the inputs sent: position 0, normal 2, colour 3, the sets 8 and 9) */
-typedef struct { unsigned serial; int sig, slot, n, kconst, nconst, ok, kbase; uint32_t attrib_en, result_en; } tnl_vpc;
+/* (20 bytes, so the 16 take the bytes 8 took before and no static after them moves: serial 0 an empty entry, the
+ * generator's and the ARB programs' serials counting from 1; the attributes are 16, the slots 512) */
+typedef struct {
+    unsigned serial;
+    uint32_t result_en;
+    uint16_t attrib_en, sig, slot, n;
+    int16_t kconst;
+    uint8_t kbase, spare;
+} tnl_vpc;
 
 /* (D10b) cube maps, rectangles (and on the NV40 any size), and on the NV30 D10's framebuffer objects and depth textures:
  * on both since bench G's session (2026-12-09: the FX 5200 74/74 at 16 and 32 bits); DGL_NV30_D10B=0 turns the NV30's
@@ -1654,6 +1663,7 @@ static int kbase_of(const pir_prog *p)
     return p->uses_addr && (nv40_vp_arl_variant_now() & 0x81u) == 0x81u ? 6 : 0;
 }
 static tnl_vpc vpc[TNL_VPC];
+_Static_assert(sizeof vpc == 8 * 40, "the programs' table in the bytes it had");
 static int vpc_next, vp_slot_next = 16, tvp_cur = -1, tconst_of = -1, tnl_on = -1, tnl_trace = -1;
 static float tnl_buf[TNL_STAGE], tvp_last[6];
 static int tvp_rect[4];
@@ -2634,7 +2644,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
     }
     sig = nunits | (nunits > 0 ? unit_src[0] << 2 : 0) | (nunits > 1 ? unit_src[1] << 3 : 0) | (fogging ? 16 : 0);
     for (i = 0; i < TNL_VPC; i++)
-        if (vpc[i].ok && vpc[i].serial == e->serial && vpc[i].sig == sig) {
+        if (vpc[i].serial == e->serial && vpc[i].sig == sig) {
             c = &vpc[i];
             break;
         }
@@ -2648,7 +2658,7 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         }
         if (vp_slot_next + tnl_vp->n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
-                vpc[i].ok = 0;                  /* (the slots used again: loads follow the draws in the stream) */
+                vpc[i].serial = 0;              /* (the slots used again: loads follow the draws in the stream) */
             vp_slot_next = 16;
             tvp_cur = tconst_of = -1;
         }
@@ -2658,14 +2668,15 @@ static int tnl_draw(GLenum mode, GLsizei count, const GLint *idx, GLint first)
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = e->serial, c->sig = sig, c->slot = vp_slot_next, c->n = tnl_vp->n, c->kconst = tnl_vp->kconst;
-        c->nconst = e->table.n, c->attrib_en = tnl_vp->attrib_en, c->result_en = tnl_vp->result_en, c->ok = 1;
+        c->serial = e->serial, c->sig = (uint16_t)sig, c->slot = (uint16_t)vp_slot_next, c->n = (uint16_t)tnl_vp->n;
+        c->kconst = (int16_t)tnl_vp->kconst, c->kbase = 0;
+        c->attrib_en = (uint16_t)tnl_vp->attrib_en, c->result_en = tnl_vp->result_en;
         tnt2_curie_vp_load(c->slot, tnl_vp->w, tnl_vp->n);
         vp_slot_next += tnl_vp->n;
         tnl_vs_made++;
         if (tnl_trace)
             DGL_WARN("DGL-TNL program %u sets %02x at slot %d: %d instructions, %d temps, %d constants, inputs %04lx "
-                     "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp->temps, c->nconst,
+                     "outputs %08lx", e->serial, sig, c->slot, c->n, tnl_vp->temps, e->table.n,
                      (unsigned long)c->attrib_en, (unsigned long)c->result_en);
     }
     ci = (int)(c - vpc);
@@ -2835,12 +2846,16 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
             if (e->key.clip >> i & 1u)
                 clip |= 2u << (4 * i);
     }
-    /* the program with its generic attributes on their slots (refused when a slot is read both ways) */
-    for (i = 0; i < TNL_VPC; i++)
-        if (vpc[i].ok && vpc[i].serial == serial && vpc[i].sig == (int)sig) {
-            c = &vpc[i];
-            break;
-        }
+    /* the program with its generic attributes on their slots (refused when a slot is read both ways): the one on
+     * first (most draws'), before the 16 are looked through; an empty entry's serial 0 never matches */
+    if ((unsigned)tvp_cur < TNL_VPC && vpc[tvp_cur].serial == serial && vpc[tvp_cur].sig == sig)
+        c = &vpc[tvp_cur];
+    else
+        for (i = 0; i < TNL_VPC; i++)
+            if (vpc[i].serial == serial && vpc[i].sig == sig) {
+                c = &vpc[i];
+                break;
+            }
     if (!c) {
         if (vp_generics(tnl_prog, src) != 0) {
             warn_once(12, "a vertex program reading an attribute both as itself and as the generic it aliases: the "
@@ -2854,7 +2869,7 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         }
         if (vp_slot_next + tnl_vp->n > (tnt2.arch == 30 ? NV30VP_MAX_INST : NV40VP_MAX_INST)) {
             for (i = 0; i < TNL_VPC; i++)
-                vpc[i].ok = 0;
+                vpc[i].serial = 0;
             vp_slot_next = 16;
             tvp_cur = tconst_of = -1;
         }
@@ -2864,9 +2879,9 @@ D79 static int tnl_prog_draw(GLenum mode, GLsizei count, const GLint *idx, GLint
         if (tconst_of == vpc_next)
             tconst_of = -1;
         vpc_next = (vpc_next + 1) % TNL_VPC;
-        c->serial = serial, c->sig = (int)sig, c->slot = vp_slot_next, c->n = tnl_vp->n, c->kconst = tnl_vp->kconst;
-        c->nconst = ntab, c->attrib_en = tnl_vp->attrib_en, c->result_en = tnl_vp->result_en, c->ok = 1;
-        c->kbase = kbase_of(tnl_prog);
+        c->serial = serial, c->sig = (uint16_t)sig, c->slot = (uint16_t)vp_slot_next, c->n = (uint16_t)tnl_vp->n;
+        c->kconst = (int16_t)tnl_vp->kconst, c->attrib_en = (uint16_t)tnl_vp->attrib_en, c->result_en = tnl_vp->result_en;
+        c->kbase = (uint8_t)kbase_of(tnl_prog);
         tnt2_curie_vp_load(c->slot, tnl_vp->w, tnl_vp->n);
         vp_slot_next += tnl_vp->n;
         tnl_vs_made++;

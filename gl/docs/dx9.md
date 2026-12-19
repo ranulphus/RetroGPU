@@ -89,6 +89,81 @@ Every feature keeps its standard extension name, honest `glGet` limits and `GL_R
 - **Fifth Wheel's 4:1 ground** (it asks for 4:1 where offered), alternating A/B: free on the 7600 GT (FW1 753 → 758,
   FW1H 231 → 236 fps); 7-11% on the X1650 (FW1 434 → 405, FW1H 422 → 377).
 
+## The fixed function's program caches (2026-12-19, branch `ffvcache`)
+
+**What was seen** (12-19, FW3H at HIGH, `high.shadows = 2`, `DGL_STATS=1`): with Fifth Wheel's shadow maps the
+generator's programs (DGL-TNLSTAT's `ffv_built`) rose from 557 a run to 20,966 on the 7600 GT and 22,076 on the X1650
+Pro, the cards' compiles (`vs_made`) from 696 and 710 to 25,555 and 26,257: over 4,774 frames, about 4.5 programs made
+and 5.4 compiled a frame (~/bench-archive/fw-shadows-20261219).
+
+**The cause: both caches.** `ffv_built` counts progff.c's programs made (each a new serial), `vs_made` the back ends'
+compiles (nv30's and r300's `tnl_draw` and `tnl_prog_draw`, keyed by that serial and the draw's sets: nunits,
+unit_src, fogging):
+
+- **progff.c's 4 entries:** Fifth Wheel's frame with maps goes through 7 keys in turn, in runs: the world (unit 0's
+  texture matrix, unit 1's S and T object-linear), the depth pass's casters plain and glossy (sphere map), the
+  receivers (eye-linear S, T, R, Q through the texture matrix, fog off), the vehicles lit plain and glossy, then the
+  plain rest textured and not (one key, two sets). With 4 least-recently-used entries the one evicted is always the
+  one wanted next: every change of key made a program. ULTRA adds the mirror's view (fogged): 9 keys.
+- **The back ends' 8 entries:** the same frame draws 9 (key, sets) pairs at HIGH, 10 at ULTRA; with 8 taken in turn
+  they thrashed as well, even with the generator fixed (524 compiles in FW3H's 138 fogged frames; 6,098 at ULTRA).
+
+**How it was found:** Fifth Wheel's headless build (OSMesa) drew FW3H with a shim (LD_PRELOAD) logging, at each
+triangle draw, the state `dgl_ffv_key_make` reads and the back ends' sets, with `GL_DGL_hw_tnl` added to the
+extensions so the game took its transform-engine paths (frames 4,776, 6,308 triangles and 58 draws a frame: the
+7600 GT's own figures). Replayed through caches of 4 and 8 the log gives 22,418 programs and 26,243 compiles (the
+cards 20,966-22,412 and 25,555-27,311); without the maps 557 and 696, the 7600 GT's exactly. Through 16 and 16: 11
+programs and 13 compiles a run, each state's first time; at ULTRA 9 and 10.
+
+**The fix:**
+
+- progff.c: 16 entries, least recently used made again; each entry (37 KB) allocated at its first use. The run's own
+  program is compared first (one key, as each draw compared at least one before), word by word, unrolled: DJGPP's
+  memcmp went a byte at a time, 41 bytes a draw. A new run's program is found (`ffv_find`) or made (`ffv_make`) out
+  of line. A key whose program doesn't fit is kept, not live, and not made again each draw (it was).
+- The NV30 and R300 back ends: `TNL_VPC` = `DGL_TNL_PROGRAMS` (gl_prog.h) = 16. The program on is looked at first
+  in the programs' path (`tnl_prog_draw`) and the R300's `tnl_draw`. Serial 0 marks an empty entry (both counters
+  start at 1), so the entries lost `ok`; the NV30's `nconst` went (only its trace read it).
+
+**The host check** (`test_ffvcache`): the frames above set through GL's entry points and drawn through
+`dgl_ffv_current`, then through a model of the back ends' tables (16 entries in turn, slots from 16 to the family's
+room, all freed when one doesn't fit) with each family's real compiler for the program lengths. Programs made and
+compiled a frame once each state has been seen:
+
+| Frame | made, before | made, after | NV40 compiles, before / after | R500 | NV30 | R300/R400 |
+|---|---|---|---|---|---|---|
+| HIGH | 6.0 | 0 | 7.30 / 0 | 7.14 / 0 | 8.02 / 0 | 7.02 / 0 |
+| HIGH, fogged | 7.0 | 0 | 9.42 / 0 | 9.14 / 0 | 9.02 / 0 | 10.02 / 0 |
+| ULTRA (with the mirror) | 9.0 | 0 | 10.64 / 0 | 10.28 / 0 | 13.04 / 13.00 | 11.32 / 10.60 |
+| FW3H's mix of the three | 6.9 | 0 | 8.34 / 0 | 8.23 / 0 | 9.42 / 3.40 | 8.53 / 3.10 |
+
+("before": main's progff.c with the test's model at 8 entries.)
+
+**The cards' memory for programs:** a frame's programs together: the NV40 166 instructions at HIGH, 185 fogged, 275
+at ULTRA, 321 for all three kinds' 13, of its 496 slots (512 less the pass-through's 16); the R500 146, 163, 239 and
+281 of 1,008. The NV30 (FX 5200) and the R300 family (the X700, the Mobility 9600) have 240: HIGH (190 and 154) and
+fogged HIGH (209, 171) fit and compile nothing; ULTRA's 10 (319, 255) don't, and the slots are wiped and refilled each
+frame as before (13.0 and 10.6 compiles a frame, about main's). Fifth Wheel's default budget puts maps at ULTRA only.
+Not fixed here: keeping each compiled program's words on the host, so that a refill after a wipe is an upload rather
+than a compile, and freeing only the slots a new program needs (a ring) rather than all.
+
+**Layout** (DJGPP, against main 4902808's objects, both built with the same build ID): progff.o's `.text` (0x6f30),
+`.bss` (0x50) and cold code (`.rodata.dgl_cold`, 0x110) the same sizes. The cache's own code is paid for in the
+generator: `LIT` out of line (a call per literal) took 0x120 bytes off `dgl_ffv_build` and 0x60 off `light_face`; so
+every function before `light_face` and from `dgl_ptable_append` to `dgl_ffv_build` keeps its offset, `light_face`
+moved 0x60 within the object and `dgl_ffv_current` 0xb0 (`ffv_make` and `ffv_find` before it); the statics became 16
+entry pointers, the current one, the clock (`ffv_live`, `ffv_used` and `ffv_serial` gone: the serial is
+`dgl_ffv_built`). nv30/backend.o and r300/backend.o: every section the same size and every symbol at its offset;
+16 entries in the bytes 8 took (the NV30's 20 bytes an entry, 16-bit fields where the values allow; the R300's 64,
+`imap` in bytes, inside a union the old table's 1,312 bytes), the code within `rb_tnl` (NV30) and `tnl_draw` (R300)
+otherwise reordered by the compiler. Linked, the 99 programs gl/ builds (the examples and every conformance test):
+every section the same size at the same address, `etext` unmoved, and the only symbols that moved are progff.o's
+`light_face`, `dgl_ffv_current`, its table `attrs.0` and its two statics, and the R300's `rb_tnl.cold` within its
+cold section (+10). Any program linking this library gets the same placement.
+
+**On silicon (owed):** FW3H with maps against stencil shadows against main, on p4cuda and athlon64; GLQuake and FW1
+no slower.
+
 ## D10b: the known gaps closed, and the rest of D10 (2026-12-09)
 
 The owner, 2026-12-09: "All known gaps", cube maps on the DX9 cards added, one merge at the end.
@@ -423,7 +498,8 @@ where an alpha texture's colour is white), fixed.
 - **The program:** the generator's outputs moved to the sets the fragment program reads, as the CPU path sends them.
   Unit u's coordinates go to its stage's set and the fog distance (FOGC.x, -z_eye) to the set after them; the rest is
   dropped, then pir's dead code. It is compiled at constants from 0.
-  - Up to 8 programs stay resident at slots from 16 (the CPU path's pass-through at 0), keyed by the generator's serial
+  - Up to 8 programs (16 since 2026-12-19: above, "The fixed function's program caches") stay resident at slots from
+    16 (the CPU path's pass-through at 0), keyed by the generator's serial
     and the sets' mapping.
   - Constants: all of them when the program changes, else the groups that moved (the generator's lo..hi).
 - **The fragment programs** fetch by TXP (q divided per pixel: the card keeps q), a variant of each in the slot cache

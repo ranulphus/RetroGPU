@@ -349,7 +349,9 @@ static pir_src K(ffb *b, int kind, int a, int bb, int c)
     return pir_s(PIR_CONST, i);
 }
 
-static pir_src LIT(ffb *b, float x, float y, float z, float w)
+/* (out of line, a call each: what that saves in the generator pays for the cache's code below, so progff.o's code
+ * stays main's size and no later object's code moves) */
+static MGA_NOINLINE pir_src LIT(ffb *b, float x, float y, float z, float w)
 {
     int i = dgl_ptable_literal(b->t, x, y, z, w);
     if (i < 0)
@@ -607,36 +609,92 @@ int dgl_ffv_build(const dgl_ffv_key *k, pir_prog *p, dgl_ptable *t)
 
 /* ---- The cache ------------------------------------------------------------------------------------------------ */
 
-#define FFV_ENTRIES 4
-static dgl_ffv_entry *ffv;              /* (FFV_ENTRIES, allocated at the first use as progfff.c's: programs' cards and
-                                           the soft renderer's programs only; 148 KB as a static, in every image) */
-static unsigned ffv_used[FFV_ENTRIES], ffv_clock, ffv_serial;
-static int ffv_live[FFV_ENTRIES];
+/* 16 programs by key, the least recently used one made again for a new key. A frame's draws come in runs of one
+ * state, so the run's own program is looked at first (one key compared, as a draw's first compare was before); a new
+ * run's program is found or made out of line. Four entries thrashed with Fifth Wheel's shadow maps: its
+ * frame at HIGH goes through 7 keys in turn (the world, the depth pass's plain and glossy casters, the map's receivers
+ * by eye-linear S, T, R and Q through the texture matrix, the lit vehicles plain and glossy, the plain textured rest),
+ * at ULTRA 9 with the mirror, and the least recently used of 4 was always the one wanted next: 4.7 programs made a
+ * frame on the 7600 GT and the X1650 Pro, each one a card's compile (gl/docs/dx9.md, "The fixed function's program
+ * caches"; test_ffvcache replays those frames). An entry (37 KB: its pir program and constant table) is allocated at
+ * its first use: programs' cards and the soft renderer's programs only, as many as a game's states take. */
+#define FFV_ENTRIES 16
+typedef struct {
+    dgl_ffv_entry e;
+    unsigned used;                      /* (ffv_clock when it last became the current one) */
+    int live;                           /* (its program made: a key whose program doesn't fit is kept, not live, and
+                                           not made again) */
+} ffv_slot;
+static ffv_slot *ffv[FFV_ENTRIES];
+static ffv_slot *ffv_cur;               /* (the last one found: live) */
+static unsigned ffv_clock;
 unsigned long dgl_ffv_built;            /* (DGL-TNLSTAT: the programs made, each a new serial: a card's compile) */
+
+/* Are two keys the same: word by word, unrolled (DJGPP's memcmp goes a byte at a time: 41 bytes a draw before) */
+typedef uint32_t ffv_word __attribute__((may_alias, aligned(1)));
+static inline int key_same(const dgl_ffv_key *a, const dgl_ffv_key *b)
+{
+    const ffv_word *x = (const ffv_word *)a, *y = (const ffv_word *)b;
+    unsigned d = 0, i;
+#pragma GCC unroll 16
+    for (i = 0; i < sizeof *a / 4; i++)
+        d |= x[i] ^ y[i];
+    for (i = sizeof *a & ~3u; i < sizeof *a; i++)
+        d |= (unsigned)(((const uint8_t *)a)[i] ^ ((const uint8_t *)b)[i]);
+    return !d;
+}
+
+/* k's program made in an empty entry (they fill in order) or else the least recently used one; NULL when it can't be
+ * made */
+static MGA_NOINLINE ffv_slot *ffv_make(const dgl_ffv_key *k)
+{
+    ffv_slot *s = NULL;
+    int i;
+    for (i = 0; i < FFV_ENTRIES; i++) {
+        if (!ffv[i]) {                  /* (no memory for another: the least recently used of those there are) */
+            if ((ffv[i] = (ffv_slot *)calloc(1, sizeof *ffv[i])) != NULL)
+                s = ffv[i];
+            break;
+        }
+        if (!s || ffv[i]->used < s->used)
+            s = ffv[i];
+    }
+    if (!s)
+        return NULL;
+    if (s == ffv_cur)
+        ffv_cur = NULL;
+    s->e.key = *k;
+    s->live = dgl_ffv_build(k, &s->e.prog, &s->e.table) == 0;
+    s->e.serial = (unsigned)++dgl_ffv_built;
+    return s->live ? s : NULL;
+}
+
+/* The program for k when it isn't the current one: one of the entries, or made (NULL when it can't be) */
+static MGA_NOINLINE ffv_slot *ffv_find(const dgl_ffv_key *k)
+{
+    ffv_slot *s = NULL;
+    int i;
+    for (i = 0; i < FFV_ENTRIES; i++)
+        if (ffv[i] && key_same(&ffv[i]->e.key, k)) {
+            if (!ffv[i]->live)
+                return NULL;
+            s = ffv[i];
+            break;
+        }
+    if (!s && !(s = ffv_make(k)))
+        return NULL;
+    s->used = ++ffv_clock;
+    ffv_cur = s;
+    return s;
+}
 
 const dgl_ffv_entry *dgl_ffv_current(int *lo, int *hi)
 {
     dgl_ffv_key k;
-    int i, victim = 0;
-    if (!ffv && !(ffv = (dgl_ffv_entry *)calloc(FFV_ENTRIES, sizeof *ffv)))
-        return NULL;
+    ffv_slot *s = ffv_cur;
     dgl_ffv_key_make(&k);
-    for (i = 0; i < FFV_ENTRIES; i++)
-        if (ffv_live[i] && !memcmp(&ffv[i].key, &k, sizeof k))
-            break;
-    if (i == FFV_ENTRIES) {
-        for (i = 1; i < FFV_ENTRIES; i++)
-            if (!ffv_live[i] || (ffv_live[victim] && ffv_used[i] < ffv_used[victim]))
-                victim = i;
-        i = victim;
-        ffv[i].key = k;
-        ffv_live[i] = dgl_ffv_build(&k, &ffv[i].prog, &ffv[i].table) == 0;
-        ffv[i].serial = ++ffv_serial;
-        dgl_ffv_built++;
-        if (!ffv_live[i])
-            return NULL;
-    }
-    ffv_used[i] = ++ffv_clock;
-    dgl_ptable_update(&ffv[i].table, lo, hi);
-    return &ffv[i];
+    if ((!s || !key_same(&s->e.key, &k)) && !(s = ffv_find(&k)))
+        return NULL;
+    dgl_ptable_update(&s->e.table, lo, hi);
+    return &s->e;
 }
