@@ -95,6 +95,19 @@ class BuildJob(Tree):
         self.assertIn("SET HX_LOGFILE=C:\\BENCH\\OUT\\HX.LOG", lines)
         self.assertIn("SET DGL_LOG=C:\\BENCH\\OUT\\DGL.LOG", lines)
 
+    def test_snapdir_follows_drive_and_base(self):
+        """DOS-GL's frame captures go to the PC's own OUT: its default, the root's C:\\OUT, was outside p4cuda's
+        C:\\BENCH (2026-12-18); a PC whose OUT is C:\\OUT needs no line."""
+        _, lines = self.runbat(PC_D, args(exe=self.exe))
+        self.assertIn("SET DGL_SNAPDIR=D:\\OUT", lines)
+        _, lines = self.runbat(PC_BASE, args(exe=self.exe))
+        self.assertIn("SET DGL_SNAPDIR=C:\\BENCH\\OUT", lines)
+        _, lines = self.runbat(PC_C, args(exe=self.exe))
+        self.assertFalse([l for l in lines if l.startswith("SET DGL_SNAPDIR")])
+        _, lines = self.runbat(PC_BASE, args(exe=self.exe, set=["DGL_SNAPDIR=C:\\BENCH\\OUT\\SNAPS"]))
+        self.assertLess(lines.index("SET DGL_SNAPDIR=C:\\BENCH\\OUT"),
+                        lines.index("SET DGL_SNAPDIR=C:\\BENCH\\OUT\\SNAPS"))     # (the caller's wins)
+
     def test_callers_set_after_ours(self):
         """A caller's --set comes after the job's own, so it can point a log elsewhere."""
         _, lines = self.runbat(PC_C, args(exe=self.exe, direct=True, set=["RTCW_LOG=C:\\OUT\\RTCW.LOG"]))
