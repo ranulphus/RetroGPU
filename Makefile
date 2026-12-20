@@ -482,6 +482,9 @@ DJ_SRC_VWC := tests/s3/vwc.c build/djgpp/libs3.a
 # VMODE24: GLOS's own 24-bit packed mode (hal/src/s3/mode.c's virge_mode_set24, through the streams processor) set
 # over a BIOS mode, the 2D engine's picture at 24 bits read back and, in Loop A, off the emulated monitor.
 DJ_SRC_VMODE24 := tests/s3/vmode24.c tests/hal/sw2d.c hal/src/s3/mode.c hal/src/mode/timing.c build/djgpp/libs3.a
+# VSCAN: the emulated monitor's picture against the card's memory at the BIOS's modes, GLOS's own timing and the attach,
+# with the registers that drive the scan-out (GLOS's black 800x600x16 desktop in 86Box's captures, 2026-12-20).
+DJ_SRC_VSCAN := tests/s3/vscan.c hal/src/rg/s3_attach.c hal/src/s3/mode.c hal/src/mode/timing.c build/djgpp/libs3.a
 build/djgpp/HOOKS.EXE: tests/hal/hooks.c
 build/djgpp/SCALE.EXE: tests/hal/scale.c
 build/djgpp/HELLO.EXE: tests/shim/hello.c
@@ -613,6 +616,8 @@ build/djgpp/VWC.EXE: tests/s3/vwc.c build/djgpp/libs3.a
 build/djgpp/VMODE24.EXE: tests/s3/vmode24.c tests/hal/sw2d.c tests/hal/sw2d.h hal/src/s3/mode.c hal/include/s3/mode.h \
                          hal/include/s3/regs_virge.h hal/src/mode/timing.c build/djgpp/libs3.a
 build/djgpp/VMODE24.EXE: DJ_CFLAGS += -Itests/hal
+build/djgpp/VSCAN.EXE: tests/s3/vscan.c hal/src/rg/s3_attach.c hal/src/s3/mode.c hal/include/s3/mode.h \
+                       hal/include/s3/regs_virge.h hal/src/mode/timing.c build/djgpp/libs3.a
 build/djgpp/RGDEV.EXE: tests/rg/rgdev.c tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/librg.a build/djgpp/libs3.a build/djgpp/libnvidia.a \
                        build/djgpp/librage.a build/djgpp/libradeon.a build/djgpp/libsavage.a build/djgpp/lib3dlabs.a build/djgpp/libsis.a
 build/djgpp/RGDEV.EXE: DJ_CFLAGS += -Itests/hal
