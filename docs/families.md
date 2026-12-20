@@ -76,7 +76,9 @@ changed: the layers' 2D files are DOS-GL's too (libGL's objects byte-identical).
 2D work leaving the engine stuck with room still in its FIFO (the next call's writes go in; the ViRGE layer's own FIFO
 wait writes on after 200 ms, inside a call). Host tests: `test_radeon_attach`, `test_pm2_attach`, `test_sis_attach` and
 `test_s3_attach`, each with a stuck engine (no write by any hook, the sync or the detach; the waits' bounds, the clock
-standing still too).
+standing still too). The attaches' own looks for an idle engine are bounded the same way (the 3dlabs's no longer by
+the clock and its polls together, the s3's no longer by `virge_sync`'s clock alone), so none can spin with interrupts
+off; they write nothing before it reads idle.
 
 ## Paths, old and new
 

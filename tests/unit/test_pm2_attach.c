@@ -542,6 +542,15 @@ static void refusals(void)
     card_reset();
     r0mem[PM2_R0_FIFO_DISCON >> 2] = 0x80000000u;
     refused("the processor active", &a);
+    {                                           /* (2026-12-20: the clock standing still, GLOS's ticks with interrupts
+                                                   off: the wait ends by its looks, nothing written) */
+        const unsigned long w0 = pm2model_gwrites;
+        clock_still = 1;
+        refused("the processor active, the clock still", &a);
+        clock_still = 0;
+        CHECK(strstr(rg_3dlabs_attach_why(), "busy") != NULL);
+        CHECK_EQ(pm2model_gwrites, w0);
+    }
     card_reset();
     r0mem[PM2_R0_IN_FIFO_SPACE >> 2] = 100;
     refused("the FIFO not empty", &a);

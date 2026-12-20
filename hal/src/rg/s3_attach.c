@@ -23,9 +23,9 @@
  * the device gave it nothing since its last sync (someone else's work, or stuck), or, with the device's own work still
  * going, slots for a hook's first writes (one read). Not so: the hook writes nothing and the device writes the engine
  * no more (the layer has no such stop: the attach's own), each such call counted (rg_s3_attach_stuck), the sync -1,
- * until the next attach. The sync and the detach only read the engine, bounded by reads too (the layer's virge_sync by
- * the clock alone, which stands still in GLOS's kernel with interrupts off); the cursor's and CR53's registers are the
- * CRTC's, through the VGA's ports.
+ * until the next attach. The attach's look, the sync and the detach only read the engine, bounded by reads too (the
+ * layer's virge_sync by the clock alone, which stands still in GLOS's kernel with interrupts off); the cursor's and
+ * CR53's registers are the CRTC's, through the VGA's ports.
  *
  * A file of its own that nothing DOS-GL or Glide builds links (their ViRGE device is s3.c, unchanged), so their code
  * keeps its places. FPU-free, and with no C library but mem*: `make kmod-s3` builds it, the layer's chip.c, cursor.c and
@@ -453,7 +453,7 @@ const rg_device *rg_s3_attach(const rg_attach *a)
             at.cr40_set = 1;
         }
     }
-    if (virge_sync(IDLE_US) != 0) {
+    if (!ready_within(IDLE_US, 0)) {            /* (by its reads too: virge_sync's clock alone can stand still) */
         why = "the engine busy (not idle within 100 ms)";
         undo();
         return 0;

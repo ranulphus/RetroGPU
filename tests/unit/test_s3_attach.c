@@ -7,8 +7,9 @@
  * call counted (rg_s3_attach_stuck), the sync -1, the wait the attach's GUARD_US when the device had nothing going;
  * the cursor's hooks still answer; the next attach afresh; the device's own work going into a FIFO whose slots never
  * free, refused after the wait; its own work going on a busy engine with slots, drawn at once; the detach with its
- * own work going on a stuck engine, by reads alone; and the waits bounded by their reads with the clock standing
- * still. Whether the chip does what the model says is VATTACH's to say, in Loop A and on the benches. */
+ * own work going on a stuck engine, by reads alone; the waits bounded by their reads with the clock standing still;
+ * and the attach refusing a busy engine, the clock running or still, nothing written and nothing left mapped.
+ * Whether the chip does what the model says is VATTACH's to say, in Loop A and on the benches. */
 #include "unit.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -110,13 +111,40 @@ static void stat(uint32_t v) { mmio[VIRGE_SUBSYS_STAT / 4] = v; }
 static void mmio_snap(void) { memcpy(snap, mmio, sizeof mmio); }
 static int mmio_same(void) { return !memcmp(snap, mmio, sizeof mmio); }
 
-static const rg_device *attach(rg_surface *s)
+static rg_attach screen(void)
 {
     rg_attach a;
-    const rg_device *d;
     memset(&a, 0, sizeof a);
     a.size = sizeof a, a.phys = BAR0, a.pitch_bytes = 1280, a.width = 640, a.height = 480, a.bpp = 16;
     a.vram_bytes = 4u << 20;
+    return a;
+}
+
+/* The attach refusing an engine busy for good (the clock running, or still): nothing written to the engine (the mono
+   pattern's registers among them), nothing left mapped, CR53 as found */
+static void attach_busy(int still)
+{
+    const rg_attach a = screen();
+    uint32_t t0;
+    card();
+    cr[VIRGE_CR_MMIO] = 0x01;
+    stat(SLOTS(VIRGE_FIFO_SLOTS));
+    mmio_snap();
+    clock_still = still;
+    t0 = now_us;
+    CHECK(rg_s3_attach(&a) == NULL);
+    clock_still = 0;
+    CHECK(!still || now_us == t0);
+    CHECK(strstr(rg_s3_attach_why(), "busy") != NULL);
+    CHECK(mmio_same());
+    CHECK_EQ(maps, unmaps);
+    CHECK_EQ(cr[VIRGE_CR_MMIO], 0x01);
+}
+
+static const rg_device *attach(rg_surface *s)
+{
+    const rg_attach a = screen();
+    const rg_device *d;
     card();
     d = rg_s3_attach(&a);
     CHECK(d != NULL);
@@ -222,6 +250,10 @@ int unit_main(void)
     CHECK(mmio_same());
     CHECK_EQ(rg_s3_attach_stuck(), 2u);
     CHECK_EQ(maps, unmaps);
+
+    /* The attach on an engine busy for good: refused, the clock running or still */
+    attach_busy(0);
+    attach_busy(1);
     CHECK_EQ(pci_writes, 0);
     return 0;
 }

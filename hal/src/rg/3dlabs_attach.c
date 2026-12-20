@@ -8,7 +8,8 @@
  * port; its memory the caller's figure, else MemConfig's (banks of 2 MB: X.Org's). The aperture must be the standard
  * view (no byte swap, packed 16-bit, SVGA or ROM access), so that the CPU's pixels are the engine's. The engine must be
  * idle (no input DMA counted, the graphics processor not active, the input FIFO empty: the settle's look, settle.c)
- * within 100 ms, by reads alone, and then answer a Sync; else no attach. Then the 2D state for the screen
+ * within 100 ms, by reads alone (bounded by the clock or by a count of reads, whichever ends first: GLOS's clock
+ * stands still with interrupts off), and then answer a Sync; else no attach. Then the 2D state for the screen
  * (pm2_engine_init_at: X.Org's Permedia2InitializeEngine at the screen's width and depth), the screen the target. The
  * device it gives draws with the layer's 2D (engine2d.c, as PM2TWOD and PATTACH prove it), its surfaces' offsets
  * counted from the screen's first pixel (rg_attach): the screen's place in the card's memory is added here.
@@ -148,12 +149,12 @@ static int ready_regs(const volatile uint32_t *r, int own)
     return (own && r[PM2_R0_IN_FIFO_SPACE >> 2] >= ROOM_OP) || idle_regs(r);
 }
 
-/* The engine ready (above) within us microseconds, and within twice as many looks: GLOS's clock is the timer's ticks,
-   which stand still with interrupts off, and the layer's waits (pm2_wait_over) end only once the clock says so; the
-   clock read only once the first look found it busy. 1, or 0. */
-static int ready_within(uint32_t us, int own)
+/* The engine ready (above) through region 0 at r within us microseconds, or within twice as many looks, whichever
+   ends first: GLOS's clock is the timer's ticks, which stand still with interrupts off, and the layer's waits
+   (pm2_wait_over) end only once the clock says so; the clock read only once the first look found it busy. 1, or 0.
+   The attach's wait (its own mapping, before the layer's chip is set) and the hooks' (the layer's). */
+static int regs_ready_within(const volatile uint32_t *r, uint32_t us, int own)
 {
-    const volatile uint32_t *r = pm2.r0;
     uint32_t t0, n = 0;
     if (ready_regs(r, own))
         return 1;
@@ -163,6 +164,8 @@ static int ready_within(uint32_t us, int own)
             return 0;
     return 1;
 }
+
+static int ready_within(uint32_t us, int own) { return regs_ready_within(pm2.r0, us, own); }
 
 /* The engine stuck at a hook: no more writes to it (pm2_dead: the layer's waits fail at once, nothing written), said
    once, the call counted. 0. */
@@ -389,7 +392,6 @@ static void undo(void)
 
 const struct rg_device *rg_3dlabs_attach(const rg_attach *a)
 {
-    pm2_wait w = { 0, 0, 0 };
     uint32_t b, bpb, mcf, ap;
     int r;
     pm2_chip c;
@@ -457,13 +459,12 @@ const struct rg_device *rg_3dlabs_attach(const rg_attach *a)
         sys_unmap_phys(c.r0, PM2_R0_MAP_BYTES);
         return 0;
     }
-    while (!idle_regs(c.r0))
-        if (pm2_wait_over(&w, IDLE_US, PM2_POLLS_PER_US * IDLE_US)) {
-            why = "the engine busy: an input DMA transfer counted, the graphics processor active or its FIFO not empty "
-                  "for 100 ms";
-            sys_unmap_phys(c.r0, PM2_R0_MAP_BYTES);
-            return 0;
-        }
+    if (!regs_ready_within(c.r0, IDLE_US, 0)) {    /* (by the clock or by its looks: neither alone can hold it) */
+        why = "the engine busy: an input DMA transfer counted, the graphics processor active or its FIFO not empty "
+              "for 100 ms";
+        sys_unmap_phys(c.r0, PM2_R0_MAP_BYTES);
+        return 0;
+    }
     /* The layer's chip is the attach's from here (its FIFO's room, its engine's state): a Sync, then the 2D state */
     c.fifo_idle = c.r0[PM2_R0_IN_FIFO_SPACE >> 2];
     pm2 = c;
