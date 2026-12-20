@@ -2179,7 +2179,7 @@ tries it), the unnamed `BUS_CNTL` bits.
   every symbol where it was (DJGPP 12.2; the one `and` in `release()` within its padding).
 - **DOS-GL's own recovery** for the R300 and R400 families (`radeon_engine_recover_r100`) is unchanged and still has no
   GA bit: `test_r500reset` pins its traces (its CRCs, 324ae49's). A program that starts on a card left at GA_BUSY there
-  is refused as before; GLOS's settle no longer leaves it so (if the sequence works on the card).
+  is refused as before (and on t42pro the GA reset doesn't clear it either: below).
 - **Tests** (host): `test_r300reset` (new, 278 checks: on models of the RV350 4E50, the RV370 5B63 and the RV410 5E4B
   with the GA stuck, flags from the layer's table: Linux's order, the clocks - `SCLK_CNTL` only, FORCE_VAP by family,
   never 0Fh/11h/13h/1Eh -, the bits, the holds, nothing at 1000h or above, no `BUS_CNTL`/`AIC_CNTL` write, the brief
@@ -2196,9 +2196,35 @@ tries it), the unnamed `BUS_CNTL` bits.
   37e55dd's `settle.c` built beside as `rg_engine_settle_old`: GLOS 0016dbb2's), `gaclk=1` (`SCLK_CNTL2`'s `FORCE_GA`
   around the new settle), `recover=1` (DOS-GL's); after each settle the AIC, `BUS_CNTL`, the PCI command register and
   `SCLK_CNTL`. Stuck at the end: no BIOS mode set, no card-dead marker, nothing behind the FIFO.
-- **Owed on t42pro** (the coordinator's to schedule): `R3STUCK status`; `R3STUCK tear=torn settle=both` (the old settle
-  should leave 8400413f-like, the new RESET it, the AIC off after); `tear=torn settle=new`; DOS-GL's full-screen way
-  (`agp=1`); a GLOS kernel with this `settle.c` and the windowed GLQuake killed again. The X700 and the X550 by review.
+- **On t42pro** (2026-12-20 11:08-11:16, the owner's OK for deliberate jams; GLOS main 0016dbb2, `run.py --direct`,
+  R3STUCK of 0792df7; two `glos reboot`s; logs `~/bench-archive/t42pro/r300reset-20261220/`):
+  - `status` (healthy, and again after each reboot): `RBBM_STATUS` 00000140, PCI command 0307, `AIC_CNTL` 0, `BUS_CNTL`
+    5133a2a0, `SCLK_CNTL` 00007ffa (no FORCE bit: the BIOS's dynamic clocks), **`SCLK_CNTL2` 2da81ce3** (`FORCE_GA` 0,
+    the TCL/GA/CBA stop latencies 10-12 set: the GA's clock dynamic), `MCLK_CNTL` 001f1212.
+  - `tear=torn settle=both`: 84110140 after the tear (CP_CMDSTRM, VAP, GA). The old settle: DEAD in 1402 ms leaving
+    **8400413f, the 12-20 state exactly** (its brief reset's cache flush held in the FIFO), `AIC_CNTL` 1, PCI 0307. The
+    new: **DEAD** in 1408 ms - brief form, then the held form with bus mastering off (`BUS_CNTL` 5133a2e0, PCI 0303),
+    500 ms holds: before, units, CP, end all 8400413f; after it `AIC_CNTL` 0, `SCLK_CNTL` 00a17ffa (the program's
+    ring's forced clocks). Then `tear=none settle=new force=1 gaclk=1 recover=1`: DEAD (8400413f x4, `SCLK_CNTL2`
+    2da89ce3 meanwhile), DOS-GL's recovery too. Reboot 1.
+  - `tear=torn settle=new` (no old settle first, the FIFO empty): **DEAD** in 1428 ms, before/units/CP/end all
+    **84000140** (the CP and the VAP idle by then, the GA busy: the X700's state), the held form with bus mastering off
+    as above. GLOS's own end-of-session settle (its kernel's old RetroGPU code) then made it 8400413f, so the next job's
+    `force=1 gaclk=1` met the FIFO-held state again: DEAD. Reboot 2.
+  - So **on the RV350 the GA's soft reset (bit 13, with VAP, held 500 ms, bus mastering off, the CP's after) does not
+    clear GA_BUSY**, the GA's clock forced or not; the R500's same sequence did on the X1650. A GLOS kernel with this
+    `settle.c` would still end the 12-20 kill DEAD (without writing behind the FIFO, and with the AIC off).
+  - `tear=none settle=both` (idle, R3STUCK's AIC ring running): both IDLE; after the old `AIC_CNTL` 1, after the new
+    **0**; the check triangle drawn by a fresh ring, mode 3, GLOS's end settle 0.
+  - `tear=pvs settle=new` (the CP stopped inside a PVS upload: 80010140, CP_CMDSTRM): **RESET in 103 ms** by the brief
+    form (before 80010140, units 80010140, CP 00000140, end 00000140), `AIC_CNTL` 0, `BUS_CNTL` and PCI as found (no
+    bus-master toggle needed), the check triangle drawn, mode 3, GLOS's end settle 0.
+  - Not run (each would likely leave the GA busy, with no restart left): `tear=vtx`, `cpoff`, `agp=1 tear=torn`.
+  - Open for the GA (each wants a build with the knob, then one jam and one restart a try): Linux's units exactly (VAP
+    | GA alone, HI RE PP E2 RB left out); `r100_bm_disable`'s `BUS_CNTL` pulses (44h, 42h, 40h: bits 1 and 2 unnamed)
+    and `r100_mc_stop` (the display off) around it; every engine clock forced (`SCLK_CNTL`'s FORCE bits 15-31,
+    `SCLK_CNTL2`'s TCL/GA/CBA, `SCLK_MORE_CNTL`) and the DRM's `MCLK_CNTL` forcing; or giving the GA vertices to finish
+    its primitive (a register-path draw into a clipped-away target) instead of a reset. The X700 and the X550 by review.
 
 ## Whole packets (athlon64's X1650 Pro at a GLOS session switch, 2026-12-19; branch `w2fix`)
 
