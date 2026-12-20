@@ -152,6 +152,54 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     `tools/conform/run.py` judges these cards as the software renderer (`SOFT_DOS`), and `--bpp` sets the DOS
     programs' depth (`CT_BPP`). Screenshots of the screen itself (TEXCUBE) show the same pictures at every depth
     and through both paths. The bench tier (bench C's Cirrus, the P3's TNT2) is still owed.
+  - <a id="why-software"></a>**Why software (2026-12-20, `hal/src/rg/softwhy.c`):** the software renderer is the
+    designed fallback and stays so, but its choice said nothing: a program in a windowed GLOS machine (which GLOS
+    gives no card: the card's PCI functions hidden, a virtual VBE BIOS, until the machine is full screen) drew in its
+    software window at a crawl, its `DGL-` lines on the machine's own COM1, and on a slow PC it looked like a hang.
+    Now, once a run, as the VBE device opens (before its mode set), the memory device opens full screen, or its GLOS
+    window has opened, one `DGL-WARN` line says why, in the log (COM1, `DGL_LOG`) and the same line on stderr, the
+    DOS console. The first that holds:
+
+    | Facts | The line |
+    |---|---|
+    | `DGL_DEVICE=vbe` or `mem` | `DGL-WARN software renderer: DGL_DEVICE=vbe asked for it` (`mem` full screen: `... (in memory: nothing shown)`) |
+    | GLOS runs the program in a machine | `DGL-WARN in a GLOS machine, no 3D card: GLOS gives the card only full screen (screen = full in the program's profile, or Alt+Enter first); software renderer` |
+    | A GLOS window otherwise | `DGL-WARN in a GLOS window: GLOS gives no GL window on the card here (display card 1002:7187); software renderer` (`DGL-WARN GLWIN` lines before it say why, where a card's window was refused) |
+    | Otherwise | `DGL-WARN no supported 3D card found (display card 5333:8901); software renderer` |
+
+    The display card is the first display controller (class 03h) seen: in GLOS's own PCI list under GLOS (SYS STAT's
+    `GLOS_STAT_PCI`: an app's port reads trap there), by the configuration ports otherwise; the part in brackets
+    left out when there is none.
+    - **In a machine:** GLOS's `VERSION` has no bit for it (and a machine's `GLOS_MACHINE_GPUWIN` is always off);
+      SYS STAT's `GLOS_STAT_SYSTEM` names the machine the asking program runs in (`machine`, API 2.22; 0 the system
+      VM; a GLOS before 2.22 ends the structure before the field: no machine said). Any program may ask, a
+      machine's too. GLOS is asked only where its DPMI entry was found (`rg_glos_present`): a call through an entry
+      that isn't there crashes plain DOS.
+    - **stderr:** DOS-GL wrote nothing there before; the line goes before anything is drawn (the VBE device's mode
+      set clears the text screen; a GLOS window leaves the console as it is). `DGL_QUIET=1` keeps it off the
+      console (a program's own text screen, a batch file's output), the log's line staying.
+    - **A window GLOS shows nothing of:** the memory device's window whose first frame GLOS refused
+      (`GLOS_DRAW_BLIT`, which GLOS refuses only for its arguments or its handle, so every later frame would be) is
+      no window: the open fails ("GLOS showed nothing of the WxH window (it refused its first frame's DRAW_BLIT)")
+      rather than drawing frames nobody sees.
+    - **Layout:** cold, and no program's `.data` or `.bss` moved. `softwhy.c` is built apart (`DGL_APART`: its code
+      after all other code, its buffers on the stack); its one word of state is the last thing in `.data` (DJGPP's
+      linker script puts `*(.gnu.linkonce.d*)` after the EH frame, before `edata`), where among the `.bss.*`
+      sections it moved every one after it, the ViRGE back end's state among them, by 4 bytes. The VBE and memory
+      devices' tables point at cold wrappers that call the opens as they were by their addresses (`vbe_soft.o`'s
+      and `mem.o`'s `.text` byte for byte as before, but the tables' pointers). The 2,000 bytes they add to the cold
+      code are agp.c's, built for size since (`-Os`: it runs once, at an open; 6,528 bytes to 4,528), so the cold
+      code ends where it did. Against main f0ee513, linked: every conformance and example program, QDOSDGL, Q2DGL,
+      FWHEEL, ECHOES and PRBOOMP with `etext`, `.data` and `.bss` where they were, no code symbol before the cold
+      code moved, and in the games no data symbol either (only `edata`, 24 or 28 bytes on, inside the 512-byte
+      round-up). In the test programs, which don't use `stderr` themselves, libc's `stderr.o` is now taken a pass
+      earlier: 32 of libc's own data symbols (its stdio, ctype and locale tables) 32 bytes on.
+    - **Tested:** `tests/unit/test_softwhy.c` (each reason from its facts; gathered against a fake GLOS present or
+      absent: no call without GLOS, its machine, a GLOS before 2.22, its PCI list with bigger, too small or too many
+      records, SYS STAT refused; once a run; `DGL_QUIET`), and in 86Box on the S3 Trio64 (`CARD=vbe`): t01, t16
+      and t32 passed as before, each log with the line once (no supported card: the Trio64 isn't one DOS-GL draws
+      on); T01 with `DGL_DEVICE=mem` (no mode set) left its line on the DOS console's screen. The software
+      conformance (host, 8, 16 and 32 bits) unchanged: the rig's devices say nothing.
 - **B4, tests, in three tiers** (the owner's choice, 2026-11-06: 86Box's speed must not make suites hours long):
   - **Tier 1, the host, on every change:**
     - DOS-GL's GL layer and the software renderer built for Linux (32-bit, its MMX loops included), drawing into

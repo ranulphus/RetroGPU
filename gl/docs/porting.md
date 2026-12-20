@@ -129,6 +129,15 @@ dglShutdown();
   screen. It is much slower than a Matrox card's engine. `DGL_COLOR_BITS=n`
   overrides the context's depth (on any card: a test's or a user's override of the program's choice), and `DGL_VBE_BANKED=1` copies through the
   banked window even where there is a linear framebuffer.
+- **Whenever the software renderer draws** (full screen, in a GLOS window, or
+  `DGL_DEVICE=mem`), `dglInit` says why once a run, in the log (`DGL-WARN ...`)
+  and the same line on stderr before anything is drawn: `DGL_DEVICE` asked for
+  it; the program runs in a GLOS machine, which GLOS gives the card only full
+  screen (`screen = full` in its GLOS profile, or Alt+Enter on the machine's
+  window before starting it); GLOS's desktop has no GL window on the card; or no
+  card DOS-GL draws on was found (these two name the display card seen).
+  `DGL_QUIET=1` keeps the line off the console (the log keeps it). The lines:
+  backends.md, "Why software".
 - `dglSetWaitHook(fn, arg)` (0.3, `DGL_API_VERSION` 0x0103) runs `fn(arg)`
   about once a millisecond while `dglSwapBuffers` waits for the drawing
   engine to finish the frame, and once before it waits for the retrace
