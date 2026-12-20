@@ -135,8 +135,9 @@ dglShutdown();
   it; the program runs in a GLOS machine, which GLOS gives the card only full
   screen (`screen = full` in its GLOS profile, or Alt+Enter on the machine's
   window before starting it); GLOS's desktop has no GL window on the card; or no
-  card DOS-GL draws on was found. `DGL_QUIET=1` keeps the line off the console
-  (the log keeps it). The lines: backends.md, "Why software".
+  card DOS-GL draws on was found (these two name the display card seen).
+  `DGL_QUIET=1` keeps the line off the console (the log keeps it). The lines:
+  backends.md, "Why software".
 - `dglSetWaitHook(fn, arg)` (0.3, `DGL_API_VERSION` 0x0103) runs `fn(arg)`
   about once a millisecond while `dglSwapBuffers` waits for the drawing
   engine to finish the frame, and once before it waits for the retrace

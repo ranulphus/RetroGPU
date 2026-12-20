@@ -318,8 +318,9 @@ const rg_device *rg_window_device(void);            /* the device GLOS can give 
  * memory device opens full screen, or its GLOS window has opened: a DGL-WARN line in the log and the same line on
  * stderr, the DOS console (not with DGL_QUIET=1). The reason from the facts (rg_soft_reason, its line in buf):
  * DGL_DEVICE asked for it; a GLOS machine, which has the card only full screen; GLOS's desktop with no GL window on
- * the card; else no card DOS-GL draws on. GLOS is asked (SYS STAT) only where its entry was found (rg_glos_present).
- * Cold: gl/docs/backends.md, "Why software". */
+ * the card; else no card DOS-GL draws on (the last two naming the first display controller seen: GLOS's PCI list,
+ * else the bus). GLOS is asked (SYS STAT) only where its entry was found (rg_glos_present). Cold: gl/docs/backends.md,
+ * "Why software". */
 #define RG_SOFT_FULL   0                /* where: the VBE device, full screen */
 #define RG_SOFT_MEMORY 1                /* the memory device full screen: nothing shown */
 #define RG_SOFT_WINDOW 2                /* the memory device's GLOS window */
@@ -332,6 +333,7 @@ typedef struct {
     const char *asked;                  /* the device DGL_DEVICE named ("vbe", "mem"), else NULL */
     int glos;                           /* GLOS runs the program (its DPMI entry found) */
     unsigned machine;                   /* the GLOS machine it runs in (SYS STAT's, API 2.22): 0 the system VM, or unknown */
+    unsigned display;                   /* the first display controller seen (vendor << 16 | device), 0 none */
 } rg_soft_facts;
 int  rg_soft_reason(const rg_soft_facts *f, char *buf, size_t n);
 void rg_soft_say(int where);            /* the facts gathered, the line logged and printed: the first time only */

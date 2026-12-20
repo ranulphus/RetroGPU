@@ -365,7 +365,8 @@ static RG_COLD int open_glos_said(const rg_open *o, rg_opened *out)
     r = open(o, out);
     if (r == 0 && rg_mem_blits == blits) {
         close_dev();
-        rg_set_error(MGA_COLD_STR("GLOS refused the window's frames (DRAW_BLIT): nothing would show"));
+        rg_set_error(MGA_COLD_STR("GLOS showed nothing of the %dx%d window (it refused its first frame's DRAW_BLIT)"),
+                     o->width, o->height);
         return -1;
     }
     if (r == 0)

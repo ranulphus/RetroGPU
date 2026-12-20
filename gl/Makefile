@@ -153,19 +153,20 @@ build/djgpp/mgahal/hal/src/s3/tri.o: $(MGAHAL)/hal/src/s3/tri.c build/prof_mode
 	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
-# (the host bridge's AGP, docs/radeon.md's AGP part: cold, apart the same way)
+# (the host bridge's AGP, docs/radeon.md's AGP part: cold, apart the same way, and for size: it runs once, at an open.
+# The 2,000 bytes -Os saves are softwhy.c's and its wrappers': the cold code ends where it did, so no program's .data
+# or .bss moved: gl/docs/backends.md, "Why software")
 build/djgpp/mgahal/hal/src/agp.o: $(MGAHAL)/hal/src/agp.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Os -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
-# (why the software renderer draws, said once a run: hal/src/rg/softwhy.c, cold, apart the same way and for size: the
-# cold code's end moves every program's .data in 512-byte steps)
+# (why the software renderer draws, said once a run: hal/src/rg/softwhy.c, cold, apart the same way)
 build/djgpp/mgahal/hal/src/rg/softwhy.o: $(MGAHAL)/hal/src/rg/softwhy.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -Os -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/src/dgl/version.o: build/build_id
