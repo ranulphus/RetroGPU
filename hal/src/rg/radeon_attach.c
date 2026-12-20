@@ -33,6 +33,18 @@
  * flush after the CPU's writes waits for the next engine work or sync (GLOS's gfx_image sends a row of 256 pixels at
  * a time).
  *
+ * A stuck engine (2026-12-20, athlon64's X1650 Pro: a windowed DOS-GL program killed mid-frame left its GA busy,
+ * RBBM_STATUS 84000140, and GLOS's detach of this device ran its sync; a register write behind a stuck FIFO can hold
+ * the PCI bus, and the PC hung): no hook and no detach writes the engine's registers (from 1000h up, behind its FIFO)
+ * until RBBM_STATUS has said, by reads alone, bounded by the clock and by a count of reads, that it takes them: idle
+ * (its FIFO's 64 entries free, not active: settle.c's test) within GUARD_US when the device gave it nothing since its
+ * last sync (someone else's work, or stuck), or, with the device's own work still going, room for a hook's first
+ * writes (one read; the layer's fifo_wait bounds the rest). Not so: the hook writes nothing and the layer writes the
+ * engine no more (radeon_dead, the display's registers below 1000h and the R500's D1 cursor still answered), said once
+ * through the layer's logger where one is set, each such call counted (rg_radeon_attach_stuck), the sync -1, until the
+ * next attach. The cursor's hooks write only display registers and never wait for the engine. One read a drawing call
+ * on a healthy engine; the sync and the detach write what they always wrote once the engine reads idle.
+ *
  * The cursor (64x64, 2 bits a pixel): the CRTC's own on R100 to R400 (cursor.c's sequences: the AND and XOR masks
  * interleaved 8 bytes each a row, CUR_OFFSET the image's card offset, CUR_CLR0/1, CRTC_GEN_CNTL's CUR_EN), its 1 KB
  * image at the caller's offset; AVIVO's D1 cursor on the R500 (a 64x64 ARGB image at the top of the CPU's window,
@@ -55,6 +67,8 @@
 #define MONO_MAX        2048            /* engine2d.c's radeon_mono: a picture's width at most */
 #define IDLE_US         100000u         /* the engine idle at the attach within this, or no attach */
 #define SYNC_US         500000u
+#define GUARD_US        100000u         /* a hook's wait for an engine it gave nothing since its sync (stuck after) */
+#define ROOM_OP         16u             /* FIFO entries a drawing hook's first writes want (settle's 2, a blit's 7) */
 #define AV_CUR_CONTROL  0x6400u         /* (the R500's D1 cursor: cursor.c's registers) */
 #define AV_CUR_SURFACE  0x6408u
 #define AV_CUR_SIZE     0x6410u
@@ -98,6 +112,7 @@ static struct {
     uint8_t av_and[512], av_xor[512];   /* (the R500's image is made from the masks and the colours) */
     uint32_t av_c0, av_c1;
     uint32_t skipped, refused;          /* drawing calls skipped, targets refused (rg_radeon_attach_skips) */
+    uint32_t stuck;                     /* hook calls refused, the engine stuck (rg_radeon_attach_stuck) */
 } at;
 static const char *why = "never attached";
 
@@ -129,6 +144,8 @@ void rg_radeon_attach_skips(uint32_t *calls, uint32_t *targets)
     if (targets)
         *targets = at.refused;
 }
+
+uint32_t rg_radeon_attach_stuck(void) { return at.stuck; }
 
 static uint32_t bytes_of(uint32_t bpp) { return bpp == 8 ? 1u : bpp == 16 ? 2u : bpp == 32 ? 4u : 0u; }
 
@@ -196,16 +213,40 @@ static int engine_idle(uint32_t st)
     return (st & RADEON_RBBM_FIFOCNT_MASK) >= 64u && !(st & RADEON_RBBM_ACTIVE);
 }
 
-/* The engine idle within us microseconds, and within twice as many register reads: GLOS's clock is the timer's
-   ticks, which stand still with interrupts off (a mode set from a trap), so the attach's and the detach's waits are
-   bounded as settle.c's are. 1, or 0. (The drawing hooks' waits are engine2d.c's, bounded by the clock alone.) */
-static int idle_within(uint32_t us)
+/* The engine takes writes: idle; or, own (the device's work still going), room for a hook's first writes */
+static int engine_ready(uint32_t st, int own)
 {
-    uint32_t t0 = sys_time_us(), n = 0;
-    while (!engine_idle(radeon_rd(RADEON_RBBM_STATUS)))
+    return engine_idle(st) || (own && (st & RADEON_RBBM_FIFOCNT_MASK) >= ROOM_OP);
+}
+
+/* The engine ready (above) within us microseconds, and within twice as many register reads: GLOS's clock is the
+   timer's ticks, which stand still with interrupts off (a mode set from a trap), so these waits are bounded as
+   settle.c's are; the clock read only once the first look found it busy. 1, or 0. (The layer's own waits inside a
+   drawing call are engine2d.c's, bounded by the clock alone.) */
+static int ready_within(uint32_t us, int own)
+{
+    uint32_t t0, n = 0;
+    if (engine_ready(radeon_rd(RADEON_RBBM_STATUS), own))
+        return 1;
+    t0 = sys_time_us();
+    while (!engine_ready(radeon_rd(RADEON_RBBM_STATUS), own))
         if (sys_time_us() - t0 >= us || ++n >= 2u * us)
             return 0;
     return 1;
+}
+
+static int idle_within(uint32_t us) { return ready_within(us, 0); }
+
+/* The engine stuck at a hook: no more writes to it (radeon_dead: the layer drops every write from 1000h up, and its
+   waits fail at once), said once, the call counted. 0. */
+static int stuck(const char *where)
+{
+    if (!radeon_dead)
+        RADEON_SAY("DGL-RADEON attach: the engine stuck at the %s (RBBM_STATUS %08lx): no engine writes until the "
+                   "next attach", where, (unsigned long)radeon_rd(RADEON_RBBM_STATUS));
+    radeon_dead = 1;
+    at.stuck++;
+    return 0;
 }
 
 /* What the CPU wrote is in the card's memory and the engine's caches don't hide it: the write-combining buffers out
@@ -221,11 +262,19 @@ static void cpu_done(void)
     at.cpu_wrote = 0;
 }
 
-/* Before the engine draws */
-static void engine_work(void)
+/* Before a drawing hook's first engine write: the engine takes writes (one read when it does), the CPU's last image
+   flushed; 1. Else nothing written: 0, the engine stuck (above). */
+static int engine_work(const char *where)
 {
+    if (radeon_dead) {
+        at.stuck++;
+        return 0;
+    }
+    if (!ready_within(GUARD_US, at.engine_busy))
+        return stuck(where);
     cpu_done();
     at.engine_busy = 1;
+    return 1;
 }
 
 /* ---- The device's hooks ------------------------------------------------------------------------------------------ */
@@ -269,8 +318,8 @@ static void a_fill(int x, int y, int w, int h, uint32_t pixel)
         at.skipped++;
         return;
     }
-    engine_work();
-    radeon_fill(x, y, w, h, pixel);
+    if (engine_work("fill"))
+        radeon_fill(x, y, w, h, pixel);
 }
 
 /* A source rectangle the engine reaches: (sx, sy), w x h (both above 0) of a surface at card offset off, pitch bytes
@@ -292,8 +341,8 @@ static void a_copy(int sx, int sy, int dx, int dy, int w, int h)
     }
     if (w <= 0 || h <= 0)
         return;
-    engine_work();
-    radeon_copy(sx, sy, dx, dy, w, h);
+    if (engine_work("copy"))
+        radeon_copy(sx, sy, dx, dy, w, h);
 }
 
 /* A copy from another surface whose pixels may overlap the target's (two surfaces of one screen, as GLOS's windows
@@ -352,9 +401,8 @@ static void a_copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, i
         at.skipped++;
         return;
     }
-    if (w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0 || !engine_work("copy_from"))
         return;
-    engine_work();
     if (src->pitch_bytes == at.tpitch && (r = copy_overlapping(off, sx, sy, dx, dy, w, h)) != 0) {
         if (r < 0)
             at.skipped++;
@@ -386,8 +434,16 @@ static void a_image(int x, int y, int w, int h, const void *px, int stride)
         at.skipped++;
         return;
     }
-    if (at.engine_busy) {
-        if (radeon_sync(SYNC_US) != 0) {        /* (the engine stuck: its writes could still land over these) */
+    if (at.engine_busy) {                       /* (its work done first, read idle before the cache's flush is
+                                                   written: else stuck, and its writes could still land over these) */
+        if (radeon_dead || !idle_within(SYNC_US)) {
+            if (radeon_dead)
+                at.stuck++;
+            else
+                stuck("image");
+            return;
+        }
+        if (radeon_sync(SYNC_US) != 0) {
             at.skipped++;
             return;
         }
@@ -411,18 +467,27 @@ static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, 
         at.skipped++;
         return;
     }
-    if (w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0 || !engine_work("mono"))
         return;
-    engine_work();
     for (k = 0; k < w; k += MONO_MAX)
         radeon_mono(x + k, y, w - k < MONO_MAX ? w - k : MONO_MAX, h, bits + k / 8, stride, fg, bg, f);
 }
 
+/* Everything drawn: 0; -1 the engine stuck (nothing written: read idle first, within SYNC_US with the device's work
+   still going, else GUARD_US), or its cache's flush not done */
 static int a_sync(void)
 {
     int rc;
     if (!at.on)
         return 0;
+    if (radeon_dead) {
+        at.stuck++;
+        return -1;
+    }
+    if (!idle_within(at.engine_busy ? SYNC_US : GUARD_US)) {
+        stuck("sync");
+        return -1;
+    }
     cpu_done();
     rc = radeon_sync(SYNC_US);
     if (rc == 0)
@@ -434,7 +499,9 @@ static int a_idle(void)
 {
     if (!radeon.mmio)
         return 1;
-    cpu_done();                                 /* (the CPU's last image out: the engine was idle since it) */
+    if (!radeon_idle())                         /* (a look: 0 too once radeon_dead) */
+        return 0;
+    cpu_done();                                 /* (the CPU's last image out, the engine idle) */
     return radeon_idle();
 }
 
@@ -691,7 +758,7 @@ const struct rg_device *rg_radeon_attach(const rg_attach *a)
     int r;
     radeon_chip c;
     rg_radeon_detach();
-    at.skipped = at.refused = 0;
+    at.skipped = at.refused = at.stuck = 0;
     if (!a || a->size < sizeof *a)
         return refuse("no screen, or an older rg_attach", 0);
     if (a->bpp == 24)
@@ -775,9 +842,15 @@ void rg_radeon_detach(void)
 {
     if (!at.on)
         return;
-    cpu_done();
-    if (!radeon_dead && idle_within(SYNC_US))   /* (everything drawn, the caches out: else the engine stuck, which */
-        (void)radeon_sync(SYNC_US);             /* is the settle's, and no wait of the clock's alone) */
+    if (!radeon_dead) {                         /* (everything drawn, the caches out, once read idle: else the engine
+                                                   stuck, which is the settle's; nothing written to it, no wait of the
+                                                   clock's alone) */
+        if (idle_within(at.engine_busy ? SYNC_US : GUARD_US)) {
+            cpu_done();
+            (void)radeon_sync(SYNC_US);
+        } else
+            stuck("detach");
+    }
     if (at.cursor_shown)
         cursor_show(0);                         /* (a display register, below 1000h: written even with it dead) */
     undo();

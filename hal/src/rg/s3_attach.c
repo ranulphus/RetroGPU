@@ -16,6 +16,17 @@
  * to the mode's pixels, written to the colour stacks as X.Org's s3virge writes them. Detach waits for the engine, hides
  * the cursor if the device showed it, puts CR53 and CR40 back as found and unmaps.
  *
+ * A stuck engine (radeon_attach.c's rule since 2026-12-20, after athlon64's X1650 Pro hung at GLOS's detach of a
+ * device whose engine a killed program left busy; a write into the ViRGE's full S3d FIFO holds the PCI bus, and the
+ * layer's FIFO wait writes on after its 200 ms): no hook writes the engine until SUBSYS_STAT has said, by reads alone,
+ * bounded by the clock and by a count of reads, that it takes writes: idle with its 16 slots free within GUARD_US when
+ * the device gave it nothing since its last sync (someone else's work, or stuck), or, with the device's own work still
+ * going, slots for a hook's first writes (one read). Not so: the hook writes nothing and the device writes the engine
+ * no more (the layer has no such stop: the attach's own), each such call counted (rg_s3_attach_stuck), the sync -1,
+ * until the next attach. The attach's look, the sync and the detach only read the engine, bounded by reads too (the
+ * layer's virge_sync by the clock alone, which stands still in GLOS's kernel with interrupts off); the cursor's and
+ * CR53's registers are the CRTC's, through the VGA's ports.
+ *
  * A file of its own that nothing DOS-GL or Glide builds links (their ViRGE device is s3.c, unchanged), so their code
  * keeps its places. FPU-free, and with no C library but mem*: `make kmod-s3` builds it, the layer's chip.c, cursor.c and
  * engine2d.c with GLOS's kernel flags into one relocatable object, GLOS's module's. */
@@ -30,6 +41,9 @@
 #define MAX_PITCH      4088             /* the engine's strides: 12 bits, multiples of 8 */
 #define MAX_COORD      2048             /* its coordinates: 11 bits */
 #define IDLE_US        100000u          /* the engine idle at the attach within this, or no attach */
+#define SYNC_US        500000u
+#define GUARD_US       100000u          /* a hook's wait for an engine it gave nothing since its sync (stuck after) */
+#define ROOM_OP        8u               /* S3d FIFO slots a drawing hook's first writes want (a blit's 7) */
 #define CURSOR_PAGE    4096u            /* the cursor's image mapped by its page */
 
 static struct {
@@ -43,6 +57,9 @@ static struct {
     uint32_t cur_off;                   /* its image's place in the card's memory (RG_S3_CURSOR_OFF) */
     volatile uint8_t *cur_map;          /* its page mapped (from cur_off's page start); 0: no cursor */
     int cur_loaded, cur_shown;          /* an image loaded since the attach; shown by the device */
+    int work;                           /* engine work given since the last sync read it idle */
+    int dead;                           /* the engine found stuck: no more writes to it until the next attach */
+    uint32_t stuck;                     /* hook calls refused, the engine stuck (rg_s3_attach_stuck) */
 } at;
 static const char *why = "never attached";
 
@@ -58,6 +75,8 @@ int rg_s3_pci_match(unsigned vendor, unsigned device)
 }
 
 const char *rg_s3_attach_why(void) { return why; }
+
+uint32_t rg_s3_attach_stuck(void) { return at.stuck; }
 
 /* The card whose window holds phys: 0 with c's PCI fields filled (the rest 0), or -1. (Buses 0-7, function 0: a
    display card is function 0; the Trio3D is AGP, on bus 1.) */
@@ -89,20 +108,91 @@ static uint32_t cr36_bytes(unsigned device_id)
     return RG_S3_CR36_BYTES(device_id, virge_cr_read(0x36));
 }
 
+/* ---- The engine's state ------------------------------------------------------------------------------------------ */
+
+/* The engine takes writes: idle with its FIFO's 16 slots free (settle.c's test); or, own (the device's work still
+   going), slots for a hook's first writes */
+static int engine_ready(uint32_t st, int own)
+{
+    const uint32_t slots = (st >> VIRGE_STAT_FIFO_SHIFT) & VIRGE_STAT_FIFO_MASK;
+    return ((st & VIRGE_STAT_IDLE) && slots >= VIRGE_FIFO_SLOTS) || (own && slots >= ROOM_OP);
+}
+
+static uint32_t stat_now(void) { return *(volatile uint32_t *)(virge.mmio + VIRGE_SUBSYS_STAT); }
+
+/* The engine ready (above) within us microseconds, and within twice as many register reads: GLOS's clock is the
+   timer's ticks, which stand still with interrupts off; the clock read only once the first look found it busy. 1, or
+   0. */
+static int ready_within(uint32_t us, int own)
+{
+    uint32_t t0, n = 0;
+    if (engine_ready(stat_now(), own))
+        return 1;
+    t0 = sys_time_us();
+    while (!engine_ready(stat_now(), own))
+        if (sys_time_us() - t0 >= us || ++n >= 2u * us)
+            return 0;
+    return 1;
+}
+
+/* The engine stuck at a hook: no more writes to it from the device, the call counted. 0. */
+static int stuck(void)
+{
+    at.dead = 1;
+    at.stuck++;
+    return 0;
+}
+
+/* Before a drawing hook's first engine write: the engine takes writes (one read when it does); 1. Else nothing
+   written: 0, stuck (above). */
+static int engine_ok(void)
+{
+    if (at.dead || !virge.mmio) {
+        at.stuck++;
+        return 0;
+    }
+    if (!ready_within(GUARD_US, at.work))
+        return stuck();
+    at.work = 1;
+    return 1;
+}
+
+/* ---- The device's hooks: the layer's 2D, each drawing call after the look above ---------------------------------- */
+
 static void a_target(const rg_surface *s)
 {
     virge_set_target(at.base + s->off, s->pitch_bytes, s->bpp == 15 ? 16 : s->bpp);
     virge_set_clip(0, 0, s->width, s->height);
 }
 
+static void a_fill(int x, int y, int w, int h, uint32_t pixel)
+{
+    if (engine_ok())
+        virge_fill(x, y, w, h, pixel);
+}
+
+static void a_copy(int sx, int sy, int dx, int dy, int w, int h)
+{
+    if (engine_ok())
+        virge_copy(sx, sy, dx, dy, w, h);
+}
+
 static void a_copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, int w, int h)
 {
-    virge_copy_from(at.base + src->off, src->pitch_bytes, sx, sy, dx, dy, w, h);
+    if (engine_ok())
+        virge_copy_from(at.base + src->off, src->pitch_bytes, sx, sy, dx, dy, w, h);
+}
+
+static void a_image(int x, int y, int w, int h, const void *px, int stride)
+{
+    if (engine_ok())
+        virge_image(x, y, w, h, px, stride);
 }
 
 static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
 {
-    virge_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? VIRGE_MONO_TRANSPARENT : 0u);
+    if (engine_ok())
+        virge_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? VIRGE_MONO_TRANSPARENT : 0u);
 }
 
 /* ---- The cursor -------------------------------------------------------------------------------------------------
@@ -212,8 +302,25 @@ static int a_surface(int which, rg_surface *s)
     return 0;
 }
 
-static int a_idle(void) { return !virge.mmio || virge_idle(); }
-static int a_sync(void) { return virge_sync(500000); }
+static int a_idle(void) { return !virge.mmio || (!at.dead && virge_idle()); }
+
+/* Everything drawn: 0; -1 the engine stuck (by reads: within SYNC_US with the device's work still going, else
+   GUARD_US) */
+static int a_sync(void)
+{
+    if (!virge.mmio)
+        return 0;
+    if (at.dead) {
+        at.stuck++;
+        return -1;
+    }
+    if (!ready_within(at.work ? SYNC_US : GUARD_US, 0)) {
+        stuck();
+        return -1;
+    }
+    at.work = 0;
+    return 0;
+}
 
 static void a_caps(rg_caps *c)
 {
@@ -247,10 +354,10 @@ static const rg_device attached = {
     .surface = a_surface,
     .target = a_target,
     .clip = virge_set_clip,
-    .fill = virge_fill,
-    .copy = virge_copy,
+    .fill = a_fill,
+    .copy = a_copy,
     .copy_from = a_copy_from,
-    .image = virge_image,
+    .image = a_image,
     .mono = a_mono,
     .cursor_load = a_cursor_load,
     .cursor_colours = a_cursor_colours,
@@ -285,6 +392,8 @@ const rg_device *rg_s3_attach(const rg_attach *a)
     uint32_t bytes, end;
     virge_chip c;
     rg_s3_detach();
+    at.work = at.dead = 0;
+    at.stuck = 0;
     if (!a || a->size < sizeof *a) {
         why = "no screen, or an older rg_attach";
         return 0;
@@ -344,7 +453,7 @@ const rg_device *rg_s3_attach(const rg_attach *a)
             at.cr40_set = 1;
         }
     }
-    if (virge_sync(IDLE_US) != 0) {
+    if (!ready_within(IDLE_US, 0)) {            /* (by its reads too: virge_sync's clock alone can stand still) */
         why = "the engine busy (not idle within 100 ms)";
         undo();
         return 0;
@@ -373,7 +482,8 @@ void rg_s3_detach(void)
 {
     if (!at.on)
         return;
-    virge_sync(500000);
+    if (!at.dead && !ready_within(at.work ? SYNC_US : GUARD_US, 0))
+        stuck();                                /* (everything drawn, by reads: else stuck, the settle's) */
     if (at.cur_shown) {
         const uint8_t crx = sys_inb(0x3D4);
         virge_cursor_show(0);

@@ -55,4 +55,14 @@ uint32_t rg_3dlabs_pitch_bytes(uint32_t width, uint32_t bpp);
  * keeps to the rule. */
 void rg_3dlabs_attach_skips(uint32_t *calls, uint32_t *targets);
 
+/* (2026-12-20) The hook calls the device refused since the attach because the engine was stuck: it didn't take writes
+ * within the hook's bounded wait, by region 0's reads alone (idle - no input DMA, the FIFO empty, the graphics
+ * processor not active - within 100 ms when the device gave it nothing since its Sync, within 500 ms at a sync after
+ * its own work; with its own work going, room in the FIFO for the call's first writes), or the layer had stopped
+ * writing it (pm2_dead); drawing calls with no target after it count here too. Nothing was written to the FIFO by any
+ * of them. From the first, the layer writes the engine no more until the next attach: drawing calls draw nothing, the
+ * sync returns -1, the detach sends no Sync; the cursor's hooks (the RAMDAC's) work on. 0 on a healthy engine. Kept
+ * after the detach until the next attach. */
+uint32_t rg_3dlabs_attach_stuck(void);
+
 #endif

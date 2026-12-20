@@ -8,8 +8,9 @@
  * MC_IND) in the pitch-and-offset words, the drawing through the hooks alone at 8, 16 and 32 bits with the screen at
  * the memory's start and 192 KB + 256 bytes in, against tests/hal/sw2d.c (surfaces' offsets counted from the screen,
  * one of them a window inside it for overlapping copies), targets the engine can't address and images off the
- * screen (skipped, counted), a picture wider than 2048, the cursor's hooks, and the detach. Whether the chip does what
- * the model says is RATTACH's to say, on t42pro. */
+ * screen (skipped, counted), a picture wider than 2048, the cursor's hooks, and the detach; and a stuck engine
+ * (athlon64's X1650 Pro, 2026-12-20): no hook, sync or detach writing a register behind the FIFO, the waits bounded with
+ * the clock standing still too. Whether the chip does what the model says is RATTACH's to say, on t42pro. */
 #include "unit.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -89,7 +90,8 @@ void sys_unmap_phys(volatile void *p, uint32_t size)
         unmaps++;
 }
 static uint32_t now_us;
-uint32_t sys_time_us(void) { return now_us += 7; }
+static int clock_still;                         /* (GLOS's ticks with interrupts off: the clock standing still) */
+uint32_t sys_time_us(void) { return clock_still ? now_us : (now_us += 7); }
 void sys_delay_us(uint32_t us) { now_us += us; }
 
 /* ---- The engine's model: the 2D registers as the layer drives them */
@@ -213,10 +215,18 @@ static void model_host_data(uint32_t v)
 
 static int wrote_po;                            /* (DST_PITCH_OFFSET writes: the screen's word looked for) */
 static uint32_t po_seen[4096];
+static uint32_t eng_writes, status_reads;       /* (writes from 1000h up, behind the FIFO; RBBM_STATUS's reads) */
 
-uint32_t radeon_rd(uint32_t off) { return regs[off / 4]; }
+uint32_t radeon_rd(uint32_t off)
+{
+    if (off == RADEON_RBBM_STATUS)
+        status_reads++;
+    return regs[off / 4];
+}
 void radeon_wr(uint32_t off, uint32_t v)
 {
+    if (off >= 0x1000u)
+        eng_writes++;
     regs[off / 4] = v;
     if (off == RADEON_DST_PITCH_OFFSET && wrote_po < 4096)
         po_seen[wrote_po++] = v;
@@ -601,6 +611,142 @@ static void depth(int b, uint32_t at_off, uint32_t id, uint32_t mc_fb, uint32_t 
     CHECK(same("after the detach"));
 }
 
+/* (2026-12-20) A stuck engine, as athlon64's X1650 Pro was left by a windowed DOS-GL program killed mid-frame: its GA
+   busy, RBBM_STATUS 84000140 (the FIFO's 64 entries free, the GUI active). GLOS's sync and detach at the claim's end,
+   every drawing hook and the image after the device's own work: no register behind the FIFO written (from 1000h up,
+   nor the cache's flush, radeon_vram_written), each call counted (rg_radeon_attach_stuck), the sync -1, radeon_dead set,
+   the wait GUARD_US when the device had nothing going; the cursor's display registers still written; the next attach
+   afresh. The device's own work going into a FIFO with no room that never drains (84000100): refused after the wait.
+   The detach with its own work going on a stuck engine; the clock standing still (the waits end by their reads); and
+   a healthy engine's drawing call reading RBBM_STATUS once more than the layer does. */
+static void stuck_engine(uint32_t id, uint32_t mc_fb, uint32_t mc_ind)
+{
+    const int r500 = (id >> 16) == 0x71C6u;
+    const uint32_t pitch = 1280;
+    const rg_device *d;
+    rg_surface scr;
+    rg_attach a;
+    uint32_t w0, t0, r0, r1, r2;
+    static uint8_t bits[2 * 16], px[16 * 16 * 2];
+    memset(vram, 0, VRAM);
+    card_reset(id, mc_fb);
+    mc_ind_fb = mc_ind;
+    fb_location = r500 ? (mc_ind & 0xFFFFu) << 16 : (mc_fb & 0xFFFFu) << 16;
+    a = screen_at(0, pitch, 640, 480, 16);
+    scr.off = 0, scr.pitch_bytes = (int)pitch, scr.bpp = 16, scr.width = 640, scr.height = 480;
+    memset(bits, 0xA5, sizeof bits);
+    memset(px, 0x5A, sizeof px);
+    d = rg_radeon_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    d->target(&scr);
+    d->fill(0, 0, 10, 10, 0x1234u);
+    CHECK_EQ(d->sync(), 0);
+    CHECK_EQ(rg_radeon_attach_stuck(), 0u);
+
+    /* The claim's end: GLOS's sync of a device that drew nothing since its last, then the hooks */
+    regs[RADEON_RBBM_STATUS / 4] = 0x84000140u;
+    w0 = eng_writes + (uint32_t)vram_written, t0 = now_us;
+    CHECK_EQ(d->sync(), -1);
+    CHECK(now_us - t0 >= GUARD_US && now_us - t0 < GUARD_US + 1000u);
+    CHECK_EQ(radeon_dead, 1);
+    CHECK_EQ(rg_radeon_attach_stuck(), 1u);
+    d->target(&scr);
+    d->fill(0, 0, 10, 10, 0x4321u);
+    d->copy(0, 0, 20, 20, 10, 10);
+    d->copy_from(&scr, 0, 0, 40, 40, 10, 10);
+    d->mono(0, 50, 16, 16, bits, 2, 0xFFFFu, 0u, 0);
+    d->mono(0, 70, 16, 16, bits, 2, 0xFFFFu, 0u, RG_MONO_TRANSPARENT);
+    d->image(100, 100, 16, 16, px, 32);         /* (the CPU's: nothing of the device's going, nothing to wait for) */
+    CHECK_EQ(vram[100u * pitch + 200u], 0x5A);
+    CHECK_EQ(d->sync(), -1);                    /* (and no flush of the image owed: the engine's register) */
+    CHECK(!d->idle());
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+    CHECK_EQ(rg_radeon_attach_stuck(), 7u);
+    d->cursor_move(5, 6);                       /* (display registers: below 1000h, or the R500's D1) */
+    if (r500)
+        CHECK_EQ(regs[AV_CUR_POSITION / 4], (5u << 16) | 6u);
+    else
+        CHECK_EQ(regs[RADEON_CUR_HORZ_VERT_POSN / 4], RADEON_CUR_LOCK | (5u << 16) | 6u);
+    rg_radeon_detach();
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+    CHECK(radeon.mmio == NULL);
+
+    /* The next attach afresh, then its own work going into a FIFO with no room that never drains */
+    regs[RADEON_RBBM_STATUS / 4] = 0x40u;
+    d = rg_radeon_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    CHECK_EQ(radeon_dead, 0);
+    CHECK_EQ(rg_radeon_attach_stuck(), 0u);
+    d->target(&scr);
+    w0 = eng_writes;
+    d->fill(0, 0, 10, 10, 0x1111u);
+    CHECK(eng_writes > w0);
+    regs[RADEON_RBBM_STATUS / 4] = 0x84000100u;
+    w0 = eng_writes + (uint32_t)vram_written, t0 = now_us;
+    d->copy(0, 0, 20, 20, 10, 10);
+    CHECK(now_us - t0 >= GUARD_US && now_us - t0 < GUARD_US + 1000u);
+    CHECK_EQ(rg_radeon_attach_stuck(), 1u);
+    CHECK_EQ(d->sync(), -1);
+    rg_radeon_detach();
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+
+    /* The detach with its own work going on a stuck engine: SYNC_US by reads, nothing written */
+    regs[RADEON_RBBM_STATUS / 4] = 0x40u;
+    d = rg_radeon_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    d->target(&scr);
+    d->fill(0, 0, 10, 10, 0x2222u);
+    regs[RADEON_RBBM_STATUS / 4] = 0x84000140u;
+    w0 = eng_writes + (uint32_t)vram_written, t0 = now_us;
+    rg_radeon_detach();
+    CHECK(now_us - t0 >= SYNC_US && now_us - t0 < SYNC_US + 1000u);
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+    CHECK_EQ(rg_radeon_attach_stuck(), 1u);
+
+    /* The clock standing still: the sync's wait ends by its reads (twice GUARD_US of them at most) */
+    regs[RADEON_RBBM_STATUS / 4] = 0x40u;
+    d = rg_radeon_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    regs[RADEON_RBBM_STATUS / 4] = 0x84000140u;
+    clock_still = 1;
+    r0 = status_reads, w0 = eng_writes + (uint32_t)vram_written;
+    CHECK_EQ(d->sync(), -1);
+    CHECK(status_reads - r0 <= 2u * GUARD_US + 2u);
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+    rg_radeon_detach();
+    clock_still = 0;
+    CHECK_EQ(eng_writes + (uint32_t)vram_written, w0);
+
+    /* A healthy engine, the device's own work going: one read of RBBM_STATUS more than the layer's own */
+    regs[RADEON_RBBM_STATUS / 4] = 0x40u;
+    d = rg_radeon_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    d->target(&scr);
+    d->fill(0, 0, 10, 10, 0x4444u);
+    regs[RADEON_RBBM_STATUS / 4] = 0x80000030u;         /* (the GUI active on its work, 48 entries free) */
+    r0 = status_reads;
+    radeon_fill(0, 0, 10, 10, 0x5555u);
+    r1 = status_reads;
+    d->fill(0, 0, 10, 10, 0x6666u);
+    r2 = status_reads;
+    CHECK_EQ((r2 - r1) - (r1 - r0), 1u);
+    CHECK_EQ(rg_radeon_attach_stuck(), 0u);
+    regs[RADEON_RBBM_STATUS / 4] = 0x40u;
+    CHECK_EQ(d->sync(), 0);
+    rg_radeon_detach();
+    CHECK_EQ(pci_writes, 0);
+}
+
 /* Screens the attach refuses, each with its reason and nothing left mapped */
 static void refused(const char *want, uint32_t phys_off, uint32_t pitch, uint32_t w, uint32_t h, uint32_t b)
 {
@@ -701,6 +847,8 @@ int unit_main(void)
     depth(16, 0x30100u, 0x4E501002u, 0x3FFF2000u, 0);
     depth(32, 0, 0x51591002u, 0x03FF0000u, 0);
     depth(16, 0x30100u, 0x71C61002u, 0, 0xCFFFC000u);
+    stuck_engine(0x4E501002u, 0x1FFF0000u, 0);
+    stuck_engine(0x71C61002u, 0, 0xCFFFC000u);
     CHECK_EQ(pci_writes, 0);
     free(vram), free(shadow);
     return 0;

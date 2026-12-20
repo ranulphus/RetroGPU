@@ -146,8 +146,11 @@ __attribute__((unused)) static uint32_t pm2_rd(uint32_t off)
 #else
 __attribute__((unused)) static uint32_t pm2_rd(uint32_t off) { return off == PM2_R0_IN_FIFO_SPACE ? 256u : 0u; }
 #endif
+static unsigned long pm2model_gwrites;          /* (the graphics registers' writes: the input FIFO's, 8000h up) */
 static void pm2_wr(uint32_t off, uint32_t v)
 {
+    if (off >= 0x8000u)
+        pm2model_gwrites++;
     if (g.mode && off != PM2_BITMASK_PATTERN && off != PM2_COLOR && off != PM2_FB_SOURCE_DATA)
         bad_writes++;                           /* (a register between a primitive and its data) */
     g.reg = off;

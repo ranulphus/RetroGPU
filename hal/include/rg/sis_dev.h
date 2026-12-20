@@ -56,4 +56,12 @@ uint32_t rg_sis_pitch_bytes(uint32_t width, uint32_t bpp);
  * targets so refused. 0 and 0 when the caller keeps to the rule. */
 void rg_sis_attach_skips(uint32_t *calls, uint32_t *targets);
 
+/* (2026-12-20) The hook calls the device refused since the attach because the engine was stuck: not read idle within
+ * the hook's bounded wait (100 ms when the device gave it nothing since its sync, 500 ms at a sync after its own work;
+ * the layer's wait before each command otherwise), or the layer had stopped (sis_dead, its sis_dead_why naming the
+ * hook). Nothing was written to the engine by any of them. From the first, the layer writes the engine no more until
+ * the next attach: drawing calls draw nothing, the sync returns -1; the cursor's hooks and the detach's sequencer
+ * writes work on. 0 on a healthy engine. Kept after the detach until the next attach. */
+uint32_t rg_sis_attach_stuck(void);
+
 #endif
