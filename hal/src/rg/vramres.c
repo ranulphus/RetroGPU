@@ -15,6 +15,8 @@
 #include "s3/virge.h"
 #include "s3/regs_virge.h"
 #include "rg/s3_dev.h"
+#include "sis/regs_sis6326.h"
+#include "rg/sis_dev.h"
 
 #define VENDOR_MATROX 0x102Bu
 #define VENDOR_NVIDIA 0x10DEu
@@ -128,12 +130,16 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
         return add(out, max, n, SAVAGE_CURSOR_OFF(vram), vram - SAVAGE_CURSOR_OFF(vram), RG_VRES_LAYER,
                    "the Savage4 layer's cursor, shadow status and COB");
     case VENDOR_SIS:
-        /* TODO (the SiS 6326, branch sis6326, not on main: its constants not reachable here; add them from
-         * sis/sis6326.h when it merges): [SIS_STAGING_OFF 0x3E0000, 0x400000), the layer's staging (64 KB at
-         * 0x3E0000), the Turbo Queue (32 KB at SIS_TQ_OFF 0x3F0000) and the cursor (1 KB at SIS_CURSOR_OFF 0x3FFC00);
-         * and colour and depth buffers only in the low 4 MB (the 2D engine, the display and the 3D engine's writes
-         * wrap at 4 MB; its texture reads don't): RG_VRES_NO_TARGET from 4 MB up on an 8 MB card. */
-        return -1;
+        /* The SiS 6326 (sis_attach.c, GLOS's desktop; sis/sis6326.h's layout): the layer's area at the top of the low
+         * 4 MB, [RG_SIS_SURFACE_END, SIS6326_LOW_BYTES) = 3E0000h-400000h: its staging for images and pictures (64 KB),
+         * the Turbo Queue's place (32 KB at 3F0000h) and the cursor's image (1 KB at 3FFC00h). Less than 4 MB: none
+         * (the attach refuses such a card). Above 4 MB (an 8 MB card) only the 3D engine's texture reads reach: the
+         * display, the 2D engine and the 3D engine's writes wrap at 4 MB. rg_vram_measure leaves the SiS to VBE's
+         * figure, which is that low 4 MB (4096 KB on the P3's 8 MB card), so GLOS's manager has nothing above it. */
+        if (device != SIS6326_PCI_DEVICE || vram < SIS6326_LOW_BYTES)
+            return -1;
+        return add(out, max, n, RG_SIS_SURFACE_END, SIS6326_LOW_BYTES - RG_SIS_SURFACE_END, RG_VRES_LAYER,
+                   "the SiS layer's staging, Turbo Queue and cursor image");
     case VENDOR_TI:
     case VENDOR_3DLABS:
         /* TODO (the Permedia 2, TI 104C:3D07 or 3Dlabs 3D3D:0007, branch pm2, not on main): nothing of the layer's in

@@ -178,8 +178,17 @@ static void test_reserved(void)
     CHECK(sorted_apart(r, n, 8 * MB));
     CHECK_EQ(rg_vram_reserved(0x5333, 0x8A01, 512 * KB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x5333, 0x5631, 4 * MB, r, 8), -1);       /* (the first ViRGE: not the layer's) */
-    /* The SiS 6326 and the Permedia 2: their layers aren't on main yet. */
-    CHECK_EQ(rg_vram_reserved(0x1039, 0x6326, 8 * MB, r, 8), -1);
+    /* The SiS 6326: the layer's area at the low 4 MB's top (staging 3E0000h, the Turbo Queue's place 3F0000h, the
+       cursor 3FFC00h), on a 4 MB card and an 8 MB one alike; less than 4 MB, none (the attach refuses it) */
+    n = rg_vram_reserved(0x1039, 0x6326, 4 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK(r[0].off == 0x3E0000u && r[0].bytes == 128 * KB && r[0].flags == RG_VRES_LAYER);
+    n = rg_vram_reserved(0x1039, 0x6326, 8 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 4 * MB - 128 * KB && r[0].bytes == 128 * KB);
+    CHECK(sorted_apart(r, n, 8 * MB));
+    CHECK_EQ(rg_vram_reserved(0x1039, 0x6326, 2 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x1039, 0x6306, 4 * MB, r, 8), -1);       /* (another SiS chip: not the layer's) */
+    /* The Permedia 2: nothing of its layer's here yet. */
     CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 8 * MB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x3D3D, 0x0007, 8 * MB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x8086, 0x2592, 8 * MB, r, 8), -1);
@@ -248,6 +257,7 @@ static void test_measure_regs(void)
     CHECK(cr[0x38] == 0x48 && crx == 0x0C);
     cr[0x36] = 0x80;
     CHECK_EQ(rg_vram_measure(0x5333, 0x8904, NULL, NULL, 0), 2 * MB);
+    CHECK_EQ(rg_vram_measure(0x1039, 0x6326, regs, NULL, 0), 0);       /* (the SiS: VBE's figure, the low 4 MB) */
     CHECK_EQ(rg_vram_measure(0x9999, 0x0001, regs, NULL, 0), 0);
 }
 

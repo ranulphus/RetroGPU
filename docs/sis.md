@@ -1890,8 +1890,10 @@ at once on a window reading ffff (GLOS's guard turning it off under an attached 
   says); detach. Its `gfx_mod` limits: **align 0** (or 8: the engine's addresses are bytes, and rgdesk's moves are
   whole pixels), **pitch_mult 8, pitch_max 4088, coord_max 4096**; `pitch_ok` `rg_sis_pitch_ok` if the ops carry it.
   The screen must lie wholly below 3E0000h: 1600x1200x16 (3.66 MB) and 1280x1024x24 (3.75 MB) do; nothing of the
-  layer's area above it (3E0000h-400000h: staging, the queue's place, the cursor) may be GLOS's (its vramres has a
-  TODO for the SiS's ranges; rg_vram_reserved returns -1 for 1039 so far). The cursor needs nothing of GLOS's memory
+  layer's area above it (3E0000h-400000h: staging, the queue's place, the cursor) may be GLOS's: rg_vram_reserved
+  gives 1039:6326 that area as one RG_VRES_LAYER range (2026-12-20; -1 before), and rg_vram_measure leaves the SiS to
+  VBE's figure, the low 4 MB the display and the engine reach (4096 KB on the P3's 8 MB card, whose upper 4 MB only
+  the 3D engine's texture reads reach). The cursor needs nothing of GLOS's memory
   (its image is the layer's at 3FFC00h; `cursor_load`'s offset unused). A `sync` of -1 means the engine stopped
   (`sis_dead`: every later hook draws nothing): rgdesk should detach and let the CPU draw until the next mode set
   (the settle can bring it back: GLOS maps BAR 1 for `rg_engine_settle`, which display.c doesn't yet). GLOS's own SiS
@@ -1902,5 +1904,5 @@ at once on a window reading ffff (GLOS's guard turning it off under an attached 
   colours are unwatched); GLOS's glue and pack entry; GLOS's display.c mapping BAR 1 for the settle and drain at a
   session's end (its own `sis_settle` puts back SR27 and SR0B as its text-mode snapshot, after which the next desktop
   mode set attaches again); and the onboard sound kept off in the P3's BIOS until GLOS's shared-IRQ fix (above).
-- **Owed:** the watch above; GLOS's vramres ranges for the SiS; a 24-bit screen not a multiple of 3 bytes in, or a
+- **Owed:** the watch above; a 24-bit screen not a multiple of 3 bytes in, or a
   2 MB 6326 (refused for now).
