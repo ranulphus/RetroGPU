@@ -12,6 +12,9 @@
 #include "rage/regs_r128.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
+#include "rg/s3_dev.h"
 
 #define VENDOR_MATROX 0x102Bu
 #define VENDOR_NVIDIA 0x10DEu
@@ -108,8 +111,18 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
                     "the card-dead marker (GLOS's radeondead)");
         return n;
     case VENDOR_S3:
+        /* The ViRGE/DX, /GX and Trio3D: the s3 attach's cursor image (GLOS's desktop: s3_attach.c), the memory's last
+         * kilobyte, of its first 4 MB (rg/s3_dev.h's RG_S3_CURSOR_OFF, the attach's own place whatever offset its
+         * caller gives). DOS-GL's ViRGE back end keeps nothing of its own while GLOS's desktop has the card (its
+         * programs are full screen: no window of their own on this card). */
+        if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D) {
+            if (vram < (1u << 20))
+                return -1;
+            return add(out, max, n, RG_S3_CURSOR_OFF(vram), RG_S3_CURSOR_BYTES, RG_VRES_LAYER,
+                       "the s3 attach's cursor image");
+        }
         /* The Savage4: the cursor's 4 KB (the shadow status, which the chip writes, in its last 32 bytes) and the COB
-         * above it to the end (savage.h's SAVAGE_CURSOR_OFF: bci.c's layout). The ViRGE has no DOS-GL back end. */
+         * above it to the end (savage.h's SAVAGE_CURSOR_OFF: bci.c's layout). */
         if (device != SAVAGE_PCI_SAVAGE4 || vram <= SAVAGE_COB_BYTES + 4096u)
             return -1;
         return add(out, max, n, SAVAGE_CURSOR_OFF(vram), vram - SAVAGE_CURSOR_OFF(vram), RG_VRES_LAYER,
@@ -184,6 +197,20 @@ static uint32_t savage_measure(void)
     return (uint32_t)mb[k] << 20;
 }
 
+/* The ViRGE/DX, /GX and Trio3D: CR36 by X.Org's table (RG_S3_CR36_BYTES, the s3 attach's own measure), through the
+   VGA's ports (the card the VGA's) with S3's key for CR2D-CR3F (CR38) opened, it and the index put back as found */
+static uint32_t virge_measure(uint16_t device)
+{
+    uint8_t crx, cr38, cr36;
+    crx = sys_inb(0x3D4);
+    sys_outb(0x3D4, VIRGE_CR_LOCK1), cr38 = sys_inb(0x3D5);
+    sys_outb(0x3D5, 0x48);
+    sys_outb(0x3D4, 0x36), cr36 = sys_inb(0x3D5);
+    sys_outb(0x3D4, VIRGE_CR_LOCK1), sys_outb(0x3D5, cr38);
+    sys_outb(0x3D4, crx);
+    return RG_S3_CR36_BYTES(device, cr36);
+}
+
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes)
 {
     const volatile uint32_t *r = (const volatile uint32_t *)mmio;
@@ -223,6 +250,8 @@ uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, 
             v = aper;
         return v;
     case VENDOR_S3:
+        if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D)
+            return virge_measure(device);
         return device == SAVAGE_PCI_SAVAGE4 ? savage_measure() : 0;
     default:
         return 0;

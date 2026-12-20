@@ -166,7 +166,18 @@ static void test_reserved(void)
     CHECK(r[0].off == 32 * MB - 128 * KB - 4 * KB && r[0].bytes == 132 * KB && r[0].flags == RG_VRES_LAYER);
     n = rg_vram_reserved(0x5333, 0x8A22, 8 * MB, r, 8);
     CHECK(n == 1 && r[0].off == 8 * MB - 132 * KB);
-    CHECK_EQ(rg_vram_reserved(0x5333, 0x8A01, 4 * MB, r, 8), -1);       /* (the ViRGE/DX: no DOS-GL back end) */
+    /* The ViRGE/DX and the Trio3D: the s3 attach's cursor image, the last kilobyte (of the first 4 MB: CR4C/CR4D's
+       reach) */
+    n = rg_vram_reserved(0x5333, 0x8A01, 4 * MB, r, 8);
+    CHECK_EQ(n, 1);
+    CHECK(r[0].off == 4 * MB - KB && r[0].bytes == KB && r[0].flags == RG_VRES_LAYER);
+    n = rg_vram_reserved(0x5333, 0x8904, 2 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 2 * MB - KB && r[0].bytes == KB);
+    n = rg_vram_reserved(0x5333, 0x8A01, 8 * MB, r, 8);
+    CHECK(n == 1 && r[0].off == 4 * MB - KB);
+    CHECK(sorted_apart(r, n, 8 * MB));
+    CHECK_EQ(rg_vram_reserved(0x5333, 0x8A01, 512 * KB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x5333, 0x5631, 4 * MB, r, 8), -1);       /* (the first ViRGE: not the layer's) */
     /* The SiS 6326 and the Permedia 2: their layers aren't on main yet. */
     CHECK_EQ(rg_vram_reserved(0x1039, 0x6326, 8 * MB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 8 * MB, r, 8), -1);
@@ -220,7 +231,23 @@ static void test_measure_regs(void)
     CHECK_EQ(rg_vram_measure(0x5333, 0x8A22, NULL, NULL, 0), 8 * MB);
     cr[0x68] = 0x80;
     CHECK_EQ(rg_vram_measure(0x5333, 0x8A22, NULL, NULL, 0), 4 * MB);
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 0);       /* (CR36 1: not in the ViRGE's table) */
+    /* The ViRGE/DX and the Trio3D: CR36's bits 7-5 by X.Org's table (the DX 0 4 MB, 4 2 MB, 6 1 MB; the Trio3D 0 and
+       2 4 MB, 4 2 MB), CR38's key and the index put back */
+    cr[0x36] = 0x1F, cr[0x38] = 0x00, crx = 0x0C;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 4 * MB);
+    CHECK(cr[0x38] == 0x00 && crx == 0x0C);
+    cr[0x36] = 0x9F;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 2 * MB);
+    cr[0x36] = 0xDF;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 1 * MB);
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8904, NULL, NULL, 0), 0);
+    cr[0x36] = 0x5F, cr[0x38] = 0x48;                                   /* (bench A's Trio3D: CR36 5Fh, 4 MB) */
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8904, NULL, NULL, 0), 4 * MB);
     CHECK_EQ(rg_vram_measure(0x5333, 0x8A01, NULL, NULL, 0), 0);
+    CHECK(cr[0x38] == 0x48 && crx == 0x0C);
+    cr[0x36] = 0x80;
+    CHECK_EQ(rg_vram_measure(0x5333, 0x8904, NULL, NULL, 0), 2 * MB);
     CHECK_EQ(rg_vram_measure(0x9999, 0x0001, regs, NULL, 0), 0);
 }
 

@@ -47,7 +47,12 @@ attach"). A device's known 2D gaps are flags in its `rg_device.flags`, one each
 (`RG_DEV_NO_MONO_TRANSPARENT`; `RG_DEV_IMAGE_SCREEN_ONLY`, the Radeon's images only into the screen the caller
 mapped), for the caller to draw those cases another way; a family's surface rules that GLOS's `gfx_mod` limits can't
 say are the family's own calls (the Permedia 2's pitches from TI's table: `rg_3dlabs_pitch_ok`; the Radeon's
-`rg_radeon_pitch_ok` and the SiS's `rg_sis_pitch_ok`, which `gfx_mod`'s limits can say).
+`rg_radeon_pitch_ok` and the SiS's `rg_sis_pitch_ok`, which `gfx_mod`'s limits can say). Every attach has the
+hardware cursor's hooks (`cursor_*`, 64x64 AND and XOR masks, moved by the image's top left corner), but only the
+Radeon's R100 to R400 put the image at the offset `cursor_load` is given (counted from the screen); the others keep it
+in a place of their own: the s3's in the card's memory's last kilobyte (`RG_S3_CURSOR_OFF`, which `rg_vram_reserved`
+gives GLOS: docs/s3.md, "The attach"), the sis's in its layer's area above `RG_SIS_SURFACE_END`, the R500's at the top
+of its window (in `rg_vram_reserved` too), the 3dlabs's in its RAMDAC.
 
 ## Paths, old and new
 

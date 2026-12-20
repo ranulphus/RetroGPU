@@ -34,7 +34,9 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram_bytes, rg_r
 /*     at least); */
 /*   the Radeons: CONFIG_MEMSIZE, at most CONFIG_APER_SIZE (what the CPU's window reaches; mmio: the registers); */
 /*   the Rage 128: CONFIG_MEMSIZE; */
-/*   the Savage4: CR36 and CR68 through the VGA's ports, the S3 keys opened and put back (the card the VGA's). */
+/*   the Savage4: CR36 and CR68 through the VGA's ports, the S3 keys opened and put back (the card the VGA's); */
+/*   the ViRGE/DX, /GX and Trio3D: CR36 likewise (X.Org's table: rg/s3_dev.h's RG_S3_CR36_BYTES), 0 for a value it */
+/*     hasn't. */
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes);
 
 #endif
