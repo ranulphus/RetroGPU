@@ -168,6 +168,10 @@ build/host/tests/test_r500reset: hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
 # X700's RV410 with the geometry assembler stuck: the R300 and R400 families' reset in Linux's r300_asic_reset order)
 UNIT_test_r300reset :=
 build/host/tests/test_r300reset: hal/include/radeon/r500reset.h hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
+# (test_r3tries includes tests/radeon/r3tries.h, R3STUCK's recovery tries, on its model of t42pro's RV350 with the GA
+# stuck: gasoft, linux (r300_asic_reset's order), clocks, finish and feed)
+UNIT_test_r3tries :=
+build/host/tests/test_r3tries: tests/radeon/r3tries.h hal/include/radeon/r500reset.h hal/include/radeon/regs_r300.h
 # (test_cppacket includes hal/src/radeon/cp.c itself and links engine2d.c, r300tri.c, r500fp.c, tcl.c and r200tcl.c, on
 # its model of a command processor that parses what it is given: whole packets and whole units at the upload ports
 # only, a program frozen at any register access, docs/radeon.md "Whole packets")

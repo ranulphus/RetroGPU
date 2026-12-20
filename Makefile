@@ -603,7 +603,7 @@ build/djgpp/DTRI3.EXE: tests/radeon/dtri3.c build/djgpp/libradeon.a
 build/djgpp/DTRI.EXE: tests/radeon/dtri.c build/djgpp/libradeon.a
 build/djgpp/R5STUCK.EXE: tests/radeon/r5stuck.c hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
                           build/djgpp/r5stuck/settle_old.o build/djgpp/libradeon.a
-build/djgpp/R3STUCK.EXE: tests/radeon/r3stuck.c hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
+build/djgpp/R3STUCK.EXE: tests/radeon/r3stuck.c tests/radeon/r3tries.h hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
                           build/djgpp/r3stuck/settle_old.o build/djgpp/libradeon.a
 build/djgpp/DMIP.EXE: tests/radeon/dmip.c build/djgpp/libradeon.a
 build/djgpp/DTRI32.EXE: tests/radeon/dtri32.c build/djgpp/libradeon.a
