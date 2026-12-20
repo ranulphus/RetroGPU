@@ -284,8 +284,9 @@ typedef struct rg_device {
 
     /* The hardware cursor (each NULL where there is none): 64x64, its AND and
      * XOR masks (512 bytes each, rows of 8 bytes, bit 7 leftmost) stored at
-     * off in the device's memory (1 KB, the caller's: 1 KB aligned); colours
-     * 0xRRGGBB (the Matrox HAL's); moved by its top left corner. */
+     * off in the device's memory (1 KB, the caller's: 1 KB aligned; a family
+     * with a place of its own for the image ignores off: docs/families.md);
+     * colours 0xRRGGBB (the Matrox HAL's); moved by its top left corner. */
     int  (*cursor_load)(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512]);
     void (*cursor_colours)(uint32_t c0, uint32_t c1);
     void (*cursor_show)(int on);

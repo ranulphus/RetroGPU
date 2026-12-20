@@ -8,8 +8,13 @@
  * S3VEnableMmio does (CR53 bit 3; the Trio3D's CR40 bit 0; the window's position CR59/CR5A the BAR's), the engine
  * checked idle and its mono pattern made solid (X.Org's engine reset). The device it gives draws with the ViRGE layer's
  * 2D (engine2d.c, as VTWOD proves it), its surfaces' offsets counted from the screen's first pixel (rg_attach): the
- * screen's place in the card's memory is added here. Detach waits for the engine, puts CR53 and CR40 back as found
- * and unmaps.
+ * screen's place in the card's memory is added here.
+ *
+ * The hardware cursor is the layer's (cursor.c, VTWOD's cursor cases), its image at RG_S3_CURSOR_OFF (rg/s3_dev.h: the
+ * card's memory's last kilobyte, of its first 4 MB) whatever offset the caller gives, that one page of the card's
+ * memory mapped by the attach (it maps no other: the image is written by the CPU); its colours the layer's conversion
+ * to the mode's pixels, written to the colour stacks as X.Org's s3virge writes them. Detach waits for the engine, hides
+ * the cursor if the device showed it, puts CR53 and CR40 back as found and unmaps.
  *
  * A file of its own that nothing DOS-GL or Glide builds links (their ViRGE device is s3.c, unchanged), so their code
  * keeps its places. FPU-free, and with no C library but mem*: `make kmod-s3` builds it, the layer's chip.c, cursor.c and
@@ -25,6 +30,7 @@
 #define MAX_PITCH      4088             /* the engine's strides: 12 bits, multiples of 8 */
 #define MAX_COORD      2048             /* its coordinates: 11 bits */
 #define IDLE_US        100000u          /* the engine idle at the attach within this, or no attach */
+#define CURSOR_PAGE    4096u            /* the cursor's image mapped by its page */
 
 static struct {
     int on;
@@ -33,6 +39,10 @@ static struct {
     uint8_t cr53;                       /* as found */
     uint8_t cr40;
     int cr40_set;                       /* the Trio3D's CR40 bit 0 set here, to be cleared at detach */
+    /* the cursor */
+    uint32_t cur_off;                   /* its image's place in the card's memory (RG_S3_CURSOR_OFF) */
+    volatile uint8_t *cur_map;          /* its page mapped (from cur_off's page start); 0: no cursor */
+    int cur_loaded, cur_shown;          /* an image loaded since the attach; shown by the device */
 } at;
 static const char *why = "never attached";
 
@@ -73,18 +83,10 @@ static int find(uint32_t phys, virge_chip *c)
     return -1;
 }
 
-/* The card's memory by CR36 <7:5> (X.Org's s3virge: the ViRGE/DX and /GX 0 4 MB, 4 2 MB, 6 1 MB; the Trio3D 0 and 2
-   4 MB, 4 2 MB), else 0. */
+/* The card's memory by CR36 (rg/s3_dev.h's RG_S3_CR36_BYTES: X.Org's s3virge table), else 0. */
 static uint32_t cr36_bytes(unsigned device_id)
 {
-    unsigned m = (unsigned)(virge_cr_read(0x36) >> 5);
-    if (m == 0 || (m == 2 && device_id == VIRGE_PCI_TRIO3D))
-        return 4u << 20;
-    if (m == 4)
-        return 2u << 20;
-    if (m == 6 && device_id == VIRGE_PCI_DX)
-        return 1u << 20;
-    return 0;
+    return RG_S3_CR36_BYTES(device_id, virge_cr_read(0x36));
 }
 
 static void a_target(const rg_surface *s)
@@ -103,6 +105,105 @@ static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, 
     virge_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? VIRGE_MONO_TRANSPARENT : 0u);
 }
 
+/* ---- The cursor -------------------------------------------------------------------------------------------------
+ * Its registers are the CRTC's (CR45-CR4F, CR55), through the VGA's ports as the layer writes them; each hook puts the
+ * CRTC's index back as it found it, so a hook called between someone else's index and data (GLOS's pointer moved at
+ * an interrupt) leaves theirs alone. The image isn't kept across a detach: a caller loads it again after each attach
+ * (a full-screen program may have had the card's memory meanwhile), and until then the cursor isn't shown. */
+
+/* The layer's virge_cursor_load writes the image through virge.fb, the card's memory from its start, which the attach
+   doesn't map: for the call virge.fb is the cursor's page's mapping moved back by that page's place, so the layer's
+   own address for the image lands in the page (the load writes [cur_off, cur_off + 1 KB) alone), and NULL again
+   after it. The offset given is unused. */
+static int a_cursor_load(uint32_t off, const uint8_t and_mask[512], const uint8_t xor_mask[512])
+{
+    const uint32_t page = at.cur_off & ~(CURSOR_PAGE - 1u);
+    uint8_t crx;
+    int r;
+    (void)off;
+    if (!at.on || !at.cur_map)
+        return -1;
+    crx = sys_inb(0x3D4);
+    virge.fb = (volatile uint8_t *)((uintptr_t)at.cur_map - page);
+    r = virge_cursor_load(at.cur_off, and_mask, xor_mask);
+    virge.fb = 0;
+    sys_outb(0x3D4, crx);
+    if (r == 0)
+        at.cur_loaded = 1;
+    return r;
+}
+
+/* 0xRRGGBB as the mode's pixel, the layer's conversion (cursor.c's pixel_of, which is its own): 8 bits a palette
+   index (the colour's low byte), 15 and 16 bits 555 and 565, 24 the colour */
+static uint32_t cursor_pixel(uint32_t rgb)
+{
+    const uint32_t r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    switch (virge_mode_bpp) {
+    case 15: return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    case 16: return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+    case 8:  return rgb & 0xFF;
+    default: return rgb & 0xFFFFFF;
+    }
+}
+
+/* A colour stack (CR4A foreground, CR4B background) as X.Org's s3virge writes it on the ViRGE/DX, /GX and Trio3D
+   (S3VSetCursorColors): reading CR45 first resets both; at 8 bits the index twice, at 15 and 16 the pixel's two bytes
+   twice ("needed for 2nd pixel in double-clock modes"), at 24 its three bytes. (The layer's virge_cursor_colours
+   writes three bytes at every depth, at 8 and 16 bits the pixel's then zeros: in a mode that sends two pixels a clock
+   every second cursor pixel would take the zeros' colour. Loop A's ViRGE reads only the first one or two.) */
+static void colour_stack(uint8_t index, uint32_t px)
+{
+    (void)virge_cr_read(0x45);
+    virge_cr_write(index, (uint8_t)px);
+    if (virge_mode_bpp == 8) {
+        virge_cr_write(index, (uint8_t)px);
+        return;
+    }
+    virge_cr_write(index, (uint8_t)(px >> 8));
+    if (virge_mode_bpp == 24) {
+        virge_cr_write(index, (uint8_t)(px >> 16));
+        return;
+    }
+    virge_cr_write(index, (uint8_t)px);
+    virge_cr_write(index, (uint8_t)(px >> 8));
+}
+
+static void a_cursor_colours(uint32_t c0, uint32_t c1)
+{
+    uint8_t crx;
+    if (!at.on || !at.cur_map)
+        return;
+    crx = sys_inb(0x3D4);
+    virge_cr_write(VIRGE_CR_LOCK2, 0xA5);
+    colour_stack(0x4B, cursor_pixel(c0));      /* (colour 0, the background: AND 0, XOR 0) */
+    colour_stack(0x4A, cursor_pixel(c1));      /* (colour 1, the foreground: AND 0, XOR 1) */
+    sys_outb(0x3D4, crx);
+}
+
+static void a_cursor_show(int on)
+{
+    uint8_t crx;
+    if (!at.on || (on && !at.cur_loaded))      /* (no image since the attach: nothing to show) */
+        return;
+    crx = sys_inb(0x3D4);
+    virge_cursor_show(on);
+    sys_outb(0x3D4, crx);
+    at.cur_shown = on != 0;
+}
+
+/* (the image's top left corner; off the left or the top by up to 63 pixels, CR4E/CR4F: the layer's) */
+static void a_cursor_move(int x, int y)
+{
+    uint8_t crx;
+    if (!at.on || !at.cur_map)
+        return;
+    crx = sys_inb(0x3D4);
+    virge_cursor_move(x, y);
+    sys_outb(0x3D4, crx);
+}
+
+/* ---- The rest of the table --------------------------------------------------------------------------------------- */
+
 static int a_surface(int which, rg_surface *s)
 {
     if (!at.on || which != RG_SURF_FRONT)
@@ -119,6 +220,7 @@ static void a_caps(rg_caps *c)
     memset(c, 0, sizeof *c);
     c->vram_bytes = virge.vram_bytes;
     c->max_color_bits = 24;
+    c->cursor = at.cur_map != 0;
 }
 
 static void a_info(rg_info *i)
@@ -150,12 +252,17 @@ static const rg_device attached = {
     .copy_from = a_copy_from,
     .image = virge_image,
     .mono = a_mono,
+    .cursor_load = a_cursor_load,
+    .cursor_colours = a_cursor_colours,
+    .cursor_show = a_cursor_show,
+    .cursor_move = a_cursor_move,
     .idle = a_idle,
     .sync = a_sync,
     .info = a_info,
 };
 
-/* CR53 and CR40 back as found, the mapping gone. */
+/* CR53 and CR40 back as found, the mappings gone (the cursor's page first: GLOS's kernel takes back only the last
+   device mapping, and it was mapped after the registers). */
 static void undo(void)
 {
     virge_cr_write(VIRGE_CR_LOCK1, 0x48);
@@ -164,6 +271,10 @@ static void undo(void)
     if (at.cr40_set)
         virge_cr_write(VIRGE_CR_SYS_CONFIG, at.cr40);
     at.cr40_set = 0;
+    if (at.cur_map)
+        sys_unmap_phys(at.cur_map, CURSOR_PAGE);
+    at.cur_map = 0;
+    at.cur_loaded = at.cur_shown = 0;
     if (virge.mmio)
         sys_unmap_phys(virge.mmio, VIRGE_MMIO_SIZE);
     virge.mmio = 0;
@@ -241,7 +352,12 @@ const rg_device *rg_s3_attach(const rg_attach *a)
     /* The mono pattern solid, as X.Org's engine reset leaves it (the layer's fills take PAT_FG through it) */
     *(volatile uint32_t *)(virge.mmio + VIRGE_BLT_MONO_PAT0) = 0xFFFFFFFFu;
     *(volatile uint32_t *)(virge.mmio + VIRGE_BLT_MONO_PAT1) = 0xFFFFFFFFu;
-    virge_mode_bpp = (int)a->bpp;               /* (the cursor's colours' format, when the cursor comes) */
+    virge_mode_bpp = (int)a->bpp;               /* (the cursor's colours' format) */
+    /* The cursor's place, if the screen leaves it free: its page mapped now, the registers' just before it, so that
+       the detach's unmaps give GLOS's kernel both back (undo). No page, no cursor: the 2D attaches all the same. */
+    at.cur_off = RG_S3_CURSOR_OFF(virge.vram_bytes);
+    if (virge.vram_bytes >= (64u << 10) && end <= at.cur_off)
+        at.cur_map = (volatile uint8_t *)sys_map_phys(virge.bar0 + (at.cur_off & ~(CURSOR_PAGE - 1u)), CURSOR_PAGE);
     at.screen.off = 0;
     at.screen.pitch_bytes = (int)a->pitch_bytes;
     at.screen.bpp = (int)a->bpp;
@@ -258,6 +374,11 @@ void rg_s3_detach(void)
     if (!at.on)
         return;
     virge_sync(500000);
+    if (at.cur_shown) {
+        const uint8_t crx = sys_inb(0x3D4);
+        virge_cursor_show(0);
+        sys_outb(0x3D4, crx);
+    }
     undo();
     at.on = 0;
     why = "detached";

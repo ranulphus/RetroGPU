@@ -19,11 +19,16 @@
  * the rg_device it returns (target, clip, fill, copy, copy_from, image, mono, sync), surfaces' offsets counted from
  * the screen's first pixel; then detached, CR53 as it was before. At 15 bits too (GLOS's 555 desktops: the device's
  * bpp 15), and at 24 as VTWOD 24 (a 24-bit screen off the 16-bit mode's where the BIOS has no 24-bit mode: an
- * attach whose screen isn't at the card's memory's start). No cursor or display start (the attach has neither yet).
+ * attach whose screen isn't at the card's memory's start). At each depth, after the drawing, the hardware cursor
+ * through the hooks alone (attach_cursor_cases): its image in the card's memory where rg/s3_dev.h says the device keeps
+ * it (the caller's offset unused), its registers as each hook leaves them; and where the attached screen is the one on
+ * the monitor (Loop A's unit tester, not at 24 bits there), its picture as VTWOD's cursor cases read it, its colours
+ * those of the same pixel values on the screen. The detach must hide it. No display start (the attach has none).
  *
  *   VATTACH [8] [15] [16] [24] [ops=N]       (none: all four)
  *
- * HX-TEST lines: map, refuse, then for each depth mode-BPP, attach-BPP, fill-BPP ... mixed-BPP, detach-BPP. */
+ * HX-TEST lines: map, refuse, then for each depth mode-BPP, attach-BPP, fill-BPP ... mixed-BPP, cursor-BPP,
+ * cursor-picture-BPP and cursor-edge-BPP (the unit tester's), detach-BPP; after 8 bits cursor-room. */
 #include "hx.h"
 #include "sw2d.h"
 #include "s3/virge.h"
@@ -339,7 +344,6 @@ static void depth_cases(void)
     hx_stat("%s: %u mono pictures, %u transparent", n, mono_n, mono_clear);
 }
 
-#ifndef VTWOD_ATTACH
 /* ---- the cursor and the display start, from the emulated monitor */
 
 static uint8_t *grab(int x, int y, int w, int h)
@@ -403,6 +407,18 @@ static int cursor_differs(const uint8_t *under, const uint8_t *seen, int x0, int
     return 0;
 }
 
+/* The image: each of the four kinds (colour 0, colour 1, the screen, the screen inverted), in bands and specks */
+static void cursor_pattern(void)
+{
+    int i;
+    for (i = 0; i < 512; i++) {
+        int y = i / 8, x8 = i % 8;
+        and_mask[i] = (uint8_t)(y < 16 ? 0x00 : y < 32 ? 0xFF : (0xF0 >> (x8 & 1)) ^ (uint8_t)(y * 7));
+        xor_mask[i] = (uint8_t)(y < 8 ? 0x00 : y < 16 ? 0xFF : y < 24 ? 0x00 : y < 32 ? 0xFF : (uint8_t)(x8 * 37 + y));
+    }
+}
+
+#ifndef VTWOD_ATTACH
 static void cursor_cases(void)
 {
     /* Full or empty channels, which 16-bit pixels hold exactly (the cursor's
@@ -411,13 +427,9 @@ static void cursor_cases(void)
     uint32_t off = (virge.vram_bytes - VIRGE_CURSOR_BYTES) & ~1023u;
     uint8_t *under, *seen;
     char why[160] = "";
-    int i, bad;
+    int bad;
 
-    for (i = 0; i < 512; i++) {                 /* each of the four kinds, in bands and specks */
-        int y = i / 8, x8 = i % 8;
-        and_mask[i] = (uint8_t)(y < 16 ? 0x00 : y < 32 ? 0xFF : (0xF0 >> (x8 & 1)) ^ (uint8_t)(y * 7));
-        xor_mask[i] = (uint8_t)(y < 8 ? 0x00 : y < 16 ? 0xFF : y < 24 ? 0x00 : y < 32 ? 0xFF : (uint8_t)(x8 * 37 + y));
-    }
+    cursor_pattern();
     if (virge_cursor_load(off, and_mask, xor_mask) != 0) {
         hx_test("cursor", 0, "no place for the image");
         return;
@@ -480,6 +492,7 @@ static void place(surface *t, const char *name, uint32_t off, int w, int h, int 
 /* The card as the test found it (the attach finds its own: virge is the attach's from then on). */
 static uint32_t card_bar0, card_vram;
 static volatile uint8_t *card_fb;
+static int cursor_shown;        /* the cursor cases left the cursor shown: the detach must hide it */
 
 static void ports_unlock(void)
 {
@@ -533,18 +546,207 @@ static int attach_screen(uint8_t *cr53_was)
 static void detach_screen(uint8_t cr53_was)
 {
     char n[32];
-    int idle = dev->idle(), mapped;
+    int idle = dev->idle(), mapped, shown;
     uint8_t cr53;
     rg_s3_detach();
     rg_s3_detach();                             /* (safe twice) */
     mapped = virge.mmio != 0;
     ports_unlock();
     cr53 = virge_cr_read(VIRGE_CR_MMIO);
+    shown = virge_cr_read(0x45) & 1;            /* (CR45 bit 0: the cursor on) */
     name_of(n, "detach");
-    hx_test(n, idle && !mapped && cr53 == cr53_was, "idle %d, mapped %d, CR53 %02x (before the attach %02x)%s%s",
-            idle, mapped, cr53, cr53_was, mono_skipped ? ", transparent mono skipped: " : "",
-            mono_skipped ? "RG_DEV_NO_MONO_TRANSPARENT" : "");
+    hx_test(n, idle && !mapped && cr53 == cr53_was && !(cursor_shown && shown),
+            "idle %d, mapped %d, CR53 %02x (before the attach %02x), cursor %s%s%s", idle, mapped, cr53, cr53_was,
+            !cursor_shown ? "not shown" : shown ? "still shown" : "hidden",
+            mono_skipped ? ", transparent mono skipped: " : "", mono_skipped ? "RG_DEV_NO_MONO_TRANSPARENT" : "");
+    cursor_shown = 0;
     dev = 0;
+}
+
+/* ---- the cursor through the hooks (docs/s3.md, "The attach") */
+
+/* The cursor's place as rg/s3_dev.h gives it, worked out here: the card's memory's last kilobyte, of its first 4 MB */
+static uint32_t cursor_place(void) { return (card_vram < (4u << 20) ? card_vram : 4u << 20) - 1024u; }
+
+/* 0xRRGGBB as this depth's pixel (8 bits: the low byte, a palette index) */
+static uint32_t pixel_of(uint32_t rgb)
+{
+    uint32_t r = rgb >> 16 & 0xFF, g = rgb >> 8 & 0xFF, b = rgb & 0xFF;
+    return bits_px == 15   ? (r >> 3) << 10 | (g >> 3) << 5 | b >> 3
+           : bits_px == 16 ? (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+           : bits_px == 24 ? rgb & 0xFFFFFF : rgb & 0xFF;
+}
+
+/* CR46-CR49 (the corner on the screen) and CR4E/CR4F (where in the image the cursor starts) as wanted: 1, or 0 with
+   why */
+static int cursor_regs(int x, int y, int ox, int oy, char *why)
+{
+    int px = (virge_cr_read(0x46) & 7) << 8 | virge_cr_read(0x47);
+    int py = (virge_cr_read(0x48) & 7) << 8 | virge_cr_read(0x49);
+    int rx = virge_cr_read(0x4E) & 63, ry = virge_cr_read(0x4F) & 63;
+    if (px == x && py == y && rx == ox && ry == oy)
+        return 1;
+    sprintf(why, "CR46-49 %d,%d CR4E/4F %d,%d, want %d,%d and %d,%d", px, py, rx, ry, x, y, ox, oy);
+    return 0;
+}
+
+/* The picture from the emulated monitor (VTWOD's cursor cases): inside at 100,50 and clipped at the top left, the
+   colours wanted those two swatches of the colours' pixel values show on the screen */
+static void cursor_picture(uint32_t c0, uint32_t c1)
+{
+    char n[32], why[160] = "";
+    uint8_t *sw, *under, *seen;
+    uint32_t s0, s1;
+    rg_surface r = rg_of(&scr);
+    int bad;
+    dev->target(&r);
+    dev->fill(560, 440, 16, 16, pixel_of(c0));
+    dev->fill(580, 440, 16, 16, pixel_of(c1));
+    dev->sync();
+    sw = grab(560, 440, 40, 16);
+    if (!sw) {
+        name_of(n, "cursor-picture");
+        hx_test(n, 0, "no capture");
+        return;
+    }
+    s0 = at_(sw, 40, 8, 8), s1 = at_(sw, 40, 28, 8);
+    free(sw);
+    hx_stat("cursor colours %06lx %06lx: pixels %06lx %06lx, on the screen %06lx %06lx", (unsigned long)c0,
+            (unsigned long)c1, (unsigned long)pixel_of(c0), (unsigned long)pixel_of(c1), (unsigned long)s0,
+            (unsigned long)s1);
+
+    dev->cursor_show(0);
+    under = grab(80, 40, 96, 96);
+    dev->cursor_move(100, 50);
+    dev->cursor_show(1);
+    seen = grab(80, 40, 96, 96);
+    bad = !under || !seen || s0 == s1 || cursor_differs(under, seen, 80, 40, 96, 96, 100, 50, s0, s1, why);
+    name_of(n, "cursor-picture");
+    hx_test(n, !bad, "%s", !under || !seen ? "no capture" : s0 == s1 ? "the two colours alike on the screen"
+            : bad ? why : "image, colours and place");
+    free(under);
+    free(seen);
+
+    dev->cursor_show(0);
+    under = grab(0, 0, 64, 64);
+    dev->cursor_move(-10, -20);
+    dev->cursor_show(1);
+    seen = grab(0, 0, 64, 64);
+    bad = !under || !seen || cursor_differs(under, seen, 0, 0, 64, 64, -10, -20, s0, s1, why);
+    name_of(n, "cursor-edge");
+    hx_test(n, !bad, "%s", !under || !seen ? "no capture" : bad ? why : "clipped at the top left");
+    free(under);
+    free(seen);
+}
+
+/* The cursor's hooks at this depth: the image where the device keeps it (the caller's offset, the kilobyte below,
+   untouched), word-interleaved as cursor.c lays it (an AND word, then the XOR word: 16 pixels of a row each), CR4C and
+   CR4D its place in kilobytes, CR55 bit 4 clear (the masks the Windows way); nothing shown before an image is
+   loaded; CR45 bit 0 as show and hide leave it; the position and the offsets into the image as moves leave them,
+   inside, off the top left, past the far edges and far off the top left. Then the picture where the screen is the
+   monitor's. Left shown, for the detach to hide. */
+static void attach_cursor_cases(void)
+{
+    const uint32_t cur = cursor_place(), other = cur - 1024u;
+    uint32_t c0, c1, place;
+    rg_caps c;
+    char n[32], why[200] = "";
+    int k, cr45, ok = 1;
+    name_of(n, "cursor");
+    if (bits_px == 8)                           /* (palette indices: the BIOS's light blue and light red) */
+        c0 = 0x000009, c1 = 0x00000C;
+    else if (bits_px == 24)
+        c0 = 0x123456, c1 = 0xABCDEF;
+    else                                        /* (full or empty channels, exact in 555 and 565) */
+        c0 = 0x00FFFF, c1 = 0xFF00FF;
+    dev->caps(&c);
+    if (!c.cursor || !dev->cursor_load || !dev->cursor_colours || !dev->cursor_show || !dev->cursor_move) {
+        hx_test(n, 0, "caps' cursor %d, hooks %d%d%d%d", c.cursor, !!dev->cursor_load, !!dev->cursor_colours,
+                !!dev->cursor_show, !!dev->cursor_move);
+        return;
+    }
+    cursor_pattern();
+    for (k = 0; k < 1024; k++)
+        card_fb[cur + (uint32_t)k] = 0x5A, card_fb[other + (uint32_t)k] = 0xA5;
+    cr45 = virge_cr_read(0x45) & 1;
+    dev->cursor_show(1);
+    if ((virge_cr_read(0x45) & 1) != cr45)
+        ok = 0, sprintf(why, "CR45 %d after a show with no image loaded (%d before)", !cr45, cr45);
+    if (ok && dev->cursor_load(other - dev_base, and_mask, xor_mask) != 0)
+        ok = 0, sprintf(why, "cursor_load refused");
+    for (k = 0; ok && k < 256; k++) {
+        const volatile uint8_t *d = card_fb + cur + (uint32_t)k * 4u;
+        if (d[0] != and_mask[k * 2] || d[1] != and_mask[k * 2 + 1] || d[2] != xor_mask[k * 2]
+            || d[3] != xor_mask[k * 2 + 1])
+            ok = 0, sprintf(why, "image word %d at %06lx: %02x%02x %02x%02x, want %02x%02x %02x%02x", k,
+                            (unsigned long)(cur + (uint32_t)k * 4u), d[0], d[1], d[2], d[3], and_mask[k * 2],
+                            and_mask[k * 2 + 1], xor_mask[k * 2], xor_mask[k * 2 + 1]);
+    }
+    for (k = 0; ok && k < 1024; k++)
+        if (card_fb[other + (uint32_t)k] != 0xA5)
+            ok = 0, sprintf(why, "the caller's offset %06lx written (+%d: %02x)", (unsigned long)other, k,
+                            card_fb[other + (uint32_t)k]);
+    place = ((uint32_t)virge_cr_read(0x4C) & 0x0F) << 8 | virge_cr_read(0x4D);
+    if (ok && (place != cur >> 10 || (virge_cr_read(0x55) & 0x10)))
+        ok = 0, sprintf(why, "CR4C/4D %03lx (want %03lx), CR55 %02x", (unsigned long)place, (unsigned long)(cur >> 10),
+                        virge_cr_read(0x55));
+    if (ok) {
+        dev->cursor_colours(c0, c1);
+        dev->cursor_show(0);
+        if (virge_cr_read(0x45) & 1)
+            ok = 0, sprintf(why, "CR45 bit 0 set after a hide");
+    }
+    if (ok) {
+        dev->cursor_move(100, 50);
+        ok = cursor_regs(100, 50, 0, 0, why);
+    }
+    if (ok) {
+        dev->cursor_show(1);
+        if (!(virge_cr_read(0x45) & 1))
+            ok = 0, sprintf(why, "CR45 bit 0 clear after a show");
+        cursor_shown = 1;
+    }
+    if (ok) {
+        dev->cursor_move(-10, -20);
+        ok = cursor_regs(0, 0, 10, 20, why);
+    }
+    if (ok) {
+        dev->cursor_move(5000, 3000);
+        ok = cursor_regs(2047, 2047, 0, 0, why);
+    }
+    if (ok) {
+        dev->cursor_move(-100, -70);
+        ok = cursor_regs(0, 0, 63, 63, why);
+    }
+    hx_test(n, ok, "%s", ok ? "image, place, show, hide and moves" : why);
+    hx_stat("cursor at=%06lx (the caller's %06lx unused)", (unsigned long)cur, (unsigned long)other);
+    if (ok && hx_ut_present() && scr.off == 0)  /* (the attached screen on the monitor) */
+        cursor_picture(c0, c1);
+}
+
+/* A screen reaching into the cursor's place (the card's memory's last kilobyte) attaches all the same, without a
+   cursor */
+static void cursor_room(void)
+{
+    const uint32_t at = card_vram - (uint32_t)SW * SH;
+    const rg_device *d;
+    rg_attach a;
+    rg_caps c;
+    int load = 0;
+    memset(&a, 0, sizeof a);
+    memset(&c, 0, sizeof c);
+    a.size = sizeof a;
+    a.phys = card_bar0 + at;
+    a.fb = (void *)(card_fb + at);
+    a.pitch_bytes = SW, a.width = SW, a.height = SH, a.bpp = 8;
+    if ((d = rg_s3_attach(&a)) != 0) {
+        d->caps(&c);
+        load = d->cursor_load(0, and_mask, xor_mask);
+        rg_s3_detach();
+    }
+    hx_test("cursor-room", d && !c.cursor && load == -1, "an 8-bit screen at %06lx to the memory's end: %s",
+            (unsigned long)at, !d ? rg_s3_attach_why() : c.cursor ? "a cursor offered" : load != -1 ? "loaded"
+            : "attached, no cursor");
 }
 
 /* Screens the attach must refuse, before any is attached. */
@@ -621,7 +823,10 @@ static int depth(int b)
         return 0;
     mono_skipped = 0;
     depth_cases();
+    attach_cursor_cases();
     detach_screen(cr53_was);
+    if (b == 8)
+        cursor_room();
 #else
     depth_cases();
     if (b == 16 && hx_ut_present()) {

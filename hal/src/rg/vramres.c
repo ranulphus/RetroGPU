@@ -12,6 +12,11 @@
 #include "rage/regs_r128.h"
 #include "savage/savage.h"
 #include "savage/regs_savage.h"
+#include "s3/virge.h"
+#include "s3/regs_virge.h"
+#include "rg/s3_dev.h"
+#include "sis/regs_sis6326.h"
+#include "rg/sis_dev.h"
 
 #define VENDOR_MATROX 0x102Bu
 #define VENDOR_NVIDIA 0x10DEu
@@ -108,19 +113,33 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
                     "the card-dead marker (GLOS's radeondead)");
         return n;
     case VENDOR_S3:
+        /* The ViRGE/DX, /GX and Trio3D: the s3 attach's cursor image (GLOS's desktop: s3_attach.c), the memory's last
+         * kilobyte, of its first 4 MB (rg/s3_dev.h's RG_S3_CURSOR_OFF, the attach's own place whatever offset its
+         * caller gives). DOS-GL's ViRGE back end keeps nothing of its own while GLOS's desktop has the card (its
+         * programs are full screen: no window of their own on this card). */
+        if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D) {
+            if (vram < (1u << 20))
+                return -1;
+            return add(out, max, n, RG_S3_CURSOR_OFF(vram), RG_S3_CURSOR_BYTES, RG_VRES_LAYER,
+                       "the s3 attach's cursor image");
+        }
         /* The Savage4: the cursor's 4 KB (the shadow status, which the chip writes, in its last 32 bytes) and the COB
-         * above it to the end (savage.h's SAVAGE_CURSOR_OFF: bci.c's layout). The ViRGE has no DOS-GL back end. */
+         * above it to the end (savage.h's SAVAGE_CURSOR_OFF: bci.c's layout). */
         if (device != SAVAGE_PCI_SAVAGE4 || vram <= SAVAGE_COB_BYTES + 4096u)
             return -1;
         return add(out, max, n, SAVAGE_CURSOR_OFF(vram), vram - SAVAGE_CURSOR_OFF(vram), RG_VRES_LAYER,
                    "the Savage4 layer's cursor, shadow status and COB");
     case VENDOR_SIS:
-        /* TODO (the SiS 6326, branch sis6326, not on main: its constants not reachable here; add them from
-         * sis/sis6326.h when it merges): [SIS_STAGING_OFF 0x3E0000, 0x400000), the layer's staging (64 KB at
-         * 0x3E0000), the Turbo Queue (32 KB at SIS_TQ_OFF 0x3F0000) and the cursor (1 KB at SIS_CURSOR_OFF 0x3FFC00);
-         * and colour and depth buffers only in the low 4 MB (the 2D engine, the display and the 3D engine's writes
-         * wrap at 4 MB; its texture reads don't): RG_VRES_NO_TARGET from 4 MB up on an 8 MB card. */
-        return -1;
+        /* The SiS 6326 (sis_attach.c, GLOS's desktop; sis/sis6326.h's layout): the layer's area at the top of the low
+         * 4 MB, [RG_SIS_SURFACE_END, SIS6326_LOW_BYTES) = 3E0000h-400000h: its staging for images and pictures (64 KB),
+         * the Turbo Queue's place (32 KB at 3F0000h) and the cursor's image (1 KB at 3FFC00h). Less than 4 MB: none
+         * (the attach refuses such a card). Above 4 MB (an 8 MB card) only the 3D engine's texture reads reach: the
+         * display, the 2D engine and the 3D engine's writes wrap at 4 MB. rg_vram_measure leaves the SiS to VBE's
+         * figure, which is that low 4 MB (4096 KB on the P3's 8 MB card), so GLOS's manager has nothing above it. */
+        if (device != SIS6326_PCI_DEVICE || vram < SIS6326_LOW_BYTES)
+            return -1;
+        return add(out, max, n, RG_SIS_SURFACE_END, SIS6326_LOW_BYTES - RG_SIS_SURFACE_END, RG_VRES_LAYER,
+                   "the SiS layer's staging, Turbo Queue and cursor image");
     case VENDOR_TI:
     case VENDOR_3DLABS:
         /* TODO (the Permedia 2, TI 104C:3D07 or 3Dlabs 3D3D:0007, branch pm2, not on main): nothing of the layer's in
@@ -184,6 +203,20 @@ static uint32_t savage_measure(void)
     return (uint32_t)mb[k] << 20;
 }
 
+/* The ViRGE/DX, /GX and Trio3D: CR36 by X.Org's table (RG_S3_CR36_BYTES, the s3 attach's own measure), through the
+   VGA's ports (the card the VGA's) with S3's key for CR2D-CR3F (CR38) opened, it and the index put back as found */
+static uint32_t virge_measure(uint16_t device)
+{
+    uint8_t crx, cr38, cr36;
+    crx = sys_inb(0x3D4);
+    sys_outb(0x3D4, VIRGE_CR_LOCK1), cr38 = sys_inb(0x3D5);
+    sys_outb(0x3D5, 0x48);
+    sys_outb(0x3D4, 0x36), cr36 = sys_inb(0x3D5);
+    sys_outb(0x3D4, VIRGE_CR_LOCK1), sys_outb(0x3D5, cr38);
+    sys_outb(0x3D4, crx);
+    return RG_S3_CR36_BYTES(device, cr36);
+}
+
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes)
 {
     const volatile uint32_t *r = (const volatile uint32_t *)mmio;
@@ -223,6 +256,8 @@ uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, 
             v = aper;
         return v;
     case VENDOR_S3:
+        if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D)
+            return virge_measure(device);
         return device == SAVAGE_PCI_SAVAGE4 ? savage_measure() : 0;
     default:
         return 0;
