@@ -79,7 +79,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_nvidia.c \
               src/rg/win_radeon.c src/rg/win_rage.c src/rg/win_savage.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/rg/radeon_glwin.c \
-              src/x87math.c)
+              src/rg/softwhy.c src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
@@ -138,7 +138,8 @@ build/djgpp/mgahal/hal/src/x87math.o: DJ_CFLAGS += -ffunction-sections
 # as listed), so every other object's code keeps the place it had: with its string and floating-point constants too,
 # which GCC keeps in .text for DJGPP and -ffunction-sections leaves there.)
 DJOBJCOPY := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-objcopy
-DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o build/djgpp/mgahal/hal/src/agp.o
+DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o build/djgpp/mgahal/hal/src/agp.o \
+             build/djgpp/mgahal/hal/src/rg/softwhy.o
 $(DGL_APART): APART_AS = $(subst /,_,$(basename $(subst build/djgpp/,,$(subst mgahal/hal/src/,,$@))))
 build/djgpp/src/backend/s3/backend.o: src/backend/s3/backend.c build/prof_mode
 	@mkdir -p $(dir $@)
@@ -157,6 +158,14 @@ build/djgpp/mgahal/hal/src/agp.o: $(MGAHAL)/hal/src/agp.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
 	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
+	  --rename-section .bss=.bss.$(APART_AS) $@
+# (why the software renderer draws, said once a run: hal/src/rg/softwhy.c, cold, apart the same way and for size: the
+# cold code's end moves every program's .data in 512-byte steps)
+build/djgpp/mgahal/hal/src/rg/softwhy.o: $(MGAHAL)/hal/src/rg/softwhy.c build/prof_mode
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $< (apart)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Os -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/src/dgl/version.o: build/build_id

@@ -152,6 +152,45 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
     `tools/conform/run.py` judges these cards as the software renderer (`SOFT_DOS`), and `--bpp` sets the DOS
     programs' depth (`CT_BPP`). Screenshots of the screen itself (TEXCUBE) show the same pictures at every depth
     and through both paths. The bench tier (bench C's Cirrus, the P3's TNT2) is still owed.
+  - <a id="why-software"></a>**Why software (2026-12-20, `hal/src/rg/softwhy.c`):** the software renderer is the
+    designed fallback and stays so, but its choice said nothing: a program in a windowed GLOS machine (which GLOS
+    gives no card: the card's PCI functions hidden, a virtual VBE BIOS, until the machine is full screen) drew in its
+    software window at a crawl, its `DGL-` lines on the machine's own COM1, and on a slow PC it looked like a hang.
+    Now, once a run, as the VBE device opens (before its mode set), the memory device opens full screen, or its GLOS
+    window has opened, one `DGL-WARN` line says why, in the log (COM1, `DGL_LOG`) and the same line on stderr, the
+    DOS console. The first that holds:
+
+    | Facts | The line |
+    |---|---|
+    | `DGL_DEVICE=vbe` or `mem` | `DGL-WARN software renderer: DGL_DEVICE=vbe asked for it` (`mem` full screen: `... (nothing shown)`) |
+    | GLOS runs the program in a machine | `DGL-WARN in a GLOS machine, no 3D card: GLOS gives the card only full screen (screen = full in the program's profile, or Alt+Enter first); software renderer` |
+    | A GLOS window otherwise | `DGL-WARN software renderer in a GLOS window: no GL window on the card here` (`DGL-WARN GLWIN` lines before it say why, where a card's window was refused) |
+    | Otherwise | `DGL-WARN no supported 3D card found: software renderer` |
+
+    - **In a machine:** GLOS's `VERSION` has no bit for it (and a machine's `GLOS_MACHINE_GPUWIN` is always off);
+      SYS STAT's `GLOS_STAT_SYSTEM` names the machine the asking program runs in (`machine`, API 2.22; 0 the system
+      VM; a GLOS before 2.22 ends the structure before the field: no machine said). Any program may ask, a
+      machine's too. GLOS is asked only where its DPMI entry was found (`rg_glos_present`): a call through an entry
+      that isn't there crashes plain DOS.
+    - **stderr:** DOS-GL wrote nothing there before; the line goes before anything is drawn (the VBE device's mode
+      set clears the text screen; a GLOS window leaves the console as it is). `DGL_QUIET=1` keeps it off the
+      console (a program's own text screen, a batch file's output), the log's line staying.
+    - **A window GLOS shows nothing of:** the memory device's window whose first frame GLOS refused
+      (`GLOS_DRAW_BLIT`, which GLOS refuses only for its arguments or its handle, so every later frame would be) is
+      no window: the open fails ("GLOS refused the window's frames (DRAW_BLIT): nothing would show") rather than
+      drawing frames nobody sees.
+    - **Layout:** cold. `softwhy.c` is built apart and for size (`DGL_APART`, `-Os`: its code after all other code,
+      its data in sections of their own); the VBE and memory devices' tables point at cold wrappers that call the
+      opens as they were by their addresses (`vbe_soft.o`'s and `mem.o`'s `.text` byte for byte as before, but the
+      tables' pointers). No code before the cold code moved; the cold code's end moves each program's `.data` and
+      `.bss` in 512-byte steps (TEXCUBE's by 1,536 bytes, every data symbol together but libc's `stderr.o`, now
+      linked a little earlier where a program didn't use `stderr` itself).
+    - **Tested:** `tests/unit/test_softwhy.c` (each reason from its facts; gathered against a fake GLOS present or
+      absent: no call without GLOS, its machine, a GLOS before 2.22, SYS STAT refused; once a run; `DGL_QUIET`), and
+      in 86Box on the S3 Trio64 (`CARD=vbe`): t01, t16 and t32 passed as before, each log with the line once (no
+      supported card: the Trio64 isn't one DOS-GL draws on); T01 with `DGL_DEVICE=mem` (no mode set) left its line
+      on the DOS console's screen. The software conformance (host, 8, 16 and 32 bits) unchanged: the rig's devices
+      say nothing.
 - **B4, tests, in three tiers** (the owner's choice, 2026-11-06: 86Box's speed must not make suites hours long):
   - **Tier 1, the host, on every change:**
     - DOS-GL's GL layer and the software renderer built for Linux (32-bit, its MMX loops included), drawing into

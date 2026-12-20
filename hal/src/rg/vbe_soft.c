@@ -226,6 +226,18 @@ static void info(rg_info *i)
 
 static void crash(void) { if (shown) vbe_set_text_mode(); shown = 0; }
 
+/* The open as the table has it: why the software renderer draws said first (softwhy.c, once a run), on the console
+   before the mode set. Cold, after all other code; open_vbe called by its address, which the compiler can't see
+   through (never inlined here, its code as it was when the table took its address) */
+static RG_COLD int open_said(const rg_open *o, rg_opened *out)
+{
+    int (*open)(const rg_open *, rg_opened *) = open_vbe;
+    __asm__("" : "+r"(open));
+    rg_soft_say(RG_SOFT_FULL);
+    return open(o, out);
+}
+#define OPEN open_said
+
 #else   /* the rig and the host: no VBE */
 
 static int probe(void) { rg_set_error("no VBE here"); return -1; }
@@ -237,6 +249,7 @@ static int swap(int vsync) { (void)vsync; return 0; }
 static int present_front(void) { return 0; }
 static void info(rg_info *i) { memset(i, 0, sizeof *i); i->chip_name = "Software (VBE)"; }
 static void crash(void) { }
+#define OPEN open_vbe
 
 #endif
 
@@ -259,7 +272,7 @@ const rg_device rg_vbe_device = {
     .probe = probe,
     .caps = caps,
     .modes = modes,
-    .open = open_vbe,
+    .open = OPEN,
     .window_ok = window_ok,
     .window_modes = window_modes,
     .open_glos = open_glos,

@@ -103,6 +103,10 @@ UNIT_test_radeon_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c 
 UNIT_CFLAGS_test_radeon_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
 build/host/tests/test_radeon_glwin: hal/src/rg/radeon_glwin.c hal/src/radeon/cp.c hal/include/rg/radeon_dev.h \
                                     hal/include/rg/glwin.h hal/include/rg/device.h hal/include/radeon/radeon.h
+# (why the software renderer draws: the reason, and its facts against a fake GLOS present or absent; GLOS's header as
+# test_glwin's, the GLOS part SKIP without it)
+UNIT_test_softwhy := hal/src/rg/softwhy.c hal/src/rg/log.c
+UNIT_CFLAGS_test_softwhy := -DRG_GLOS_FAKE -I$(GLOS)/include
 UNIT_test_softcov := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softfmt := hal/src/soft/raster.c hal/src/soft/texture.c
 UNIT_test_softtile := hal/src/soft/raster.c hal/src/soft/texture.c

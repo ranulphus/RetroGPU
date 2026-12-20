@@ -344,6 +344,37 @@ static int open_glos(const rg_open *o, rg_opened *out)
     return 0;
 }
 
+/* The opens as the table has them, cold, after all other code (rg_sb_open and open_glos called by their addresses,
+   which the compiler can't see through: never inlined here, their code as it was when the table took them). Full
+   screen (DGL_DEVICE=mem: nothing shown), why the software renderer draws said first (softwhy.c, once a run). In a
+   GLOS window, said once it is open; and a window GLOS shows nothing of (its first frame's GLOS_DRAW_BLIT refused:
+   every later one would be, as GLOS refuses a blit only for its arguments or its handle) is no window: refused, rather
+   than drawing a program's frames where nobody sees them. */
+static RG_COLD int open_said(const rg_open *o, rg_opened *out)
+{
+    int (*open)(const rg_open *, rg_opened *) = rg_sb_open;
+    __asm__("" : "+r"(open));
+    rg_soft_say(RG_SOFT_MEMORY);
+    return open(o, out);
+}
+static RG_COLD int open_glos_said(const rg_open *o, rg_opened *out)
+{
+    const unsigned long blits = rg_mem_blits;
+    int (*open)(const rg_open *, rg_opened *) = open_glos, r;
+    __asm__("" : "+r"(open));
+    r = open(o, out);
+    if (r == 0 && rg_mem_blits == blits) {
+        close_dev();
+        rg_set_error(MGA_COLD_STR("GLOS refused the window's frames (DRAW_BLIT): nothing would show"));
+        return -1;
+    }
+    if (r == 0)
+        rg_soft_say(RG_SOFT_WINDOW);
+    return r;
+}
+#define OPEN open_said
+#define OPEN_GLOS open_glos_said
+
 #else   /* the rig and the host: no GLOS */
 
 static void win_close(void) { }
@@ -351,6 +382,8 @@ static void win_show(void) { }
 static int window_ok(void) { return 0; }
 static int window_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
 static int open_glos(const rg_open *o, rg_opened *out) { (void)o; (void)out; return 1; }
+#define OPEN rg_sb_open
+#define OPEN_GLOS open_glos
 
 #endif
 
@@ -360,10 +393,10 @@ const rg_device rg_mem_device = {
     .probe = probe,
     .caps = caps,
     .modes = modes,
-    .open = rg_sb_open,
+    .open = OPEN,
     .window_ok = window_ok,
     .window_modes = window_modes,
-    .open_glos = open_glos,
+    .open_glos = OPEN_GLOS,
     .close = close_dev,
     .swap = swap,
     .present_front = present_front,
