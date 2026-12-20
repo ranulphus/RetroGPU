@@ -2069,7 +2069,8 @@ settled (0, idle): it depends on where the engine was.
     its close and `radeon_cp_abandon` reach it as before.
   - The R100 to R400 families: unchanged, register for register (`test_r500reset`'s CRCs of each one's recovery
     trace are 324ae49's; `rg/settle.c`'s text for them untouched). The R300 and R400 families want the GA's bit too
-    (Linux's `r300_asic_reset`, and the X700's 84000140): to follow once the X1650 has proved the sequence.
+    (Linux's `r300_asic_reset`, and the X700's 84000140): GLOS's settle gives it them since branch `r300reset` (the
+    next section); DOS-GL's own recovery for them is still the R100's.
   - Layout: `radeon_engine_recover`'s old body stays where it was as `radeon_engine_recover_r100`, the new entry and
     everything else new cold: in DOS-GL's conformance T02 (DJGPP, the same build ID) no `.text` symbol before the cold
     section moved; `.data` and `.bss` start 1536 bytes later (the cold section grew).
@@ -2101,6 +2102,129 @@ settled (0, idle): it depends on where the engine was.
     settle=new force=1`) found 94000140 and the new settle RESET it in 103 ms (94000140, 10000140, 10000140,
     10000140); its check couldn't set a mode (GLOS: `radeon-dead-refused int10=4f02`: its own dead flag), so one
     `glos reboot` (08:21, back in 30 s) for GLOS's flag; then DTRI3 `ring=64` PASS and status 10000140.
+
+## The R300 and R400 families' reset (t42pro's RV350, 2026-12-20; branch `r300reset`)
+
+On 12-20 a windowed GLQuake on t42pro (GLOS main 0016dbb2; DOS-GL's R300 back end with the engine's own transform, its
+ring through the AIC's GART over PCI, as a GLOS window's always is) was ended mid-frame by `glos kill`. GLOS's release
+settle returned DEAD (`GLOS-RGPU release app=193 settle=-1`), then `radeon-dead by=settle rbbm=8400413f`: no mode set
+until a restart. RV3STAT (reads only, now `R3STUCK status`) found:
+
+- `RBBM_STATUS` 8400413f: `GUI_ACTIVE`, `GA_BUSY`, `CF_PIPE_BUSY` (14) and 63 of the FIFO's 64 slots free - the
+  geometry assembler busy as the X1650's 94000140 and the X700's 84000140, and one write held in the FIFO behind it:
+  the old settle's brief reset (X.org's R300 branch) wrote and polled `DSTCACHE_CTLSTAT` (1714h, behind the FIFO)
+  because the FIFO had room, with the GA stuck. `RBBM_SOFT_RESET` 0, `CP_CSQ_CNTL` 0, `CP_CSQ_STAT` 10000000.
+- The ring: `CP_RB_BASE` 28000000, `RB_CNTL` 0804090d, `RPTR` 0, `WPTR` 1f48.
+- The AIC still translating: `AIC_CNTL` 1, `AIC_STAT` 7, `AIC_PT_BASE` 5000, range 28000000-283ff000; the table's
+  entries read 3351577c, 3451577c, ... - x86 code: the dead program's DOS memory, freed and written since. Any later
+  fetch through the GART (the next attach's, the next program's before it sets its own, a later settle's) would take
+  those for addresses.
+- PCI command 0303: bus mastering left off by the old recovery; `BUS_CNTL` 5133a2a0 (its `MASTER_DIS` clear).
+- After `glos reboot`: 00000140, PCI command 0307.
+
+**The sources** (MIT; `~/bench-archive/radeon-src`): Linux 6.6's `r300.c` (`r300_asic_reset`, `r300_clock_startup`,
+`r300_errata`), `r420.c` (`r420_clock_resume`), `r300d.h`/`r420d.h` (the bits), `r100.c` (`r100_bm_disable`,
+`r100_enable_bm`, `r100_mc_stop`), `radeon_clocks.c` (`radeon_legacy_set_clock_gating`), `radeon_reg.h`; the DRM's
+`radeon_cp.c` (Linux 2.6.29: `radeon_do_engine_reset`); X.org 6.14.6's `RADEONEngineReset`. What they say:
+
+- `RBBM_SOFT_RESET` on the R300 and R400 families has the R500's bits 0-14 exactly (`r300d.h` = `rv515d.h`): CP 0, HI 1,
+  VAP 2 (the R100's SE), RE 3, PP 4, E2 5, RB 6, HDP 7, MC 8, AIC 9, VIP 10, DISP 11, CG 12, **GA 13**, IDCT 14.
+- `r300_asic_reset` (for the R300 and R400 families): return if `GUI_ACTIVE` is clear; `r100_mc_stop` (the display
+  off); the CP off (`CP_CSQ_CNTL` 0) and its ring's indices 0 (`RB_RPTR_WR_ENA`, `CP_RB_RPTR_WR` 0, `CP_RB_WPTR` 0,
+  `RB_CNTL` back); PCI state saved; bus mastering off (`r100_bm_disable`: `BUS_CNTL` with `MASTER_DIS` and bits 2, then
+  1, a millisecond apart - bits named nowhere -, then `pci_clear_master`); `RBBM_SOFT_RESET` = VAP | GA, read back,
+  500 ms, 0, 1 ms, `RBBM_STATUS`; the CP's alone the same way ("resetting the CP seems to be problematic sometimes it
+  end up hard locking the computer, but it's necessary for successful reset"); PCI state and bus mastering back
+  (whatever the outcome); good when `GA_BUSY` and `VAP_BUSY` are clear.
+- The clocks: these families have no R500 dynamic-clock registers (PLL 13h is `PLL_TEST_CNTL` there; 0Fh and 11h are
+  named by no source). Their engine clock is `SCLK_CNTL` (PLL 0Dh): `r300_clock_startup` forces `FORCE_CP` (16) and
+  `FORCE_VIP` (23), and `FORCE_VAP` (21) on the RV350 and RV380, for the driver's life (so through its reset);
+  `r420_clock_resume` forces CP and VIP (and PX, TX on the R420 chip alone, not the RV410). `SCLK_CNTL2` (PLL 1Eh,
+  RV350 on) has `FORCE_GA` (15), set only by the all-forced path of `radeon_legacy_set_clock_gating`, never at start-up
+  or reset. No PLL errata on the RV350, RV370, RV380 or RV410 (`r300_errata`: the first R300's A11 alone).
+- The DRM's `radeon_do_engine_reset` (up to the RV410): `MCLK_CNTL` forced on around one pulse of CP HI SE RE PP E2
+  RB (no GA), then back. KMS dropped the memory clocks' forcing, X.org's is `#if 0`.
+
+**The sequence** (`radeon/r500reset.h`, generalised by family: one body, `r5_ga_reset`, inlined into two entries, each
+defined only where its includer asks - `RADEON_GA_RESET_BODY`: `radeon_ga_reset(r, flags, hold, wait, log)`, settle.c's;
+`RADEON_R500_RESET_BODY`: `radeon_r500_reset`, engine2d.c's as before; the R500's the same accesses in the same order,
+and `engine2d.o`'s sections byte for byte main 37e55dd's under DJGPP 12.2, its Open Watcom object identical): the CP off and the ring's indices 0; the clocks forced (the R500: its
+three `*_DYN_CNTL`; the R300 and R400 families: `SCLK_CNTL` |= `FORCE_CP` | `FORCE_VIP`, | `FORCE_VAP` with
+`RADEON_FORCE_VAP` - the RV350s and the RV370/RV380s, as cp.c's `clocks_on`); the units' reset HI VAP RE PP E2 RB GA
+(Linux's VAP | GA among the R500's proven set) held, 0; the CP's held, 0; the indices 0 again; the bounded wait; the
+clocks and the PLL index as found. Every access below 1000h. Not taken: `r100_mc_stop` (the memory controller isn't
+reset), the DRM's `MCLK_CNTL` forcing, `SCLK_CNTL2`'s `FORCE_GA` (a busy unit's dynamic clock runs; `R3STUCK gaclk=1`
+tries it), the unnamed `BUS_CNTL` bits.
+
+- **`rg_engine_settle`** on the R300, R400 and R500 families (`radeon_settle_ga`, the R500's path before): drained as
+  before; else the brief form (pulses) and 100 ms; else bus mastering off (the PCI command register by the callback,
+  and on the AGP RV350s `BUS_CNTL`'s `MASTER_DIS` too, as `r100_bm_disable`; never `BUS_CNTL` on the PCI Express parts,
+  where 30h is `PCIE_INDEX`), the sequence held 500 ms each and 200 ms; idle after either: the brief reset (the caches'
+  flush, behind the FIFO, only now), `BUS_CNTL` as found, bus mastering on, `RG_SETTLE_RESET`; else `RG_SETTLE_DEAD`,
+  bus mastering left off. `rg_settle_r500_status[4]` (the name kept: GLOS's log line prints it) now fills for these
+  families too. The R100 and R200 families: unchanged.
+- **The AIC's translation off after every settle** on the chips that use it (the R100 and R200 families, the AGP
+  RV350s): `AIC_CNTL`'s `PCIGART_TRANSLATE_EN` cleared, its other bits, `AIC_PT_BASE` and the range kept, whatever the
+  result (IDLE, DRAINED, RESET with the CP stopped; DEAD with bus mastering off: nothing fetches). GLOS settles before
+  DOS frees the program's memory (`gpu_app_ending`). The PCI Express GART (its table in VRAM) is left alone;
+  `rg_engine_drain` still writes nothing.
+- **cp.c's stops**: `release()` (every ordinary stop: `radeon_cp_stop`, a GLOS window's close while it holds the lock,
+  `radeon_cp_lost_stop`) put `AIC_CNTL` back as found, translation included; found on (a killed program's, before the
+  settle above), that pointed the GART at this ring's freed table, since `AIC_PT_BASE` isn't put back. Now the
+  translation off always, as the PCIe GART's was already. A stuck engine's abandon (`radeon_cp_abandon` whose recovery
+  fails: the block kept for DOS to free, bus mastering off, the CP off) and a GLOS window that lost the lock
+  (`radeon_cp_forget`) leave it to GLOS's settle, which runs before DOS frees the block (outside GLOS nothing fetches
+  until the next ring's start writes its own table first). A helper for the abandon's case cost 48 bytes of cold code,
+  which would move every DOS-GL program's `.data` and `.bss`: left out. Layout: `cp.o`'s sections the same sizes and
+  every symbol where it was (DJGPP 12.2; the one `and` in `release()` within its padding).
+- **DOS-GL's own recovery** for the R300 and R400 families (`radeon_engine_recover_r100`) is unchanged and still has no
+  GA bit: `test_r500reset` pins its traces (its CRCs, 324ae49's). A program that starts on a card left at GA_BUSY there
+  is refused as before (and on t42pro the GA reset doesn't clear it either: below).
+- **Tests** (host): `test_r300reset` (new, 278 checks: on models of the RV350 4E50, the RV370 5B63 and the RV410 5E4B
+  with the GA stuck, flags from the layer's table: Linux's order, the clocks - `SCLK_CNTL` only, FORCE_VAP by family,
+  never 0Fh/11h/13h/1Eh -, the bits, the holds, nothing at 1000h or above, no `BUS_CNTL`/`AIC_CNTL` write, the brief
+  form, the bounds, the R500's entry's trace equal to the shared one's); `test_vramres` (the settle on the three: RESET
+  with bus mastering off then on, `BUS_CNTL`'s `MASTER_DIS` on the RV350 only, DEAD with it left off, the AIC's
+  translation off after IDLE, DRAINED, RESET and DEAD on the RV350, the R100 and the R200, untouched on the PCIe parts;
+  the X700's old DEAD now RESET); `test_cplost` and `test_radeon_glwin` (the AIC off at a close that found it on: both
+  fail on main's `cp.c`); `test_r500reset` unchanged (135 checks).
+- **`R3STUCK`** (`tests/radeon/r3stuck.c`, GLOS's window mark; R5STUCK's way for the RV350, RV370, RV380 and RV410):
+  `status` is RV3STAT's reads (PCI, registers below 1000h, the ring through the AIC's table in conventional memory),
+  plus `SCLK_CNTL`, `SCLK_CNTL2` and `MCLK_CNTL` through the PLL index put back (`pll=0`: not); else a tear with the
+  ring running through the AIC's GART (or `agp=1`: AGP direct with sideband) - `torn`, `vtx`, `cpoff` as R5STUCK's, and
+  `pvs` (a vertex program upload torn mid-packet) -, `wait=S` for a real `glos kill`, `settle=old|new|both` (main
+  37e55dd's `settle.c` built beside as `rg_engine_settle_old`: GLOS 0016dbb2's), `gaclk=1` (`SCLK_CNTL2`'s `FORCE_GA`
+  around the new settle), `recover=1` (DOS-GL's); after each settle the AIC, `BUS_CNTL`, the PCI command register and
+  `SCLK_CNTL`. Stuck at the end: no BIOS mode set, no card-dead marker, nothing behind the FIFO.
+- **On t42pro** (2026-12-20 11:08-11:16, the owner's OK for deliberate jams; GLOS main 0016dbb2, `run.py --direct`,
+  R3STUCK of 0792df7; two `glos reboot`s; logs `~/bench-archive/t42pro/r300reset-20261220/`):
+  - `status` (healthy, and again after each reboot): `RBBM_STATUS` 00000140, PCI command 0307, `AIC_CNTL` 0, `BUS_CNTL`
+    5133a2a0, `SCLK_CNTL` 00007ffa (no FORCE bit: the BIOS's dynamic clocks), **`SCLK_CNTL2` 2da81ce3** (`FORCE_GA` 0,
+    the TCL/GA/CBA stop latencies 10-12 set: the GA's clock dynamic), `MCLK_CNTL` 001f1212.
+  - `tear=torn settle=both`: 84110140 after the tear (CP_CMDSTRM, VAP, GA). The old settle: DEAD in 1402 ms leaving
+    **8400413f, the 12-20 state exactly** (its brief reset's cache flush held in the FIFO), `AIC_CNTL` 1, PCI 0307. The
+    new: **DEAD** in 1408 ms - brief form, then the held form with bus mastering off (`BUS_CNTL` 5133a2e0, PCI 0303),
+    500 ms holds: before, units, CP, end all 8400413f; after it `AIC_CNTL` 0, `SCLK_CNTL` 00a17ffa (the program's
+    ring's forced clocks). Then `tear=none settle=new force=1 gaclk=1 recover=1`: DEAD (8400413f x4, `SCLK_CNTL2`
+    2da89ce3 meanwhile), DOS-GL's recovery too. Reboot 1.
+  - `tear=torn settle=new` (no old settle first, the FIFO empty): **DEAD** in 1428 ms, before/units/CP/end all
+    **84000140** (the CP and the VAP idle by then, the GA busy: the X700's state), the held form with bus mastering off
+    as above. GLOS's own end-of-session settle (its kernel's old RetroGPU code) then made it 8400413f, so the next job's
+    `force=1 gaclk=1` met the FIFO-held state again: DEAD. Reboot 2.
+  - So **on the RV350 the GA's soft reset (bit 13, with VAP, held 500 ms, bus mastering off, the CP's after) does not
+    clear GA_BUSY**, the GA's clock forced or not; the R500's same sequence did on the X1650. A GLOS kernel with this
+    `settle.c` would still end the 12-20 kill DEAD (without writing behind the FIFO, and with the AIC off).
+  - `tear=none settle=both` (idle, R3STUCK's AIC ring running): both IDLE; after the old `AIC_CNTL` 1, after the new
+    **0**; the check triangle drawn by a fresh ring, mode 3, GLOS's end settle 0.
+  - `tear=pvs settle=new` (the CP stopped inside a PVS upload: 80010140, CP_CMDSTRM): **RESET in 103 ms** by the brief
+    form (before 80010140, units 80010140, CP 00000140, end 00000140), `AIC_CNTL` 0, `BUS_CNTL` and PCI as found (no
+    bus-master toggle needed), the check triangle drawn, mode 3, GLOS's end settle 0.
+  - Not run (each would likely leave the GA busy, with no restart left): `tear=vtx`, `cpoff`, `agp=1 tear=torn`.
+  - Open for the GA (each wants a build with the knob, then one jam and one restart a try): Linux's units exactly (VAP
+    | GA alone, HI RE PP E2 RB left out); `r100_bm_disable`'s `BUS_CNTL` pulses (44h, 42h, 40h: bits 1 and 2 unnamed)
+    and `r100_mc_stop` (the display off) around it; every engine clock forced (`SCLK_CNTL`'s FORCE bits 15-31,
+    `SCLK_CNTL2`'s TCL/GA/CBA, `SCLK_MORE_CNTL`) and the DRM's `MCLK_CNTL` forcing; or giving the GA vertices to finish
+    its primitive (a register-path draw into a clipped-away target) instead of a reset. The X700 and the X550 by review.
 
 ## Whole packets (athlon64's X1650 Pro at a GLOS session switch, 2026-12-19; branch `w2fix`)
 

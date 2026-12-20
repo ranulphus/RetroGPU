@@ -413,7 +413,9 @@ static void release(void)
         if (!(radeon.flags & RADEON_R500))
             radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc);
     } else {
-        radeon_wr(RADEON_AIC_CNTL, saved_aic);
+        radeon_wr(RADEON_AIC_CNTL, saved_aic & ~RADEON_PCIGART_TRANSLATE_EN);  /* (off, as the PCIe GART's above:
+                                                   its table is the block's, freed below; found on, it was a dead
+                                                   program's, whose AIC_PT_BASE this ring's replaced) */
         radeon_wr(RADEON_BUS_CNTL, saved_bus);
         if (aic_r300)
             radeon_wr(RADEON_MC_AGP_LOCATION, saved_agp_loc_aic);

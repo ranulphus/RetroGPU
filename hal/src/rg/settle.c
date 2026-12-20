@@ -10,7 +10,7 @@
 #include "nvidia/tnt2.h"
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
-#define RADEON_R500_RESET_BODY              /* (the R500's reset, shared with radeon/engine2d.c) */
+#define RADEON_GA_RESET_BODY                /* (the R300 to R500 families' reset; the R500's shared with engine2d.c) */
 #include "radeon/r500reset.h"
 #include "rage/r128.h"
 #include "rage/regs_r128.h"
@@ -151,7 +151,8 @@ static void radeon_quiet(volatile uint32_t *r)
 }
 
 /* radeon_engine_reset's sequence (engine2d.c, after X.org's RADEONEngineReset), its R300 branch too; the caches'
-   flush only with the FIFO's room back (their registers are behind it). */
+   flush only with the FIFO's room back (their registers are behind it). The R100 and R200 families' first reset; the
+   R300 to R500 families' only once radeon_settle_ga has the engine idle. */
 static void radeon_reset(volatile uint32_t *r, unsigned flags)
 {
     const uint32_t eng = RADEON_SOFT_RESET_CP | RADEON_SOFT_RESET_SE | RADEON_SOFT_RESET_RE | RADEON_SOFT_RESET_PP |
@@ -201,7 +202,8 @@ static void radeon_reset(volatile uint32_t *r, unsigned flags)
 
 /* radeon_engine_recover's (after Linux's r100_asic_reset): bus mastering off (BUS_CNTL on the R100 and R200, never
    PCI Express parts; the PCI command register by bus_master on any), the engines' soft reset held half a second, then
-   the command processor's; then, with the FIFO's room back, bus mastering on and the brief reset. */
+   the command processor's; then, with the FIFO's room back, bus mastering on and the brief reset. (The R100 and R200
+   families' alone since branch r300reset: the R300 to R500 take radeon_settle_ga.) */
 static void radeon_recover(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
 {
     const uint32_t eng = RADEON_SOFT_RESET_HI | RADEON_SOFT_RESET_SE | RADEON_SOFT_RESET_RE | RADEON_SOFT_RESET_PP |
@@ -234,19 +236,24 @@ static void radeon_recover(volatile uint32_t *r, unsigned flags, void (*bus_mast
     radeon_reset(r, flags);
 }
 
-/* The R500 family's (radeon/r500reset.h: the units' reset with the GA's and the VAP's bits, which the sequence above
-   never sets, the CP's after it, their clocks forced on meanwhile): first its brief form with 100 ms for the engine to
-   be idle; then, bus mastering off, held half a second each with 200 ms. Idle after either: the brief reset above (the
-   2D cache's flush and RB3D_DSTCACHE_MODE, registers behind the FIFO, written only now) and bus mastering as found.
-   Else DEAD, bus mastering left off (the next program's ring start turns it on again: cp.c). What RBBM_STATUS read at
-   each step of the last reset is kept for the caller's log (rg/settle.h). */
+/* The R300, R400 and R500 families' (radeon/r500reset.h: the units' reset with the GA's and the VAP's bits, which the
+   sequences above never set, the CP's after it, their clocks forced on meanwhile; t42pro's RV350 stayed at RBBM_STATUS
+   8400413f, its GA busy, through them after GLOS's kill of a windowed GLQuake, 2026-12-20): first its brief form with
+   100 ms for the engine to be idle; then, bus mastering off, held half a second each with 200 ms. Bus mastering off:
+   the PCI command register by bus_master, and on the AGP RV350s BUS_CNTL's MASTER_DIS too (Linux's r100_bm_disable
+   for these families sets both; on the PCI Express parts BUS_CNTL's address is PCIE_INDEX: never there). Idle after
+   either: the brief reset above (the 2D cache's flush and RB3D_DSTCACHE_MODE, registers behind the FIFO, written only
+   now), BUS_CNTL as found and bus mastering on. Else DEAD, bus mastering left off (the next program's ring start turns
+   it on again: cp.c). What RBBM_STATUS read at each step of the last reset is kept for the caller's log (rg/settle.h). */
 uint32_t rg_settle_r500_status[4];
 
-static int radeon_settle_r500(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
+static int radeon_settle_ga(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
 {
+    const int bus_cntl = (flags & RADEON_RV350) != 0;
     radeon_r500_reset_log log;
+    uint32_t bus = 0;
     unsigned i;
-    int idle = radeon_r500_reset(r, 0, DRAIN_US / 1000u, &log);
+    int idle = radeon_ga_reset(r, flags, 0, DRAIN_US / 1000u, &log);
     for (i = 0; i < 4u; i++)
         rg_settle_r500_status[i] = log.status[i];
     if (idle) {
@@ -254,21 +261,27 @@ static int radeon_settle_r500(volatile uint32_t *r, unsigned flags, void (*bus_m
         if (wait_idle(r, 0, radeon_idle_regs, DRAIN_US))
             return RG_SETTLE_RESET;
     }
+    if (bus_cntl) {
+        bus = R(RADEON_BUS_CNTL);
+        R(RADEON_BUS_CNTL) = bus | RADEON_BUS_MASTER_DIS;
+    }
     if (bus_master)
         bus_master(0);
     sys_delay_us(1000u);
-    idle = radeon_r500_reset(r, 500000u, 2u * DRAIN_US / 1000u, &log);
+    idle = radeon_ga_reset(r, flags, 500000u, 2u * DRAIN_US / 1000u, &log);
     for (i = 0; i < 4u; i++)
         rg_settle_r500_status[i] = log.status[i];
     if (!idle)
         return RG_SETTLE_DEAD;
+    if (bus_cntl)
+        R(RADEON_BUS_CNTL) = bus;
     if (bus_master)
         bus_master(1);
     radeon_reset(r, flags);
     return wait_idle(r, 0, radeon_idle_regs, DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
 }
 
-static int radeon_settle(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
+static int radeon_settle_engine(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
 {
     if (radeon_idle_regs(r, 0)) {
         radeon_quiet(r);
@@ -279,13 +292,34 @@ static int radeon_settle(volatile uint32_t *r, unsigned flags, void (*bus_master
         return RG_SETTLE_DRAINED;
     }
     radeon_quiet(r);
-    if (flags & RADEON_R500)
-        return radeon_settle_r500(r, flags, bus_master);
+    if (flags & RADEON_R300)
+        return radeon_settle_ga(r, flags, bus_master);
     radeon_reset(r, flags);
     if (wait_idle(r, 0, radeon_idle_regs, DRAIN_US))
         return RG_SETTLE_RESET;
     radeon_recover(r, flags, bus_master);
     return wait_idle(r, 0, radeon_idle_regs, 2u * DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
+}
+
+/* The engine at rest (above), then the AIC's GART translation off on the chips that use it - the R100 and R200
+   families and the AGP R300s (the RV350s; cp.c's ring over PCI, a GLOS window's always) - as cp.c's own stop leaves
+   it: its page table lies in the program's DOS memory, which DOS frees after the settle (GLOS's gpu_app_ending) and
+   later programs overwrite (t42pro, 2026-12-20: AIC_CNTL 1, AIC_PT_BASE 5000 left by a killed windowed GLQuake, its
+   entries x86 code by then), so any later fetch through it - the next attach's, the next program's before it sets up
+   its own, a later settle's - would read garbage for addresses. Its CP is stopped in every outcome (quieted, or reset
+   with the ring's indices 0), and a DEAD from the GA reset leaves bus mastering off: nothing is fetching through the
+   table. AIC_CNTL is below 1000h (answered whatever the engine does); its other
+   bits, AIC_PT_BASE and the range stay as they are. The PCI Express parts' GART (its table in VRAM, PCIE_TX_GART_CNTL
+   by PCIE_INDEX) is left alone. */
+static int radeon_settle(volatile uint32_t *r, unsigned flags, void (*bus_master)(int on))
+{
+    const int s = radeon_settle_engine(r, flags, bus_master);
+    if (!(flags & RADEON_R300) || (flags & RADEON_RV350)) {
+        const uint32_t aic = R(RADEON_AIC_CNTL);
+        if (aic & RADEON_PCIGART_TRANSLATE_EN)
+            R(RADEON_AIC_CNTL) = aic & ~RADEON_PCIGART_TRANSLATE_EN;
+    }
+    return s;
 }
 
 /* ---- The Rage 128 ------------------------------------------------------------------------------------------------ */

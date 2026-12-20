@@ -1030,6 +1030,20 @@ static void test_aic(void)
     CHECK_EQ(regs[RADEON_MC_AGP_LOCATION / 4], 0x27FF2000u);   /* (as found) */
     CHECK(!(regs[RADEON_AIC_CNTL / 4] & RADEON_PCIGART_TRANSLATE_EN));
 
+    /* the AIC's translation found on (a killed program's, 2026-12-20, before GLOS's settle turned it off): the window's
+       ring sets its own table up, and its close leaves the translation off (cp.c's release: its table is freed) */
+    fresh();
+    pci.pci_id = G.device = 0x4E50, pci.flags = RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350;
+    pci.name = "Radeon Mobility 9600 (M10, RV350)";
+    G.regs_bytes = 0x8000, G.vram = 8u << 20;
+    regs[RADEON_AIC_CNTL / 4] = 1u, regs[RADEON_AIC_PT_BASE / 4] = 0x5000u;
+    CHECK_EQ(d->window_ok(), 1);
+    CHECK_EQ(d->open_glos(&o, &out), 0);
+    CHECK(radeon_cp_running());
+    CHECK(regs[RADEON_AIC_PT_BASE / 4] != 0x5000u);
+    d->close();
+    CHECK_EQ(regs[RADEON_AIC_CNTL / 4], 0);
+
     /* the frame buffer claiming every address (the 7000's BIOS): no ring, never mc_make_room */
     fresh();
     pci.pci_id = G.device = 0x4E50, pci.flags = RADEON_R300 | RADEON_FORCE_VAP | RADEON_RV350;

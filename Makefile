@@ -357,7 +357,7 @@ DJ_SRC_ELCRPROB := tests/sis/elcrprobe.c
 GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
             SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE R5STUCK.EXE \
-            SATTACH.EXE)
+            R3STUCK.EXE SATTACH.EXE)
 .PHONY: glw-check
 glw-check: $(GLW_EXES)
 	@for f in $(GLW_EXES); do n=$$(grep -caP 'GLOS-GLW\x00\x01' $$f); echo "$$f GLOS-GLW x$$n"; \
@@ -447,6 +447,18 @@ build/djgpp/r5stuck/settle_old.o: build/djgpp/r5stuck/settle_old.c
 	$(Q)echo "  DJCC    $< ($(R5STUCK_OLD)'s settle.c)"
 	$(Q)$(DJCC) $(DJ_CFLAGS) -Drg_engine_settle=rg_engine_settle_old -Drg_engine_drain=rg_engine_drain_old -c -o $@ $<
 DJ_SRC_R5STUCK := tests/radeon/r5stuck.c hal/src/rg/settle.c build/djgpp/r5stuck/settle_old.o build/djgpp/libradeon.a
+# R3STUCK (docs/radeon.md, "The R300 and R400 families' reset"): the same for the RV350, RV370, RV380 and RV410 (its
+# status RV3STAT's reads, folded in), with main 37e55dd's settle.c (GLOS main 0016dbb2's: no GA bit for these
+# families) built beside as rg_engine_settle_old (and its rg_settle_r500_status renamed).
+R3STUCK_OLD := 37e55dd
+build/djgpp/r3stuck/settle_old.c:
+	@mkdir -p $(dir $@)
+	$(Q)git show $(R3STUCK_OLD):hal/src/rg/settle.c > $@
+build/djgpp/r3stuck/settle_old.o: build/djgpp/r3stuck/settle_old.c hal/include/radeon/r500reset.h
+	$(Q)echo "  DJCC    $< ($(R3STUCK_OLD)'s settle.c)"
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Drg_engine_settle=rg_engine_settle_old -Drg_engine_drain=rg_engine_drain_old \
+	            -Drg_settle_r500_status=rg_settle_r500_status_old -c -o $@ $<
+DJ_SRC_R3STUCK := tests/radeon/r3stuck.c hal/src/rg/settle.c build/djgpp/r3stuck/settle_old.o build/djgpp/libradeon.a
 # DMIP (which mipmap level the chip takes, by footprint).
 DJ_SRC_DMIP := tests/radeon/dmip.c build/djgpp/libradeon.a
 # DTRI32 (8888 with Z24S8: coverage, Z, blending, the stencil, the alpha test, three texture units).
@@ -591,6 +603,8 @@ build/djgpp/DTRI3.EXE: tests/radeon/dtri3.c build/djgpp/libradeon.a
 build/djgpp/DTRI.EXE: tests/radeon/dtri.c build/djgpp/libradeon.a
 build/djgpp/R5STUCK.EXE: tests/radeon/r5stuck.c hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
                           build/djgpp/r5stuck/settle_old.o build/djgpp/libradeon.a
+build/djgpp/R3STUCK.EXE: tests/radeon/r3stuck.c hal/src/rg/settle.c hal/include/rg/settle.h hal/include/radeon/r500reset.h \
+                          build/djgpp/r3stuck/settle_old.o build/djgpp/libradeon.a
 build/djgpp/DMIP.EXE: tests/radeon/dmip.c build/djgpp/libradeon.a
 build/djgpp/DTRI32.EXE: tests/radeon/dtri32.c build/djgpp/libradeon.a
 build/djgpp/DWC.EXE: tests/radeon/dwc.c build/djgpp/libradeon.a

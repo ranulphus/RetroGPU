@@ -6,7 +6,8 @@
  * with the engine idle is said once (the DGL-WARN line), held (nothing more queued, by the ring or by register writes,
  * no waits), then stopped as at a close with no recovery (radeon_engine_recover never runs, radeon_dead stays 0), at
  * the close, mid-run in room's wait, at a fence, in radeon_cp_abandon, and for any mode not its own; with the engine
- * busy, or with the mode its own (stuck), the recovery as before. */
+ * busy, or with the mode its own (stuck), the recovery as before. And the AIC's GART translation off at a stop,
+ * found on or off (release(): its table is the freed block's). */
 #include "unit.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -144,10 +145,13 @@ int agp_direct_ok(const agp_bridge *b, const uint32_t *phys, int pages, const ch
 
 /* ---- the cases ---------------------------------------------------------------------------------------------- */
 
-/* The card as t42pro's BIOS leaves it, the program's ring started */
+/* The card as t42pro's BIOS leaves it, the program's ring started (AIC_CNTL as aic_found: a dead program's
+   translation left on, case 9) */
+static uint32_t aic_found;
 static void start(void)
 {
     memset(regs, 0, sizeof regs);
+    regs[RADEON_AIC_CNTL / 4] = aic_found;
     regs[RADEON_MC_FB_LOCATION / 4] = 0x1FFF0000u;
     regs[RADEON_MC_AGP_LOCATION / 4] = 0x27FF2000u;
     busy = stuck = 0;
@@ -290,6 +294,8 @@ int unit_main(void)
     CHECK(!radeon_cp_running());
     CHECK_EQ(lost_lines, l0 + 1); CHECK_EQ(busy_lines, 1);
     CHECK_EQ(recovers, 1); CHECK_EQ(radeon_dead, 1); CHECK_EQ(radeon_cp_lost, 0);
+    CHECK_EQ(frees, 0);                         /* (the block kept: DOS frees it at the program's end; the AIC's
+                                                   translation left for GLOS's settle, which runs before: test_vramres) */
 
     /* (7) Its own mode, the ring not fetched: stuck, not lost (no line), the recovery as before */
     start();
@@ -315,6 +321,23 @@ int unit_main(void)
     some_packets(10);
     radeon_cp_stop();
     CHECK_EQ(recovers, 1); CHECK_EQ(lost_lines, l0);
+
+    /* (9) The AIC's translation found on (a killed program's, left so before GLOS's settle turned it off): on for the
+     * ring, off at the stop (release(), as the PCIe GART's: the table is the block's, freed), its other bits as found;
+     * and at a sound ring's stop with it found off, off */
+    aic_found = 0x80000001u;
+    start();
+    CHECK_EQ(regs[RADEON_AIC_CNTL / 4], 0x80000001u);
+    some_packets(10);
+    CHECK_EQ(radeon_cp_idle_wait(1000000u), 0);
+    radeon_cp_stop();
+    CHECK_EQ(frees, 1);
+    CHECK_EQ(regs[RADEON_AIC_CNTL / 4], 0x80000000u);
+    aic_found = 0;
+    start();
+    CHECK(regs[RADEON_AIC_CNTL / 4] & RADEON_PCIGART_TRANSLATE_EN);
+    radeon_cp_stop();
+    CHECK_EQ(regs[RADEON_AIC_CNTL / 4], 0);
 
     if (unit_failures)
         fputs(logbuf, stderr);
