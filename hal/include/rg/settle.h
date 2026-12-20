@@ -36,9 +36,12 @@
  * back as found. */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
-/* The R500 family's last reset in rg_engine_settle (radeon/r500reset.h; RESET or DEAD), for the caller's log line:
+/* The last reset with the geometry assembler's bit in rg_engine_settle (radeon/r500reset.h; RESET or DEAD): the R500
+ * family's, and since branch r300reset the R300 and R400 families' too (the name kept), for the caller's log line:
  * RBBM_STATUS before it, after the units' soft reset, after the command processor's, and at its wait's end (all 0 until
- * one ran). Its DEAD leaves bus mastering off (as the Permedia 2's): no more fetches by an engine stuck mid-stream. */
+ * one ran). Its DEAD leaves bus mastering off (as the Permedia 2's): no more fetches by an engine stuck mid-stream.
+ * Any Radeon whose ring the AIC's GART fetched (the R100 and R200 families, the AGP RV350s) has its translation off
+ * after rg_engine_settle, whatever the result: the page table lies in the program's DOS memory, freed after. */
 extern uint32_t rg_settle_r500_status[4];
 
 /* A Radeon (R100 to R500, 1002:any id the layer knows) or a Rage 128 left to finish what it has queued, bounded as the settle's

@@ -164,6 +164,10 @@ build/host/tests/test_cplost: hal/src/radeon/cp.c hal/include/radeon/radeon.h ha
 UNIT_test_r500reset :=
 build/host/tests/test_r500reset: hal/src/radeon/engine2d.c hal/src/radeon/nocp.c hal/include/radeon/r500reset.h \
                                  hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
+# (test_r300reset includes radeon/r500reset.h's body itself, on its model of t42pro's RV350, the X550's RV370 and the
+# X700's RV410 with the geometry assembler stuck: the R300 and R400 families' reset in Linux's r300_asic_reset order)
+UNIT_test_r300reset :=
+build/host/tests/test_r300reset: hal/include/radeon/r500reset.h hal/include/radeon/radeon.h hal/include/radeon/regs_radeon.h
 # (test_cppacket includes hal/src/radeon/cp.c itself and links engine2d.c, r300tri.c, r500fp.c, tcl.c and r200tcl.c, on
 # its model of a command processor that parses what it is given: whole packets and whole units at the upload ports
 # only, a program frozen at any register access, docs/radeon.md "Whole packets")
