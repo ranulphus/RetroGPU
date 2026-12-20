@@ -2225,6 +2225,29 @@ tries it), the unnamed `BUS_CNTL` bits.
     and `r100_mc_stop` (the display off) around it; every engine clock forced (`SCLK_CNTL`'s FORCE bits 15-31,
     `SCLK_CNTL2`'s TCL/GA/CBA, `SCLK_MORE_CNTL`) and the DRM's `MCLK_CNTL` forcing; or giving the GA vertices to finish
     its primitive (a register-path draw into a clipped-away target) instead of a reset. The X700 and the X550 by review.
+  - **R3STUCK's tries** for them (test code only, `tests/radeon/r3tries.h`; nothing in `settle.c`): `try=LIST` after the
+    tear (and the settle asked, or with `settle=none` the CP turned off and 100 ms, so the state is a kill's), in the
+    order given while the engine is busy, `RBBM_STATUS` after every sub-step (`R3STUCK-TRY` lines):
+    - `gasoft`: `R300_GA_SOFT_RESET` (429Ch; Mesa 20.3.5's `r300_reg.h`, MIT: "Specifies number of cycles to assert
+      reset, and also causes RB3D soft reset to assert") written once by MMIO, `gacycles=HEX` (default ff: the field's
+      width is in no source), only with the FIFO's 64 slots free (84000140, not 8400413f), then 100 ms;
+    - `linux`: `r300_asic_reset` as Linux 6.6 has it: `r100_mc_stop` (the display off, the panel black for about a
+      second), the ring's indices 0, `BUS_CNTL` 44h/42h/40h a millisecond apart and the PCI command's bus master off,
+      VAP | GA alone held 500 ms, the CP's held 500 ms, bus mastering back as found, `r100_mc_resume`; GENMO read at
+      3CCh, the display bases put back as read, no `BUS_CNTL` on PCI Express;
+    - `clocks`: every engine clock forced as Linux's all-on path for the RV350 on (`SCLK_CNTL` bits 15-31 but 24,
+      `SCLK_CNTL2` TCL GA CBA, `SCLK_MORE_CNTL` FORCEON) and the DRM's `MCLK_CNTL` (MCLKA/B, YCLKA/B, MC, AIC), 15 ms,
+      the GA reset held with bus mastering off, the clocks as found, bus mastering back only if idle;
+    - `finish`: register-path triangles of 3 vertices (VF_MAX 2, MIN 0, VTX_SIZE 8, SE_VF_CNTL, 24 floats), every
+      float -16384.0 (off the screen whatever the alignment), each only with 32 FIFO slots free (else 10 ms, then
+      stopped), until idle or `cap=N` vertices (default 1200); `feed`: the floats alone, 8 at a time.
+    One job does the tear, the settle and the tries: GLOS's end settle (the 0016dbb2 kernel's old code) runs only once
+    the program ends and turns 84000140 into 8400413f, so a try on the clean state can't wait for another job.
+    `test_r3tries` (2,551 checks on the model): each try's order and bits, the display, clocks, bus mastering and PLL
+    index as found, the FIFO guards (gasoft skipped with a write held; finish never past the FIFO's room, stopped when it
+    doesn't drain), the caps. Proposed round (one jam and at most one restart each): `tear=torn settle=none
+    try=gasoft`, then `try=linux`, `try=clocks`, `try=finish`; or one jam with `try=gasoft,linux,clocks,finish`
+    (the first that brings it back named, the later ones then not run).
 
 ## Whole packets (athlon64's X1650 Pro at a GLOS session switch, 2026-12-19; branch `w2fix`)
 

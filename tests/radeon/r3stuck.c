@@ -16,8 +16,8 @@
  *     the whole ring. Then (pll=0: not) the engine's clock controls through the PLL's index, put back: SCLK_CNTL (FORCE_CP
  *     16, FORCE_VAP 21, FORCE_VIP 23), SCLK_CNTL2 (FORCE_GA 15) and MCLK_CNTL. No libradeon: its own PCI scan and BAR 2
  *     mapping, no other write, no BIOS call, no mode set.
- *   R3STUCK [tear=torn|vtx|cpoff|pvs|none] [settle=old|new|both|none] [recover=1] [leave=1] [wait=S] [force=1] [agp=1]
- *           [gaclk=1]
+ *   R3STUCK [tear=torn|vtx|cpoff|pvs|none] [settle=old|new|both|none] [try=LIST] [recover=1] [leave=1] [wait=S]
+ *           [force=1] [agp=1] [gaclk=1] [gacycles=HEX] [cap=N]
  *     tear (torn): with the ring running (640x480x32, a 64 KB ring through the AIC's GART as a GLOS window's, or agp=1:
  *       AGP direct with sideband, as DOS-GL full screen on t42pro by default; a first triangle drawn and checked):
  *       torn  - a 3D_DRAW_IMMD_2 for 300 vertices given to the chip with only its first 3.5 vertices (the write index
@@ -39,6 +39,17 @@
  *       engine.
  *     gaclk=1: the new settle with SCLK_CNTL2's FORCE_GA set around it (the GA's clock forced on; the sequence itself
  *       leaves it), put back after.
+ *     try=LIST [gacycles=HEX] [cap=N]: then the recovery tries of tests/radeon/r3tries.h, in the order given (a comma
+ *       list of gasoft, linux, clocks, finish, feed), each only while the engine is still busy, RBBM_STATUS said after
+ *       every sub-step (R3STUCK-TRY lines): gasoft - R300_GA_SOFT_RESET written once with gacycles (default ff), only
+ *       with the FIFO empty; linux - Linux's r300_asic_reset as it is (r100_mc_stop, VAP | GA alone, BUS_CNTL's pulses,
+ *       the CP's, r100_mc_resume); clocks - every engine clock forced as Linux's all-on path and the DRM's MCLK_CNTL,
+ *       then the GA reset held; finish - register-path triangles of off-screen vertices until the GA goes idle, cap
+ *       vertices at most (default 1200); feed - the same floats alone (the torn draw continued). With settle=none the
+ *       CP is first turned off (CP_CSQ_CNTL 0, as the settle's quiet) and 100 ms given, so the tries meet the state a
+ *       kill and a settle leave (84000140 after tear=torn), in the job that tore it: GLOS's own end settle runs only
+ *       after the program has ended (its kernel's old code writes behind a stuck FIFO: 84000140 to 8400413f), so a try
+ *       on the clean state belongs in the tear's job.
  *     recover=1: then DOS-GL's own (radeon_cp_abandon: the ring off, radeon_engine_recover; this tree's, whose R300 and
  *       R400 families' recovery is still the R100's: no GA bit).
  *     leave=1: an engine still stuck at the end is left so, its CP off (as the settle's quiet), for the next program;
@@ -60,7 +71,9 @@
 #include "radeon/radeon.h"
 #include "radeon/regs_radeon.h"
 #include "radeon/regs_r300.h"
+#define RADEON_GA_RESET_BODY                /* (radeon_ga_reset and the PLL's helpers, for r3tries.h's clocks) */
 #include "radeon/r500reset.h"
+#include "r3tries.h"
 #include "rg/settle.h"
 #include "mga/hal.h"
 #include "mga/sys.h"
@@ -442,6 +455,54 @@ static int settle_once(int old, int gaclk)
     return s;
 }
 
+/* ---- The recovery tries (r3tries.h) ---------------------------------------------------------------------------- */
+
+static void try_say(const char *line) { hx_log("%s", line); }
+static uint32_t try_pci_cmd(void) { return mga_pci_read32(radeon.bus, radeon.dev, 0, 0x04); }
+static uint32_t try_pci_bm(int on)
+{
+    const uint32_t was = radeon_pci_bus_master_set(on);
+    hx_log("R3STUCK-BM %s", on ? "on" : "off");
+    return was;
+}
+
+/* Each try in the list, in order, while the engine is busy: 1 when one left it idle */
+static int tries(const char *list, uint32_t gacycles, int cap)
+{
+    const r3_try_ctx c = { (volatile uint32_t *)radeon.mmio, radeon.flags, try_pci_cmd, try_pci_bm, try_say };
+    char name[16];
+    int idle = 0;
+    while (*list && !idle) {
+        size_t n = strcspn(list, ",");
+        const uint32_t t0 = sys_time_us();
+        if (n >= sizeof name)
+            n = sizeof name - 1u;
+        memcpy(name, list, n);
+        name[n] = 0;
+        list += n + (list[n] == ',');
+        if (!strcmp(name, "gasoft"))
+            idle = r3_try_gasoft(&c, gacycles);
+        else if (!strcmp(name, "linux"))
+            idle = r3_try_linux(&c);
+        else if (!strcmp(name, "clocks"))
+            idle = r3_try_clocks(&c);
+        else if (!strcmp(name, "finish"))
+            idle = r3_try_finish(&c, cap, 1);
+        else if (!strcmp(name, "feed"))
+            idle = r3_try_finish(&c, cap, 0);
+        else {
+            hx_log("R3STUCK-TRY %s: no such try", name);
+            continue;
+        }
+        hx_log("R3STUCK-TRY %s done: %s in %lu ms", name, idle ? "IDLE" : "still busy",
+               (unsigned long)((sys_time_us() - t0) / 1000u));
+        status_line(idle ? "after the try (idle)" : "after the try");
+        after_settle();
+        hx_test("try", idle, "%s %s", name, idle ? "brought the engine back" : "left it busy");
+    }
+    return idle;
+}
+
 static void say(const char *fmt, ...)
 {
     char line[512];
@@ -454,8 +515,9 @@ static void say(const char *fmt, ...)
 
 int main(int argc, char **argv)
 {
-    const char *how = "torn", *settle = "new";
-    int i, recover = 0, leave = 0, force = 0, wait_s = 0, agp = 0, gaclk = 0, pitch, torn;
+    const char *how = "torn", *settle = "new", *try_list = NULL;
+    int i, recover = 0, leave = 0, force = 0, wait_s = 0, agp = 0, gaclk = 0, pitch, torn, cap = 1200;
+    uint32_t gacycles = R3T_GA_SOFT_CYCLES;
     radeon_mode m;
     hx_init(1, argv, "r3stuck");
     if (argc > 1 && !strcmp(argv[1], "status")) {
@@ -483,6 +545,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "agp=1")) agp = 1;
         else if (!strcmp(argv[i], "gaclk=1")) gaclk = 1;
         else if (!strncmp(argv[i], "wait=", 5)) wait_s = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "try=", 4)) try_list = argv[i] + 4;
+        else if (!strncmp(argv[i], "gacycles=", 9)) gacycles = (uint32_t)strtoul(argv[i] + 9, NULL, 16);
+        else if (!strncmp(argv[i], "cap=", 4)) cap = atoi(argv[i] + 4);
     if (agp) {
         radeon_cp_agp_want = RADEON_AGP_DIRECT;             /* (DOS-GL's default on t42pro: direct, sideband) */
         radeon_cp_agp_sba = 1;
@@ -524,6 +589,14 @@ int main(int argc, char **argv)
         (void)settle_once(1, 0);
     if (!strcmp(settle, "new") || !strcmp(settle, "both"))
         (void)settle_once(0, gaclk);
+    if (try_list && !idle_of(rbbm())) {
+        if (!strcmp(settle, "none")) {          /* (the CP off as a settle's quiet leaves it, then 100 ms) */
+            *(volatile uint32_t *)(radeon.mmio + RADEON_CP_CSQ_CNTL) = RADEON_CSQ_PRIDIS_INDDIS;
+            sys_delay_us(100000u);
+            status_line("the CP off, 100 ms after");
+        }
+        (void)tries(try_list, gacycles, cap);
+    }
     if (recover && !idle_of(rbbm())) {
         int r;
         if (!radeon_cp_running())
