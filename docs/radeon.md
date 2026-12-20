@@ -2248,6 +2248,32 @@ tries it), the unnamed `BUS_CNTL` bits.
     doesn't drain), the caps. Proposed round (one jam and at most one restart each): `tear=torn settle=none
     try=gasoft`, then `try=linux`, `try=clocks`, `try=finish`; or one jam with `try=gasoft,linux,clocks,finish`
     (the first that brings it back named, the later ones then not run).
+  - **The tries on t42pro** (2026-12-20 12:09-12:19, the owner's OK; R3STUCK 391d24e, `run.py --direct`, GLOS
+    0016dbb2; four `glos reboot`s, each from the second on after GLOS's "up two minutes" so that its loader never fell
+    back to GLOSK.PRV - two starts short of two minutes in a row and it would have; logs
+    `~/bench-archive/t42pro/r300reset-tries-20261220/`). Each job: a status (00000140, PCI 0307), the healthy triangle,
+    `tear=torn` (84110140: CP_CMDSTRM, VAP, GA), `settle=none`'s CP off: **still 84110140 after 100 ms** (the CSQ write
+    alone leaves the CP inside the packet; the settle's quiet and reset reach 84000140), then the try. **None brought it
+    back**:
+    - `gasoft` (GA_SOFT_RESET = ff, the FIFO empty): 84110140 before, after the write, after 100 ms; the write taken
+      (64 slots free after).
+    - `linux`: mc_stop 84110140, bm_disable 84110140, VAP | GA held **84010140** (the VAP's busy cleared), the CP's
+      held **84000140** (the command stream cleared), mc_resume 84000140; the panel blanked and came back; bus
+      mastering, `BUS_CNTL` and the display as found.
+    - `clocks`: SCLK_CNTL 00a17ffa (the ring's CP/VIP/VAP forced already), SCLK_CNTL2 2da81ce3, SCLK_MORE_CNTL
+      00010607, MCLK_CNTL 001f1212 as found, all forced: 84110140; the GA reset held: units 84010140, CP 84000140, end
+      84000140; clocks back 84000140; bus mastering left off (PCI 0303, `BUS_CNTL` 5133a2e0).
+    - `feed` then `finish` (one jam): feed's off-screen floats were taken for 302 vertices (about the torn draw's
+      missing 296.5) while the FIFO drained, then it stopped draining (31 slots free: **8411611f**, CFRQ_IN_RTBUF,
+      CF_PIPE, CP_CMDSTRM, VAP, GA); finish then found no room and gave nothing.
+    - After the last reboot: 00000140, PCI 0307, `AIC_CNTL` 0, SCLK_CNTL 7ffa, SCLK_CNTL2 2da81ce3; an idle settle, a
+      check triangle by a fresh ring, mode 3, GLOS's end settle 0.
+    So on the RV350 neither a reset (the RBBM's GA bit with Linux's or this sequence, the GA's own soft-reset register,
+    every clock forced) nor vertices by MMIO clear a draw torn inside the CP: prevention (whole packets, nothing
+    stopping the CP mid-packet: GLOS's settle under a live claimant) stays the way. Untried: completing the torn packet
+    through the ring itself (type-2 no-ops written after the write index - -0.0 floats inside the packet, no-ops after
+    it - the CP turned back on and the write index moved half a ring on), before any CP reset, while the ring's memory
+    is still the program's.
 
 ## Whole packets (athlon64's X1650 Pro at a GLOS session switch, 2026-12-19; branch `w2fix`)
 
