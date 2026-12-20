@@ -35,6 +35,14 @@
  * if the register window reads ffff (GLOS's guard turned it off: nothing to wait for); the drawing hooks' are the
  * layer's (queue.c: the clock and the reads together, and in GLOS's kernel a cap on the reads alone).
  *
+ * A stuck engine (radeon_attach.c's rule since 2026-12-20, after athlon64's X1650 Pro hung at GLOS's detach of a
+ * device whose engine a killed program left busy): the layer already writes a command only into an engine read idle
+ * (queue.c, before each command: 500 ms, then sis_dead and nothing written); a drawing hook given an engine the device
+ * gave nothing since its last sync (someone else's work, or stuck) reads it idle first itself within GUARD_US (the
+ * layer's look twice, a few reads, when it is), and the sync and the detach only read. Not idle: nothing written, the layer stopped (sis_dead,
+ * its sis_dead_why the hook's), each such call counted (rg_sis_attach_stuck), the sync -1, until the next attach. The
+ * cursor's and the window's registers are the sequencer's, not the engine's.
+ *
  * A file of its own that nothing DOS-GL or Glide builds links (their SiS device is sis.c), FPU-free: `make kmod-sis`
  * builds it with the layer's chip.c, queue.c, engine2d.c, cursor.c and recover.c (not tri.c and tex.c: the 3D, FPU
  * code) with GLOS's kernel flags into one relocatable object, GLOS's module's. */
@@ -49,6 +57,7 @@
 #define COORD_MAX   4096                /* the width (bytes) and height registers' 12 bits; the layer's clip */
 #define IDLE_US     100000u             /* the engine idle at the attach within this, or no attach */
 #define SYNC_US     500000u
+#define GUARD_US    100000u             /* a hook's wait for an engine it gave nothing since its sync (stuck after) */
 #define SURF_END    RG_SIS_SURFACE_END
 
 /* 24 bits (packed): offered (docs/sis.md, "The attach": the BIOS's 24-bit modes, and SISTWOD 24 and SATTACH 24
@@ -69,7 +78,9 @@ static struct {
     int cursor_shown;
     uint8_t sr0b, sr27;                 /* as found at the attach */
     int regs_set;                       /* SR0B's window bits or SR27's engine bits turned on (or SR27's queue off) */
+    int work;                           /* commands given since the last sync read the engine idle */
     uint32_t skipped, refused;          /* drawing calls skipped, targets refused (rg_sis_attach_skips) */
+    uint32_t stuck;                     /* hook calls refused, the engine stuck (rg_sis_attach_stuck) */
 } at;
 static const char *why = "never attached";
 
@@ -93,6 +104,8 @@ void rg_sis_attach_skips(uint32_t *calls, uint32_t *targets)
     if (targets)
         *targets = at.refused;
 }
+
+uint32_t rg_sis_attach_stuck(void) { return at.stuck; }
 
 static uint32_t bytes_of(uint32_t bpp)
 {
@@ -191,6 +204,34 @@ static int idle_within(uint32_t us)
     }
 }
 
+/* The engine stuck at a hook: the layer stopped (sis_dead, why: the hook's; nothing more written to the engine), the
+   call counted. 0. */
+static int stuck(const char *where)
+{
+    if (!sis_dead) {
+        sis_dead = 1;
+        sis_dead_why = where;
+        sis_dead_status = sis_rd16(SIS_2D_CMD);
+        sis_dead_dst = sis_rd32(SIS_2D_DST);
+    }
+    at.stuck++;
+    return 0;
+}
+
+/* Before a drawing hook's first command: with the device's own commands going, the layer's wait before each command
+   (nothing more read here); else the engine read idle within GUARD_US; 1. Else nothing written: 0, stuck (above). */
+static int engine_ok(const char *where)
+{
+    if (sis_dead) {
+        at.stuck++;
+        return 0;
+    }
+    if (!at.work && !idle_within(GUARD_US))
+        return stuck(where);
+    at.work = 1;
+    return 1;
+}
+
 /* ---- The device's hooks ------------------------------------------------------------------------------------------ */
 
 /* A rectangle of a surface at card offset off, pitch bytes a row, of the target's depth, inside the surfaces' area;
@@ -241,7 +282,8 @@ static void a_fill(int x, int y, int w, int h, uint32_t pixel)
         at.skipped++;
         return;
     }
-    sis_fill(x, y, w, h, pixel);
+    if (engine_ok("the attach's fill"))
+        sis_fill(x, y, w, h, pixel);
 }
 
 static void a_copy(int sx, int sy, int dx, int dy, int w, int h)
@@ -252,7 +294,8 @@ static void a_copy(int sx, int sy, int dx, int dy, int w, int h)
         at.skipped++;
         return;
     }
-    sis_copy(sx, sy, dx, dy, w, h);
+    if (engine_ok("the attach's copy"))
+        sis_copy(sx, sy, dx, dy, w, h);
 }
 
 /* A copy from another surface of the target's pitch whose pixels may overlap the target's (two surfaces of one
@@ -313,6 +356,8 @@ static void a_copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, i
         at.skipped++;
         return;
     }
+    if (!engine_ok("the attach's copy_from"))
+        return;
     if (src->pitch_bytes == at.tpitch && (r = copy_overlapping(off, sx, sy, dx, dy, w, h)) != 0) {
         if (r < 0)
             at.skipped++;
@@ -327,7 +372,8 @@ static void a_image(int x, int y, int w, int h, const void *px, int stride)
         at.skipped++;
         return;
     }
-    sis_image(x, y, w, h, px, stride);
+    if (engine_ok("the attach's image"))
+        sis_image(x, y, w, h, px, stride);
 }
 
 static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
@@ -336,7 +382,8 @@ static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, 
         at.skipped++;
         return;
     }
-    sis_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? SIS_MONO_TRANSPARENT : 0u);
+    if (engine_ok("the attach's mono"))
+        sis_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? SIS_MONO_TRANSPARENT : 0u);
 }
 
 /* The cursor: the layer's (cursor.c), 64 x 64 at 2 bits a pixel, its image at SIS_CURSOR_OFF in the layer's own area
@@ -396,19 +443,21 @@ static int a_surface(int which, rg_surface *s)
 
 static int a_idle(void) { return !sis.mmio || sis_idle(); }
 
-/* Everything drawn: 0, or -1 (the engine stopped: the layer writes no more, sis_dead) */
+/* Everything drawn: 0, or -1 (the engine stopped: the layer writes no more, sis_dead). Reads only: within SYNC_US
+   with the device's commands going, else GUARD_US. */
 static int a_sync(void)
 {
     if (!at.on)
         return 0;
-    if (sis_dead)
+    if (sis_dead) {
+        at.stuck++;
         return -1;
-    if (idle_within(SYNC_US))
+    }
+    if (idle_within(at.work ? SYNC_US : GUARD_US)) {
+        at.work = 0;
         return 0;
-    sis_dead = 1;
-    sis_dead_why = "the attach's sync";
-    sis_dead_status = sis_rd16(SIS_2D_CMD);
-    sis_dead_dst = sis_rd32(SIS_2D_DST);
+    }
+    stuck("the attach's sync");
     return -1;
 }
 
@@ -506,7 +555,8 @@ const struct rg_device *rg_sis_attach(const rg_attach *a)
     uint8_t lock, sr39;
     int r;
     rg_sis_detach();
-    at.skipped = at.refused = 0;
+    at.skipped = at.refused = at.stuck = 0;
+    at.work = 0;
     at.regs_set = at.cursor_shown = 0;
     if (!a || a->size < sizeof *a)
         return refuse("no screen, or an older rg_attach", 0);
@@ -595,8 +645,8 @@ void rg_sis_detach(void)
 {
     if (!at.on)
         return;
-    if (!sis_dead)
-        (void)idle_within(SYNC_US);             /* (everything drawn; a stuck engine is the settle's) */
+    if (!sis_dead && !idle_within(at.work ? SYNC_US : GUARD_US))   /* (everything drawn, by reads; a stuck */
+        stuck("the attach's detach");                               /* engine is the settle's) */
     regs_back();
     undo();
     why = "detached";

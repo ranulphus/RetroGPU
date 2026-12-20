@@ -9,7 +9,8 @@
  *   - the drawing through the hooks alone at 8, 15, 16 and 24 bits, the screen at the memory's start and 192 KB in,
  *     against sw2d.c, with a window inside the screen at its pitch (copies between the two overlapping both ways);
  *   - targets the engine can't address skipped and counted, nothing drawn;
- *   - the cursor's image in the layer's area and its registers, hidden by the detach. */
+ *   - the cursor's image in the layer's area and its registers, hidden by the detach;
+ *   - a stuck engine (2026-12-20): no hook, sync or detach writing an engine register, each call counted. */
 #include "sismodel.h"
 #include "sw2d.h"
 #include "rg/device.h"
@@ -473,6 +474,79 @@ static void depth(int b, uint32_t at_off, int tq_on)
     CHECK(sr[0x05] == 0x21 && sr[0x0B] == 0x04 && sr[0x27] == (tq_on ? 0xC2 : 0x02) && !(sr[0x06] & 0x40));
 }
 
+/* (2026-12-20) A stuck engine: 82AB D6 busy for good after the device's last sync, as a killed program can leave it.
+   The sync, the drawing hooks and the detach: no engine register written, each call counted (rg_sis_attach_stuck),
+   the sync -1, sis_dead set naming the hook, the wait bounded; the cursor's sequencer registers still written, the
+   detach's put back; the next attach afresh. The device's own commands going on an engine stuck after them: the
+   layer's wait before the next command refuses it, nothing written, the calls after it counted. */
+static void stuck_engine(void)
+{
+    static uint8_t snap[sizeof regs], px[16 * 16 * 2];
+    rg_attach a;
+    rg_surface r;
+    uint32_t t0;
+    card_fresh();
+    maps = unmaps = pci_writes = 0;
+    bits_px = 16, bb = 2, base = 0;
+    place(&scr, 0, SW, SH, SW);
+    memset(vram, 0, VRAM_BYTES);
+    memset(bits, 0xA5, 64);
+    a = screen_at(0, (uint32_t)scr.pitch_b, SW, SH, 16);
+    a.vram_bytes = 4u << 20;
+    dev = rg_sis_attach(&a);
+    CHECK(dev != NULL);
+    if (!dev)
+        return;
+    r = rg_of(&scr);
+    dev->target(&r);
+    dev->fill(0, 0, 10, 10, 0x1234u);
+    CHECK_EQ(dev->sync(), 0);
+    CHECK_EQ(rg_sis_attach_stuck(), 0u);
+
+    busy_reads = 1 << 30;
+    memcpy(snap, regs, sizeof regs);
+    t0 = now_us;
+    CHECK_EQ(dev->sync(), -1);
+    CHECK(now_us - t0 <= 100000u + 1000u);       /* (the attach's GUARD_US at most) */
+    CHECK(sis_dead && !strcmp(sis_dead_why, "the attach's sync"));
+    dev->target(&r);
+    dev->fill(0, 0, 10, 10, 0x4321u);
+    dev->copy(0, 0, 20, 20, 10, 10);
+    dev->copy_from(&r, 0, 0, 40, 40, 10, 10);
+    dev->image(100, 100, 16, 16, px, 32);
+    dev->mono(0, 50, 16, 16, bits, 2, 0xFFFFu, 0u, 0);
+    CHECK_EQ(dev->sync(), -1);
+    CHECK(!memcmp(snap, regs, sizeof regs));
+    CHECK_EQ(rg_sis_attach_stuck(), 7u);
+    dev->cursor_move(10, 20);                   /* (the sequencer's registers: not the engine's) */
+    CHECK(sr[0x1D] == 20 && sr[0x05] == 0x21);
+    rg_sis_detach();
+    CHECK(!memcmp(snap, regs, sizeof regs));
+    CHECK(sr_as_found() && maps == unmaps && pci_writes == 0);
+    busy_reads = 0;
+
+    /* The next attach afresh, then its own commands going on an engine stuck after them */
+    card_fresh();
+    dev = rg_sis_attach(&a);
+    CHECK(dev != NULL);
+    if (!dev)
+        return;
+    CHECK(!sis_dead && rg_sis_attach_stuck() == 0u);
+    dev->target(&r);
+    dev->fill(0, 0, 10, 10, 0x1111u);
+    busy_reads = 1 << 30;
+    memcpy(snap, regs, sizeof regs);
+    dev->fill(0, 0, 10, 10, 0x2222u);
+    CHECK(sis_dead && !strcmp(sis_dead_why, "before a command"));
+    dev->copy(0, 0, 20, 20, 10, 10);
+    CHECK_EQ(rg_sis_attach_stuck(), 1u);
+    CHECK_EQ(dev->sync(), -1);
+    rg_sis_detach();
+    CHECK(!memcmp(snap, regs, sizeof regs));
+    CHECK(sr_as_found() && maps == unmaps && pci_writes == 0);
+    busy_reads = 0;
+}
+
 int unit_main(void)
 {
     vram = calloc(1, VRAM_BYTES);
@@ -485,6 +559,7 @@ int unit_main(void)
     depth(15, 0x30000u, 0);
     depth(16, 0, 1);                            /* (the Turbo Queue on as found: off while attached, back after) */
     depth(24, 0x30000u, 0);
+    stuck_engine();
     free(vram);
     free(shadow);
     return 0;

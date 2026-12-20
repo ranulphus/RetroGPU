@@ -19,6 +19,16 @@
  * hooks off until the next good one, the calls counted (rg_3dlabs_attach_skips); a caller that keeps to the rule
  * (rg_3dlabs_pitch_ok; every surface inside the screen, as GLOS's rgdesk.c gives them, does) has none.
  *
+ * A stuck engine (radeon_attach.c's rule since 2026-12-20, after athlon64's X1650 Pro hung at GLOS's detach of a
+ * device whose engine a killed program left busy): no hook and no detach writes a graphics register (the input FIFO's)
+ * until region 0 has said, by reads alone, bounded by the clock and by a count of reads, that the engine takes them:
+ * idle (no input DMA counted, the FIFO empty, the graphics processor not active: the settle's look) within GUARD_US
+ * when the device gave it nothing since its last Sync (someone else's work, or stuck), or, with the device's own work
+ * still going, room in the FIFO for a hook's first writes (one read; the layer's pm2_fifo_wait bounds the rest). Not
+ * so: the hook writes nothing and the layer writes the engine no more (pm2_dead), said once through pm2_trace where
+ * one is set, each such call counted (rg_3dlabs_attach_stuck), the sync -1, until the next attach. The sync's own
+ * Sync (two FIFO writes) goes only to an engine read idle. The RAMDAC's registers (the cursor's) aren't the FIFO's.
+ *
  * A file of its own that nothing DOS-GL or Glide builds links (their Permedia 2 device is 3dlabs.c), FPU-free: `make
  * kmod-3dlabs` builds it with the layer's chip.c, wait.c, fifo.c, dma.c, width.c, engine2d.c and cursor.c (not mode.c,
  * mclk.c, tri.c or tex.c) with GLOS's kernel flags into one relocatable object, GLOS's module's. */
@@ -33,6 +43,8 @@
 #define MAX_COORD       2048            /* the rectangle's 12-bit fields; the layer clips to 2047 */
 #define IDLE_US         100000u         /* the engine idle at the attach within this, or no attach */
 #define SYNC_US         500000u
+#define GUARD_US        100000u         /* a hook's wait for an engine it gave nothing since its Sync (stuck after) */
+#define ROOM_OP         16u             /* FIFO entries a drawing hook's first writes want (a fill's 7, a target's 3) */
 #define AP_NOT_STANDARD 0x3FBu          /* ApertureOne/Two: byte control, packed 16-bit, SVGA and ROM access (TI HRM
                                            3.2.11-12; bit 2 reserved) */
 #define GP_ACTIVE       0x80000000u     /* FIFODiscon bit 31 */
@@ -44,7 +56,9 @@ static struct {
     rg_surface screen;                  /* (offset 0: the screen) */
     int target_ok, target_bpp;          /* the last target the engine's (its depth as the engine draws it) */
     int cursor_shown;
+    int work;                           /* graphics registers written since the last Sync came back */
     uint32_t skipped, refused;          /* drawing calls skipped, targets refused (rg_3dlabs_attach_skips) */
+    uint32_t stuck;                     /* hook calls refused, the engine stuck (rg_3dlabs_attach_stuck) */
 } att;
 static const char *why = "never attached";
 
@@ -69,6 +83,8 @@ void rg_3dlabs_attach_skips(uint32_t *calls, uint32_t *targets)
     if (targets)
         *targets = att.refused;
 }
+
+uint32_t rg_3dlabs_attach_stuck(void) { return att.stuck; }
 
 static uint32_t engine_bpp(uint32_t bpp) { return bpp == 15 ? 16u : bpp; }
 
@@ -126,6 +142,67 @@ static int idle_regs(const volatile uint32_t *r)
            && !(r[PM2_R0_FIFO_DISCON >> 2] & GP_ACTIVE);
 }
 
+/* The engine takes writes: idle; or, own (the device's work still going), room for a hook's first writes (one read) */
+static int ready_regs(const volatile uint32_t *r, int own)
+{
+    return (own && r[PM2_R0_IN_FIFO_SPACE >> 2] >= ROOM_OP) || idle_regs(r);
+}
+
+/* The engine ready (above) within us microseconds, and within twice as many looks: GLOS's clock is the timer's ticks,
+   which stand still with interrupts off, and the layer's waits (pm2_wait_over) end only once the clock says so; the
+   clock read only once the first look found it busy. 1, or 0. */
+static int ready_within(uint32_t us, int own)
+{
+    const volatile uint32_t *r = pm2.r0;
+    uint32_t t0, n = 0;
+    if (ready_regs(r, own))
+        return 1;
+    t0 = sys_time_us();
+    while (!ready_regs(r, own))
+        if (sys_time_us() - t0 >= us || ++n >= 2u * us)
+            return 0;
+    return 1;
+}
+
+/* The engine stuck at a hook: no more writes to it (pm2_dead: the layer's waits fail at once, nothing written), said
+   once, the call counted. 0. */
+static int stuck(const char *step)
+{
+    if (!pm2_dead && pm2_trace)
+        pm2_trace(step, pm2.r0[PM2_R0_IN_FIFO_SPACE >> 2], pm2.r0[PM2_R0_FIFO_DISCON >> 2]);
+    pm2_dead = 1;
+    att.stuck++;
+    return 0;
+}
+
+/* Before a hook's first graphics register write: the engine takes writes (one read while the device's work is
+   going); 1. Else nothing written: 0, the engine stuck (above). */
+static int engine_ok(const char *step)
+{
+    if (pm2_dead || !pm2.r0) {
+        att.stuck++;
+        return 0;
+    }
+    if (!ready_within(GUARD_US, att.work))
+        return stuck(step);
+    att.work = 1;
+    return 1;
+}
+
+/* A drawing call: the target the engine's and the engine taking writes, 1; else 0, counted (no target: the rule's
+   skip, or the engine's when it was stopped at the target) */
+static int draw_ok(const char *step)
+{
+    if (!att.target_ok) {
+        if (pm2_dead)
+            att.stuck++;
+        else
+            att.skipped++;
+        return 0;
+    }
+    return engine_ok(step);
+}
+
 /* ---- The device's hooks ------------------------------------------------------------------------------------------ */
 
 /* The surface the engine's target if it can address it (the rule above, and inside the card's memory); else the
@@ -144,8 +221,8 @@ static void a_target(const rg_surface *s)
         att.refused++;
         return;
     }
-    if (pm2_set_target(off, s->pitch_bytes, b) < 0)     /* (the engine stopped: its FIFO wait ran out) */
-        return;
+    if (!engine_ok("attach-stuck-target") || pm2_set_target(off, s->pitch_bytes, b) < 0)
+        return;                                         /* (the engine stopped: stuck, or its FIFO wait ran out) */
     pm2_set_clip(0, 0, s->width, s->height);
     att.target_ok = 1, att.target_bpp = b;
 }
@@ -158,47 +235,38 @@ static void a_clip(int x0, int y0, int x1, int y1)
 
 static void a_fill(int x, int y, int w, int h, uint32_t pixel)
 {
-    if (!att.target_ok) {
-        att.skipped++;
-        return;
-    }
-    pm2_fill(x, y, w, h, pixel);
+    if (draw_ok("attach-stuck-fill"))
+        pm2_fill(x, y, w, h, pixel);
 }
 
 static void a_copy(int sx, int sy, int dx, int dy, int w, int h)
 {
-    if (!att.target_ok) {
-        att.skipped++;
-        return;
-    }
-    pm2_copy(sx, sy, dx, dy, w, h);
+    if (draw_ok("attach-stuck-copy"))
+        pm2_copy(sx, sy, dx, dy, w, h);
 }
 
 /* (the source any pitch of whole pixels: another width goes a row at a time; its depth the target's) */
 static void a_copy_from(const rg_surface *src, int sx, int sy, int dx, int dy, int w, int h)
 {
     const uint32_t off = att.base + src->off;
-    if (!att.target_ok || (int)engine_bpp((uint32_t)src->bpp) != att.target_bpp || off >= pm2.vram_bytes
-        || pm2_copy_from(off, src->pitch_bytes, sx, sy, dx, dy, w, h) < 0)
+    if (att.target_ok && ((int)engine_bpp((uint32_t)src->bpp) != att.target_bpp || off >= pm2.vram_bytes)) {
+        att.skipped++;
+        return;
+    }
+    if (draw_ok("attach-stuck-copy_from") && pm2_copy_from(off, src->pitch_bytes, sx, sy, dx, dy, w, h) < 0)
         att.skipped++;
 }
 
 static void a_image(int x, int y, int w, int h, const void *px, int stride)
 {
-    if (!att.target_ok) {
-        att.skipped++;
-        return;
-    }
-    pm2_image(x, y, w, h, px, stride);
+    if (draw_ok("attach-stuck-image"))
+        pm2_image(x, y, w, h, px, stride);
 }
 
 static void a_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
 {
-    if (!att.target_ok) {
-        att.skipped++;
-        return;
-    }
-    pm2_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? PM2_MONO_TRANSPARENT : 0u);
+    if (draw_ok("attach-stuck-mono"))
+        pm2_mono(x, y, w, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? PM2_MONO_TRANSPARENT : 0u);
 }
 
 /* The cursor: the RAMDAC's own (cursor.c, PM2CURS's), its image in the RAMDAC, not at off */
@@ -240,7 +308,26 @@ static int a_surface(int which, rg_surface *s)
 }
 
 static int a_idle(void) { return !pm2.r0 || pm2_idle(); }
-static int a_sync(void) { return pm2_sync(SYNC_US); }
+
+/* Everything drawn: 0; -1 the engine stuck (nothing written: read idle first, within SYNC_US with the device's work
+   still going, else GUARD_US; only then the layer's Sync), or not attached */
+static int a_sync(void)
+{
+    if (!att.on || !pm2.r0)
+        return -1;
+    if (pm2_dead) {
+        att.stuck++;
+        return -1;
+    }
+    if (!ready_within(att.work ? SYNC_US : GUARD_US, 0)) {
+        stuck("attach-stuck-sync");
+        return -1;
+    }
+    if (pm2_sync(SYNC_US) < 0)
+        return -1;
+    att.work = 0;
+    return 0;
+}
 
 static void a_caps(rg_caps *c)
 {
@@ -307,7 +394,8 @@ const struct rg_device *rg_3dlabs_attach(const rg_attach *a)
     int r;
     pm2_chip c;
     rg_3dlabs_detach();
-    att.skipped = att.refused = 0;
+    att.skipped = att.refused = att.stuck = 0;
+    att.work = 0;
     if (!a || a->size < sizeof *a) {
         why = "no screen, or an older rg_attach";
         return 0;
@@ -410,7 +498,13 @@ void rg_3dlabs_detach(void)
 {
     if (!att.on)
         return;
-    (void)pm2_sync(SYNC_US);                    /* (the engine idle: everything drawn) */
+    if (!pm2_dead) {                            /* (the engine idle: everything drawn; a Sync only to an engine read
+                                                   idle: else stuck, the settle's, nothing written) */
+        if (ready_within(att.work ? SYNC_US : GUARD_US, 0))
+            (void)pm2_sync(SYNC_US);
+        else
+            stuck("attach-stuck-detach");
+    }
     if (att.cursor_shown)
         pm2_cursor_show(0);
     undo();

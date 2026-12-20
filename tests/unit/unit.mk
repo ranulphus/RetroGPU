@@ -73,6 +73,11 @@ UNIT_test_tribuf := hal/src/rg/tribuf.c
 UNIT_test_sis6326 := hal/src/sis/engine2d.c hal/src/sis/queue.c hal/src/sis/cursor.c tests/hal/sw2d.c
 UNIT_CFLAGS_test_sis6326 := -DSIS6326_MODEL -Itests/hal
 build/host/tests/test_sis6326: tests/unit/sismodel.h
+# (test_s3_attach: GLOS's s3 module's attach with the layer's engine2d.c against a stuck engine, on a model of the
+# card's PCI configuration, CRTC registers and new MMIO)
+UNIT_test_s3_attach := hal/src/rg/s3_attach.c hal/src/s3/engine2d.c
+build/host/tests/test_s3_attach: hal/include/rg/s3_dev.h hal/include/rg/device.h hal/include/s3/virge.h \
+                                 hal/include/s3/regs_virge.h
 # (test_sis_attach: GLOS's sis module's attach with the layer's engine2d.c, queue.c, cursor.c and recover.c on the same
 # model (sismodel.h), a model of the card's PCI configuration, sequencer and graphics controller, against sw2d.c)
 UNIT_test_sis_attach := hal/src/rg/sis_attach.c hal/src/sis/engine2d.c hal/src/sis/queue.c hal/src/sis/cursor.c \

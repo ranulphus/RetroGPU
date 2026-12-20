@@ -60,4 +60,13 @@ int rg_radeon_glwin_renew(void);
  * there, a framebuffer object's drawing, is undefined from it), then 0 until the next; 0 outside a window. */
 int rg_radeon_glwin_blocks_lost(void);
 
+/* (2026-12-20) The hook calls the device refused since the attach because the engine was stuck: it didn't take writes
+ * within the hook's bounded wait, by RBBM_STATUS's reads alone (idle - its FIFO empty, not active - within 100 ms when
+ * the device gave it nothing since its sync, within 500 ms at a sync after its own work; with its own work going, room
+ * in the FIFO for the call's first writes), or the layer had stopped writing it (radeon_dead). Nothing was written to
+ * the engine by any of them. From the first, the layer writes the engine no more until the next attach: drawing calls
+ * draw nothing, the sync returns -1, the detach writes only the cursor's display register; the cursor's hooks work
+ * on. 0 on a healthy engine. Kept after the detach until the next attach. */
+uint32_t rg_radeon_attach_stuck(void);
+
 #endif

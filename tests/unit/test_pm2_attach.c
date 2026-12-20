@@ -5,8 +5,9 @@
  * pitch rule (TI's table), every refusal and that each leaves nothing mapped, the drawing through the device's hooks
  * alone at 8, 15, 16, 24 and 32 bits with the screen at the memory's start and 192 KB in, through BAR2 and BAR1,
  * against tests/hal/sw2d.c (surfaces' offsets counted from the screen), a target the engine can't address (skipped,
- * counted, nothing drawn), the cursor's hooks, and the detach (the mapping gone, the cursor hidden, safe twice). Whether
- * the chip does what the model says is PATTACH's to say, on bench E. */
+ * counted, nothing drawn), the cursor's hooks, and the detach (the mapping gone, the cursor hidden, safe twice); and a
+ * stuck engine (2026-12-20): no hook, sync or detach writing the FIFO, the waits bounded with the clock standing still
+ * too. Whether the chip does what the model says is PATTACH's to say, on bench E. */
 #include "unit.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -78,7 +79,8 @@ void sys_unmap_phys(volatile void *p, uint32_t size)
         unmaps++;
 }
 static uint32_t now_us;
-uint32_t sys_time_us(void) { return now_us += 7; }
+static int clock_still;                         /* (GLOS's ticks with interrupts off: the clock standing still) */
+uint32_t sys_time_us(void) { return clock_still ? now_us : (now_us += 7); }
 void sys_delay_us(uint32_t us) { now_us += us; }
 void *sys_alloc(uint32_t bytes) { return calloc(1, bytes); }
 void sys_free(void *p) { free(p); }
@@ -362,6 +364,113 @@ static void depth(int b, uint32_t base, uint32_t aperture)
     CHECK_EQ(pci_writes, 0);
 }
 
+/* (2026-12-20) A stuck engine: the graphics processor active for good (FIFODiscon bit 31) after the device's last Sync,
+   as a killed program can leave it. The sync, the target, every drawing hook and the detach: nothing written to the
+   FIFO and no Sync sent, each call counted (rg_3dlabs_attach_stuck), the sync -1, pm2_dead set, the wait GUARD_US when
+   the device had nothing going; the cursor's RAMDAC still written; the next attach afresh. The device's own work going
+   into a FIFO with no room that never drains: refused after the wait. The clock standing still: the waits end by
+   their reads. */
+static void stuck_engine(void)
+{
+    const rg_device *d;
+    rg_attach a;
+    rg_surface s;
+    unsigned long w0;
+    uint32_t t0;
+    int y0;
+    static uint8_t bits[2 * 16], px[16 * 16 * 2];
+    bits_px = bpp = 16, bpp_b = 2;
+    memset(vram, 0, VRAM), memset(&g, 0, sizeof g);
+    card_reset();
+    a = screen_at(BAR2, 0, 1280, 640, 480, 16);
+    d = rg_3dlabs_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    CHECK_EQ(d->surface(RG_SURF_FRONT, &s), 0);
+    d->target(&s);
+    d->fill(0, 0, 10, 10, 0x1234u);
+    CHECK_EQ(d->sync(), 0);
+    CHECK_EQ(rg_3dlabs_attach_stuck(), 0u);
+
+    r0mem[PM2_R0_FIFO_DISCON >> 2] |= 0x80000000u;
+    w0 = pm2model_gwrites, y0 = syncs, t0 = now_us;
+    CHECK_EQ(d->sync(), -1);
+    CHECK(now_us - t0 >= GUARD_US && now_us - t0 < GUARD_US + 1000u);
+    CHECK_EQ(pm2_dead, 1);
+    d->target(&s);
+    d->fill(0, 0, 10, 10, 0x4321u);
+    d->copy(0, 0, 20, 20, 10, 10);
+    d->copy_from(&s, 0, 0, 40, 40, 10, 10);
+    d->image(100, 100, 16, 16, px, 32);
+    d->mono(0, 50, 16, 16, bits, 2, 0xFFFFu, 0u, 0);
+    CHECK_EQ(d->sync(), -1);
+    CHECK_EQ(pm2model_gwrites, w0);
+    CHECK_EQ(syncs, y0);
+    CHECK_EQ(rg_3dlabs_attach_stuck(), 8u);
+    d->cursor_move(5, 6);                       /* (the RAMDAC's registers: not the FIFO's) */
+    CHECK_EQ(r0mem[PM2_R0_DAC_CURSOR_XL >> 2], 69u);
+    rg_3dlabs_detach();
+    CHECK_EQ(pm2model_gwrites, w0);
+    CHECK_EQ(syncs, y0);
+    CHECK_EQ(unmaps, maps);
+
+    /* The next attach afresh, then its own work going into a FIFO with no room that never drains */
+    card_reset();
+    d = rg_3dlabs_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    CHECK_EQ(pm2_dead, 0);
+    CHECK_EQ(rg_3dlabs_attach_stuck(), 0u);
+    d->target(&s);
+    w0 = pm2model_gwrites;
+    d->fill(0, 0, 10, 10, 0x1111u);
+    CHECK(pm2model_gwrites > w0);
+    r0mem[PM2_R0_IN_FIFO_SPACE >> 2] = 0;
+    w0 = pm2model_gwrites, y0 = syncs, t0 = now_us;
+    d->copy(0, 0, 20, 20, 10, 10);
+    CHECK(now_us - t0 >= GUARD_US && now_us - t0 < GUARD_US + 1000u);
+    CHECK_EQ(rg_3dlabs_attach_stuck(), 1u);
+    CHECK_EQ(d->sync(), -1);
+    rg_3dlabs_detach();
+    CHECK_EQ(pm2model_gwrites, w0);
+    CHECK_EQ(syncs, y0);
+
+    /* The detach with its own work going on a stuck engine: SYNC_US by reads, no Sync */
+    card_reset();
+    d = rg_3dlabs_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    d->target(&s);
+    d->fill(0, 0, 10, 10, 0x2222u);
+    r0mem[PM2_R0_FIFO_DISCON >> 2] |= 0x80000000u;
+    w0 = pm2model_gwrites, y0 = syncs, t0 = now_us;
+    rg_3dlabs_detach();
+    CHECK(now_us - t0 >= SYNC_US && now_us - t0 < SYNC_US + 1000u);
+    CHECK_EQ(pm2model_gwrites, w0);
+    CHECK_EQ(syncs, y0);
+    CHECK_EQ(rg_3dlabs_attach_stuck(), 1u);
+
+    /* The clock standing still: the sync's wait ends by its looks (twice GUARD_US of them at most) */
+    card_reset();
+    d = rg_3dlabs_attach(&a);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    r0mem[PM2_R0_FIFO_DISCON >> 2] |= 0x80000000u;
+    clock_still = 1;
+    y0 = syncs;
+    CHECK_EQ(d->sync(), -1);
+    CHECK_EQ(syncs, y0);
+    rg_3dlabs_detach();
+    clock_still = 0;
+    CHECK_EQ(syncs, y0);
+    CHECK_EQ(unmaps, maps);
+    CHECK_EQ(pci_writes, 0);
+}
+
 /* Each must refuse, say why and leave nothing mapped */
 static void refused(const char *what, const rg_attach *a)
 {
@@ -483,6 +592,7 @@ int unit_main(void)
     depth(24, 0x30000u, BAR2);
     depth(32, 0x30000u, BAR1);
     depth(32, 0, BAR2);
+    stuck_engine();
     /* attached again: the first detached */
     {
         rg_attach a;

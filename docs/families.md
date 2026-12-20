@@ -54,6 +54,30 @@ in a place of their own: the s3's in the card's memory's last kilobyte (`RG_S3_C
 gives GLOS: docs/s3.md, "The attach"), the sis's in its layer's area above `RG_SIS_SURFACE_END`, the R500's at the top
 of its window (in `rg_vram_reserved` too), the 3dlabs's in its RAMDAC.
 
+**No attach writes to a stuck engine** (2026-12-20: athlon64's X1650 Pro hung when GLOS, ending a windowed DOS-GL
+program it had killed mid-frame, synced and detached its radeon desktop on an engine left busy, RBBM_STATUS 84000140;
+a register write behind a stuck FIFO can hold the PCI bus). Every attach's drawing hooks, its `sync` and its detach
+write nothing to the engine (the registers behind its FIFO) until the family's status, read alone and bounded both by
+the clock and by a count of reads (GLOS's clock stands still with interrupts off), says the engine takes writes: idle
+within 100 ms (`GUARD_US`) when the device gave it nothing since its last sync (someone else's work, or stuck), within
+500 ms at a sync or a detach after its own work; with its own work still going, room for a drawing call's first writes,
+one read (the Radeon's RBBM_STATUS, its FIFO count and GUI_ACTIVE, settle.c's test; the Permedia 2's InFIFOSpace, with
+no input DMA and FIFODiscon's GP active clear for idle; the ViRGE's SUBSYS_STAT, idle and its 16 slots; the SiS's layer
+already waits for idle before each command, so its hooks look only when they gave the engine nothing). Not so: the
+call writes nothing and the device writes the engine no more until the next attach (the layer's `radeon_dead`,
+`pm2_dead` and `sis_dead`; the s3 attach's own flag, its layer having none): drawing calls draw nothing, `sync` returns
+-1 and `idle` 0, each such call counted (`rg_radeon_attach_stuck`, `rg_3dlabs_attach_stuck`, `rg_sis_attach_stuck`,
+`rg_s3_attach_stuck`: 0 on a healthy engine, kept after the detach until the next attach), said once where the layer
+has a logger (the Radeon's `radeon_log`, the Permedia 2's `pm2_trace`; the SiS's `sis_dead_why` names the hook). The
+cursor's hooks write display registers only (the CRTC's, the R500's D1, the RAMDAC, the sequencer) and work on. A
+healthy engine sees the same writes as before, one status read more a drawing call (none on the SiS with its own work
+going); the sync and the detach write what they always did once the engine reads idle. Only the `*_attach.c` files
+changed: the layers' 2D files are DOS-GL's too (libGL's objects byte-identical). What it can't stop: the device's own
+2D work leaving the engine stuck with room still in its FIFO (the next call's writes go in; the ViRGE layer's own FIFO
+wait writes on after 200 ms, inside a call). Host tests: `test_radeon_attach`, `test_pm2_attach`, `test_sis_attach` and
+`test_s3_attach`, each with a stuck engine (no write by any hook, the sync or the detach; the waits' bounds, the clock
+standing still too).
+
 ## Paths, old and new
 
 | Old | New |

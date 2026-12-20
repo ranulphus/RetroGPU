@@ -45,4 +45,12 @@ const char *rg_s3_attach_why(void);
      : RG_S3_CR36_MEM(cr36) == 6u && (device) == 0x8A01u                              ? 1u << 20 \
                                                                                        : 0u)
 
+/* (2026-12-20) The hook calls the device refused since the attach because the engine was stuck: it didn't take writes
+ * within the hook's bounded wait, by SUBSYS_STAT's reads alone (idle with the FIFO's 16 slots free within 100 ms when
+ * the device gave it nothing since its sync, within 500 ms at a sync after its own work; with its own work going,
+ * slots for the call's first writes). Nothing was written to the engine by any of them. From the first, the device
+ * writes the engine no more until the next attach: drawing calls draw nothing, the sync returns -1; the cursor's hooks
+ * and the detach's CRTC writes work on. 0 on a healthy engine. Kept after the detach until the next attach. */
+uint32_t rg_s3_attach_stuck(void);
+
 #endif
