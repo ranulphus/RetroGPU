@@ -210,6 +210,23 @@ int radeon_find(void)
     pci_reads++;
     return 0;
 }
+/* chip.c's radeon_chip_by_id on radeon.h's list (W5: the window's pre-flight reads chip.c's table, its own copy gone;
+   test_radeon_chipid checks chip.c's against the list) */
+const char *radeon_chip_by_id(unsigned id, unsigned *flags)
+{
+    static const struct { uint16_t id; unsigned flags; const char *name; } t[] = {
+#define CHIP_ENTRY(i, f, n) { i, f, n },
+        RADEON_CHIP_LIST(CHIP_ENTRY)
+#undef CHIP_ENTRY
+    };
+    unsigned k;
+    for (k = 0; k < sizeof t / sizeof t[0]; k++)
+        if (t[k].id == id) {
+            *flags = t[k].flags;
+            return t[k].name;
+        }
+    return NULL;
+}
 void radeon_engine_setup(int bpp, int pitch_bytes) { setups++; note("setup %d %d", bpp, pitch_bytes); }
 void radeon_set_target(uint32_t off, int pitch_bytes, int bpp)
 {

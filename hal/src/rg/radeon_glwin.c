@@ -99,34 +99,6 @@ static RG_COLD int bytes_of(int bpp) { return bpp == 32 ? 4 : 2; }
 #if defined(GLOS_STAT_PCI)
 #define LIST_ROOM 64u                   /* PCI functions taken from GLOS's list (athlon64 has 30) */
 
-/* The chips the layer drives (radeon.h's list, chip.c's table), their names in the table itself: a table in the cold
-   data and a loop, not a chain of tests (GCC made it a switch whose jump table went into DJGPP's .text). The flags in
-   16 bits (every RADEON_* chip flag is below 1 << 16: checked here), 44 bytes an entry */
-static const struct {
-    uint16_t id;
-    uint16_t flags;
-    char name[40];
-} chips_[] MGA_COLD_DATA = {
-#define CHIP_ENTRY(i, f, n) { i, f, n },
-    RADEON_CHIP_LIST(CHIP_ENTRY)
-#undef CHIP_ENTRY
-};
-#define CHIP_FLAGS_FIT(i, f, n) && (f) <= 0xFFFFu
-typedef char chip_flags_fit[(1 RADEON_CHIP_LIST(CHIP_FLAGS_FIT)) ? 1 : -1];
-#undef CHIP_FLAGS_FIT
-
-/* A chip the layer drives, by its ID: its name and flags; NULL for another ID */
-static RG_COLD const char *chip_by_id(unsigned id, unsigned *flags)
-{
-    unsigned k;
-    for (k = 0; k < sizeof chips_ / sizeof chips_[0]; k++)
-        if (chips_[k].id == id) {
-            *flags = chips_[k].flags;
-            return chips_[k].name;
-        }
-    return NULL;
-}
-
 /* The first Radeon the layer drives (a display controller, class 0300h, as radeon_find takes it) in GLOS's list of
    PCI functions: SYS STAT's GLOS_STAT_PCI, for any program, an app or not, no port touched; its records one after
    another, each its own size first, read as far as the fields this knows (API 2.33's rule). 0 with *c filled (its
@@ -157,7 +129,8 @@ static RG_COLD int from_glos_list(radeon_chip *c, int *err)
         if (size < sizeof e || at + size > q.length || at + size > sizeof list)
             break;
         memcpy(&e, p + at, sizeof e);
-        if (e.vendor != RADEON_PCI_VENDOR || e.class_code != 3 || e.subclass != 0 || !(name = chip_by_id(e.device, &flags)))
+        if (e.vendor != RADEON_PCI_VENDOR || e.class_code != 3 || e.subclass != 0 ||
+            !(name = radeon_chip_by_id(e.device, &flags)))      /* (chip.c's table: its copy here dropped, W5) */
             continue;
         memset(c, 0, sizeof *c);
         c->bus = e.bus, c->dev = e.dev;

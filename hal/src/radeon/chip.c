@@ -114,6 +114,20 @@ static const struct {
 #undef CHIP_ENTRY
 };
 
+#if !defined(__WATCOMC__)
+/* (radeon.h) Cold: run once a GLOS window is asked for; not in Glide's Open Watcom build, which has no window */
+MGA_COLD const char *radeon_chip_by_id(unsigned id, unsigned *flags)
+{
+    unsigned k;
+    for (k = 0; k < sizeof chips / sizeof chips[0]; k++)
+        if (chips[k].id == id) {
+            *flags = chips[k].flags;
+            return chips[k].name;
+        }
+    return NULL;
+}
+#endif
+
 int radeon_find(void)
 {
     int bus, dev;

@@ -171,6 +171,9 @@ extern uint32_t radeon_cp_waits, radeon_cp_wait_us;    /* (the CPU's waits for t
 
 /* chip.c */
 int  radeon_find(void);                 /* 0: a Radeon the table knows on PCI (bus 0-7); fills radeon's PCI fields */
+/* (W5) The table's chip of PCI device ID id: its name, and its flags in *flags; NULL for an ID it hasn't (radeon_glwin.c's
+   pre-flight, from GLOS's list of PCI functions: one table for both, not a copy of it in the window's cold data) */
+const char *radeon_chip_by_id(unsigned id, unsigned *flags);
 int  radeon_map(void);                  /* 0: registers and framebuffer mapped, the memory size read */
 uint32_t radeon_mc_rd(uint32_t reg);    /* the R500's memory controller through MC_IND (0x70/0x74), as Linux's rv515 */
 void radeon_mc_wr(uint32_t reg, uint32_t v);
