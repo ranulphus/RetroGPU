@@ -18,6 +18,9 @@
 #define SIS_SR_CRT_OVERFLOW     0x0A    /* D[7:4]: the pitch's bits 11:8 (8-byte units) */
 #define SIS_SR_MISC1            0x0B    /* D[6:5] the MMIO window (11: BAR1), D2 I/O gating, D0 CPU-driven BitBlt */
 #define SIS_SR_MISC2            0x0C    /* D4 | D[2:1]: the memory size code (X.Org's table) */
+/* SR0C's memory size in MB: the code D4:D2:D1 (0-7) by X.Org's table, 1, 2, 4, -, -, 2, 4, 8, its two unlisted codes
+ * taken as 4 MB (chip.c's vram_bytes, which keeps the table itself; rg/vramres.c's measure uses this) */
+#define SIS6326_SR0C_MB(sr0c)   ((0x84244421u >> (4u * ((((sr0c) & 0x10u) >> 2) | (((sr0c) & 0x06u) >> 1)))) & 15u)
 #define SIS_SR_CURSOR_C0        0x14    /* SR14-16: colour 0, 6 bits a gun */
 #define SIS_SR_CURSOR_C1        0x17    /* SR17-19: colour 1 */
 #define SIS_SR_CURSOR_X         0x1A    /* x bits 7:0; SR1B D[2:0] bits 10:8 */

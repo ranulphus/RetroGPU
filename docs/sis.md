@@ -1891,9 +1891,15 @@ at once on a window reading ffff (GLOS's guard turning it off under an attached 
   whole pixels), **pitch_mult 8, pitch_max 4088, coord_max 4096**; `pitch_ok` `rg_sis_pitch_ok` if the ops carry it.
   The screen must lie wholly below 3E0000h: 1600x1200x16 (3.66 MB) and 1280x1024x24 (3.75 MB) do; nothing of the
   layer's area above it (3E0000h-400000h: staging, the queue's place, the cursor) may be GLOS's: rg_vram_reserved
-  gives 1039:6326 that area as one RG_VRES_LAYER range (2026-12-20; -1 before), and rg_vram_measure leaves the SiS to
-  VBE's figure, the low 4 MB the display and the engine reach (4096 KB on the P3's 8 MB card, whose upper 4 MB only
-  the 3D engine's texture reads reach). The cursor needs nothing of GLOS's memory
+  gives 1039:6326 that area as one RG_VRES_LAYER range (2026-12-20; -1 before). rg_vram_measure gives the card's
+  whole memory by SR0C (W5, 2026-12-21: `docs/glwin-w5.md`; VBE's figure, the low 4 MB, before): through the VGA's
+  ports, SR05's lock opened (86h) where it doesn't read A1h, SR0C read, the lock written back 00h if it was locked
+  and the sequencer's index put back, nothing else written; code D4:D2:D1 by X.Org's table (`SIS6326_SR0C_MB`: 1, 2,
+  4, -, -, 2, 4, 8 MB, the unlisted codes 4 MB as `chip.c` has them), 8 MB on the P3's card. Its upper 4 MB only the
+  3D engine's texture reads reach (and the CPU through BAR 0 while SR21 D7, the 8 MB window, is on): GLOS lends a
+  block anything else uses (the 2D engine, the display, the 3D engine's colour and Z writes, rgdesk's own surfaces)
+  with GLOS_VRAM_OP_SCREEN (API 2.44, op 2: below 4 MB on this card), textures with the plain op 0. The cursor needs
+  nothing of GLOS's memory
   (its image is the layer's at 3FFC00h; `cursor_load`'s offset unused). A `sync` of -1 means the engine stopped
   (`sis_dead`: every later hook draws nothing): rgdesk should detach and let the CPU draw until the next mode set
   (the settle can bring it back: GLOS maps BAR 1 for `rg_engine_settle`, which display.c doesn't yet). GLOS's own SiS

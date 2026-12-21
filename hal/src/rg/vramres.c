@@ -17,6 +17,7 @@
 #include "rg/s3_dev.h"
 #include "sis/regs_sis6326.h"
 #include "rg/sis_dev.h"
+#include "3dlabs/regs_pm2.h"
 
 #define VENDOR_MATROX 0x102Bu
 #define VENDOR_NVIDIA 0x10DEu
@@ -133,20 +134,24 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
         /* The SiS 6326 (sis_attach.c, GLOS's desktop; sis/sis6326.h's layout): the layer's area at the top of the low
          * 4 MB, [RG_SIS_SURFACE_END, SIS6326_LOW_BYTES) = 3E0000h-400000h: its staging for images and pictures (64 KB),
          * the Turbo Queue's place (32 KB at 3F0000h) and the cursor's image (1 KB at 3FFC00h). Less than 4 MB: none
-         * (the attach refuses such a card). Above 4 MB (an 8 MB card) only the 3D engine's texture reads reach: the
-         * display, the 2D engine and the 3D engine's writes wrap at 4 MB. rg_vram_measure leaves the SiS to VBE's
-         * figure, which is that low 4 MB (4096 KB on the P3's 8 MB card), so GLOS's manager has nothing above it. */
+         * (the attach refuses such a card). Above 4 MB (an 8 MB card) only the 3D engine's texture reads reach (and
+         * the CPU, through BAR 0 while SR21 D7, the 8 MB window, is on: the BIOS's mode sets turn it on): the display,
+         * the 2D engine and the 3D engine's colour and Z writes wrap at 4 MB. rg_vram_measure gives SR0C's size (8 MB
+         * on the P3's card, W5 2026-12-21; VBE's figure, the low 4 MB, before), so GLOS's heap holds the upper 4 MB
+         * too: a block the 2D engine, the display or the 3D engine's writes use is asked for with
+         * GLOS_VRAM_OP_SCREEN (API 2.44: below 4 MB on this card), textures with GLOS_VRAM_OP_BLOCK (anywhere). Not a
+         * reserved range: NO_TARGET would keep the upper 4 MB from textures too. */
         if (device != SIS6326_PCI_DEVICE || vram < SIS6326_LOW_BYTES)
             return -1;
         return add(out, max, n, RG_SIS_SURFACE_END, SIS6326_LOW_BYTES - RG_SIS_SURFACE_END, RG_VRES_LAYER,
                    "the SiS layer's staging, Turbo Queue and cursor image");
     case VENDOR_TI:
     case VENDOR_3DLABS:
-        /* TODO (the Permedia 2, TI 104C:3D07 or 3Dlabs 3D3D:0007, branch pm2, not on main): nothing of the layer's in
-         * video memory (its cursor is the RAMDAC's); but every surface it draws or copies to has one of TI's widths
-         * for its pitch (pm2_width_pp: 32 to 2048 pixels) and an 8-byte aligned start, which a lent block's pitch
-         * must follow; add when it merges. */
-        return -1;
+        /* The Permedia 2 (TI 104C:3D07 or 3Dlabs 3D3D:0007, the layer's two: pm2_find, rg_3dlabs_pci_match): nothing
+         * of the layer's in video memory. Its cursor is the RAMDAC's, it has no ring, and a window keeps no fence
+         * page. A lent block is a plain byte range: the program chooses its surfaces' pitches (TI's widths) in it. */
+        return (vendor == PM2_PCI_VENDOR_TI && device == PM2_PCI_TVP4020)
+               || (vendor == PM2_PCI_VENDOR_3DLABS && device == PM2_PCI_PERMEDIA2) ? 0 : -1;
     default:
         return -1;
     }
@@ -217,6 +222,34 @@ static uint32_t virge_measure(uint16_t device)
     return RG_S3_CR36_BYTES(device, cr36);
 }
 
+/* The SiS 6326: SR0C's memory size code by X.Org's table (SIS6326_SR0C_MB, chip.c's sis_vram_size), through the VGA's
+   ports (the card the VGA's), read with SR05's lock opened (86h, A1h reading back) where it isn't, then the lock as
+   found (X.Org's way: 00h unless it read A1h) and the sequencer's index put back. Nothing else written. */
+static uint32_t sis_measure(void)
+{
+    uint8_t srx, lock, sr0c;
+    srx = sys_inb(0x3C4);
+    sys_outb(0x3C4, SIS_SR_LOCK), lock = sys_inb(0x3C5);
+    if (lock != 0xA1)
+        sys_outb(0x3C5, 0x86);
+    sys_outb(0x3C4, SIS_SR_MISC2), sr0c = sys_inb(0x3C5);
+    if (lock != 0xA1)
+        sys_outb(0x3C4, SIS_SR_LOCK), sys_outb(0x3C5, 0x00);
+    sys_outb(0x3C4, srx);
+    return (uint32_t)SIS6326_SR0C_MB(sr0c) << 20;
+}
+
+/* The Permedia 2: region 0's MemConfig (PM2_R0_MEM_CONFIG, 10C0h), its bits 30:29 the banks of 2 MB less one (X.Org's
+   rule; the layer's pm2_map and 3dlabs_attach.c): read only (a write to it reboots the memory). All ones: the region not
+   decoding, 0. Bench E's CT6610 reads a6002021h: 4 MB. */
+static uint32_t pm2_measure(const volatile uint32_t *r)
+{
+    uint32_t v;
+    if (!r || (v = r[PM2_R0_MEM_CONFIG / 4]) == 0xFFFFFFFFu)
+        return 0;
+    return (((v >> 29) & 3u) + 1u) << 21;
+}
+
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes)
 {
     const volatile uint32_t *r = (const volatile uint32_t *)mmio;
@@ -259,6 +292,12 @@ uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, 
         if (device == VIRGE_PCI_DX || device == VIRGE_PCI_TRIO3D)
             return virge_measure(device);
         return device == SAVAGE_PCI_SAVAGE4 ? savage_measure() : 0;
+    case VENDOR_SIS:
+        return device == SIS6326_PCI_DEVICE ? sis_measure() : 0;
+    case VENDOR_TI:
+    case VENDOR_3DLABS:
+        return (vendor == PM2_PCI_VENDOR_TI && device == PM2_PCI_TVP4020)
+               || (vendor == PM2_PCI_VENDOR_3DLABS && device == PM2_PCI_PERMEDIA2) ? pm2_measure(r) : 0;
     default:
         return 0;
     }

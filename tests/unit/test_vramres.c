@@ -188,9 +188,14 @@ static void test_reserved(void)
     CHECK(sorted_apart(r, n, 8 * MB));
     CHECK_EQ(rg_vram_reserved(0x1039, 0x6326, 2 * MB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x1039, 0x6306, 4 * MB, r, 8), -1);       /* (another SiS chip: not the layer's) */
-    /* The Permedia 2: nothing of its layer's here yet. */
-    CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 8 * MB, r, 8), -1);
-    CHECK_EQ(rg_vram_reserved(0x3D3D, 0x0007, 8 * MB, r, 8), -1);
+    /* The Permedia 2 (TI's and 3Dlabs' IDs): nothing of its layer's in video memory (the RAMDAC's cursor, no ring), on
+       bench E's 4 MB CT6610 and an 8 MB card alike; the Permedia 2v and other 3Dlabs chips aren't the layer's. */
+    CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 4 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x104C, 0x3D07, 8 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x3D3D, 0x0007, 8 * MB, r, 8), 0);
+    CHECK_EQ(rg_vram_reserved(0x3D3D, 0x0009, 8 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x104C, 0x0007, 8 * MB, r, 8), -1);
+    CHECK_EQ(rg_vram_reserved(0x3D3D, 0x3D07, 8 * MB, r, 8), -1);
     CHECK_EQ(rg_vram_reserved(0x8086, 0x2592, 8 * MB, r, 8), -1);
     /* The count without room, and with too little */
     CHECK_EQ(rg_vram_reserved(0x1002, 0x5E4B, 128 * MB, NULL, 0), 3);
@@ -257,7 +262,46 @@ static void test_measure_regs(void)
     CHECK(cr[0x38] == 0x48 && crx == 0x0C);
     cr[0x36] = 0x80;
     CHECK_EQ(rg_vram_measure(0x5333, 0x8904, NULL, NULL, 0), 2 * MB);
-    CHECK_EQ(rg_vram_measure(0x1039, 0x6326, regs, NULL, 0), 0);       /* (the SiS: VBE's figure, the low 4 MB) */
+    /* The SiS 6326: SR0C's code D4:D2:D1 by X.Org's table (1, 2, 4, -, -, 2, 4, 8 MB; the unlisted two 4 MB, as
+       chip.c's vram_bytes), its other bits ignored; read with SR05's lock opened where it wasn't, then the lock as
+       found (21h locked: 00h written back, reading 21h; A1h open: left open) and the index put back; no other
+       sequencer register written. The P3's card: 8 MB. */
+    {
+        static const uint32_t want[8] = { 1, 2, 4, 4, 4, 2, 4, 8 };
+        unsigned code, i;
+        uint8_t before[256];
+        for (code = 0; code < 8; code++) {
+            memset(sr, 0, sizeof sr);
+            sr[0x05] = 0x21, sr[0x0C] = (uint8_t)((code & 4u) << 2 | (code & 3u) << 1 | 0x29), srx = 0x27;
+            memcpy(before, sr, sizeof before);
+            CHECK_EQ(rg_vram_measure(0x1039, 0x6326, NULL, NULL, 0), want[code] * MB);
+            for (i = 0; i < 256; i++)
+                if (sr[i] != before[i])
+                    break;
+            CHECK_EQ(i, 256u);                                          /* (every register as found, SR05 too) */
+            CHECK_EQ(srx, 0x27);
+        }
+        memset(sr, 0, sizeof sr);
+        sr[0x05] = 0xA1, sr[0x0C] = 0x16, srx = 0x05;                   /* (8 MB; the lock found open, the index 05) */
+        CHECK_EQ(rg_vram_measure(0x1039, 0x6326, regs, NULL, 0), 8 * MB);
+        CHECK(sr[0x05] == 0xA1 && srx == 0x05);
+        CHECK_EQ(rg_vram_measure(0x1039, 0x6306, regs, NULL, 0), 0);   /* (another SiS chip: not the layer's) */
+    }
+    /* The Permedia 2: region 0's MemConfig, bits 30:29 the 2 MB banks less one (bench E's CT6610: a6002021h, 4 MB),
+       nothing written; all ones (the region not decoding) or no mapping: 0 */
+    fresh();
+    REG(PM2_R0_MEM_CONFIG) = 0xA6002021u;
+    CHECK_EQ(rg_vram_measure(0x104C, 0x3D07, regs, NULL, 0), 4 * MB);
+    CHECK_EQ(REG(PM2_R0_MEM_CONFIG), 0xA6002021u);
+    CHECK_EQ(rg_vram_measure(0x3D3D, 0x0007, regs, NULL, 0), 4 * MB);
+    REG(PM2_R0_MEM_CONFIG) = 0x60000000u;
+    CHECK_EQ(rg_vram_measure(0x3D3D, 0x0007, regs, NULL, 0), 8 * MB);
+    REG(PM2_R0_MEM_CONFIG) = 0x1FFFFFFFu;
+    CHECK_EQ(rg_vram_measure(0x104C, 0x3D07, regs, NULL, 0), 2 * MB);
+    REG(PM2_R0_MEM_CONFIG) = 0xFFFFFFFFu;
+    CHECK_EQ(rg_vram_measure(0x104C, 0x3D07, regs, NULL, 0), 0);
+    CHECK_EQ(rg_vram_measure(0x104C, 0x3D07, NULL, NULL, 0), 0);
+    CHECK_EQ(rg_vram_measure(0x3D3D, 0x0009, regs, NULL, 0), 0);        /* (the Permedia 2v: not the layer's) */
     CHECK_EQ(rg_vram_measure(0x9999, 0x0001, regs, NULL, 0), 0);
 }
 

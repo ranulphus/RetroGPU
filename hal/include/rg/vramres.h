@@ -36,7 +36,12 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram_bytes, rg_r
 /*   the Rage 128: CONFIG_MEMSIZE; */
 /*   the Savage4: CR36 and CR68 through the VGA's ports, the S3 keys opened and put back (the card the VGA's); */
 /*   the ViRGE/DX, /GX and Trio3D: CR36 likewise (X.Org's table: rg/s3_dev.h's RG_S3_CR36_BYTES), 0 for a value it */
-/*     hasn't. */
+/*     hasn't; */
+/*   the SiS 6326: SR0C's size code through the VGA's ports (SR05's lock opened and put back as found, the index too; */
+/*     X.Org's table, SIS6326_SR0C_MB): all of it, 8 MB on the P3's card, its upper 4 MB the 3D engine's texture */
+/*     reads' alone (GLOS_VRAM_OP_SCREEN keeps a block below 4 MB); */
+/*   the Permedia 2 (104C:3D07, 3D3D:0007): region 0's MemConfig (10C0h; mmio: region 0), bits 30:29 the 2 MB banks */
+/*     less one, read only; 0 when it reads all ones. */
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes);
 
 #endif
