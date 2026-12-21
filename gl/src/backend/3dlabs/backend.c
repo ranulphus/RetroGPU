@@ -2235,7 +2235,7 @@ static void caps(dgl_caps *c)
     c->q_rhw = 1;                               /* (texq.c: q in the Delta's 1/w, project_q) */
 }
 
-static void synced(void) { dgl_vram_sync_done(); }
+static MGA_NOINLINE void synced(void) { dgl_vram_sync_done(); }  /* (out of line: synced_win's, below, calls it) */
 
 static int tex_sub(dgl_texture *t, int level, int x, int y, int w, int h)
 {
@@ -2402,6 +2402,22 @@ static DGL_COLD int env_exact(int unit)
     return env == GL_MODULATE || env == GL_DECAL;
 }
 
+/* The device's sync completed (rg_open's on_sync), in a GLOS window that presents (W5: the Permedia 2's window table,
+   hal/src/rg/pm2_glwin.c; RetroGPU's docs/glwin-w5.md): a take of the engine by GLOS since (a session, a mode set)
+   answered first, as engine_check answers the engine's reset - every texture's copy dropped and the 3D state sent
+   again before anything more is drawn: the take copied none of the window's blocks, and the texel LUT and the engine's
+   registers went with it. The window's swap syncs at once after such a take, so the next frame draws whole. Cold:
+   the table's pointer is all that changed of the drawing paths. */
+static DGL_COLD void synced_win(void)
+{
+    if (rg_pm2_glwin_blocks_lost()) {
+        chan_flush_drop();
+        tex_reset(rg_pm2.heap_off, rg_pm2.heap_end);
+        install();
+    }
+    synced();
+}
+
 static const char labs3d_name[] MGA_COLD_DATA = "3dlabs";
 
 const dgl_backend dgl_pm2_backend = {
@@ -2411,7 +2427,7 @@ const dgl_backend dgl_pm2_backend = {
     .caps = caps,
     .install = install,
     .clear = clear,
-    .synced = synced,
+    .synced = synced_win,                       /* (a GLOS window's take answered: W5) */
     .tex_sub = tex_sub,
     .tex_free = tex_free,
     .tex_info = tex_info,

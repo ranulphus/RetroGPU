@@ -26,7 +26,7 @@
  * The memory clock: 75 MHz by default on the CT6610 it's proven on, 83 when asked (DGL_PM2_MCLK; 0 or 50 keeps the
  * power-on 50.11 MHz), put back at every close; a clock found raised by a program that never put it back is put back
  * first (DGL_PM2_MCLK_FIX=0: refused instead, as before). The cursor is the RAMDAC's own (its image in the RAMDAC,
- * not at the caller's offset). No GLOS window yet (window_ok 0: the windowed-GL plan after G7). The close checks
+ * not at the caller's offset). Its GLOS window is pm2_glwin.c's table (rg_pm2_win's window_dev, W5). The close checks
  * the engine (pm2_close) and puts everything back as the probes do (pm2_text_mode), saying what didn't come back. */
 #include "rg/device.h"
 #include "rg/3dlabs_dev.h"
@@ -970,4 +970,7 @@ const rg_device rg_pm2_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+#if !defined(__WATCOMC__)
+    .win = &rg_pm2_win,                         /* (its GLOS window's table: pm2_glwin.c, W5) */
+#endif
 };

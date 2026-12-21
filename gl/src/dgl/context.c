@@ -13,6 +13,7 @@
 #include "mga/sys.h"
 #include "../backend/backend.h"
 #include "../backend/mga/vram.h"
+#include "rg/3dlabs_dev.h"                    /* (rg_pm2_win_device) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,6 +165,9 @@ static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
                                                  * R200's, dgl_r300_wanted's choice; a call here, not pure as this
                                                  * function is, moved backend_for's code) */
         return &dgl_r300_backend;
+    if (d == &rg_pm2_win_device)                /* (the Permedia 2's GLOS window: the full-screen table's back end, W5,
+                                                 * RetroGPU's docs/glwin-w5.md) */
+        return &dgl_pm2_backend;
     return NULL;
 }
 

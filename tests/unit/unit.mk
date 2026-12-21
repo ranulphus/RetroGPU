@@ -108,6 +108,14 @@ UNIT_test_radeon_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c 
 UNIT_CFLAGS_test_radeon_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
 build/host/tests/test_radeon_glwin: hal/src/rg/radeon_glwin.c hal/src/radeon/cp.c hal/include/rg/radeon_dev.h \
                                     hal/include/rg/glwin.h hal/include/rg/device.h hal/include/radeon/radeon.h
+# (the Permedia 2's GLOS window, W5: pm2_glwin.c and the layer's fifo.c, engine2d.c, tri.c and tex.c included by the
+# test, on test_pm2_2d's model of the rectangle primitive, with the shared present path; GLOS's header as test_glwin's)
+UNIT_test_pm2_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c hal/src/mode/timing.c \
+                       hal/src/3dlabs/wait.c hal/src/3dlabs/width.c
+UNIT_CFLAGS_test_pm2_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
+build/host/tests/test_pm2_glwin: hal/src/rg/pm2_glwin.c hal/src/3dlabs/fifo.c hal/src/3dlabs/engine2d.c \
+                                 hal/src/3dlabs/tri.c hal/src/3dlabs/tex.c tests/unit/pm2model.h \
+                                 hal/include/rg/3dlabs_dev.h hal/include/rg/glwin.h hal/include/3dlabs/pm2.h
 # (W5: chip.c's radeon_chip_by_id against radeon.h's list, the table radeon_glwin.c's pre-flight reads)
 UNIT_test_radeon_chipid := hal/src/radeon/chip.c
 # (why the software renderer draws: the reason, and its facts against a fake GLOS present or absent; GLOS's header as
