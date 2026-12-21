@@ -41,6 +41,16 @@
 #  define MGA_COLD
 #endif
 
+/* MGA_COLD_ONCE: MGA_COLD code that runs once (an open, a close, a context's first tables), on demand (a query, a
+ * read-back) or never (a recovery), and that no hot function of its own file calls, directly or through other cold
+ * code (GCC's -fipa-ra shapes a caller's registers by its callee's: a callee built otherwise changes its callers),
+ * built for size (W5, RetroGPU's docs/glwin-w5.md, "Layout"): the cold code shorter, every hot function as it was. */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#  define MGA_COLD_ONCE __attribute__((noinline, section(".rodata.dgl_cold"), optimize("Oz")))
+#else
+#  define MGA_COLD_ONCE MGA_COLD
+#endif
+
 /* ... and read-only data that only such code reads (the device's window hooks: rg/device.h), there too */
 #if defined(__GNUC__) && defined(MGA_DJGPP)
 #  define MGA_COLD_DATA __attribute__((section(".rodata.dgl_cold_data")))

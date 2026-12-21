@@ -2002,7 +2002,7 @@ void dgl_mga_clear(GLbitfield mask)
  * G200's decal blend mixes the colour right, the G100 draws the texel); GL_BLEND as GL_MODULATE (said there).
  * DGL_COLD, no constants, and last in the file: nothing of it in this file's .text, and GCC's order of the functions
  * before it as it was (one placed beside stage_word moved them), so the drawing code keeps its places. */
-DGL_COLD int dgl_mga_env_exact(int unit)
+DGL_COLD_ONCE int dgl_mga_env_exact(int unit)
 {
     const dgl_texenv *e = dgl_tex_env(unit);
     dgl_texture *t = dgl_unit_texture(unit), none;

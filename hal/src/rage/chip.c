@@ -210,7 +210,7 @@ void engine_init(int bpp, int pitch_bytes)
 #if !defined(__WATCOMC__)  /* (DOS-GL's: Glide's Open Watcom build has no GLOS windows) */
 /* (engine_init alone, for the device's resync: inlined there and in r128_set_mode, where it always was, so the mode
  * set's code is as it was; this copy is cold, after all other code) */
-MGA_COLD void r128_engine_setup(int bpp, int pitch_bytes)
+MGA_COLD_ONCE void r128_engine_setup(int bpp, int pitch_bytes)
 {
     engine_init(bpp, pitch_bytes);
 }

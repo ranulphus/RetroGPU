@@ -157,7 +157,7 @@ int radeon_engine_reset(void)
  * family's sequence below): bus mastering off at the PCI command register first (BUS_CNTL is PCIE_INDEX there), 2 s
  * for the engine to be idle after it; idle: bus mastering as found, then the usual brief reset; else radeon_dead, bus
  * mastering left off (the next ring start turns it on: cp.c). Its statuses said (DGL-RADEON r500 reset). */
-static MGA_COLD int r500_recover(void)
+static MGA_COLD_ONCE int r500_recover(void)
 {
     radeon_r500_reset_log log;
     const uint32_t cmd = radeon_pci_bus_master_set(0);
@@ -252,7 +252,7 @@ int radeon_engine_recover_r100(void)
 
 /* (cold) The recovery: the R500 family's own (r500_recover, after the same first steps as above: the count, the
  * card-dead flag cleared, the CP's queue off), the others' as before (radeon_engine_recover_r100) */
-MGA_COLD int radeon_engine_recover(void)
+MGA_COLD_ONCE int radeon_engine_recover(void)
 {
     if (!(radeon.flags & RADEON_R500) || !radeon.mmio)
         return radeon_engine_recover_r100();

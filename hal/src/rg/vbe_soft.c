@@ -229,7 +229,7 @@ static void crash(void) { if (shown) vbe_set_text_mode(); shown = 0; }
 /* The open as the table has it: why the software renderer draws said first (softwhy.c, once a run), on the console
    before the mode set. Cold, after all other code; open_vbe called by its address, which the compiler can't see
    through (never inlined here, its code as it was when the table took its address) */
-static RG_COLD int open_said(const rg_open *o, rg_opened *out)
+static RG_COLD_ONCE int open_said(const rg_open *o, rg_opened *out)
 {
     int (*open)(const rg_open *, rg_opened *) = open_vbe;
     __asm__("" : "+r"(open));

@@ -114,7 +114,7 @@ void vds_unlock_pages(vds_lock_t *locks, int n)
 
 /* 8105h for n pages from lin (page-aligned): one lock, each page's address from the runs VDS lists. 0, or -1 with
  * nothing held: refused, or an answer that doesn't describe the region in whole pages (given back). */
-static MGA_COLD int sg_lock(uint32_t lin, int n, vds_lock_t *l, uint32_t *phys)
+static MGA_COLD_ONCE int sg_lock(uint32_t lin, int n, vds_lock_t *l, uint32_t *phys)
 {
     const uint32_t ebytes = 16u + 8u * (uint32_t)n;
     uint16_t seg;
@@ -158,7 +158,7 @@ static MGA_COLD int sg_lock(uint32_t lin, int n, vds_lock_t *l, uint32_t *phys)
 /* Runs by 8103h: the rest of the region asked for at each step, VDS's answer (01h, and the bytes that are
  * contiguous) taken as the run. The locks used, or -1 with none held: an answer that names no run, more runs than
  * max, a refusal. */
-static MGA_COLD int lock_runs(uint32_t lin, int n, vds_lock_t *locks, uint32_t *phys, int max)
+static MGA_COLD_ONCE int lock_runs(uint32_t lin, int n, vds_lock_t *locks, uint32_t *phys, int max)
 {
     int k = 0, i = 0, j, pages;
     while (i < n) {
@@ -183,7 +183,7 @@ static MGA_COLD int lock_runs(uint32_t lin, int n, vds_lock_t *locks, uint32_t *
     return -1;
 }
 
-MGA_COLD int vds_lock_map(uint32_t lin, uint32_t bytes, vds_lock_t *locks, uint32_t *phys, int max, int *how)
+MGA_COLD_ONCE int vds_lock_map(uint32_t lin, uint32_t bytes, vds_lock_t *locks, uint32_t *phys, int max, int *how)
 {
     const int n = (int)((bytes + 4095u) / 4096u);
     int i, k = -1, way = VDS_MAP_NONE;
@@ -210,7 +210,7 @@ MGA_COLD int vds_lock_map(uint32_t lin, uint32_t bytes, vds_lock_t *locks, uint3
     return k;
 }
 
-MGA_COLD const char *vds_map_name(int how)
+MGA_COLD_ONCE const char *vds_map_name(int how)
 {
     return how == VDS_MAP_ONE ? "one" : how == VDS_MAP_SG ? "sg" : how == VDS_MAP_RUNS ? "runs"
          : how == VDS_MAP_PAGES ? "pages" : "none";

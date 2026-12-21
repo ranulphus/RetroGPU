@@ -78,7 +78,7 @@ const rg_device *rg_choose_from(const rg_device *const *list, int n, const char 
 static const char old_names[][2][8] MGA_COLD_DATA = {
     { "virge", "s3" }, { "sis6326", "sis" }, { "pm2", "3dlabs" }, { "tnt2", "nvidia" }, { "r128", "rage" } };
 
-RG_COLD const char *rg_device_alias(const char *name)
+RG_COLD_ONCE const char *rg_device_alias(const char *name)
 {
     int i;
     for (i = 0; name && i < (int)(sizeof old_names / sizeof old_names[0]); i++)
@@ -91,12 +91,12 @@ const rg_device *rg_choose(const char *want) { return rg_choose_from(devices, ND
 
 /* An environment variable naming a device (DGL_DEVICE), an old name as its name now: rg_window_device's, cold as the
    names are (in getenv's place, with its argument: that function's code kept its size) */
-RG_COLD const char *rg_device_env(const char *var) { return rg_device_alias(getenv(var)); }
+RG_COLD_ONCE const char *rg_device_env(const char *var) { return rg_device_alias(getenv(var)); }
 
 /* (W2) A device offered for a GLOS window: its window hooks' window_dev where it has one (the Radeon's), else its own
    table, if that one's window_ok says so; else NULL. Cold: it runs once a window is asked for (rg_window_device keeps
    its size and place). */
-static RG_COLD const rg_device *window_offer(const rg_device *d)
+static RG_COLD_ONCE const rg_device *window_offer(const rg_device *d)
 {
     if (d->win && d->win->window_dev)
         d = d->win->window_dev;

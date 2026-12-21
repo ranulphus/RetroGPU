@@ -3878,7 +3878,7 @@ int dgl_nv30_wanted(void) { return tnt2.arch == 30 || tnt2.arch == 40; }    /* (
 
 /* The big tables, made at the first context and kept (dgl_backend.tables): the index cache's entries and the vertex
  * programs' compile (84 KB as statics, in every program's image whatever its card; the CPU's batch stays static). */
-static DGL_COLD int tables(void)
+static DGL_COLD_ONCE int tables(void)
 {
     void *a, *b, *c;
     if (ic)

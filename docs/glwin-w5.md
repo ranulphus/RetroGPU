@@ -180,6 +180,43 @@ programs: `etext` +932 in each, `.data` and `.bss` one 512-byte step later in ea
 T01's 264 to 356). No `.bss` added; `.data` grows by the 16-byte pointer at its end. This doesn't fit the budget: the
 shortfall is the coordinator's to settle (section 7).
 
+#### Run-once cold code built for size (the second commit)
+
+To win back the rest, cold code that runs once, on demand or never is built for size (GCC's per-function
+`optimize("Oz")`): the new `MGA_COLD_ONCE` (`RG_COLD_ONCE`, `DGL_COLD_ONCE`), on functions that no hot function of their
+own file reaches by direct calls, even through other cold code. GCC's `-fipa-ra` shapes a caller's registers by its
+callee's, so a callee built otherwise would change its callers: each object's hot code (`.text`, `.text.*`) was compared
+byte for byte with the relocated fields masked, against the commit before, and is the same in all 168 objects. Tried
+and left out because they changed hot code: the riva and savage back ends' `env_exact` (a hot helper they share), the
+r300 back end's `cp_lost_resync`, context.c's three cold functions, s3/chip.c's `primary_check`. Left out by the rule
+(nothing a swap, present or draw calls, however rarely): the r300 and nv30 back ends' `fk_start`/`bc_start` (a draw's
+first copy), cp.c's `cp_lost`/`radeon_cp_lost_stop` (a ring found lost mid-draw), radeon.c's `test_cpoff_tick` (a test
+hook in the swap), glos.c's `rg_gpu_slow`.
+
+| File | Functions | Bytes | When they run |
+|---|---|---|---|
+| hal/src/vds.c | sg_lock, lock_runs, vds_lock_map, vds_map_name | -596 | VDS locks of the Radeon ring's block: its start and stop |
+| hal/src/radeon/cp.c | agp_name, agp_fail, wc_on, wc_back, agp_start, agp_stop, agp_say, agp_first_fetch_failed, agp_left | -512 | the ring's AGP/GART and write-combining set-up and teardown: its start and stop |
+| gl/src/backend/rage/backend.c | env_exact, tables | -224 | a GL query; the first context |
+| gl/src/backend/s3/backend.c | env_exact, read_depth | -208 | a GL query; glReadPixels of depth |
+| gl/src/backend/mga/backend.c | read_depth | -144 | glReadPixels of depth |
+| hal/src/rg/radeon.c | agp_default, agp_env, test_cpoff_env, cp_trace_log | -128 | the open (environment), a debug trace |
+| hal/src/rage/chip.c | r128_engine_setup | -120 | the open, a window's resync |
+| gl/src/backend/mga/emit.c | dgl_mga_env_exact | -96 | a GL query |
+| hal/src/radeon/engine2d.c | r500_recover, radeon_engine_recover (and the R500 reset clone) | -80 | a stuck engine's recovery |
+| gl/src/backend/{nv10,radeon,nv30,r300,sis}/backend.c | env_exact, tables | -64, -48, -32, -32, -16 | a GL query; the first context |
+| hal/src/rg/device.c | rg_device_alias, rg_device_env, window_offer | -48 | the device's choice |
+| hal/src/rg/mem.c, vbe_soft.c | open_said, open_glos_said | -44, -16 | the open |
+| hal/src/rg/glos.c | rg_gpu_attach | -16 | a window's open |
+| agp.o, softwhy.o (apart: -Os to -Oz) | the whole file | -32, -16 | the open |
+| mga_glwin.o, win_mga.o, win_radeon.o (-Os to -Oz) | the whole file | -20, -16, -8 | (this branch's pool, as agreed) |
+| **Total** | | **-2,516** | |
+
+Timing: cp.c's `agp_start` waits for the ring's first fetch and engine2d.c's R500 recovery for its reset steps, each by
+the clock or a count of reads, unchanged; no PLL code (clk.c, the RV100's 5 ms rule) is touched. Linked: every libGL
+program's cold code ends 2,516 bytes earlier than with the W5 commit alone (98 programs, uniformly), 1,584 bytes earlier
+than main b90586b's with w5pm2's two commits under it; no code symbol before the cold code moved.
+
 ### 6. Host tier
 
 `tools/regress.sh host` (`MGA_NICE=10`, GLOS's checkout as `MGA_EXTRA_DIR`): PASS, every step (the builds of Glide,

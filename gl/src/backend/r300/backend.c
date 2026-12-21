@@ -3641,7 +3641,7 @@ int dgl_r300_wanted(void) { return (radeon.flags & RADEON_R300) != 0; }
 /* The big tables, made at the first context and kept (dgl_backend.tables): the draws' rebased indices and the vertex
  * programs' compile (110 KB as statics, in every program's image whatever its card; the CPU's batch stays static), and
  * tex_sub's rows (sub_rows). */
-static DGL_COLD int tables(void)
+static DGL_COLD_ONCE int tables(void)
 {
     void *a, *b, *c, *d;
     if (fd_ibuf)

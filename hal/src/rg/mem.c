@@ -350,14 +350,14 @@ static int open_glos(const rg_open *o, rg_opened *out)
    GLOS window, said once it is open; and a window GLOS shows nothing of (its first frame's GLOS_DRAW_BLIT refused:
    every later one would be, as GLOS refuses a blit only for its arguments or its handle) is no window: refused, rather
    than drawing a program's frames where nobody sees them. */
-static RG_COLD int open_said(const rg_open *o, rg_opened *out)
+static RG_COLD_ONCE int open_said(const rg_open *o, rg_opened *out)
 {
     int (*open)(const rg_open *, rg_opened *) = rg_sb_open;
     __asm__("" : "+r"(open));
     rg_soft_say(RG_SOFT_MEMORY);
     return open(o, out);
 }
-static RG_COLD int open_glos_said(const rg_open *o, rg_opened *out)
+static RG_COLD_ONCE int open_glos_said(const rg_open *o, rg_opened *out)
 {
     const unsigned long blits = rg_mem_blits;
     int (*open)(const rg_open *, rg_opened *) = open_glos, r;

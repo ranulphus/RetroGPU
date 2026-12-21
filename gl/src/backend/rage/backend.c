@@ -644,7 +644,7 @@ static DGL_COLD void env_warn(int why0, int why1)
 
 /* GL_DGL_texture_env_exact (backend.h's env_exact): GL unit `unit`'s environment as validate would draw it now, on the
  * chip's unit it would take (unit 1 alone: unit 0), with the constant colour the other unit may hold. */
-static DGL_COLD int env_exact(int unit)
+static DGL_COLD_ONCE int env_exact(int unit)
 {
     const dgl_texture *t[2];
     int family[2], why[2] = { RX_EXACT, RX_EXACT }, k[2] = { 0, 0 }, u, cpp;
@@ -1303,7 +1303,7 @@ static void stats(dgl_be_stats *s)
 
 /* The big table, made at the first context and kept (dgl_backend.tables): tex_sub's rows (64 KB as a static, in every
  * program's image whatever its card). */
-static DGL_COLD int tables(void)
+static DGL_COLD_ONCE int tables(void)
 {
     if (!up_rows && !(up_rows = malloc(UP_BYTES)))
         return -1;

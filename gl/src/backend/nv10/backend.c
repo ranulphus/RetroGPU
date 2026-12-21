@@ -870,7 +870,7 @@ static void combiners(const ctex *x[2], const dgl_texenv *env[2])
  * 1.3's environments (env_combines) exactly, but DOT3_RGBA with both units textured, whose alpha is then the alpha's
  * own combine: the product reaches the alpha only through the second combiner, free while one unit draws (combiners()
  * says so). GL's unit 1 alone is the chip's unit 0 (validate), the second combiner free too. */
-static DGL_COLD int env_exact(int unit)
+static DGL_COLD_ONCE int env_exact(int unit)
 {
     const dgl_texenv *e = dgl_tex_env(unit);
     const int two = unit ? dgl_gl.texture_2d && dgl_unit_texture(0) : dgl_gl.texture_2d1 && dgl_unit_texture(1);
@@ -2148,7 +2148,7 @@ int dgl_nv10_wanted(void)
 
 /* The big tables, made at the first context and kept (dgl_backend.tables): the vertex cache's entries and chains
  * (392 KB as statics, in every program's image whatever its card). */
-static DGL_COLD int tables(void)
+static DGL_COLD_ONCE int tables(void)
 {
     void *a, *b;
     if (vc)

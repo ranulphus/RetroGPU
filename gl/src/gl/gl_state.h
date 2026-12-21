@@ -367,6 +367,9 @@ unsigned dgl_outcode(const dgl_cvtx *v, float gx, float gy);
 #else
 #define DGL_COLD
 #endif
+/* DGL_COLD code that runs once or on demand and that no hot function of its file reaches: built for size
+ * (mga/types.h's MGA_COLD_ONCE) */
+#define DGL_COLD_ONCE MGA_COLD_ONCE
 /* Four floats (a position) not all finite, by their bits (an exponent of all ones): no FPU compare, the words read
  * as they are (no load into the x87; may_alias: no copy through the stack either). */
 typedef unsigned dgl_bits32 __attribute__((may_alias));

@@ -87,7 +87,7 @@ static int tex_store(int ifc, GLint ifmt)
  * after all other code, so that no drawing function moves (GLQuake's speed on the G400 moves with layout alone); and
  * no floating-point constant, which GCC would put in this file's .text among the hot code: the scale is the
  * integer 2^bits - 1, converted where it is used. */
-static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
+static DGL_COLD_ONCE void read_depth(int x, int y, int w, int h, float *out)
 {
     const uint32_t zbytes = rg_mga.zbits >= 24 ? 4u : 2u;
     const int shift = rg_mga.zbits == 24 ? 8 : 0, bits = zbytes == 2 ? 16 : rg_mga.zbits == 24 ? 24 : 32;

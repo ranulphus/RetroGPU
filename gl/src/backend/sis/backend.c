@@ -480,7 +480,7 @@ static const char *const env_why[5] = {
 
 /* GL_DGL_texture_env_exact (backend.h's env_exact): the one unit's environment on the bound texture's copy as it
  * would be made (chip_format), env_of's decision */
-static DGL_COLD int env_exact(int unit)
+static DGL_COLD_ONCE int env_exact(int unit)
 {
     const dgl_texture *t = dgl_unit_texture(unit);
     const dgl_level rgba = { 0 };

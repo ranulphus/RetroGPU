@@ -1584,7 +1584,7 @@ static void stats(dgl_be_stats *s)
 
 /* (D10) The window's depths, GL's rows up (glReadPixels of GL_DEPTH_COMPONENT, depth copies: conform t80): Z16 at the
  * device's z_off, rows top down at its pitch, over 65535; read through the window after a sync */
-static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
+static DGL_COLD_ONCE void read_depth(int x, int y, int w, int h, float *out)
 {
     int r, c;
     if (!tg.ok)
@@ -1610,7 +1610,7 @@ static DGL_COLD void read_depth(int x, int y, int w, int h, float *out)
  * far as it can be told before drawing: a texture whose texels are all opaque is exact anyway); GL_BLEND as MODULATE
  * by the texel's inverted copy, exact for a black environment colour and a texture with colour (an alpha texture's
  * white copy inverts to black; an intensity texture's alpha modulated, not blended). */
-static DGL_COLD int env_exact(int unit)
+static DGL_COLD_ONCE int env_exact(int unit)
 {
     const dgl_texture *t = dgl_unit_texture(unit);
     const dgl_texenv *e = dgl_tex_env(unit);

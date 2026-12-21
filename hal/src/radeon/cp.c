@@ -249,10 +249,10 @@ static uint32_t phys_of(uint32_t lin) { return blk_phys[(lin - blk_base) >> 12] 
 
 /* ---- AGP (cold: none of it on a drawing path) ------------------------------------------------------------------ */
 
-static MGA_COLD const char *agp_name(int agp) { return agp == RADEON_AGP_DIRECT ? MGA_COLD_STR("direct") : MGA_COLD_STR("gart"); }
+static MGA_COLD_ONCE const char *agp_name(int agp) { return agp == RADEON_AGP_DIRECT ? MGA_COLD_STR("direct") : MGA_COLD_STR("gart"); }
 
 /* Refused: why, said once as a DGL-WARN line (the caller then starts the ring the AIC's way) */
-static MGA_COLD int agp_fail(int agp, const char *why)
+static MGA_COLD_ONCE int agp_fail(int agp, const char *why)
 {
     RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp (%s) not used: %s; the AIC's GART over PCI instead"), agp_name(agp),
                why);
@@ -270,7 +270,7 @@ static uint32_t block_bytes(uint32_t bytes, uint32_t vbytes, int agp)
 
 /* The block write-combining, whole units from tbl (AGP reads don't snoop the CPU's caches: the 855PM's datasheet, 1.6).
  * Before VDS locks it (GLOS's order: its fixed-range way may swap the frames). 0, or -1 said. */
-static MGA_COLD int wc_on(int agp, uint32_t tbl, uint32_t bytes)
+static MGA_COLD_ONCE int wc_on(int agp, uint32_t tbl, uint32_t bytes)
 {
     const uint32_t span = (bytes + 0xFFFFu) & ~0xFFFFu;
     if (sys_cache_wc(tbl, span) != 0) {
@@ -284,7 +284,7 @@ static MGA_COLD int wc_on(int agp, uint32_t tbl, uint32_t bytes)
     return 0;
 }
 
-static MGA_COLD void wc_back(void)       /* (after VDS's locks are given back; then DOS frees it) */
+static MGA_COLD_ONCE void wc_back(void)       /* (after VDS's locks are given back; then DOS frees it) */
 {
     if (!wc_bytes)
         return;
@@ -301,7 +301,7 @@ static MGA_COLD void wc_back(void)       /* (after VDS's locks are given back; t
  * the AIC's translation off. *rb_chip and *va_chip where the chip then sees the ring and the vertex area. The AIC's
  * registers and MC_AGP_LOCATION are saved by the caller and put back by release(). 0, or -1 said with the bridge
  * as found. */
-static MGA_COLD int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t tbl_phys, uint32_t *rb_chip,
+static MGA_COLD_ONCE int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t tbl_phys, uint32_t *rb_chip,
                               uint32_t *va_chip)
 {
     const char *why = NULL;
@@ -357,7 +357,7 @@ static MGA_COLD int agp_start(int agp, uint32_t gart, uint32_t bytes, uint32_t t
 
 /* The chip's AGP registers as found, then the card's AGP command and the bridge's, then the bridge's GART: the chip
  * stopped first (release()'s callers) */
-static MGA_COLD void agp_stop(void)
+static MGA_COLD_ONCE void agp_stop(void)
 {
     if (!radeon_cp_agp)
         return;
@@ -369,7 +369,7 @@ static MGA_COLD void agp_stop(void)
 }
 
 /* Said with the open's DMA lines (radeon_cp_say_dma): the way, the rate, the bridge, the aperture or the bus base */
-static MGA_COLD void agp_say(void)
+static MGA_COLD_ONCE void agp_say(void)
 {
     RADEON_SAY(MGA_COLD_STR("DGL-RADEON agp %s %dx%s bridge %04lx:%04lx (%s) aperture 0x%08lx-0x%08lx (found %lu KB at "
                             "0x%08lx) bus base 0x%08lx commands %08lx/%08lx quirk %dx"),
@@ -383,7 +383,7 @@ static MGA_COLD void agp_say(void)
 }
 
 /* A first fetch by AGP that never came: said with the bridge's error status (OOGF, IAAF, ITTEF: mga/agp.h) */
-static MGA_COLD void agp_first_fetch_failed(void)
+static MGA_COLD_ONCE void agp_first_fetch_failed(void)
 {
     uint32_t e = agp_st.b.gart == AGP_GART_I8XX ? mga_pci_read32(0, 0, 0, 0xC8) & 0xFFFFu : 0u;
     if (radeon_log)
@@ -396,7 +396,7 @@ static MGA_COLD void agp_first_fetch_failed(void)
 
 /* A stuck engine's abandon (radeon_cp_abandon): the block kept, so AGP and the GART are left as they are (a fetch in
  * flight with AGP off may hang the bus); GLOS puts the AGP command back at the session's end */
-static MGA_COLD void agp_left(void)
+static MGA_COLD_ONCE void agp_left(void)
 {
     RADEON_SAY(MGA_COLD_STR("DGL-WARN DGL-RADEON agp left on: the engine stayed stuck (the block, its GART entries and "
                             "its write-combining kept)"));

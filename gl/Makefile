@@ -132,7 +132,7 @@ build/djgpp/src/backend/sis/window.o: DJ_CFLAGS += -fdata-sections
 # pay for the SiS 6326's window, itself at -Oz with its data unpadded, so the cold code ends where it did: RetroGPU's
 # docs/glwin-w5.md, "Layout". The Permedia 2's window pays for itself the same way.)
 build/djgpp/mgahal/hal/src/rg/mga_glwin.o build/djgpp/mgahal/hal/src/rg/win_mga.o \
-build/djgpp/mgahal/hal/src/rg/win_radeon.o: DJ_CFLAGS += -Os
+build/djgpp/mgahal/hal/src/rg/win_radeon.o: DJ_CFLAGS += -Oz
 build/djgpp/mgahal/hal/src/rg/sis_glwin.o build/djgpp/src/backend/sis/window.o: DJ_CFLAGS += -Oz -malign-data=abi
 # (the Permedia 2's window, W5: the same, and for size (-Oz): correctness over speed on this card, its present's own
 # work a few calls; docs/glwin-w5.md "Layout")
@@ -173,7 +173,7 @@ build/djgpp/mgahal/hal/src/s3/tri.o: $(MGAHAL)/hal/src/s3/tri.c build/prof_mode
 build/djgpp/mgahal/hal/src/agp.o: $(MGAHAL)/hal/src/agp.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -Os -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Oz -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 # (why the software renderer draws, said once a run: hal/src/rg/softwhy.c, cold, apart the same way; for size since W5,
@@ -181,7 +181,7 @@ build/djgpp/mgahal/hal/src/agp.o: $(MGAHAL)/hal/src/agp.c build/prof_mode
 build/djgpp/mgahal/hal/src/rg/softwhy.o: $(MGAHAL)/hal/src/rg/softwhy.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -Os -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) -Oz -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/src/dgl/version.o: build/build_id

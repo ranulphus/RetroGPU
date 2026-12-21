@@ -293,7 +293,7 @@ static int sync(void)
 static int test_cpoff MGA_COLD_BSS;
 static unsigned long test_cpoff_at MGA_COLD_BSS;
 
-static RG_COLD void test_cpoff_env(void)
+static RG_COLD_ONCE void test_cpoff_env(void)
 {
     const char *e = getenv(MGA_COLD_STR("DGL_RADEON_TEST_CPOFF"));
     test_cpoff = e && atoi(e) > 0 ? atoi(e) : 0;
@@ -434,7 +434,7 @@ static int fb_write_combining(void)
 
 /* DGL_RADEON_CPTRACE=1: radeon_cp_init's steps to the log (DGL-CPTRACE: the GART's range, the block, how VDS locked
  * it, the first fetch), the way t42pro's machines were found refusing the ring (2026-12-16) */
-static RG_COLD void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
+static RG_COLD_ONCE void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
 {
     rg_logf("DGL-CPTRACE %s %08lx %08lx", stage, (unsigned long)a, (unsigned long)b);
 }
@@ -450,7 +450,7 @@ static RG_COLD void cp_trace_log(const char *stage, uint32_t a, uint32_t b)
  * radeonhal: switched away mid-fetch, AGP turned off under the ring was the hazard). Anything else: the AIC's GART. */
 #define AGP_DEFAULT_BRIDGE      0x33408086u     /* (the 855PM's vendor and device, 0:0.0's first word) */
 #define AGP_DEFAULT_GLOS_MINOR  39
-static RG_COLD int agp_default(void)
+static RG_COLD_ONCE int agp_default(void)
 {
     int minor;
     if (!(radeon.flags & RADEON_RV350) || mga_pci_read32(0, 0, 0, 0) != AGP_DEFAULT_BRIDGE)
@@ -463,7 +463,7 @@ static RG_COLD int agp_default(void)
     return 1;
 }
 
-static RG_COLD void agp_env(void)
+static RG_COLD_ONCE void agp_env(void)
 {
     const char *e = getenv(MGA_COLD_STR("DGL_RADEON_AGP")), *sba = getenv(MGA_COLD_STR("DGL_RADEON_AGP_SBA"));
     const int asked = e && *e;

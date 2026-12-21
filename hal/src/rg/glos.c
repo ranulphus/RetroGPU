@@ -158,7 +158,7 @@ void *rg_glos_ptr(unsigned linear) { (void)linear; return NULL; }
 /* The lock for any device (rg/device.h; the windowed-GL plan, W0): the steps of the Matrox window's slow path
  * (mga_glos.c's rg_mga_glos_slow, which stays as it is), with the device's own resync in engine_resync's place. Cold:
  * RG_GPU_ENTER inlines the fast test. */
-RG_COLD void rg_gpu_attach(volatile unsigned *held, volatile unsigned *lost, volatile unsigned *quiet,
+RG_COLD_ONCE void rg_gpu_attach(volatile unsigned *held, volatile unsigned *lost, volatile unsigned *quiet,
                            volatile void *share, void (*resync)(void))
 {
     rg_lock.share = share;

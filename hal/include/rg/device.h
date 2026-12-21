@@ -183,6 +183,7 @@ int rg_present_format(const rg_surface *src, const rg_screen *dst);
 int rg_present_trim(const rg_surface *src, const rg_screen *dst, int *x, int *y, int *w, int *h, int *dx, int *dy);
 /* Code the hot paths don't run (each device's present and resync): mga/types.h's MGA_COLD, after all other code. */
 #define RG_COLD MGA_COLD
+#define RG_COLD_ONCE MGA_COLD_ONCE         /* (... run once, on demand or never, no hot function's callee: mga/types.h) */
 
 /* What a swap disturbed, for its user to write again: the drawing target
  * (the engine's buffer and its access register), or the engine's drawing

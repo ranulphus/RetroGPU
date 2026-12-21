@@ -753,7 +753,7 @@ static __attribute__((noinline)) void cube_words(const rtex *x, int hw)
 
 /* GL_DGL_texture_env_exact (backend.h's env_exact): every GL_COMBINE_ARB function has its own form here (and GL 1.3's
  * environments by the texture's family: env_combines), all exact but for dot3's (dot3_exact) */
-static DGL_COLD int env_exact(int unit)
+static DGL_COLD_ONCE int env_exact(int unit)
 {
     const dgl_texenv *e = dgl_tex_env(unit);
     if (e->mode != GL_COMBINE_ARB || (e->combine_rgb != GL_DOT3_RGB_ARB && e->combine_rgb != GL_DOT3_RGBA_ARB))
@@ -2838,7 +2838,7 @@ static void stats(dgl_be_stats *s)
 
 /* The big tables, made at the first context and kept (dgl_backend.tables): the vertex cache's entries and chains, the
  * sparse draws' renumbering, the uploads' rows (1 MB as statics, in every program's image whatever its card). */
-static DGL_COLD int tables(void)
+static DGL_COLD_ONCE int tables(void)
 {
     void *a, *b, *c, *d;
     if (vc)
