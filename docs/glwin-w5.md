@@ -386,9 +386,8 @@ QDOSDGL 200, ECHOES 192, FWHEEL 208), so the window pays for itself, each step i
 | **The cold and apart region** | **105,240** | **105,220** | **-20** |
 
 Without the reserve the region would end 3,116 bytes earlier, every program's .data and .bss three 512-byte steps
-lower: a move like any other. With the SiS 6326's window (these commits on w5sis 3015cf8, measured in a scratch tree)
-the region ends 452 bytes later than b90586b's with this reserve (448 in one program), the cold BSS 80 bytes larger:
-`RG_COLD_RESERVE` 2,644 puts both windows at 0, the final tuning once both are in.
+lower: a move like any other. With the SiS 6326's window too the region ended 452 bytes later than b90586b's with this
+reserve, so branch w5 sets it to 2,644: "Layout of both", below.
 
 Against b90586b, relinked with clean build IDs: every program's etext 20-32 bytes lower (TEXCUBE and the conformance
 programs -20, the games -20, PRBOOMP -32), and **the .data and .bss of all 94 programs (TEXCUBE, T01-T88, QDOSDGL,
@@ -435,3 +434,31 @@ restart; games end by their own exit (`DGL_EXIT_AFTER`, timedemos), never a kill
    power cycle (no BIOS call on a dead VGA).
 8. **Full-screen A/B** (cold-only change: optional): GLQuake full screen with b90586b's and `w5pm2`'s libGL,
    alternating, two each.
+
+## Layout of both (branch w5)
+
+Branch w5 is main 9451b74 (libGL as b90586b's) with w5pm2's commits, then w5sis's SiS 6326 window and its run-once
+cold code built for size (`MGA_COLD_ONCE`, agp.o and softwhy.o at -Oz, the W5 pool's files). Together they left the
+cold region 452 bytes longer than main's with `RG_COLD_RESERVE` at w5pm2's 3,096 (.data and .bss one 512-byte step
+higher in 84 of 94 programs); at **2,644** every program's cold code ends within main's 512-byte block. Relinked with
+clean build IDs against b90586b (TEXCUBE, T01-T88, and QDOSDGL, Q2DGL, FWHEEL, ECHOES and PRBOOMP from their own
+objects):
+
+| Program | etext | Text slack | Cold BSS | Data slack | .data and .bss starts |
+|---|---|---|---|---|---|
+| TEXCUBE | +4 | 8 -> 4 | +80 | 400 -> 320 | as main's |
+| QDOSDGL | +4 | 200 -> 196 | +80 | 160 -> 80 | as main's |
+| Q2DGL | +4 | 72 -> 68 | +80 | 384 -> 304 | as main's |
+| FWHEEL | +4 | 208 -> 204 | +80 | 368 -> 288 | as main's |
+| ECHOES | +4 | 192 -> 188 | +80 | 208 -> 128 | as main's |
+| PRBOOMP | 0 | 80 -> 80 | +80 | 448 -> 368 | as main's |
+| T01-T88 (88) | +4 | 8-488 -> 4-484 (T52 and T84 at 4) | +80 | 208-304 -> 128-224 | as main's |
+
+- **Code:** no symbol below the cold region moved in any of the 94 (the lowest that moved, `fit_colour_555`, is
+  context.c's cold code); each changed object's hot `.text` byte for byte as before (both branches' checks).
+- **Data:** the cold BSS is 80 bytes larger (the Permedia 2 window's 64, the SiS window's 16), inside every program's
+  .data slack (QDOSDGL's 160 the smallest, now 80); the statics after it in .data's tail (the ViRGE back end's and its
+  triangle's, glwin.c's, the EH frame's markers) move by 64.
+- **Room left:** 2,644 bytes of reserve in the text region, 80 bytes of data slack in QDOSDGL; text slack as small as
+  4 bytes (TEXCUBE, T52, T84), so the next cold change takes its bytes from the reserve, and the check above says so.
+
