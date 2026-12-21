@@ -76,8 +76,8 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/rg/3dlabs.c \
               src/sis/chip.c src/sis/queue.c src/sis/engine2d.c src/sis/cursor.c src/sis/tri.c \
               src/sis/tex.c src/sis/recover.c src/rg/sis.c \
-              src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c src/rg/win_nvidia.c \
-              src/rg/win_radeon.c src/rg/win_rage.c src/rg/win_savage.c src/rg/win_mem.c \
+              src/rg/mem.c src/rg/vbe_soft.c src/rg/rgpresent.c src/rg/win_mga.c \
+              src/rg/win_radeon.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/rg/radeon_glwin.c \
               src/rg/pm2_glwin.c \
               src/rg/softwhy.c src/x87math.c)

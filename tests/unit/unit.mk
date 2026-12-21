@@ -95,8 +95,7 @@ UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/chip.c
 # (the present every device shares, the memory device's CPU copy, the device-neutral GPU lock)
 UNIT_test_rgpresent := hal/src/rg/rgpresent.c hal/src/rg/glos.c hal/src/rg/mem.c hal/src/rg/win_mem.c hal/src/rg/log.c
 # (each family's window hooks against fake layers that log their calls)
-UNIT_test_winhooks := hal/src/rg/win_mga.c hal/src/rg/win_nvidia.c hal/src/rg/win_radeon.c hal/src/rg/win_rage.c \
-                      hal/src/rg/win_savage.c hal/src/rg/rgpresent.c
+UNIT_test_winhooks := hal/src/rg/win_mga.c hal/src/rg/win_radeon.c hal/src/rg/rgpresent.c
 # (the present path every device shares, against a fake GLOS and a fake device: GLOS's header from its checkout,
 # GLOS in config.mk; without it, or before its API 2.28, the test says SKIP)
 UNIT_test_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c

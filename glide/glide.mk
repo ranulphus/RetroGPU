@@ -96,8 +96,8 @@ check-clib: build/ow/GLIDE2X.OVL
 # ---- Host trace replay (glide/tools/hreplay) --------------------------------------
 # (the devices' window hooks with them: Glide's Open Watcom build leaves them out, this host build of the same files
 # has them, rg/device.h's rg_win_hooks)
-HR_SRCS := $(RT_SRCS) $(HAL_HOST) $(HAL_OW_RG) hal/src/rg/glos.c hal/src/rg/rgpresent.c hal/src/rg/win_nvidia.c \
-           hal/src/rg/win_rage.c hal/src/rg/win_radeon.c hal/src/rg/radeon_glwin.c hal/src/rg/win_savage.c \
+HR_SRCS := $(RT_SRCS) $(HAL_HOST) $(HAL_OW_RG) hal/src/rg/glos.c hal/src/rg/rgpresent.c \
+           hal/src/rg/win_radeon.c hal/src/rg/radeon_glwin.c \
            hal/src/rg/pm2_glwin.c \
            tests/unit/refrast.c \
            glide/tools/hreplay/hreplay.c

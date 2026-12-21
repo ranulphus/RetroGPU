@@ -445,7 +445,8 @@ const rg_device rg_tnt2_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
-#if !defined(__WATCOMC__)
-    .win = &rg_tnt2_win,
-#endif
+    /* (.win: none until W3 (NV4x) and W6 (TNT2, NV1x) bring this device's GLOS window. Its W0 hooks, win_nvidia.c,
+       were left out at W5 to make room in libGL's cold region (docs/glwin-w5.md, "Layout"): git show
+       b90586b:hal/src/rg/win_nvidia.c, and tests/unit/test_winhooks.c's case there; restore both with the window
+       device) */
 };
