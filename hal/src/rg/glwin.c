@@ -10,6 +10,19 @@
 
 static char *why_;                      /* the last refusal's reason (allocated: rg_error's is anyone's next) */
 
+/* The cold region's reserve (W5; docs/glwin-w5.md, "Layout"): bytes no code reads, after all other code, so that libGL's
+ * cold region ends where main's did before W5 and every program's .data and .bss start where they did (TEXCUBE and T52
+ * had 8 bytes before their 512-byte boundary; a program's start moving costs GLQuake A/Bs: the layout alone moves it by
+ * 1-3%). W5's Permedia 2 window paid for itself and left this much over (the Radeon window's chip-name copy, -Os on
+ * glwin.o and radeon_glwin.o, three unused W0 hook files): the next cold code (the SiS window) takes its bytes from
+ * here, shrinking it by as much, and the layout check (relinked TEXCUBE, the conformance programs and the five games'
+ * etext against main's) says it stayed put. Never below 0: a change that needs more pays for itself. Only DJGPP's
+ * libGL keeps it (MGA_COLD_DATA is a section there alone). */
+#if defined(MGA_DJGPP) && defined(__GNUC__)
+#define RG_COLD_RESERVE 3096
+__attribute__((used)) static const char cold_reserve_[RG_COLD_RESERVE] MGA_COLD_DATA = { 0 };
+#endif
+
 static RG_COLD void keep_why(void)
 {
     const char *e = rg_error();
