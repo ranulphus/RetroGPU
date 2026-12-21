@@ -587,3 +587,21 @@ objects):
 - **Room left:** 2,644 bytes of reserve in the text region, 80 bytes of data slack in QDOSDGL; text slack as small as
   4 bytes (TEXCUBE, T52, T84, T85), so the next cold change takes its bytes from the reserve, and the check above says so.
 
+**The real programs** (2026-12-21, after P9): the kits' EXEs (/srv/bulk/glwin-games/w5, from 2866cea) against the same
+programs built by their own scripts in a fresh worktree of main 9451b74 (DOS-Ports d00272b9's tools/quake and
+tools/doom build.sh for QDOSDGL, Q2DGL and PRBOOMP (its .SYM: the same sections), Fifth Wheel 1ec6fdb's and Echoes
+161aeb4's `make` against dgk f0ead97, gl's make for TEXCUBE and T01-T88): the same table, every one of the 94 and Q2DGL
+with its .data and .bss where main's are, etext +4 (PRBOOMP 0), the cold BSS +80.
+
+**Why P9 saw 2,048 bytes:** its main library came from /srv/bulk/wt-rgpu-batch-1219b, whose `agp.o` dates from
+2026-12-19 21:27, before softwhy's commit (fabc54d, 2026-12-20) built agp.c at -Os. No object lists its own compile flags
+as a prerequisite, so that worktree's make kept the -O2 object (6,528 bytes against a clean build's 4,528) and linked a
+libGL whose cold code was 2,000 bytes longer than main's source gives: member for member that library and a clean build
+of 9451b74 differ in `agp.o` alone. Against it W5's looked 1,996-2,000 bytes shorter. The P9 runs therefore compared W5
+with a main whose .data and .bss lay 2,048 bytes higher; W5 against a clean main has the same addresses for everything
+but the cold region. **The fix** (gl/Makefile): `build/prof_mode`, which every object already depends on, is touched
+when the checksum of the file's `DJ_CFLAGS` lines changes (`build/djflags`), so a flag change rebuilds every object. A
+worktree built before W5's flag changes (glwin.o, radeon_glwin.o, the W5 pool's files, agp.o and softwhy.o at -Os or
+-Oz) rebuilds whole at its next make after the merge instead of linking old objects; prof_mode's content, which
+DOS-Ports' build reads, stays the three switches.
+
