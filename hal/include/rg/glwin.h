@@ -129,4 +129,26 @@ typedef struct {
 } rg_glwin_stats;
 void rg_glwin_get_stats(rg_glwin_stats *s);
 
+/* (W5) Helpers for the devices' window tables (radeon_glwin.c, pm2_glwin.c, the SiS one's), cold as the rest.
+ *
+ * rg_glwin_pci_find: the card a window device may claim, looked for in GLOS's own list of PCI functions (SYS STAT's
+ * GLOS_STAT_PCI: any program may ask it, an app or not, and no port is touched; an app reaches no configuration port:
+ * GLOS's kernel/app/dev.c answers FFh), so that no other card's desktop is ever claimed by that device's DRAW_GPU.
+ * The records are read one after another, each its own size first, as far as the fields this knows (API 2.33's
+ * rule), GLOS_E_ROOM's whole records too (room for 64 functions). The first display controller (class 03h) whose
+ * record match() takes (1) is copied into *out: 0. 1: the list has none. -1: no list - no GLOS here (rg_glos_caps() 0:
+ * nothing asked, *err left as it was) or GLOS refused it (*err its error); the device may then look by the ports
+ * (radeon_find), which reach the card only from a program GLOS hasn't made an app yet.
+ *
+ * rg_glwin_read: rg_device.read's body for a window's colour buffer s (565 at 16 bits, x888 at 32), s->off counted
+ * from base (the CPU's view of the card's memory, GLOS's): w x h pixels from (x, y) as RGBA8 (bits replicated, alpha
+ * 255), rows top down stride bytes apart, black outside s; yield (may be NULL) every 16 rows. The caller syncs (and
+ * takes the lock) first. */
+typedef struct {
+    unsigned bus, dev, fn, vendor, device, class_code, subclass;
+} rg_glwin_pci;
+int  rg_glwin_pci_find(int (*match)(const rg_glwin_pci *p), rg_glwin_pci *out, int *err);
+void rg_glwin_read(const volatile uint8_t *base, const rg_surface *s, int x, int y, int w, int h, uint8_t *rgba,
+                   int stride, void (*yield)(void));
+
 #endif

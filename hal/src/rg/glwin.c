@@ -28,6 +28,35 @@ RG_COLD void rg_glwin_refused(const char *instead)
     RG_WARN(RG_COLD_STR("DGL-WARN GLWIN no present path (%s): %s"), rg_glwin_why(), instead);
 }
 
+RG_COLD void rg_glwin_read(const volatile uint8_t *base, const rg_surface *s, int x, int y, int w, int h, uint8_t *rgba,
+                           int stride, void (*yield)(void))
+{
+    const volatile uint8_t *fb = base + s->off;
+    int i, j;
+    for (j = 0; j < h; j++, rgba += stride) {
+        const int sy = y + j;
+        uint8_t *p = rgba;
+        if ((j & 15) == 15 && yield)
+            yield();
+        for (i = 0; i < w; i++, p += 4) {
+            const int sx = x + i;
+            unsigned r = 0, g = 0, b = 0;
+            if (sx >= 0 && sx < s->width && sy >= 0 && sy < s->height) {
+                const volatile uint8_t *q = fb + (uint32_t)sy * (uint32_t)s->pitch_bytes +
+                                            (uint32_t)sx * (uint32_t)(s->bpp / 8);
+                if (s->bpp == 32) {
+                    b = q[0], g = q[1], r = q[2];
+                } else {
+                    const unsigned c = q[0] | (unsigned)q[1] << 8;
+                    r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+                    r = (r << 3) | (r >> 2), g = (g << 2) | (g >> 4), b = (b << 3) | (b >> 2);
+                }
+            }
+            p[0] = (uint8_t)r, p[1] = (uint8_t)g, p[2] = (uint8_t)b, p[3] = 255;
+        }
+    }
+}
+
 #if defined(RG_GLOS_CALLS) && defined(GLOS_DRAW_PRESENT_BEGIN)
 
 #if defined(__DJGPP__)
@@ -624,6 +653,50 @@ RG_COLD void rg_glwin_get_stats(rg_glwin_stats *s)
         memset(s, 0, sizeof *s);
 }
 
+#if defined(GLOS_STAT_PCI)
+#define LIST_ROOM 64u                   /* PCI functions taken from GLOS's list (athlon64 has 30) */
+
+RG_COLD int rg_glwin_pci_find(int (*match)(const rg_glwin_pci *p), rg_glwin_pci *out, int *err)
+{
+    struct glos_sys_pci list[LIST_ROOM];
+    struct glos_sys_stat q;
+    const unsigned char *p = (const unsigned char *)list;
+    uint32_t at = 0, size;
+    unsigned i;
+    int r;
+    if (!rg_glos_caps())                /* (no GLOS: no call) */
+        return -1;
+    memset(list, 0, sizeof list);
+    memset(&q, 0, sizeof q);
+    q.size = sizeof q;
+    q.kind = GLOS_STAT_PCI;
+    q.buffer = RG_GLOS_DS(list);
+    q.room = sizeof list;
+    if ((r = rg_glos_call(GLOS_SYS_STAT, &q)) != 0 && r != GLOS_E_ROOM) {
+        *err = r;                       /* (GLOS_E_ROOM: the whole records that fitted, read below) */
+        return -1;
+    }
+    for (i = 0; i < q.count && at + sizeof size <= q.length && at + sizeof size <= sizeof list; i++, at += size) {
+        struct glos_sys_pci e;
+        memcpy(&size, p + at, sizeof size);
+        if (size < sizeof e || at + size > q.length || at + size > sizeof list)
+            break;
+        memcpy(&e, p + at, sizeof e);
+        out->bus = e.bus, out->dev = e.dev, out->fn = e.fn;
+        out->vendor = e.vendor, out->device = e.device, out->class_code = e.class_code, out->subclass = e.subclass;
+        if (e.class_code == 3 && match(out))
+            return 0;
+    }
+    return 1;
+}
+#else
+RG_COLD int rg_glwin_pci_find(int (*match)(const rg_glwin_pci *p), rg_glwin_pci *out, int *err)
+{
+    (void)match, (void)out, (void)err;
+    return -1;
+}
+#endif
+
 #else   /* no GLOS here (the rig, the host), or GLOS's header before 2.28 */
 
 RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
@@ -643,5 +716,10 @@ RG_COLD int rg_glwin_on(void) { return 0; }
 RG_COLD void rg_glwin_present(const rg_surface *finished) { (void)finished; }
 RG_COLD void rg_glwin_close(int unlock) { (void)unlock; }
 RG_COLD void rg_glwin_get_stats(rg_glwin_stats *s) { memset(s, 0, sizeof *s); }
+RG_COLD int rg_glwin_pci_find(int (*match)(const rg_glwin_pci *p), rg_glwin_pci *out, int *err)
+{
+    (void)match, (void)out, (void)err;
+    return -1;
+}
 
 #endif

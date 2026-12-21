@@ -65,6 +65,11 @@ static struct {
     int calls_in_present;               /* GLOS calls other than END while it was */
     unsigned end_gen, end_front, end_pitch, ends, ends_outside;
     unsigned winvram_off;
+    /* (W5) SYS STAT's PCI list: its records (each `stride` bytes: GLOS's own size, a later GLOS's larger), the room it
+       fills before GLOS_E_ROOM, an error instead, the calls */
+    struct { unsigned char bus, dev, fn, cls, sub; unsigned short vendor, device; } pci[8];
+    unsigned npci, pci_stride;
+    int pci_err, pci_calls;
 } G;
 
 /* The clock (sys_time_us): 10 us a reading, so every timed step of a present takes some */
@@ -108,6 +113,37 @@ int rg_glos_call(unsigned fn, void *s)
             v->functions[GLOS_AREA_DRAW][0] |= 1u << 13;
         }
         note("VERSION");
+        return 0;
+    }
+    if (fn == GLOS_SYS_STAT) {                  /* (W5: the PCI list, records of pci_stride bytes) */
+        struct glos_sys_stat *q = s;
+        unsigned char *out = ds_ptr(q->buffer);
+        const unsigned st = G.pci_stride ? G.pci_stride : (unsigned)sizeof(struct glos_sys_pci);
+        unsigned n = 0;
+        G.pci_calls++;
+        note("STAT");
+        if (G.pci_err)
+            return G.pci_err;
+        if (q->kind != GLOS_STAT_PCI || !out)
+            return GLOS_E_ARGUMENT;
+        for (i = 0; i < G.npci; i++) {
+            struct glos_sys_pci e;
+            if ((n + 1) * st > q->room) {
+                q->length = G.npci * st;
+                q->count = n;
+                return GLOS_E_ROOM;
+            }
+            memset(out + n * st, 0xEE, st);
+            memset(&e, 0, sizeof e);
+            e.size = st;
+            e.bus = G.pci[i].bus, e.dev = G.pci[i].dev, e.fn = G.pci[i].fn, e.irq = 0xFF;
+            e.class_code = G.pci[i].cls, e.subclass = G.pci[i].sub;
+            e.vendor = G.pci[i].vendor, e.device = G.pci[i].device;
+            memcpy(out + n * st, &e, sizeof e);
+            n++;
+        }
+        q->length = n * st;
+        q->count = n;
         return 0;
     }
     if (fn == GLOS_CORE_INIT) {
@@ -835,6 +871,115 @@ static void test_engine(void)
     CHECK(rg_lock.resync == d_resync);
 }
 
+/* (W5) The shared helpers: GLOS's PCI list scanned for the card a device may claim (rg_glwin_pci_find), and a window
+   buffer's read-back (rg_glwin_read) */
+static unsigned match_vendor, match_calls;
+static int match_any(const rg_glwin_pci *p)
+{
+    match_calls++;
+    return p->vendor == match_vendor && p->subclass == 0;
+}
+
+static void pci_add(unsigned bus, unsigned dev, unsigned fn, unsigned cls, unsigned sub, unsigned vendor, unsigned device)
+{
+    G.pci[G.npci].bus = (unsigned char)bus, G.pci[G.npci].dev = (unsigned char)dev, G.pci[G.npci].fn = (unsigned char)fn;
+    G.pci[G.npci].cls = (unsigned char)cls, G.pci[G.npci].sub = (unsigned char)sub;
+    G.pci[G.npci].vendor = (unsigned short)vendor, G.pci[G.npci].device = (unsigned short)device;
+    G.npci++;
+}
+
+static void test_pci_find(void)
+{
+    rg_glwin_pci p;
+    int err, k;
+    for (k = 0; k < 2; k++) {                   /* (GLOS's records as this header has them, then a later GLOS's larger) */
+        reset(16);
+        G.pci_stride = k ? (unsigned)sizeof(struct glos_sys_pci) + 12u : 0u;
+        pci_add(0, 0, 0, 6, 0, 0x8086, 0x7190);         /* (the host bridge) */
+        pci_add(0, 9, 0, 4, 1, 0x104C, 0x3D07);         /* (a multimedia function with the Permedia 2's ids: not 03h) */
+        pci_add(2, 4, 0, 3, 0, 0x104C, 0x3D07);         /* (bench E's CT6610) */
+        pci_add(2, 5, 0, 3, 0, 0x104C, 0x3D07);
+        match_vendor = 0x104C, match_calls = 0;
+        err = 0;
+        memset(&p, 0, sizeof p);
+        CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), 0);
+        CHECK_EQ(p.bus, 2);
+        CHECK_EQ(p.dev, 4);
+        CHECK_EQ(p.vendor, 0x104C);
+        CHECK_EQ(p.device, 0x3D07);
+        CHECK_EQ(p.class_code, 3);
+        CHECK_EQ(match_calls, 1);               /* (only display controllers asked, the first taken) */
+        CHECK_EQ(err, 0);
+    }
+    /* none there: 1, no error */
+    reset(16);
+    pci_add(0, 0, 0, 6, 0, 0x8086, 0x7190);
+    pci_add(1, 0, 0, 3, 0, 0x102B, 0x0525);
+    match_vendor = 0x104C;
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), 1);
+    /* a second function of a display (subclass 80h) is the match's to refuse */
+    reset(16);
+    pci_add(1, 0, 1, 3, 0x80, 0x104C, 0x3D07);
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), 1);
+    /* GLOS refuses the list: -1, its error */
+    reset(16);
+    G.pci_err = GLOS_E_FUNCTION;
+    err = 0;
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), -1);
+    CHECK_EQ(err, GLOS_E_FUNCTION);
+    /* GLOS_E_ROOM: the whole records that fitted read (64 functions' room) */
+    reset(16);
+    for (k = 0; k < 8; k++)
+        pci_add(0, (unsigned)k, 0, 6, 0, 0x8086, 0x1000u + (unsigned)k);
+    G.pci_stride = 64u * (unsigned)sizeof(struct glos_sys_pci) / 6u;   /* (records so big six fit) */
+    G.pci[5].cls = 3, G.pci[5].vendor = 0x104C;
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), 0);
+    CHECK_EQ(p.device, 0x1005);
+    G.pci[5].vendor = 0x8086, G.pci[6].cls = 3, G.pci[6].vendor = 0x104C;   /* (the seventh didn't fit) */
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), 1);
+    /* no GLOS (its caps 0): nothing asked */
+    reset(16);
+    pci_add(2, 4, 0, 3, 0, 0x104C, 0x3D07);
+    G.machine = 0;
+    err = 77;
+    CHECK_EQ(rg_glwin_pci_find(match_any, &p, &err), -1);
+    CHECK_EQ(err, 77);
+    CHECK_EQ(G.pci_calls, 0);
+}
+
+static int yields;
+static void yield_count(void) { yields++; }
+
+static void test_read(void)
+{
+    static uint8_t mem[64 * 1024];
+    uint8_t px[40 * 4 * 20];
+    rg_surface s;
+    int i;
+    memset(mem, 0, sizeof mem);
+    /* 16 bits: 565 replicated to 8 bits a channel, black outside */
+    s.off = 0x400, s.pitch_bytes = 64, s.bpp = 16, s.width = 30, s.height = 20;
+    mem[0x400 + 3 * 64 + 2 * 2] = 0x1F, mem[0x400 + 3 * 64 + 2 * 2 + 1] = 0xF8;     /* (F81F: magenta) */
+    mem[0x400 + 3 * 64 + 3 * 2] = 0xE0, mem[0x400 + 3 * 64 + 3 * 2 + 1] = 0x07;     /* (07E0: green) */
+    yields = 0;
+    rg_glwin_read(mem, &s, 1, 3, 40, 1, px, 40 * 4, yield_count);
+    CHECK(px[4] == 255 && px[5] == 0 && px[6] == 255 && px[7] == 255);
+    CHECK(px[8] == 0 && px[9] == 255 && px[10] == 0 && px[11] == 255);
+    CHECK(px[0] == 0 && px[3] == 255);
+    CHECK(px[30 * 4] == 0 && px[30 * 4 + 1] == 0 && px[30 * 4 + 3] == 255);        /* (x 31: outside, black) */
+    /* 32 bits: x888, the top byte not the pixel's; rows stride apart, the yield every 16 rows */
+    s.off = 0x1000, s.pitch_bytes = 128, s.bpp = 32, s.width = 32, s.height = 20;
+    for (i = 0; i < 20; i++)
+        mem[0x1000 + i * 128 + 4 * 5] = 0x11, mem[0x1000 + i * 128 + 4 * 5 + 1] = 0x22,
+        mem[0x1000 + i * 128 + 4 * 5 + 2] = 0x33, mem[0x1000 + i * 128 + 4 * 5 + 3] = 0x99;
+    yields = 0;
+    rg_glwin_read(mem, &s, 5, -2, 1, 20, px, 4, yield_count);
+    CHECK(px[0] == 0 && px[3] == 255);                                              /* (y -2: outside) */
+    CHECK(px[2 * 4] == 0x33 && px[2 * 4 + 1] == 0x22 && px[2 * 4 + 2] == 0x11 && px[2 * 4 + 3] == 255);
+    CHECK(px[19 * 4] == 0x33 && px[19 * 4 + 2] == 0x11);                             /* (y 17: inside) */
+    CHECK_EQ(yields, 1);
+}
+
 static void test_claim(void)
 {
     struct glos_gpu g;
@@ -868,6 +1013,8 @@ int unit_main(void)
     test_refusals();
     test_claim();
     test_engine();
+    test_pci_find();
+    test_read();
     reset(16);
     return 0;
 }

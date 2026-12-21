@@ -96,66 +96,35 @@ static RG_COLD int wanted(void)         /* (DGL_GLWIN unset or "present": the pr
 
 static RG_COLD int bytes_of(int bpp) { return bpp == 32 ? 4 : 2; }
 
-#if defined(GLOS_STAT_PCI)
-#define LIST_ROOM 64u                   /* PCI functions taken from GLOS's list (athlon64 has 30) */
-
-/* The first Radeon the layer drives (a display controller, class 0300h, as radeon_find takes it) in GLOS's list of
-   PCI functions: SYS STAT's GLOS_STAT_PCI, for any program, an app or not, no port touched; its records one after
-   another, each its own size first, read as far as the fields this knows (API 2.33's rule). 0 with *c filled (its
-   flags with RADEON_PCIE for every R300-family chip but the AGP RV350s), 1 when the list has none, -1 when GLOS
-   refused the list (*err its error). */
-static RG_COLD int from_glos_list(radeon_chip *c, int *err)
+/* A Radeon the layer drives (a display controller's first function, subclass 0, as radeon_find takes it) in GLOS's
+   list of PCI functions (glwin.c's rg_glwin_pci_find) */
+static RG_COLD int radeon_match(const rg_glwin_pci *p)
 {
-    struct glos_sys_pci list[LIST_ROOM];
-    struct glos_sys_stat q;
-    const unsigned char *p = (const unsigned char *)list;
-    uint32_t at = 0, size;
-    unsigned i, flags;
-    const char *name;
-    int r;
-    memset(list, 0, sizeof list);
-    memset(&q, 0, sizeof q);
-    q.size = sizeof q;
-    q.kind = GLOS_STAT_PCI;
-    q.buffer = RG_GLOS_DS(list);
-    q.room = sizeof list;
-    if ((r = rg_glos_call(GLOS_SYS_STAT, &q)) != 0 && r != GLOS_E_ROOM) {
-        *err = r;                       /* (GLOS_E_ROOM: the whole records that fitted, read below) */
-        return -1;
-    }
-    for (i = 0; i < q.count && at + sizeof size <= q.length && at + sizeof size <= sizeof list; i++, at += size) {
-        struct glos_sys_pci e;
-        memcpy(&size, p + at, sizeof size);
-        if (size < sizeof e || at + size > q.length || at + size > sizeof list)
-            break;
-        memcpy(&e, p + at, sizeof e);
-        if (e.vendor != RADEON_PCI_VENDOR || e.class_code != 3 || e.subclass != 0 ||
-            !(name = radeon_chip_by_id(e.device, &flags)))      /* (chip.c's table: its copy here dropped, W5) */
-            continue;
-        memset(c, 0, sizeof *c);
-        c->bus = e.bus, c->dev = e.dev;
-        c->device_id = e.device;
-        c->flags = flags | ((flags & RADEON_R300) && !(flags & RADEON_RV350) ? RADEON_PCIE : 0u);
-        c->name = name;
-        return 0;
-    }
-    return 1;
+    unsigned f;
+    return p->vendor == RADEON_PCI_VENDOR && p->subclass == 0 && radeon_chip_by_id(p->device, &f) != NULL;
 }
-#endif
 
-/* The Radeon this device may claim (w.found and w.chip; looked for once): in GLOS's list where GLOS gives one, else by
+/* The Radeon this device may claim (w.found and w.chip; looked for once): in GLOS's list where GLOS gives one (its
+   flags with RADEON_PCIE for every R300-family chip but the AGP RV350s; chip.c's table, radeon_chip_by_id), else by
    the configuration ports (radeon_find: its flags with the capability list's RADEON_PCIE), which reach the card only
-   from a program GLOS hasn't made an app yet. A list without a Radeon: none (a Matrox's desktop), no port read. */
+   from a program GLOS hasn't made an app yet. A list without a Radeon: none (a Matrox's desktop), no port read. No
+   GLOS: no call (rg_glwin_pci_find's gate), the ports. */
 static RG_COLD int found(void)
 {
-    int r = -1;
+    rg_glwin_pci p;
+    unsigned flags;
+    int r;
     if (w.found)
         return w.found;
     w.found = -1;
-#if defined(GLOS_STAT_PCI)
-    if (rg_glos_caps() && (r = from_glos_list(&w.chip, &w.list_err)) == 0)    /* (no GLOS, no call: its gate unset) */
+    if ((r = rg_glwin_pci_find(radeon_match, &p, &w.list_err)) == 0) {
+        memset(&w.chip, 0, sizeof w.chip);
+        w.chip.bus = p.bus, w.chip.dev = p.dev;
+        w.chip.device_id = (uint16_t)p.device;
+        w.chip.name = radeon_chip_by_id(p.device, &flags);
+        w.chip.flags = flags | ((flags & RADEON_R300) && !(flags & RADEON_RV350) ? RADEON_PCIE : 0u);
         w.found = 1;
-#endif
+    }
     if (r < 0 && radeon_find() == 0) {
         w.chip = radeon;
         w.found = 1;
@@ -711,38 +680,16 @@ static RG_COLD void w_mono(int x, int y, int ww, int h, const uint8_t *bits, int
     radeon_mono(x, y, ww, h, bits, stride, fg, bg, (flags & RG_MONO_TRANSPARENT) ? RADEON_MONO_TRANSPARENT : 0u);
 }
 
-/* rg/radeon.c's read_px, through GLOS's view of the blocks */
+/* rg/radeon.c's read_px, through GLOS's view of the blocks (glwin.c's rg_glwin_read) */
 static RG_COLD int w_read(int front, int x, int y, int ww, int h, uint8_t *rgba, int stride)
 {
-    const volatile uint8_t *fb;
-    int i, j;
+    rg_surface s;
     if (!st.active)
         return -1;
     (void)w_sync();                             /* (not quiet while the CPU reads the blocks: a take now would leave
                                                    them undefined, GLOS copying none) */
-    fb = radeon.fb + rg_radeon_color_off(front);
-    for (j = 0; j < h; j++, rgba += stride) {
-        const int sy = y + j;
-        uint8_t *p = rgba;
-        if ((j & 15) == 15 && w.hooks.yield)
-            w.hooks.yield();
-        for (i = 0; i < ww; i++, p += 4) {
-            const int sx = x + i;
-            unsigned r = 0, g = 0, b = 0;
-            if (sx >= 0 && sx < st.width && sy >= 0 && sy < st.height) {
-                const volatile uint8_t *q = fb + (uint32_t)sy * (uint32_t)st.pitch_bytes +
-                                            (uint32_t)sx * (uint32_t)bytes_of(st.bpp);
-                if (st.bpp == 32) {
-                    b = q[0], g = q[1], r = q[2];
-                } else {
-                    const unsigned c = q[0] | (unsigned)q[1] << 8;
-                    r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
-                    r = (r << 3) | (r >> 2), g = (g << 2) | (g >> 4), b = (b << 3) | (b >> 2);
-                }
-            }
-            p[0] = (uint8_t)r, p[1] = (uint8_t)g, p[2] = (uint8_t)b, p[3] = 255;
-        }
-    }
+    (void)w_surface(front ? RG_SURF_FRONT : RG_SURF_BACK, &s);
+    rg_glwin_read(radeon.fb, &s, x, y, ww, h, rgba, stride, w.hooks.yield);
     return 0;
 }
 
