@@ -171,9 +171,16 @@ build/djgpp/mgahal/hal/src/rg/softwhy.o: $(MGAHAL)/hal/src/rg/softwhy.c build/pr
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/src/dgl/version.o: build/build_id
 .PHONY: FORCE
+# (and every object built again when a compile flag of this file's changes - an object's own DJ_CFLAGS, -Os or -Oz on an
+# apart rule - which no object lists as a prerequisite: an object built before the change kept the old code, and a
+# libGL linked from it laid every program out otherwise than a clean build's. A worktree's agp.o from before softwhy's
+# -Os, 2,000 bytes longer, moved .data 2,048 bytes in W5's A/B, 2026-12-21. build/djflags holds the flags lines'
+# checksum; prof_mode's content stays the three switches, which DOS-Ports' build reads.)
+DJ_FLAGS_TEXT = grep -h 'DJ_CFLAGS' Makefile | cksum
 build/prof_mode: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(PROF) $(REGCRC) $(PROBE)' | cmp -s - $@ || echo '$(PROF) $(REGCRC) $(PROBE)' > $@
+	@$(DJ_FLAGS_TEXT) | cmp -s - build/djflags || { $(DJ_FLAGS_TEXT) > build/djflags; touch $@; }
 
 # Generated: stubs for the GL 1.1 functions not implemented, and the
 # dglGetProcAddress table (tools/gen_stubs.py; files rewritten only on change).
