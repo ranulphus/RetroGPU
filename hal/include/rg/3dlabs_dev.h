@@ -66,12 +66,11 @@ void rg_3dlabs_attach_skips(uint32_t *calls, uint32_t *targets);
 uint32_t rg_3dlabs_attach_stuck(void);
 
 /* (W5) The Permedia 2's GLOS window, presented by the program itself (hal/src/rg/pm2_glwin.c; docs/glwin-w5.md): its
- * table (rg_pm2_win's window_dev, which rg_window_device hands out in rg_pm2_device's place) and its window hooks.
- * rg_pm2_glwin_blocks_lost: 1 once after GLOS took the engine from a window that presents (a session, a mode set: its
- * blocks not copied, the texel LUT and the engine's state gone), for the back end's device-sync hook to drop every
- * texture's copy and send its state again; else 0. */
+ * window hooks, whose window_dev is its table (rg/device.h's rg_pm2_win_device, which rg_window_device hands out in
+ * rg_pm2_device's place). rg_pm2_glwin_blocks_lost: 1 once after GLOS took the engine from a window that presents (a
+ * session, a mode set: its blocks not copied, the texel LUT and the engine's state gone), for the back end's
+ * device-sync hook to drop every texture's copy and send its state again; else 0. */
 struct rg_win_hooks;
-extern const struct rg_device rg_pm2_win_device;
 extern const struct rg_win_hooks rg_pm2_win;
 int rg_pm2_glwin_blocks_lost(void);
 

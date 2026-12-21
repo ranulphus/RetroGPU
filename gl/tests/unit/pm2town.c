@@ -38,6 +38,7 @@ const rg_device rg_pm2_device;
 pm2_chip pm2;
 int pm2_dead;
 int rg_pm2_recover(void) { return -1; }
+int rg_pm2_glwin_blocks_lost(void) { return 0; }  /* (pm2_glwin.c's: no GLOS window here) */
 void pm2_stop_why(char *buf, unsigned len) { if (buf && len) buf[0] = 0; }
 int pm2_3d_lb_patch;
 

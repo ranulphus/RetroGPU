@@ -13,7 +13,6 @@
 #include "mga/sys.h"
 #include "../backend/backend.h"
 #include "../backend/mga/vram.h"
-#include "rg/3dlabs_dev.h"                    /* (rg_pm2_win_device) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

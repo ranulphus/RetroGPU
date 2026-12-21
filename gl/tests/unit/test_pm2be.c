@@ -21,6 +21,8 @@ pm2_chip pm2;
 int pm2_dead;
 static int recovers;
 int rg_pm2_recover(void) { recovers++, pm2_dead = 0; return 0; }
+static int win_lost;                    /* (pm2_glwin.c's rg_pm2_glwin_blocks_lost: a GLOS take's word, once) */
+int rg_pm2_glwin_blocks_lost(void) { const int r = win_lost; win_lost = 0; return r; }
 void pm2_stop_why(char *buf, unsigned len) { if (buf && len) buf[0] = 0; }
 int pm2_3d_lb_patch;
 
@@ -973,6 +975,17 @@ void unit_run(void)
         e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
         CHECK(e <= 2.0f && gltex.be != NULL);
     }
+    /* (W5) The device's sync in a GLOS window (synced_win, the table's synced): nothing more without a take; after
+       GLOS took the window's engine (its blocks not copied, the LUT gone) every texture's copy dropped and the state
+       sent again before the next draw, which writes the texture again */
+    win_lost = 0;
+    dgl_pm2_backend.synced();
+    CHECK(gltex.be != NULL);
+    win_lost = 1;
+    dgl_pm2_backend.synced();
+    CHECK(gltex.be == NULL && lut_sig == 0xFFFFFFFFu && valid_ok == 0 && win_lost == 0);
+    e = draw(tri_a, GL_ONE, GL_ZERO, GL_MODULATE, 1, 1, &twice);
+    CHECK(e <= 2.0f && gltex.be != NULL);
     tex_drop(&gltex);
     lod_case();
     fog_floor_case();
