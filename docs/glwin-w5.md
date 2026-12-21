@@ -473,8 +473,54 @@ DGL-ERROR line. Two `GLOS-VM ints-off in the video BIOS began=v86 c000:00002fbc`
 text: the video BIOS's own mode set, as since 12-18. The DGL-WARN lines: GLQuake's "the texture heap is short" (its full
 screen in 4 MB), PrBoom's depth 24 + stencil 8 given as 15 + 1 and a blend pair drawn as SRC_ALPHA,
 ONE_MINUS_SRC_ALPHA. FW1 at 27.6 against the fleet's 41.3 is from another build of the game and the library, not
-looked into: an A/B against main's library would tell whether W5's has a part in it. Logs:
+looked into: an A/B against main's library would tell whether W5's has a part in it (P9). Logs:
 /srv/bulk/w5-bench/tualatin/.
+
+### P9. FW1 and PrBoom, main's library against W5's (2026-12-21, the Tualatin, full screen)
+
+**The pairs** differ only in libGL.a: main's 9451b74 (/srv/bulk/wt-rgpu-batch-1219b) or the kit's (w5 2866cea).
+- FW 1ec6fdb (dgk f0ead97) was built once and linked twice; its W5 link is byte for byte the kit's FWHEEL.EXE.
+- PrBoom was relinked from the kit build's own objects (DOS-Ports d00272b9); its W5 link is the kit's PRBOOMP.EXE
+  and .SYM byte for byte.
+- Both used the kit's WORLD.PAK, WORLDHI.PAK and PRBOOM.WAD.
+
+**The link maps** (ab/maps, ab/mapdiff.py):
+- Outside libGL.a, every input section is the same size: 6,028,406 bytes in FW, 3,505,708 in PrBoom.
+- Inside it, only W5's members differ, in their cold sections.
+- The hot code is at the same addresses.
+- W5's cold code is about 2,000 bytes shorter than main's (etext -1,996 in FW, -2,000 in PrBoom), so .data and .bss
+  start 2,048 bytes lower: FW 3ab000h -> 3aa800h, PrBoom 3e1e00h -> 3e1600h. "Layout of both" (below) expects them
+  where main's are, which doesn't hold for these two links.
+
+**Runs:** desktop off, main and W5 alternating, ended by the games' own exits, P8's settings (FW1 with DGK_SERIAL=1
+for its FW- lines):
+
+| | main | W5 | W5 against main | Run to run |
+|---|---|---|---|---|
+| FW1 (600 frames) | 27.35, 27.55 | 27.53, 27.49 | +0.2% | 0.20 / 0.04 fps |
+| PrBoom PBD1 | 16.19, 16.18 | 16.15, 16.17 | -0.15% | 0.01 / 0.02 fps |
+| FW1 with the fleet's settings (3000 frames, DGL_STATS=1, DGL_VSYNC=0), once each | 27.45 | 27.32 | -0.5% | - |
+| PrBoom with the fleet's settings (DGL_COLOR_BITS=16, DGL_STATS=1, DGL_VSYNC=0), once each | 18.49 | 18.40 | -0.5% | - |
+
+So W5's library has no part in FW1's gap: its difference is inside the run-to-run spread. PrBoom ran slightly slower
+with it in all three pairings (-0.06% to -0.5%), which is no larger than a fraction of a percent. Every run settled
+idle, with no GLOS-WARN.
+
+**The gaps against the fleet's 12-18 run** (kernel e46c7711 with API 2.38 then; MClk 74.45 MHz in both; FW at detail
+low, far 110 m, fog haze, soft shadows in both):
+- **FW1: the game, not the library or the kernel.**
+  - FW 389cd25 was the newest commit before the fleet's 12:35 run (same world hash 73ad2706), and its per-frame
+    figures match the fleet log's (912 chip triangles, 534 K pixels). Linked with main's library on today's kernel,
+    it runs FW1 (3000 frames) at **41.11** fps, against the fleet's 41.32.
+  - 1ec6fdb gets 27.4 at 3000 frames as at 600, so the test's length isn't the cause.
+  - At the same FW-STAT (985 triangles a frame), 1ec6fdb's frame costs DOS-GL far more than 389cd25's: 1,503 chip
+    triangles against 913, 11,565 FIFO words against 8,304, and 677 K pixels against 535 K (untextured 644 K against
+    501 K). The alpha triangles are 541 K against 356 K over the run, cut into 3.72 M chip pieces against 1.95 M.
+  - Between the two is d321dc6 ("the atmosphere: the sky by direction, low clouds, the haze in the sky's colour").
+    By its description it's the change that applies at low detail; not bisected.
+- **PrBoom: the colour depth.** The kit's PBD1 ran without DGL_COLOR_BITS=16, so PrBoom asked for 8-8-8
+  (SDL_GL_BUFFER_SIZE 24): a 32-bit screen, with more of its textures as CI8 copies in 4 MB. GLOSBench sets 16, and
+  with it PrBoom gets 18.49 and 18.40 against the fleet's 18.33.
 
 ## Layout of both (branch w5)
 
