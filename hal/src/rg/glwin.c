@@ -175,18 +175,39 @@ static RG_COLD void name_of(char *out, unsigned n)
     out[i] = 0;
 }
 
-static RG_COLD int block(uint32_t least, uint32_t most, uint32_t *off, uint32_t *bytes)
+/* (W5) DRAW_VRAM's op for a block the card's 2D engine and display reach (API 2.44: below 4 MB on the SiS 6326, op 0's
+   placement on other cards; a GLOS before 2.44 refuses it, GLOS_E_ARGUMENT); GLOS's header's where it has it */
+#ifndef GLOS_VRAM_OP_SCREEN
+#define GLOS_VRAM_OP_SCREEN 2u
+#endif
+
+/* A block of least..most bytes; end not 0: asked for with op SCREEN (op 0 where GLOS refuses that op as an argument),
+   its first least bytes below end, else -2 with the reason set (the block given back with the rest by drop) */
+static RG_COLD int block(uint32_t least, uint32_t most, uint32_t end, uint32_t *off, uint32_t *bytes)
 {
     struct glos_vram v;
-    memset(&v, 0, sizeof v);
-    v.size = sizeof v;
-    v.least = least, v.most = most, v.align = 4096;
-    if (g_->nblocks == sizeof g_->blocks / sizeof g_->blocks[0] || rg_glos_call(GLOS_DRAW_VRAM, &v) != 0)
+    unsigned op = end ? GLOS_VRAM_OP_SCREEN : 0u;
+    int r;
+    if (g_->nblocks == sizeof g_->blocks / sizeof g_->blocks[0])
+        return -1;
+    do {
+        memset(&v, 0, sizeof v);
+        v.size = sizeof v;
+        v.op = op;
+        v.least = least, v.most = most, v.align = 4096;
+        r = rg_glos_call(GLOS_DRAW_VRAM, &v);
+    } while (r == GLOS_E_ARGUMENT && op && !(op = 0));
+    if (r != 0)
         return -1;
     g_->blocks[g_->nblocks++] = v.offset;
     *off = v.offset;
     if (bytes)
         *bytes = v.bytes;
+    if (end && (v.offset >= end || least > end - v.offset)) {
+        rg_set_error(RG_COLD_STR("GLOS lent a buffer at %lx, past %lx (GLOS_VRAM_OP_SCREEN: API 2.44)"),
+                     (unsigned long)v.offset, (unsigned long)end);
+        return -2;
+    }
     return 0;
 }
 
@@ -569,13 +590,14 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     g_->b.vram = g_->vram;
     g_->b.owned = g_->owned;
     colour = (uint32_t)l.pitch_px * (uint32_t)o->height * (uint32_t)(bpp / 8);
-    if (block(colour, 0, &g_->b.front_off, NULL) != 0
-        || (o->double_buffer && block(colour, 0, &g_->b.back_off, NULL) != 0)
-        || (l.depth_bytes && block((uint32_t)l.pitch_px * (uint32_t)o->height * (uint32_t)l.depth_bytes, 0,
-                                   &g_->b.z_off, NULL) != 0)
-        || block(l.heap_least, l.heap_most, &g_->b.heap_off, &hb) != 0) {
-        rg_set_error(RG_COLD_STR("no VRAM for a %dx%dx%d window's buffers and texture heap"), o->width, o->height,
-                     bpp);
+    if ((r = block(colour, 0, l.screen_end, &g_->b.front_off, NULL)) != 0
+        || (o->double_buffer && (r = block(colour, 0, l.screen_end, &g_->b.back_off, NULL)) != 0)
+        || (l.depth_bytes && (r = block((uint32_t)l.pitch_px * (uint32_t)o->height * (uint32_t)l.depth_bytes, 0,
+                                        l.screen_end, &g_->b.z_off, NULL)) != 0)
+        || (r = block(l.heap_least, l.heap_most, 0, &g_->b.heap_off, &hb)) != 0) {
+        if (r != -2)                    /* (-2: past the device's screen_end, block's reason) */
+            rg_set_error(RG_COLD_STR("no VRAM for a %dx%dx%d window's buffers and texture heap"), o->width, o->height,
+                         bpp);
         return soft_release();
     }
     if (!o->double_buffer)

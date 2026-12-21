@@ -28,6 +28,17 @@ typedef struct {
 extern rg_sis6326_ctx rg_sis6326;
 uint32_t rg_sis6326_color_off(int front);   /* the colour buffer shown (1) or hidden (0) now */
 
+/* (W5, docs/glwin-w5.md) The SiS 6326's GLOS window (hal/src/rg/sis_glwin.c), on the same context: rg_sis_win, the
+ * full-screen table's window hooks (its window_dev the window's own table, rg_sis_win_device, whose drawing back end is
+ * the full-screen one's: DOS-GL's dgl_sis_win_backend forwards to it). rg_sis_glwin_on_renew: fn called by the
+ * window's resync each time GLOS has taken the engine from it (a session, a mode set: GLOS copies none of the blocks,
+ * so their contents are undefined from then), for the textures' copies to be made again; set once a window is open
+ * (DOS-GL's back end's install), kept until the next window_ok's state. */
+struct rg_win_hooks;
+extern const struct rg_win_hooks rg_sis_win;
+extern const struct rg_device rg_sis_win_device;
+void rg_sis_glwin_on_renew(void (*fn)(void));
+
 /* sis_attach.c. rg_sis_pci_match: 1 for the cards the attach drives (1039:6326, the only SiS chip the layer knows), by
  * their PCI ids alone (a module's start). rg_sis_attach: the 6326's 2D on the screen `a` describes (rg/device.h's
  * rg_attach; the card the one whose BAR 0 holds a->phys in its low 4 MB; 8, 15, 16 or 24 (packed) bits, never 32; a

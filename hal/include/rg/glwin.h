@@ -73,6 +73,12 @@ typedef struct {
     int pitch_px;                       /* the colour and depth buffers' rows, in pixels (the engine's rule) */
     int depth_bytes;                    /* bytes a depth pixel (0: no depth buffer) */
     uint32_t heap_least, heap_most;     /* the texture heap's block: at least, at most */
+    /* (W5) 0, or the colour and depth blocks wholly below this offset (the SiS 6326: its display, its 2D engine and its
+     * 3D engine's colour and Z writes wrap at 4 MB, its layer's area from 3E0000h): asked for with
+     * GLOS_VRAM_OP_SCREEN (API 2.44: where the card's 2D engine and display reach), with op 0 where GLOS refuses op 2
+     * as an argument (before 2.44); a block past it given back and the window refused (RG_GLWIN_SOFT, the reason
+     * said). The texture heap anywhere (op 0). */
+    uint32_t screen_end;
 } rg_glwin_layout;
 
 /* What rg_glwin_open placed, for the device's attached setup. */

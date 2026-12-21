@@ -3,7 +3,203 @@
 This is step W5 of the approved plan "Windowed DOS-GL on every card: the app presents its own frames" (2026-12-12): a
 DOS-GL program draws in a GLOS desktop window with the card's own engine, and copies each finished frame into the
 desktop through GLOS's visible rectangles (DRAW_PRESENT_BEGIN and END), as W2 did for the Radeons
-([glwin-w2.md](glwin-w2.md)). GLOS's side is GLOS's code. Each card has a section of its own here.
+([glwin-w2.md](glwin-w2.md)). GLOS's side is GLOS's code. The two cards have a section each, written on branches w5sis
+and w5pm2 and joined on branch w5; the layout of both together is the last section.
+
+## The SiS 6326 (the P3's)
+
+### 1. What the card allows
+
+- **16 bits only.** The 3D engine draws RGB565 and RGB555 (8-bit 3D isn't RGB332, SI2), never 32 bits, and the BIOS has
+  no 32-bit mode. A window is 565; a 32-bit (or 24-bit, or 15-bit) desktop gets the software window, said in a
+  DGL-WARN line before any claim.
+- **The low 4 MB.** The display, the 2D engine, the cursor, the Turbo Queue and the 3D engine's colour and Z writes
+  all wrap at 4 MB (SISTRI0's `z-wraps` and `dest-wraps`); only the 3D engine's texture reads reach the upper 4 MB
+  (SISTRI0: a texture at 6 MB drawn right), and the CPU through BAR 0 while SR21 D7 (the 8 MB window) is on. The layer
+  keeps 3E0000h-400000h (staging, the Turbo Queue's place, the cursor): `rg_vram_reserved`'s one RG_VRES_LAYER range.
+  So the front, back and depth buffers lie below 3E0000h, the texture heap anywhere.
+- **No ring.** Commands are register writes: each 2D command after the engine reads idle (no Turbo Queue: the P3's
+  engine lost work with it), the 3D engine's writes counted against its own FIFO's room (TSTATUS). Nothing is in
+  flight once the engine reads idle; there's no ring to stop or renew.
+- **The sequencer is behind ports.** SR0B D[6:5] and SR27 D6 make the register window (BAR 1) decode, SR27 D7 is the
+  Turbo Queue, SR39 D2 the 3D engine. An app reaches no port (GLOS's `kernel/app/dev.c`: reads FFh, writes dropped),
+  so GLOS sets them for the claim (section 4).
+
+### 2. DOS-GL's side (branch w5sis)
+
+#### The window device (`hal/src/rg/sis_glwin.c`)
+
+`rg/sis.c`'s full-screen table can't be a window's (its probe maps the card, its open sets a VBE mode, its swap moves
+the display start), so the window has a table of its own, `rg_sis_win_device`, handed out by `rg_window_device` through
+the full-screen table's new `win` (`rg_sis_win`, its `window_dev`), as W2's Radeon. It draws with the same layer on the
+same context (`rg_sis6326`: the back end reads its offsets and pitch there).
+
+- **Pre-flight (`window_ok`):**
+  1. a 6326 (class 0300h) in GLOS's own list of PCI functions (`rg_glwin_pci_find`, glwin.c's shared helper: no port),
+     so that no other card's desktop is claimed by this device's DRAW_GPU;
+  2. the desktop's depth by `GLOS_DRAW_SCREEN` (any program may ask): not 16 bits, no claim, and one line
+     `DGL-WARN GLWIN the SiS 6326 draws 3D at 16 bits only, the desktop is 32 (DGL_GLWIN unset): the software window`
+     (`DGL_GLWIN` other than `present` gives the same line with `set`);
+  3. glwin.c's pre-flight (VERSION's GPUWIN and DRAW 12/13, CORE_INIT, DRAW_GPU asking for the present path);
+  4. `chip`: DRAW_GPU's card the 6326 found, 16 bits, the engine OWNED (GLOS's sis module down for the claim: its
+     attach refuses the 3D engine on), BAR 1's 64 KB mapped, 4 MB at least, the screen's pitch a multiple of 8 bytes up
+     to 4088 and all of it below 3E0000h. The layer's chip is set from it with no register touched (its PCI location
+     bus FFh: no PCI cycle in a window), `sis.fb` GLOS's view, `sis.fb_bytes` GLOS's measure. Any refusal gives the
+     card back (`GLOS_GPU_RELEASE`) and says why once (`DGL-WARN GLWIN no present path (DRAW_GPU's 1002:5964, ...)`).
+- **The blocks** (glwin.c): rows of 16 pixels (32 bytes: the 2D engine's 8-byte rule; the full screen's proven pitches
+  are multiples of 32 bytes); front, back and a Z16 buffer (15 bits used, `SIS_3D_Z_FAR` far, as full screen) at that
+  pitch, each asked for with **`GLOS_VRAM_OP_SCREEN`** (op 2, API 2.44: below 4 MB on this card) through
+  `rg_glwin_layout`'s new `screen_end` (3E0000h); the texture heap (512 KB at least, 4 MB at most, `DGL_TEXHEAP_KB`)
+  with op 0, anywhere. A GLOS before 2.44 answers op 2 with `GLOS_E_ARGUMENT`: glwin.c asks again with op 0, and a
+  colour or depth block that lands past 3E0000h is given back and the window refused (the software window next, the
+  reason said). The depth buffer is op 2 too: the 3D engine's Z writes wrap at 4 MB, and the window clears it with the
+  2D engine.
+- **Attach**, under the lock: the register window decoding (82AA/82A8 not ffff) and the engine idle within 100 ms, else
+  no window ("the engine not ready"); 8284 D31 cleared (`sis_ece_flush`, as sis.c's open); the context in the blocks;
+  both colour buffers black and Z at its farthest by 2D fills; no mode set, display start, cursor, DAC, PCI or
+  sequencer write. The back end's install then calls `sis_3d_begin` as full screen (its state reset; its SR39 write is
+  an app's port write, dropped: GLOS has the 3D engine on).
+- **Swap:** the lock looked at; the engine drained and 8284 D31 cleared (3D drawing leaves it set; the back end's clears
+  do the same before their 2D fills); glwin.c's present (BEGIN, one `sis_copy_from` per visible rectangle into the
+  screen at the window's origin, clipped to it, the fence, END naming the presented block); the buffers exchanged; the
+  lock looked at again as END returns (`after_end`: GLOS's take inside END resynchronised before the next frame);
+  quiet only with both engines idle. No flip, no retrace.
+- **The fence** (`present_fence`) reads both engines idle within 50 ms without marking the layer stopped (the layer's
+  `sis_sync` would set `sis_dead` on a timeout): a slow copy is a warning (`DGL-WARN GLWIN the copies not done within
+  50 ms`), not a dead engine.
+- **The lock moving** (`lost`: GLOS took the engine at the present for a session, a mode set, a machine, and settled it):
+  nothing of the engine's to set up again (no ring; every 2D command writes all six of its registers; the 3D state is
+  sent again when DOS-GL's `on_lost` marks GL's state dirty: `sis_3d_target` sets the layer's `dirty`); a stop the
+  settle cleared is forgotten (`sis_dead` cleared when the engine reads idle); 8284 D31 cleared; then the blocks:
+  GLOS copies none at a take (W2's rule, docs/glwin-w2.md 7.3), so the frame drawn across the take isn't presented
+  (the next swap presents nothing, the one after does), and DOS-GL's hook reloads the textures (below).
+- **Close:** both engines idle, glwin.c's close (the blocks, the window, the lock), the layer's chip emptied.
+- **The rest:** `surface` is sis.c's own (the same context), `read` glwin.c's `rg_glwin_read` after a sync, `idle` and
+  `sync` take the lock, no 2D hooks (nothing calls them on a window: DOS-GL draws through its back end and presents
+  through `win`), no cursor, no full-screen modes or open.
+- **State:** one pointer at `.data`'s very end (`.gnu.linkonce.d.rg_sis_glwin`, as softwhy.c's word), the rest
+  allocated at the first `window_ok`: no program's `.bss` or `.bss.*` grows.
+
+#### DOS-GL's back end for the window (`gl/src/backend/sis/window.c`)
+
+The full-screen back end (`backend.c`, unchanged) through its own table: `dgl_sis_win_backend` forwards every hook, and
+its `install` also registers `rg_sis_glwin_on_renew`'s hook, which gives up every texture's copy after a take (the back
+end's `tex_reset` over the window's heap; GL's own copies stand, each made again at its next use). `context.c`'s cold
+`backend_later` maps the window table to it (one comparison; `backend_for`'s code unchanged).
+
+#### Shared files
+
+- `glwin.h`/`glwin.c`: `rg_glwin_layout.screen_end` and the op-2 request with its fallback (the Matrox and the Radeon
+  leave it 0: their requests as before).
+- `rg/sis_dev.h`: `rg_sis_win`, `rg_sis_win_device`, `rg_sis_glwin_on_renew`.
+- `rg/sis.c`: the table's `win` (a pointer value; its code unchanged).
+- `device.c` and `device.h`: unchanged (W2's `window_offer` already follows `window_dev`).
+- Build lists: `gl/Makefile`, `Makefile`'s `RG_SRCS`, `glide/glide.mk`'s hreplay, `tests/unit/unit.mk`.
+
+### 3. Tests (host)
+
+`tests/unit/test_sis_glwin.c`: a fake GLOS (its PCI list, DRAW_SCREEN, DRAW_GPU, DRAW_VRAM with op 2 placing below
+4 MB and op 0 top down from 8 MB, a GLOS before 2.44 refusing op 2, the lock, BEGIN and END with takes inside END),
+`sismodel.h`'s 2D engine on the card's 8 MB, and the real `glwin.c`, `sis.c` and the layer's `engine2d.c`, `queue.c`,
+`recover.c`:
+
+- **Pre-flight:** no 6326 in the list, no DRAW_GPU; a 32-bit desktop, no claim, the line once; `DGL_GLWIN=soft`; no
+  GPUWIN; the 6326 taken (the layer's chip from DRAW_GPU, no register written); each refusal (another card, the engine
+  not owned, 16 KB of registers, 2 MB of memory, a pitch off the rule, a screen past 3E0000h, DRAW_GPU at 32 bits)
+  gives the card back; the window's modes.
+- **Open:** front, back and Z by op 2 below 3E0000h, the heap by op 0 above 4 MB; rows of 608 pixels for 600; both
+  colour buffers black and Z 7FFFh at every row's ends; the first present; quiet; no GLOS call inside the present.
+- **4 MB rule:** a GLOS before 2.44 (op 2 refused) asked again with op 0; its blocks past 3E0000h refused, every block
+  given back; with a 4 MB measure (op 0 low) the window opens. A register window reading ffff refuses the open.
+- **Present with clips:** a pattern in the back buffer, two visible rectangles: inside them the screen holds the back
+  buffer's pixels at the origin's offset, outside them the desktop's are untouched (every pixel of 640x480 checked);
+  END names the presented block; the buffers exchanged. BEGIN refused and OBSCURED: no copy, END still called.
+- **Takes:** inside END: resynchronised as END returns, the textures' hook once, the next frame presented; between
+  frames: that swap presents nothing, the next does, a stop the settle cleared forgotten; `sync`, `idle` and `read`
+  take the lock first.
+- **No sequencer write** in any case (the model's SR00-3F compared), no chip.c call (no BIOS, no port, no PCI), nothing
+  drawn into the layer's area.
+
+`test_glwin`, `test_radeon_glwin` and the rest unchanged. Host tier: section 6.
+
+### 4. GLOS's side (proposed; GLOS's code)
+
+1. **GPUWIN and DRAW_GPU on 1039:6326, 16-bit 565 desktops only**, the engine OWNED: the sis module detached for the
+   claim's life (as rgdesk on a Radeon), `regs` BAR 1's 64 KB (`regs_bytes` 65536) mapped while the lock is held, `vram`
+   `rg_vram_measure`'s (SR0C: 8 MB on the P3, this branch's vramres commit).
+2. **The sequencer at every hand-over to the claimant** (the claim, and each give-back after a take, `lost` moved): SR0B
+   D[6:5] = 11, SR27 D6 = 1, SR27 D7 = 0 (no Turbo Queue), **SR39 D2 = 1 (the 3D engine on)**; SR05's lock as GLOS
+   likes (MMIO needs it not). The window writes no sequencer register. At the claim's end: the settle, **SR39 D2 off**
+   (the sis module's attach refuses the 3D engine on), then the module's attach.
+3. **The claimant's view:** its blocks at their offsets from `base`, and the layer's range 3E0000h-400000h (RG_VRES_LAYER)
+   mapped read-write too, never lent or copied: the window writes the staging area (8284 D31's flush: an 8-pixel
+   expansion from 3EFE00h to 3EFF00h; the back end's recovery steps).
+4. **DRAW_VRAM:** op 2 (`GLOS_VRAM_OP_SCREEN`) for front, back and depth, op 0 for the heap. A W x H window asks three
+   blocks of `roundup(W, 16) x 2 x H` bytes (640x480: 600 KB each, 1.8 MB), 4 KB aligned, plus a heap of 512 KB to 4 MB.
+   **Depth is op 2, not op 0:** the 3D engine's Z writes wrap at 4 MB. With a 640x480x16 desktop (600 KB) and the
+   layer's 128 KB, the low 4 MB holds a 640x480 window's three buffers with 1.5 MB to spare; on a 1024x768 desktop
+   (1.5 MB) the same window still fits (0.6 MB spare).
+5. **Blocks above 4 MB** (op 0) only where the CPU reaches them distinctly: SR21 D7 on (the BIOS's 4F02 leaves SR21 9Bh)
+   and BAR 0 + 4..8 MB claimed by no other PCI function or bridge window (chip.c's `sis_range_claimed`'s test); else
+   lend the heap below 4 MB (or measure 4 MB). The window can't check the alias itself: the twin 4 MB down isn't its
+   block, and its view faults there.
+6. **Takes only inside the present** (BEGIN or END), or at the app's end, kill or release, as GLOS's Radeon rule
+   (`ready_for_take`'s Radeon branch extended to the SiS card). The back end draws by register writes with no lock look
+   of its own (its hot code unchanged), so a take at a DOS call mid-frame (TOOK_VM, TOOK_SAFE, or the second's late
+   fallback) leaves the rest of that frame drawn with whatever 3D state the session left (its target and Z bases),
+   possibly over GLOS's screen, until the next swap resynchronises. `quiet` is set only with both engines idle at the
+   swap's end, but it stays set while the next frame draws: not a take point on this card either.
+7. **The settle** at a take: `rg_engine_settle(0x1039, 0x6326, BAR 1)` (drains 100 ms, then the recovery steps); then the
+   sequencer as in 2 before the lock goes back. No copy of the blocks (W2's rule): the window drops one frame and
+   reloads its textures.
+
+### 5. Layout
+
+libGL's cold region was full (the cold-region-full note): any growth moves every program's `.data` and `.bss`. The
+byte budget was split with the Permedia 2's window (coordinator, 2026-12-21): this branch's pool is `mga_glwin.o`,
+`win_mga.o` and `win_radeon.o` at -Os (wholly cold) and `softwhy.o` at -Os (its apart rule, as agp.o's), its own device
+at -Oz with its data unpadded (`-malign-data=abi`); the Permedia 2's branch takes `radeon_glwin.o`, drops the unused W0
+hooks and supplies the shared helpers (2529ca8, on 1e0895b's chip-table dedupe).
+
+Measured (DJGPP, BUILD_ID fixed, objdump; against main b90586b; the hot `.text` of every object unchanged, sis.o's and
+context.o's too):
+
+| Object | Change (bytes) |
+|---|---|
+| sis_glwin.o (new, -Oz) | +3,100 code, +600 data (cold), +16 `.gnu.linkonce.d` |
+| window.o (new, -Oz) | +128 code, +136 data (cold) |
+| context.o | +32 (cold: backend_later's comparison) |
+| glwin.o (screen_end, op 2) | +128 code, +80 data (cold, at -O2) |
+| mga_glwin.o, win_mga.o, win_radeon.o at -Os | -432, -136, -320 |
+| softwhy.o at -Os | -304 |
+| **This branch's net** | **+3,012** |
+
+With the Permedia 2's helper and dedupe commits under it (their net -2,080) the cold code ends 932 bytes later than
+main's in every program linked against libGL (every example but HELLO, which links none, and the 88 conformance
+programs: `etext` +932 in each, `.data` and `.bss` one 512-byte step later in each; TEXCUBE's slack 8 bytes to 100,
+T01's 264 to 356). No `.bss` added; `.data` grows by the 16-byte pointer at its end. This doesn't fit the budget: the
+shortfall is the coordinator's to settle (section 7).
+
+### 6. Host tier
+
+`tools/regress.sh host` (`MGA_NICE=10`, GLOS's checkout as `MGA_EXTRA_DIR`): PASS, every step (the builds of Glide,
+librg and DOS-GL, tests-host with test_sis_glwin and test_vramres, hal-kernel-check, the four kmods, DOS-GL's host
+tests and conformance, the software conformance at 8, 16 and 32 bits, the tile check), 23 minutes.
+
+### 7. Open
+
+- **Layout:** 3,012 bytes over this branch's pool (before the Permedia 2's device); more trimming, or a move with A/Bs.
+- **Silicon** (the P3), after GLOS's side and the owner's word:
+  1. GLOS's log first, read only: `GLOS-GPU gpuwin` with `engine=owned`, the `DGL-GLWIN` open line (colour and depth
+     below 3E0000h, the heap at or above 400000h), GLOS's own read-back of the heap's first dword against its twin.
+  2. Conformance in a window on the 640x480x16 desktop (`bench_glwin.py`, `run.py --sysvm`, C:\TEST in, C:\OUT out):
+     frames equal to full screen's.
+  3. TEXCUBE windowed: a drag, a cover, a minimise.
+  4. GLQuake demo1 windowed against full screen (320x240 and 640x480, vsync off), two runs each, alternating.
+  5. A session switch mid-run (one frame dropped, the `DGL-SIS6326 window: N renews` line at close), a kill mid-frame
+     (GLOS's settle, the desktop drawn by the sis module after).
+  6. A 24-bit desktop: the software window with its line.
+  P3 rules: C:\TEST and C:\OUT only; no APITEST; never ScanDisk or CHKDSK; the onboard sound off (IRQ 9).
 
 ## The Permedia 2 (the Tualatin's CT6610)
 

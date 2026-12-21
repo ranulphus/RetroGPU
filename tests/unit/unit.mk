@@ -117,6 +117,14 @@ build/host/tests/test_pm2_glwin: hal/src/rg/pm2_glwin.c hal/src/3dlabs/fifo.c ha
                                  hal/include/rg/3dlabs_dev.h hal/include/rg/glwin.h hal/include/3dlabs/pm2.h
 # (W5: chip.c's radeon_chip_by_id against radeon.h's list, the table radeon_glwin.c's pre-flight reads)
 UNIT_test_radeon_chipid := hal/src/radeon/chip.c
+# (the SiS 6326's GLOS window, W5: sis_glwin.c (included by the test) with the shared present path, the real sis.c and the layer's 2D on the
+# model of its engine (sismodel.h: the presents' pixels in the card's memory); GLOS's header as test_glwin's)
+UNIT_test_sis_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c \
+                       hal/src/rg/rgpresent.c hal/src/rg/sis.c hal/src/rg/tribuf.c hal/src/sis/engine2d.c \
+                       hal/src/sis/queue.c hal/src/sis/recover.c hal/src/sis/cursor.c hal/src/sis/tri.c hal/src/sis/tex.c
+UNIT_CFLAGS_test_sis_glwin := -DSIS6326_MODEL -DRG_GLOS_FAKE -I$(GLOS)/include
+build/host/tests/test_sis_glwin: hal/src/rg/sis_glwin.c tests/unit/sismodel.h hal/include/rg/sis_dev.h hal/include/rg/glwin.h \
+                                 hal/include/rg/device.h
 # (why the software renderer draws: the reason, and its facts against a fake GLOS present or absent; GLOS's header as
 # test_glwin's, the GLOS part SKIP without it)
 UNIT_test_softwhy := hal/src/rg/softwhy.c hal/src/rg/log.c

@@ -19,7 +19,8 @@
  * waiting to be. Without one, a swap waits for the retrace whether or not vsync was asked, so the next frame isn't
  * drawn into the one still on screen (the ViRGE/DX's rule).
  * The hardware cursor's image sits at the layer's own place (SIS_CURSOR_OFF: the chip takes it nowhere else), not
- * at the caller's offset. No GLOS window yet (window_ok 0: the windowed-GL plan after G7). */
+ * at the caller's offset. Its GLOS window is a table of its own (win's window_dev, sis_glwin.c: the windowed-GL
+ * plan's W5, docs/glwin-w5.md), so this table's window_ok stays 0. */
 #include "rg/device.h"
 #include "rg/sis_dev.h"
 #include "rg/tribuf.h"
@@ -578,4 +579,7 @@ const rg_device rg_sis6326_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
+#if !defined(__WATCOMC__)
+    .win = &rg_sis_win,
+#endif
 };

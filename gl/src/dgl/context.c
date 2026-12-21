@@ -167,6 +167,9 @@ static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
     if (d == &rg_pm2_win_device)                /* (the Permedia 2's GLOS window: the full-screen table's back end, W5,
                                                  * RetroGPU's docs/glwin-w5.md) */
         return &dgl_pm2_backend;
+    if (d == dgl_sis_win_backend.dev)           /* (the SiS 6326's GLOS window, W5: the full-screen back end through
+                                                 * window.c, which loads the textures again after GLOS's take) */
+        return &dgl_sis_win_backend;
     return NULL;
 }
 

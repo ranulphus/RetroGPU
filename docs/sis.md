@@ -1912,3 +1912,12 @@ at once on a window reading ffff (GLOS's guard turning it off under an attached 
   mode set attaches again); and the onboard sound kept off in the P3's BIOS until GLOS's shared-IRQ fix (above).
 - **Owed:** the watch above; a 24-bit screen not a multiple of 3 bytes in, or a
   2 MB 6326 (refused for now).
+
+## The GLOS window (W5, 2026-12-21)
+
+DOS-GL in a GLOS desktop window on the card's own engines, presented by the program (the windowed-GL plan's W5):
+`hal/src/rg/sis_glwin.c` (the window's device table, `rg_sis6326_device.win`'s `window_dev`) and DOS-GL's
+`gl/src/backend/sis/window.c`. 16-bit desktops only; front, back and depth below 3E0000h (GLOS's `GLOS_VRAM_OP_SCREEN`),
+textures anywhere in the 8 MB; the present is the 2D engine's copies into the screen; GLOS sets the sequencer (SR0B,
+SR27, SR39) for the claim, since an app reaches no port. Design, GLOS's side, tests, layout and the P3's bench plan:
+`docs/glwin-w5.md`.
