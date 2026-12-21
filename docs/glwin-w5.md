@@ -452,7 +452,7 @@ objects):
 | FWHEEL | +4 | 208 -> 204 | +80 | 368 -> 288 | as main's |
 | ECHOES | +4 | 192 -> 188 | +80 | 208 -> 128 | as main's |
 | PRBOOMP | 0 | 80 -> 80 | +80 | 448 -> 368 | as main's |
-| T01-T88 (88) | +4 | 8-488 -> 4-484 (T52 and T84 at 4) | +80 | 208-304 -> 128-224 | as main's |
+| T01-T88 (88) | +4 | 8-488 -> 4-484 (T52, T84 and T85 at 4) | +80 | 208-304 -> 128-224 | as main's |
 
 - **Code:** no symbol below the cold region moved in any of the 94 (the lowest that moved, `fit_colour_555`, is
   context.c's cold code); each changed object's hot `.text` byte for byte as before (both branches' checks).
@@ -460,5 +460,5 @@ objects):
   .data slack (QDOSDGL's 160 the smallest, now 80); the statics after it in .data's tail (the ViRGE back end's and its
   triangle's, glwin.c's, the EH frame's markers) move by 64.
 - **Room left:** 2,644 bytes of reserve in the text region, 80 bytes of data slack in QDOSDGL; text slack as small as
-  4 bytes (TEXCUBE, T52, T84), so the next cold change takes its bytes from the reserve, and the check above says so.
+  4 bytes (TEXCUBE, T52, T84, T85), so the next cold change takes its bytes from the reserve, and the check above says so.
 
