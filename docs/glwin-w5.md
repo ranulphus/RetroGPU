@@ -238,6 +238,44 @@ tests and conformance, the software conformance at 8, 16 and 32 bits, the tile c
   6. A 24-bit desktop: the software window with its line.
   P3 rules: C:\TEST and C:\OUT only; no APITEST; never ScanDisk or CHKDSK; the onboard sound off (IRQ 9).
 
+### 8. The P3's first W5 session (2026-12-21, 18:04-18:56)
+
+The P3 ran GLOS's W5 test kernel (main e15bb482 + w5b, API 2.44, booted 17:58) with this branch's kit
+(`/srv/bulk/glwin-games/w5/p3`, 2866cea, hashes checked; in `C:\TEST\W5`, read back byte for byte). The desktop was
+800x600x16 (mode 114h, pitch 1600). Logs, shots and scripts are in `/srv/bulk/w5-bench/p3`. The session stopped at
+step 8 on a hang.
+
+- **GLOS's lines:** `GLOS-DISPLAY w5 1039:6326 mem=bar0 df000000+800000h regs=dfff0000+10000h vram=8192KB reserved=1`;
+  `GLOS-RGPU up 6326 heap=f0000-800000 free=7104KB largest=4096KB` (the layer's 3E0000h-400000h kept out). For each
+  window: `GLOS-GPU gpuwin app=N` (the line itself has no `engine=` word), `GLOS-DISPLAY 2d desktop=cpu app=N (lent to
+  its windowed GL; the cursor kept)`, and at the end `GLOS-RGPU release app=N settle=0 at-exit claim-end ...`. GLOS
+  logs no read-back of the heap against its twin. The heap's textures above 4 MB drew right, which shows the upper
+  4 MB isn't an alias.
+- **The open,** the same in every window: `DGL-GLWIN 640x480x16 engine=owned pitch=640 front=34a000 back=2b4000
+  z=21e000 heap=400000..800000 screen=0/1600`. Colour and depth lie below 3E0000h (the front ends at it), and the heap
+  covers 4-8 MB. A 320x240 window: front 3ba000, back 394000, z 36e000.
+- **Each program start from GLOS's shell** opens a stub session first (`GLOS-SESSION begin ... mode=03`, a text-mode
+  set and back to the desktop, `... why=stub ... remode=1 t=2283`, about 2.3 s). On a SiS video BIOS mode set GLOS
+  sometimes logs `GLOS-WARN vif-stuck at=008c:052c` or `at=008c:0737 state=1` (twice in the session; each time the
+  mode set and the program went on).
+
+| Step | Result |
+|---|---|
+| 3. TEXCUBE windowed (`--bench`, 1500 frames) | 46.6 fps; full screen (`DGL_FULLSCREEN=1`) 62.9 (74%). `presents=1463 refused=38 (desk) errors=0`; `us a present: ... fence 4781 ...`: the 2D copy's 4.8 ms a frame is the difference. `DGL-SIS6326 window: 0 renews, 0 frames dropped, 0 timeouts` |
+| 4. Conformance, `bench_glwin.py` (w5b's, with a P3 entry), 800x600x16 | 88 of 88 windowed: 88 claims, 88 owned opens, 88 releases with settle=0, no software window, 0 renews. **75 frames, every one byte for byte as full screen's** (full screen: COMMAND.COM's session with the desktop off). Its only failed check is no-panic, from the vif-stuck line at `glos display on` |
+| 5. GLQuake demo1, `-fixedtime`, vsync off (`QW5.EXE`: GLOS.CFG's `[program QDOSDGL.EXE]` makes it a machine) | 640x480: window 8.41, 8.41 fps; full screen 9.16, 9.15 (92%), present 4.85 ms a frame. 320x240: window 21.91, 21.90; full 23.01, 23.03 (95%), present 1.2 ms |
+| 6. Drag, cover, minimise (`glos mouse`, `glos desk`, `glos shot`; TEXCUBE 8000 frames) | Pass: dragged partly off the screen's left edge, covered by Notepad and uncovered, minimised and restored by its task bar button, every shot right. `presents=7624 obscured=172 refused=205 ... errors=0/0/0/0/0`, longest present 45.7 ms, ended by its frame count, settle=0 |
+| 7. 800x600x24 (the card's BIOS has no 32-bit mode) | GLOS's 2D on the engine at 24 (`2d engine=sis`, heap 160000-800000). `GLOS-GPU gpuwin-off why=format app=0 held=0 bpp=24`, then `DGL-WARN GLWIN the SiS 6326 draws 3D at 16 bits only, the desktop is 24 (DGL_GLWIN unset): the software window` once, then a second line, `DGL-WARN in a GLOS window: GLOS gives no GL window on the card here (display card 1039:6326); software renderer`. TEXCUBE drew in the software window at 3.5 fps. Back to 800x600x16 cleanly |
+| 8. A full-screen session (W02, `DGL_FULLSCREEN=1`) over a windowed TEXCUBE | **HANG.** The take came at BEGIN (`GLOS-RGPU take app=98 at=begin waited=4ms begins=1 ends=0`). W02 ran and drew right (crc fe01bce7, the same as T02 full screen); GLOS put the desktop back (`2d lent app=98: the CPU draws until the claim ends`). After that GLOS logged no give-back and no `GLOS-GPU waiting for app=98`. TEXCUBE's thread stayed `blocked` with its ticks frozen at 6013, and the window was black |
+| 9. A kill mid-frame | Not run |
+
+- **At the session's start**, W02's full-screen open found the claimant's sequencer and said so: `DGL-SIS6326 registers
+  an earlier program left (killed mid-run?) set as the BIOS's text mode has them: SR39 D2 off`. GLOS's take leaves
+  SR39 D2 on for the session, and GLOS's own `sis settled ... sr39=00 sr0b=04 ... put back` at the session's end leaves
+  the sequencer as the sis module's, not the claimant's.
+- **Open (GLOS's):** the claimant parked in PRESENT_BEGIN by a take at=begin is never given the engine back after the
+  session ends, nor woken. Steps 8 and 9 are owed after GLOS's fix.
+
 ## The Permedia 2 (the Tualatin's CT6610)
 
 Bench E's Creative CT6610: TI's TVP4020 (104C:3D07; 3Dlabs' own 3D3D:0007 is driven alike), 4 MB of SGRAM, PCI. No
