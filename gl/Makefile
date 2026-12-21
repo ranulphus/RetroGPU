@@ -130,6 +130,9 @@ build/djgpp/mgahal/hal/src/rg/radeon_glwin.o: DJ_CFLAGS += -fdata-sections
 # (the Permedia 2's window, W5: the same, and for size (-Oz): correctness over speed on this card, its present's own
 # work a few calls; docs/glwin-w5.md "Layout")
 build/djgpp/mgahal/hal/src/rg/pm2_glwin.o: DJ_CFLAGS += -fdata-sections -Oz
+# (glwin.c and the Radeon's window for size too (W5: the Permedia 2's window paid for so; docs/glwin-w5.md "Layout"):
+# integer code, a present's own work a few calls between GLOS's BEGIN and END and the engine's fence)
+build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/radeon_glwin.o: DJ_CFLAGS += -Os
 # (texq.c's statics so too: glTexCoord4's q, gl/docs/backend-interface.md)
 build/djgpp/src/gl/texq.o: DJ_CFLAGS += -fdata-sections
 # (the x87's maths in place of DJGPP's libm, mga/x87math.h: the archive's last object, its functions in sections of
