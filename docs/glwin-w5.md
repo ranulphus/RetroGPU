@@ -435,6 +435,47 @@ restart; games end by their own exit (`DGL_EXIT_AFTER`, timedemos), never a kill
 8. **Full-screen A/B** (cold-only change: optional): GLQuake full screen with b90586b's and `w5pm2`'s libGL,
    alternating, two each.
 
+### P8. The first bench session (2026-12-21): no desktop on the card yet, the full-screen references
+
+The Tualatin on GLOS's W5 test kernel (GLOS main e15bb482 + w5b, API 2.44, built Dec 21, up 17:59): the 3dlabs
+module linked, the snapshot healthy (`chipconfig=00000026 ... memconfig=a6002021`), no GLOS-WARN. The kit:
+/srv/bulk/glwin-games/w5/tualatin (branch w5 2866cea), on the bench in `C:\TEST\W5PM2`, read back identical.
+
+**No desktop, so no window step ran.** `glos display on 800x600x16` set no mode: `GLOS-DISPLAY edid none`,
+`modes=0`, `error=no-mode want=800x600x16`, then the same for its fallbacks 640x480x16 and 640x480x8; the display
+stayed off in text mode, the card untouched. So there was no `GLOS-DISPLAY w5` line and no GPUWIN, and steps 1-7
+above wait. Why, from w5b's display.c and own.c:
+- the CT6610's VBE has no linear mode (8-bit banked ones only), and GLOS lists only linear ones;
+- GLOS's own modes can't stand in yet: own.c's families are the Matrox, s3, nvidia, radeon and rage, with no 3dlabs
+  (P1's `pm2_own_set` isn't called), so `own_max_khz()` is 0; `own_list` also wants an EDID (this card and monitor
+  give none) and lists own modes only at depths the BIOS's list has (none here).
+- Owed by GLOS before the window session (docs/3dlabs.md, "Owed"): own.c's Permedia 2 family on `pm2_own_set`
+  (pitch `pm2_width_pp`), its depths (16 and 32) not taken from the BIOS's list, and sizes without an EDID (or an
+  override).
+
+**PrBoom's IWAD** is `C:\TEST\GAMES\DOOM2\DOOM2.WAD` on the bench: the kit's PBD1.RSP names `C:\TEST\GAMES\DOOM`,
+which doesn't exist. The session's own RSP, with the right path, is in `C:\TEST\W5PM2`.
+
+**The full-screen references** (step 4's other half, with the desktop off: step 4's `DGL_FULLSCREEN=1` over a
+desktop waits for one): each program started by GLOS's shell (a GLOS session in the system VM), 640x480x16, MClk
+74.45 MHz (put back to 50.11 at each close), `DGL_PM2_WINPITCH` unset, each ended by its own exit:
+
+| Program | fps | The fleet's visit 1 (12-18, main e46c7711, other builds) |
+|---|---|---|
+| GLQuake demo1 (`-fixedtime`, `DGL_VSYNC=0`) | 14.92, 14.92 (969 frames, 64.96 s) | 15.2 |
+| PrBoom PBD1 (DOOM2 demo1) | 16.07 (1,204 frames) | 18.3 |
+| Fifth Wheel FW1 (600 ticks) | 27.60 (569 frames timed) | 41.3 |
+| Echoes ECHB fly high | 8.00 (2,399 frames, p99 213.9 ms) | 8.02 |
+
+After every program: `GLOS-DISPLAY 3dlabs settle=idle dmacount=00000000 infifo=258 fifodiscon=00000000 cmd=07` and
+`DGL-PM2 mclk put back: ... MemConfig a6002021 BootAddress 00000020`; no GLOS-WARN, GLOS-PANIC, GLOS-CRASH or
+DGL-ERROR line. Two `GLOS-VM ints-off in the video BIOS began=v86 c000:00002fbc` lines a program, at the return to
+text: the video BIOS's own mode set, as since 12-18. The DGL-WARN lines: GLQuake's "the texture heap is short" (its full
+screen in 4 MB), PrBoom's depth 24 + stencil 8 given as 15 + 1 and a blend pair drawn as SRC_ALPHA,
+ONE_MINUS_SRC_ALPHA. FW1 at 27.6 against the fleet's 41.3 is from another build of the game and the library, not
+looked into: an A/B against main's library would tell whether W5's has a part in it. Logs:
+/srv/bulk/w5-bench/tualatin/.
+
 ## Layout of both (branch w5)
 
 Branch w5 is main 9451b74 (libGL as b90586b's) with w5pm2's commits, then w5sis's SiS 6326 window and its run-once
