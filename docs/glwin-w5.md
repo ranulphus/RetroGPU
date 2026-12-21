@@ -153,7 +153,9 @@ QDOSDGL 200, ECHOES 192, FWHEEL 208), so the window pays for itself, each step i
 | **The cold and apart region** | **105,240** | **105,220** | **-20** |
 
 Without the reserve the region would end 3,116 bytes earlier, every program's .data and .bss three 512-byte steps
-lower: a move like any other.
+lower: a move like any other. With the SiS 6326's window (these commits on w5sis 3015cf8, measured in a scratch tree)
+the region ends 452 bytes later than b90586b's with this reserve (448 in one program), the cold BSS 80 bytes larger:
+`RG_COLD_RESERVE` 2,644 puts both windows at 0, the final tuning once both are in.
 
 Against b90586b, relinked with clean build IDs: every program's etext 20-32 bytes lower (TEXCUBE and the conformance
 programs -20, the games -20, PRBOOMP -32), and **the .data and .bss of all 94 programs (TEXCUBE, T01-T88, QDOSDGL,
