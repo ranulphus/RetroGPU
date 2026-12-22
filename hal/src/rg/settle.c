@@ -96,15 +96,30 @@ static int mga_settle(volatile uint32_t *r, int fam)
 
 /* ---- NV (the TNT2 layer's chips, NV4 to NV4x) ------------------------------------------------------------------- */
 
-static int nv_idle(const volatile uint32_t *r, int arch)
+/* (W3) Everything given done: the ring fetched to its PUT with no group open (the pusher's METHOD_COUNT 0: a PUT
+   inside a group, the layer's wrap corner, docs/glwin-w3.md "The ring", is not idle), the cache empty (every method
+   fetched handed to PGRAPH) and PGRAPH idle, by PFIFO's own registers (tnt2.h's TNT2_PFIFO_CACHE1_*: the layer's one
+   channel is always the cache's), not the user area at 8 MB: reads in BAR0's first 4 MB + 4 KB alone. A channel never
+   set up (the BIOS's PFIFO, no DMA mode) reads equal pairs and no group too. */
+static int nv_graph_idle(const volatile uint32_t *r, int arch)
 {
-    return R(TNT2_FIFO_GET) == R(TNT2_FIFO_PUT) && TNT2_PGRAPH_BUSY(R(TNT2_PGRAPH_STATUS), arch) == 0;
+    return TNT2_PGRAPH_BUSY(R(TNT2_PGRAPH_STATUS), arch) == 0;
 }
 
-/* tnt2_sync's test (the ring read to its end, PGRAPH idle). Not drained: the channel stopped (PFIFO's caches, the
+static int nv_idle(const volatile uint32_t *r, int arch)
+{
+    return R(TNT2_PFIFO_CACHE1_DMA_GET) == R(TNT2_PFIFO_CACHE1_DMA_PUT) &&
+           !(R(TNT2_PFIFO_CACHE1_DMA_STATE) & TNT2_DMA_STATE_MCOUNT) &&
+           R(TNT2_PFIFO_CACHE1_GET) == R(TNT2_PFIFO_CACHE1_PUT) && nv_graph_idle(r, arch);
+}
+
+/* Reads first: idle, or idle within the bounded wait (a program's ring holds whole method groups up to its PUT: the
+   layer gives PUT only at a group's end, docs/glwin-w3.md). Not drained: the channel stopped (PFIFO's caches, the
    channel's push and pull off: nothing more read from the ring or handed to PGRAPH), then PFIFO and PGRAPH reset as
-   tnt2_accel_init starts (PMC_ENABLE's bits 8-15 off and on; the display's units untouched); the next program's open
-   sets them up again. */
+   tnt2_accel_init starts (PMC_ENABLE's bits 8-15 off and on; the display's units untouched), then PGRAPH idle within
+   the wait; the next program's open sets them up again. These writes are to PFIFO's and PMC's own registers, never
+   behind the command FIFO (the user area's PUT is never written here): an NV card's MMIO reaches its units directly,
+   as nouveau's PFIFO pause and engine reset write them under a stuck PGRAPH. */
 static int nv_settle(volatile uint32_t *r, int arch)
 {
     if (nv_idle(r, arch))
@@ -120,7 +135,7 @@ static int nv_settle(volatile uint32_t *r, int arch)
     R(TNT2_PMC_ENABLE) = TNT2_PMC_ENABLE_ALL;
     (void)R(TNT2_PMC_ENABLE);
     sys_delay_us(20);
-    return TNT2_PGRAPH_BUSY(R(TNT2_PGRAPH_STATUS), arch) == 0 ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
+    return wait_idle(r, arch, nv_graph_idle, DRAIN_US) ? RG_SETTLE_RESET : RG_SETTLE_DEAD;
 }
 
 /* ---- The Radeons (R100 to R500) --------------------------------------------------------------------------------- */
@@ -746,12 +761,24 @@ static int r128_drained_regs(const volatile uint32_t *r, int arg)
 }
 
 /* A Radeon's or a Rage 128's queued work waited for (bounded), nothing written: its command processor kept for a
-   machine that comes back (GLOS's switch away); a SiS 6326's engine likewise. Other vendors: UNKNOWN. */
+   machine that comes back (GLOS's switch away); a SiS 6326's engine likewise, and an NV card's ring (W3). Other
+   vendors: UNKNOWN. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio)
 {
     volatile uint32_t *r = (volatile uint32_t *)mmio;
     if (r && vendor == SIS6326_PCI_VENDOR)
         return device == SIS6326_PCI_DEVICE ? sis_drain(r) : RG_SETTLE_UNKNOWN;
+    if (r && vendor == 0x10DEu) {           /* (W3: the TNT2 layer's chips, the settle's test, nothing written) */
+        int arch = 0;
+#define CHIP_KNOWN(id, name) if (device == (id)) arch = TNT2_ARCH_OF(device);
+        TNT2_CHIP_LIST(CHIP_KNOWN)
+#undef CHIP_KNOWN
+        if (!arch)
+            return RG_SETTLE_UNKNOWN;
+        if (nv_idle(r, arch))
+            return RG_SETTLE_IDLE;
+        return wait_idle(r, arch, nv_idle, DRAIN_US) ? RG_SETTLE_DRAINED : RG_SETTLE_DEAD;
+    }
     if (!r || vendor != 0x1002u)
         return RG_SETTLE_UNKNOWN;
     if (R128_IS_CHIP(device)) {

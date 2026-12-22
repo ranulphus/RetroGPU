@@ -91,6 +91,16 @@ extern volatile uint8_t *tnt2_fb;       /* BAR1, once mapped */
 #define TNT2_PGRAPH_STATUS      0x400700u
 #define TNT2_FIFO_PUT           0x800040u   /* channel 0's user area: PUT and GET, byte offsets in its ring */
 #define TNT2_FIFO_GET           0x800044u
+/* (W3) PFIFO's own copies for the channel in its cache (nouveau's regsnv04.h, MIT; the layer runs one channel, always
+ * the cache's): the ring's PUT and GET as the pusher has them (the user area's two), the pusher's state (no group
+ * open), and the cache's own put and get (equal: every method fetched has gone to PGRAPH). rg/settle.c and the GLOS
+ * window (rg/nv_glwin.c) read these, so GLOS's kernel needs BAR0's first 4 MB + 4 KB only, not the user area at 8 MB. */
+#define TNT2_PFIFO_CACHE1_PUT     0x003210u
+#define TNT2_PFIFO_CACHE1_DMA_STATE 0x003228u   /* (envytools' rnndb, MIT: the pusher's open group, METHOD_COUNT at */
+#define TNT2_DMA_STATE_MCOUNT     0x1FFC0000u /* bits 18-28: data words still to come; 0 between groups) */
+#define TNT2_PFIFO_CACHE1_DMA_PUT 0x003240u
+#define TNT2_PFIFO_CACHE1_DMA_GET 0x003244u
+#define TNT2_PFIFO_CACHE1_GET     0x003270u
 /* PGRAPH_STATUS's busy bits: the NV40 keeps bit 14 (SYNC_STALL) set while idle (nouveau's nv04_gr_idle masks it on
  * the NV40 family; docs/nv40.md) */
 #define TNT2_PGRAPH_BUSY(status, arch) ((arch) == 40 ? (status) & ~0x4000u : (status))

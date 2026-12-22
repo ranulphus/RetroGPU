@@ -33,7 +33,11 @@
  * Turbo Queue each off and on, the sequencer's synchronous reset) after which it reads idle; its register window
  * reading ffff (text mode, or SR0B D[6:5] and SR27 D6 put back by a program that ended): UNKNOWN, nothing written.
  * bus_master unused (it has no bus mastering of its own). SR05's lock is opened for its sequencer registers and put
- * back as found. */
+ * back as found. NV (10DE: the TNT2 layer's chips, TNT2_CHIP_LIST; W3): mmio is BAR0, its first 0x401000 bytes at
+ * least (PMC, PFIFO, PGRAPH's status at 400700h: nothing at or past 4 MB + 4 KB is read or written); idle is PFIFO's
+ * ring PUT and GET equal with no group open, its cache empty and PGRAPH idle; a RESET is PFIFO's and PGRAPH's (PMC_ENABLE's bits 8-15 off
+ * and on, as tnt2_accel_init's first writes: the display's units, the CRTCs and DACs, untouched); bus_master unused
+ * (the layer's ring and objects are in video memory: no bus mastering). */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
 
 /* The last reset with the geometry assembler's bit in rg_engine_settle (radeon/r500reset.h; RESET or DEAD): the R500
@@ -51,7 +55,8 @@ extern uint32_t rg_settle_r500_status[4];
  * RB3D_DSTCACHE_CTLSTAT at 4E4Ch is past 16 KB, and the settle's R300 reset writes it); the Rage 128: its 16 KB. The
  * SiS 6326 too (mmio its BAR 1, as the settle's): its 2D engine (and the 3D engine while SR39 D2 is on) waited for,
  * nothing written to either (SR05's lock opened to read SR39, and put back); 8284 D31 set alone after the wait is 3D
- * drawing's leftover, DRAINED; a window reading ffff, UNKNOWN. */
+ * drawing's leftover, DRAINED; a window reading ffff, UNKNOWN. NV (W3) too: the settle's test and mapping, nothing
+ * written. */
 int rg_engine_drain(uint16_t vendor, uint16_t device, volatile void *mmio);
 
 #endif

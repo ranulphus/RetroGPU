@@ -351,34 +351,77 @@ static void test_measure_mga(void)
 
 /* ---- The engine's settle ------------------------------------------------------------------------------------- */
 
-static void nv_go_idle(void) { REG(TNT2_PGRAPH_STATUS) = 0; REG(TNT2_FIFO_GET) = REG(TNT2_FIFO_PUT); }
+static void nv_go_idle(void)
+{
+    REG(TNT2_PGRAPH_STATUS) = 0;
+    REG(TNT2_PFIFO_CACHE1_DMA_GET) = REG(TNT2_PFIFO_CACHE1_DMA_PUT);
+    REG(TNT2_PFIFO_CACHE1_GET) = REG(TNT2_PFIFO_CACHE1_PUT);
+}
 static void nv_reset_clears(void) { if (REG(TNT2_PMC_ENABLE) == TNT2_PMC_ENABLE_RESET) REG(TNT2_PGRAPH_STATUS) = 0; }
+static void nv_cache_empties(void) { REG(TNT2_PFIFO_CACHE1_GET) = REG(TNT2_PFIFO_CACHE1_PUT); }
+
+/* (W3) The settle's test is PFIFO's own (the ring's PUT and GET as the pusher has them, the cache empty) and PGRAPH's
+   status: nothing at or past 4 MB + 4 KB read or written (GLOS's kernel maps BAR0's first 0x401000 bytes for it) */
+static uint32_t nv_far_sum(void)
+{
+    uint32_t i, s = 0;
+    for (i = 0x401000u / 4u; i < REGS_BYTES / 4u; i += 1024u)
+        s += regs[i];
+    return s + REG(TNT2_FIFO_PUT) + REG(TNT2_FIFO_GET);
+}
 
 static void test_settle_nv(void)
 {
     fresh();
+    REG(TNT2_FIFO_PUT) = 0x100;                 /* (the user area's PUT and GET aren't the test: never read) */
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, regs, bus_master), RG_SETTLE_IDLE);
     /* the NV40's idle PGRAPH keeps bit 14 */
     REG(TNT2_PGRAPH_STATUS) = 0x4000;
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0391, regs, bus_master), RG_SETTLE_IDLE);
     /* busy, done 5 ms later */
-    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_FIFO_PUT) = 0x100;
+    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_PFIFO_CACHE1_DMA_PUT) = 0x100;
     idle_at = clock_us + 5000, become_idle = nv_go_idle;
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, regs, bus_master), RG_SETTLE_DRAINED);
+    /* the ring fetched and PGRAPH idle between methods, but the cache not empty: not idle until it is */
+    fresh();
+    REG(TNT2_PFIFO_CACHE1_PUT) = 0x40;
+    idle_at = clock_us + 2000, become_idle = nv_cache_empties;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x014F, regs, bus_master), RG_SETTLE_DRAINED);
+    CHECK_EQ(REG(TNT2_PMC_ENABLE), 0);          /* (nothing written) */
+    /* the ring fetched to PUT but a group open in the pusher (a PUT given inside a group: the layer's wrap corner,
+       docs/glwin-w3.md): not idle; the drain's wait runs out, the settle's reset follows */
+    fresh();
+    REG(TNT2_PFIFO_CACHE1_DMA_STATE) = 12u << 18;
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, regs), RG_SETTLE_DEAD);
+    on_tick = nv_reset_clears;
+    CHECK_EQ(rg_engine_settle(0x10DE, 0x0391, regs, bus_master), RG_SETTLE_RESET);
     /* stuck: the channel stopped, PFIFO and PGRAPH reset (idle after) */
     fresh();
-    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_FIFO_PUT) = 0x100;
+    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_PFIFO_CACHE1_DMA_PUT) = 0x100;
     REG(TNT2_PFIFO_CACHES) = REG(TNT2_PFIFO_CACHE1_PUSH0) = REG(TNT2_PFIFO_CACHE1_PULL0) = 1;
     on_tick = nv_reset_clears;
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0113, regs, bus_master), RG_SETTLE_RESET);
     CHECK(REG(TNT2_PFIFO_CACHES) == 0 && REG(TNT2_PFIFO_CACHE1_PUSH0) == 0 && REG(TNT2_PFIFO_CACHE1_PULL0) == 0);
     CHECK_EQ(REG(TNT2_PMC_ENABLE), TNT2_PMC_ENABLE_ALL);
     CHECK_EQ(bm_n, 0);
+    CHECK_EQ(nv_far_sum(), 0u);
     /* still busy after it: dead */
     fresh();
     REG(TNT2_PGRAPH_STATUS) = 1;
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0322, regs, bus_master), RG_SETTLE_DEAD);
+    CHECK_EQ(nv_far_sum(), 0u);
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0040, regs, bus_master), RG_SETTLE_UNKNOWN);
+    /* the drain: the same test, nothing written */
+    fresh();
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, regs), RG_SETTLE_IDLE);
+    REG(TNT2_PGRAPH_STATUS) = 1, REG(TNT2_PFIFO_CACHE1_DMA_PUT) = 0x100;
+    idle_at = clock_us + 5000, become_idle = nv_go_idle;
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0322, regs), RG_SETTLE_DRAINED);
+    REG(TNT2_PGRAPH_STATUS) = 1;
+    REG(TNT2_PFIFO_CACHES) = REG(TNT2_PFIFO_CACHE1_PUSH0) = REG(TNT2_PFIFO_CACHE1_PULL0) = 1;
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x014F, regs), RG_SETTLE_DEAD);
+    CHECK(REG(TNT2_PFIFO_CACHES) == 1 && REG(TNT2_PFIFO_CACHE1_PUSH0) == 1 && REG(TNT2_PMC_ENABLE) == 0);
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0040, regs), RG_SETTLE_UNKNOWN);
 }
 
 static void radeon_go_idle(void) { REG(RADEON_RBBM_STATUS) = 64; }
@@ -618,7 +661,7 @@ static void test_drain_radeon(void)
     REG(R128_PM4_STAT) = R128_PM4_BUSY;
     CHECK_EQ(rg_engine_drain(0x1002, 0x5046, regs), RG_SETTLE_DEAD);
     CHECK(REG(R128_PM4_MICRO_CNTL) == 1 && REG(R128_PM4_STAT) == R128_PM4_BUSY);
-    CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, regs), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_drain(0x10DE, 0x0391, NULL), RG_SETTLE_UNKNOWN);   /* (NV: test_settle_nv) */
     CHECK_EQ(rg_engine_drain(0x1002, 0x4E50, NULL), RG_SETTLE_UNKNOWN);
 }
 
