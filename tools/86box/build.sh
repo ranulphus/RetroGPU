@@ -5,17 +5,25 @@
 #   $BOX86_DIR/roms/            sparse checkout of the ROM set
 # The build is keyed by the pin plus the patch series, so it is a no-op when
 # nothing changed.
+#   tools/86box/build.sh --key    print this tree's key (and nothing else: no build, nothing written)
+#   tools/86box/build.sh --path   print where this tree's build is, $BOX86_DIR/bin/86Box-<key> (built or not)
+# (make box86-key / box86-path: for other tools, dgk's tools/remote.sh and GLOS's gates, to find the emulator a
+# RetroGPU commit uses without copying this script's keying; they work in a read-only tree, 2026-12-22)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 eval "$(sed -n 's/^\(BOX86_[A-Z]*\|ROMS_[A-Z]*\|MATROX_[A-Z0-9_]*\) *:= *\(.*\)$/\1=\2/p' "$root/tools/setup/versions.mk")"
 : "${BOX86_DIR:=${MGA_CACHE:-$HOME/.cache/mga-glide}/86box}"
-mkdir -p "$BOX86_DIR/bin"
 
 key=$( { echo "$BOX86_COMMIT"; cat "$here/series";
          grep -v '^#' "$here/series" | while read -r p; do [ -n "$p" ] && cat "$here/patches/$p"; done; } \
        | sha256sum | cut -c1-16)
 out=$BOX86_DIR/bin/86Box-$key
+case "${1:-}" in
+  --key) echo "$key"; exit 0 ;;
+  --path) echo "$out"; exit 0 ;;
+esac
+mkdir -p "$BOX86_DIR/bin"
 
 if [ ! -x "$out" ]; then
   src=$BOX86_DIR/src-$BOX86_COMMIT

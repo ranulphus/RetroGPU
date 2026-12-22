@@ -689,9 +689,15 @@ gl-%:
 -include $(shell find build -name '*.d' -type f 2>/dev/null)
 
 # ---- Loop A (86Box) ------------------------------------------------------
-.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext bench-check
+.PHONY: 86box loopa loopa-selftest loopa-cfgcheck loopa-selftest-ext bench-check box86-key box86-path
 86box:
 	$(DEV) tools/86box/build.sh
+# (the key and the path of the 86Box build this tree's Loop A runs, printed alone: no build, nothing written, so in
+# a read-only snapshot too; for dgk's tools/remote.sh and GLOS's gates instead of copying build.sh's keying)
+box86-key:
+	@tools/86box/build.sh --key
+box86-path:
+	@tools/86box/build.sh --path
 
 # Generated 86Box configs, RUN.BAT and golden keys unchanged (tools/loopa/ref/);
 # no emulator needed. After a deliberate change: tools/loopa/cfgcheck.py --update.
