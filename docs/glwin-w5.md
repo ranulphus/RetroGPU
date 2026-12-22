@@ -275,6 +275,30 @@ step 8 on a hang.
   the sequencer as the sis module's, not the claimant's.
 - **Open (GLOS's):** the claimant parked in PRESENT_BEGIN by a take at=begin is never given the engine back after the
   session ends, nor woken. Steps 8 and 9 are owed after GLOS's fix.
+- **The kill that ended it** (the coordinator's `glos kill 103`, at GLOS's request) logged `GLOS-APP kill id=98
+  reason=agent` and never completed: the thread stayed blocked in GLOS's `gpu_app_lock`, with no `GLOS-APP end` and no
+  release. GLOS's restart (`glos reboot --force`, 2026-12-22 09:06) cleared it.
+
+#### The rerun (2026-12-22, 09:08-09:14, GLOS's pm2own W5 kernel 343608c1)
+
+The kernel (API 2.44, built Dec 22) has GLOS's fixes for the above: the card brought up again under a lent module
+after a session, SR39 D2 off at the kernel's takes, the SiS guard's desktop note (85ce4847), a kill waking a GPU-lock
+waiter, and GLOS's own video BIOS calls no longer counted as vif-stuck. The kit and the desktop were as before
+(800x600x16, the same w5 and `GLOS-RGPU up` lines). No GLOS-WARN, PANIC or CRASH lines all session.
+
+| Step | Result |
+|---|---|
+| 3. TEXCUBE windowed (`--bench`, 1500 frames) | 46.9 fps windowed, 62.9 full screen (75%); `0 renews`, `errors=0/0/0/0/0`, settle=0 |
+| 8. W02 full screen over a windowed TEXCUBE (4000 frames) | **PASS.** `GLOS-RGPU take app=2 at=begin waited=15ms begins=1 ends=0`; W02 drew right (crc fe01bce7) and logged no `registers an earlier program left` line; after it `GLOS-RGPU up 6326 heap=f0000-800000 free=1208KB` (the card up again, the claim's blocks still held) and `2d lent app=2`. TEXCUBE drew again (shot) and ended by its frame count: `DGL-SIS6326 window: 1 renews, 0 frames dropped, 0 timeouts`, `presents=3883 refused=118 errors=0/0/0/0/0`, `longest 5132752` (the BEGIN parked across the session's 5.3 s), release settle=0. GLOS logs no give-back line of its own |
+| 9. `glos kill` of a windowed TEXCUBE mid-frame | **PASS.** Done 66 ms after the kill: `GLOS-APP kill id=3 reason=agent`, `GLOS-DPMI exit code=255 killed`, `GLOS-APP end id=3 ... code=255`, `GLOS-RGPU release app=3 settle=0 at-exit claim-end drains=0`, `2d desktop=engine app=3 (its claim ended)`. The desktop drew right after it. The next windowed TEXCUBE claimed and opened as before and drew at 46.0 fps (`0 renews`, `errors=0`, settle=0) |
+
+- **Still open (GLOS's):** each windowed program's start re-modes the desktop as before, the 85ce4847 note
+  notwithstanding. The log shows `GLOS-VM ints-off in the video BIOS ... at=008c:00000737`, `GLOS-SESSION begin ...
+  mode=03`, then `GLOS-DISPLAY sis settled: sr20=e0 sr21=9b sr27=00 sr2c=00 sr39=00 sr0b=04 sr07=60 put back` and
+  `GLOS-SESSION end ... why=stub ... remode=1 t=2287`. The values put back are the desktop mode's own.
+- Steps 4-7 were not repeated (their results above stand).
+- Left on the P3: the desktop at 800x600x16; `C:\TEST\W5` and the W02 frame in `C:\OUT` deleted. The ssh master was
+  closed.
 
 ## The Permedia 2 (the Tualatin's CT6610)
 
