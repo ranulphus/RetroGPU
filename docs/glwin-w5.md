@@ -300,6 +300,11 @@ waiter, and GLOS's own video BIOS calls no longer counted as vif-stuck. The kit 
   and SR39 D2) the start is unchanged: still `sis settled: sr20=e0 sr21=9b sr27=00 sr2c=00 sr39=00 sr0b=04 sr07=60 put
   back` and `GLOS-SESSION end ... why=stub ... remode=1 t=2303`. One windowed TEXCUBE drew at 46.9 fps, `0 renews, 0
   frames dropped, 0 timeouts`, `presents=1464 refused=37 errors=0/0/0/0/0`, settle=0, and no GLOS-WARN was logged.
+- **On GLOS's glw kernel, pm2own 638c6dd0** (2026-12-22 14:43, pack stamp b7b540df) the re-mode is gone: `GLOS-SESSION
+  begin ... mode=47 glw=1`, no `sis settled ... put back` and no mode set, `GLOS-SESSION end ... why=stub mode=47
+  ticks=0 t=1193` (no remode). glos shot showed the desktop, then the window drawing. TEXCUBE drew at 46.7 fps,
+  `presents=1500 refused=1 errors=0/0/0/0/0` (37 desk refusals before, from the re-mode's redraw), `0 renews`,
+  settle=0, no GLOS-WARN.
 - Steps 4-7 were not repeated (their results above stand).
 - Left on the P3: the desktop at 800x600x16; `C:\TEST\W5` and the W02 frame in `C:\OUT` deleted. The ssh master was
   closed.
