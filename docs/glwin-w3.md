@@ -168,7 +168,8 @@ presented from then (BEGIN and END still: GLOS fills the window from the last fr
 | `gl/src/backend/nv30/backend.c` | `synced_win` (cold), `synced` out of line, the table's `.synced` |
 | `gl/src/dgl/context.c` | `backend_later`'s line for the window table |
 | `hal/include/rg/device.h`, `rg/nvidia_dev.h` | the declarations |
-| `hal/src/rg/glwin.c` | `RG_COLD_RESERVE` 0 (section 6) |
+| `hal/src/rg/glwin.c` | `RG_COLD_RESERVE` 7,820 (section 6) |
+| `gl/Makefile`, `gl/src/backend/s3/backend.c`, `hal/src/s3/tri.c` | the ViRGE's apart code built for size (`VIRGE_OPT`), its `.text.unlikely` kept, fp.h's floor at -Os (section 6.2) |
 | build lists | `gl/Makefile` (and the object's flags), `Makefile`'s `RG_SRCS`, `glide/glide.mk`'s hreplay, `tests/unit/unit.mk` |
 
 Not in a window: the cursor, the gamma ramp, the display start, triple buffering, the vertical sync (`vsync` 0), the
@@ -253,8 +254,13 @@ passing. Host tier: section 8.
 
 ## 6. Layout
 
-libGL's cold region had w5's `RG_COLD_RESERVE` (2,644 bytes) as this step's budget. Measured (DJGPP, both libraries
-built clean with one fixed build ID, objdump; base w5 d3c300c):
+libGL's cold region had w5's `RG_COLD_RESERVE` (2,644 bytes) as this step's budget. The window needed more (6.1); the
+owner chose to pay for it by building the ViRGE's apart code for size (6.2), which put every program's `.data` and
+`.bss` back where w5's are and left a reserve of **7,820 bytes** for W4 and W6.
+
+### 6.1 The window alone (df8af0e)
+
+Measured (DJGPP, both libraries built clean with one fixed build ID, objdump; base w5 d3c300c):
 
 | Object | Change (bytes) |
 |---|---|
@@ -267,45 +273,70 @@ built clean with one fixed build ID, objdump; base w5 d3c300c):
 | **Over the budget** | **+1,172** |
 
 Every object's hot code (`.text`, `.text.*`) is byte for byte as w5's with the relocated fields masked (364 sections,
-all of libGL's objects: `tnt2.o`, `nvidia.o`, the nv30 back end and `context.o` among them).
+all of libGL's objects: `tnt2.o`, `nvidia.o`, the nv30 back end and `context.o` among them). The device is as small as
+the SiS 6326's (3.1 KB of code, 0.6 KB of data at -Oz): a window device of this shape costs about 3.3 KB, and the
+reserve held 2.6 KB. With the reserve spent the cold region ended 1,172 bytes later than w5's, and every program's
+`.data` and `.bss` moved 1,024 or 1,536 bytes (TEXCUBE, QDOSDGL, FWHEEL, ECHOES and 69 conformance programs 1,024;
+Q2DGL, PRBOOMP and 19 conformance programs 1,536). The ways to pay, as offered: the ViRGE's apart code at -Os (-9,192);
+one window core for the register-driven devices (the SiS 6326's, the Permedia 2's and this one share about 1.1 KB of
+each device's table functions: about -1.5 to -2 KB, a rework of two bench-proven devices); `glwin.o` and
+`radeon_glwin.o` at -Oz (-132).
 
-**The window doesn't fit the reserve.** The device is as small as the SiS 6326's (3.1 KB of code, 0.6 KB of data at
--Oz): a window device of this shape costs about 3.3 KB, and the reserve held 2.6 KB. With the reserve spent, the cold
-region ends 1,172 bytes later than w5's, so every program's `.data` and `.bss` move two or three 512-byte steps
-(section 6.1). Ways to pay, none taken here (each the coordinator's or the owner's call):
+### 6.2 Paid for: the ViRGE built for size (the owner's choice, 2026-12-22)
 
-- **The ViRGE's apart code at -Os** (its back end and its layer's triangle, -O2 now, after every other code): 28,060 to
-  21,012 and 7,328 to 5,184 bytes, **-9,192**: the window and some 8 KB of room for W4 and W6. The ViRGE is a slow card
-  whose direction is correctness, not speed (the owner, 2026-12-15), but its own speed would change: a ViRGE A/B.
-- **One window core for the register-driven devices:** the SiS 6326's, the Permedia 2's and this window share most of
-  their tables' functions (the pre-flight's shape, the modes, the open's and the close's ends, the swap, the lock
-  looks, the read-back, the caps, info and stats: about 1.1 KB of each device's code); in glwin.c once, about -1.5 to
-  -2 KB over the three. A rework of two bench-proven devices, but the base W6's windows (the Rage 128, the Savage4, the
-  TNT2 and NV1x) would build on.
-- `glwin.o` and `radeon_glwin.o` from -Os to -Oz: -64 and -68.
+- **`gl/Makefile`:** the ViRGE's back end (`src/backend/s3/backend.c`) and its layer's triangle (`hal/src/s3/tri.c`),
+  both DGL_APART (their `.text` renamed `.rodata.dgl_apart_*` after the compile, so they lie after every other code),
+  built with `VIRGE_OPT`, `-Os` by default; `VIRGE_OPT=-O2` builds them as before (the A/B's other half). `VIRGE_OPT`
+  is in `build/djflags`' checksum, so changing it rebuilds every object (W5's stale-object rule).
+- **Two things -Os changed that had to be kept as they were:**
+  - At -O2 GCC split `at_pass`'s rare branch into `.text.unlikely` (12 bytes, `at_pass.cold`), which the apart rule
+    doesn't rename: it lay in the hot code's `.text.*` region. Built for size GCC splits nothing, and the region's 12
+    bytes going moved every `.text.*` function after them by -12 (the fog coordinate's, `glPushAttrib`, ...). The size
+    build keeps 12 bytes there (`keep_unlikely_`, never run, aligned as the split was): that region and every function
+    in it are where they were. Its bytes are the one hot section whose content differs (zeros in place of the split's
+    two instructions); its size and place are the same.
+  - At -Os GCC calls libm's `floor` and `ceil` in tri.c, which libGL never links (`tools/nolibm.sh`), where -O2 had
+    them inline (FLDCW, FRNDINT). The size build takes fp.h's exact `mga_floor` in their place, as Glide's Open Watcom
+    build of the same file always has: the same value for every |v| below 2^31, which is all the triangle asks of
+    them. The -O2 build's code is unchanged.
+- **Measured** (against the window alone, df8af0e; all objects built clean, one fixed build ID):
 
-### 6.1 The real programs
+| Object | -O2 | -Os | Bytes |
+|---|---|---|---|
+| ViRGE back end, apart code | 27,504 | 20,480 | -7,024 |
+| ... its cold code | 544 | 532 | -12 |
+| ... its `.text.unlikely` | 12 | 12 (kept) | 0 |
+| tri.o, apart code | 7,328 | 5,360 | -1,968 |
+| **Saved** | | | **-9,004** |
+| `RG_COLD_RESERVE` | 0 | 7,820 | +7,824 (its alignment) |
 
-Relinked against both libraries (`/srv/bulk/w3nv-layout`: its `relink.sh`, `base/`, `new/` and `cmp.txt`), each built
-clean with one fixed build ID: TEXCUBE and T01-T88 by gl's make, QDOSDGL and Q2DGL by DOS-Ports' quake makefiles,
-FWHEEL and ECHOES by their own makes (copies of w5pm2-layout's trees), PRBOOMP by its CMake link line in DOS-Ports'
-build tree:
+- **Hot code:** every other object's `.text` and `.text.*` byte for byte as df8af0e's (and so as w5's), relocated
+  fields masked: 364 sections the same, the 365th the kept `.text.unlikely` above.
+- **The reserve: 7,820 bytes.** The cold data's 16-byte steps allow etext at -8 or +8 from w5's; +8 crosses a block in
+  8 of the 94 programs (their text slack in w5 below 8), so the reserve is the -8 one. It is W4's and W6's budget: the
+  next cold code takes its bytes from it (8 bytes more come free before the first program crosses).
+
+### 6.3 The real programs
+
+Relinked against both libraries (`/srv/bulk/w3nv-layout`: its `relink.sh`, w5's programs in `base/`, these in `os/`,
+`cmp-os.txt`), each built clean with one fixed build ID: TEXCUBE and T01-T88 by gl's make, QDOSDGL and Q2DGL by
+DOS-Ports' quake makefiles, FWHEEL and ECHOES by their own makes (copies of w5pm2-layout's trees), PRBOOMP by its CMake
+link line in DOS-Ports' build tree:
 
 | Program | etext | Text slack | Data | .data and .bss starts |
 |---|---|---|---|---|
-| TEXCUBE | +1,172 | 500 -> 352 | +16 | +1,024 |
-| QDOSDGL | +1,172 | 196 -> 48 | +16 | +1,024 |
-| Q2DGL | +1,172 | 68 -> 432 | +16 | +1,536 |
-| FWHEEL | +1,172 | 204 -> 56 | +16 | +1,024 |
-| ECHOES | +1,172 | 188 -> 40 | +16 | +1,024 |
-| PRBOOMP | +1,168 | 80 -> 448 | +16 | +1,536 |
-| T01-T88 (88) | +1,172 | | +16 | +1,024 in 69, +1,536 in 19 |
+| TEXCUBE | -8 | 500 -> 508 | +16 | as w5's |
+| QDOSDGL | -8 | 196 -> 204 | +16 | as w5's |
+| Q2DGL | -8 | 68 -> 76 | +16 | as w5's |
+| FWHEEL | -8 | 204 -> 212 | +16 | as w5's |
+| ECHOES | -8 | 188 -> 196 | +16 | as w5's |
+| PRBOOMP | -16 | 80 -> 96 | +16 | as w5's |
+| T01-T88 (88) | -8 | +8 each (the smallest 4 -> 12) | +16 | as w5's |
 
-- **Code:** no symbol below the cold region moved in any of the 94: the lowest that moved is `fit_colour_555`,
-  context.c's cold code, +32 (`backend_later`'s line before it), as at W5.
-- **Data:** the window's pointer at `.data`'s end, +16; the smallest data slack QDOSDGL's 80 to 64.
-- So every program's `.data` and `.bss` start 1,024 or 1,536 bytes later than w5's: a move like any other, owing the
-  GLQuake A/Bs (on the 7600 GT and the FX 5200 at least) unless it is paid for first (section 6's options).
+- **Code:** no symbol below the cold region moved in any of the 94 (the lowest that moved, `fit_colour_555`, is
+  context.c's cold code: +32, `backend_later`'s line), and every section's size is w5's.
+- **Data:** the window's pointer at `.data`'s end, +16, inside every program's data slack (the smallest, QDOSDGL's,
+  80 to 64).
 
 ## 7. The bench plan (on the owner's word, after GLOS's side)
 
@@ -339,8 +370,7 @@ conformance at 8, 16 and 32 bits, the tile check). Logs: `out/regress/host-20261
 
 ## 9. Open
 
-- **Layout:** 1,172 bytes over the reserve (section 6): the coordinator's call (the ViRGE at -Os; a shared window core;
-  or the move with A/Bs).
+- **Layout:** paid for by the ViRGE at -Os (section 6.2); its speed A/B on bench C is prepared (section 10).
 - **Silicon:** section 7, after GLOS's side (section 5). First on the bench: PRAMDAC 680608h around a claim; the
   view's write-combining; the queries' 16 MB rule with GLOS's real heap.
 - **The layer's wrap corner** (section 2, "The ring"): benign with the open-group test, fixable in hot code with an A/B.

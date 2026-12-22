@@ -157,16 +157,21 @@ DJOBJCOPY := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-objcopy
 DGL_APART := build/djgpp/src/backend/s3/backend.o build/djgpp/mgahal/hal/src/s3/tri.o build/djgpp/mgahal/hal/src/agp.o \
              build/djgpp/mgahal/hal/src/rg/softwhy.o
 $(DGL_APART): APART_AS = $(subst /,_,$(basename $(subst build/djgpp/,,$(subst mgahal/hal/src/,,$@))))
+# (W3, the owner's choice 2026-12-22: the ViRGE's back end and its layer's triangle built for size, the ViRGE a slow
+# card whose drivers are about correctness, not speed (2026-12-15): 9 KB of the apart code paid for the NVIDIA window
+# and left the cold reserve to W4 and W6; RetroGPU's docs/glwin-w3.md, "Layout". VIRGE_OPT=-O2 builds them as before,
+# for the ViRGE's A/B.)
+VIRGE_OPT ?= -Os
 build/djgpp/src/backend/s3/backend.o: src/backend/s3/backend.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(VIRGE_OPT) -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 build/djgpp/mgahal/hal/src/s3/tri.o: $(MGAHAL)/hal/src/s3/tri.c build/prof_mode
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $< (apart)"
-	$(Q)$(DJCC) $(DJ_CFLAGS) -MMD -MP -c -o $@ $<
+	$(Q)$(DJCC) $(DJ_CFLAGS) $(VIRGE_OPT) -MMD -MP -c -o $@ $<
 	$(Q)$(DJOBJCOPY) --rename-section .text=.rodata.dgl_apart_$(APART_AS) --rename-section .data=.data.$(APART_AS) \
 	  --rename-section .bss=.bss.$(APART_AS) $@
 # (the host bridge's AGP, docs/radeon.md's AGP part: cold, apart the same way, and for size: it runs once, at an open.
@@ -193,7 +198,7 @@ build/djgpp/src/dgl/version.o: build/build_id
 # libGL linked from it laid every program out otherwise than a clean build's. A worktree's agp.o from before softwhy's
 # -Os, 2,000 bytes longer, moved .data 2,048 bytes in W5's A/B, 2026-12-21. build/djflags holds the flags lines'
 # checksum; prof_mode's content stays the three switches, which DOS-Ports' build reads.)
-DJ_FLAGS_TEXT = grep -h 'DJ_CFLAGS' Makefile | cksum
+DJ_FLAGS_TEXT = { grep -h 'DJ_CFLAGS' Makefile; echo '$(VIRGE_OPT)'; } | cksum     # (VIRGE_OPT: W3's, below)
 build/prof_mode: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(PROF) $(REGCRC) $(PROBE)' | cmp -s - $@ || echo '$(PROF) $(REGCRC) $(PROBE)' > $@

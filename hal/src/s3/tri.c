@@ -58,6 +58,14 @@ static double ln_series(double v)
 #else
 #include "mga/x87math.h"
 #include <math.h>
+#if defined(__OPTIMIZE_SIZE__) && defined(MGA_DJGPP)
+/* (W3: DOS-GL builds this file for size, its apart code: GCC then calls floor and ceil, which libGL never links
+ * (tools/nolibm.sh), where -O2 inlined them with FRNDINT. fp.h's exact floor in their place, as the Open Watcom
+ * build's: the same value for every |v| below 2^31, which is all this file asks of them.) */
+#include "mga/fp.h"
+#define floor(v)    mga_floor(v)
+#define ceil(v)     (-mga_floor(-(v)))
+#endif
 #endif
 
 #define WR(off, v) (*(volatile uint32_t *)(virge.mmio + (off)) = (uint32_t)(v))

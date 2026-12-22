@@ -19,8 +19,10 @@ static char *why_;                      /* the last refusal's reason (allocated:
  * TEXCUBE, the conformance programs and the five games' etext against main's: ~/bench-archive/layout-tools) says it
  * stayed put. Never below 0: a change that needs more pays for itself. Only DJGPP's libGL keeps it (MGA_COLD_DATA is
  * a section there alone). W3's NVIDIA window (nv_glwin.c, the nv30 back end's sync hook, context.c's line, tnt2.c's
- * name) took all 2,644 and needs 1,172 bytes more, not yet paid for (docs/glwin-w3.md, "Layout"). */
-#define RG_COLD_RESERVE 0
+ * name) took all 2,644 and 1,172 bytes more; the ViRGE's apart code built for size paid 9,004 (the owner's choice,
+ * 2026-12-22), and this much is left for W4 and W6, every program's .data and .bss where w5's are (docs/glwin-w3.md,
+ * "Layout"; etext 8 bytes below w5's: 8 bytes more come free). */
+#define RG_COLD_RESERVE 7820
 #if defined(MGA_DJGPP) && defined(__GNUC__) && RG_COLD_RESERVE > 0
 __attribute__((used)) static const char cold_reserve_[RG_COLD_RESERVE] MGA_COLD_DATA = { 0 };
 #endif

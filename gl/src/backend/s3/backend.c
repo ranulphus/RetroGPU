@@ -56,6 +56,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__OPTIMIZE_SIZE__) && defined(MGA_DJGPP)
+/* (W3: DOS-GL builds this file for size, its apart code; at -O2 GCC split at_pass's rare branch into .text.unlikely,
+ * 12 bytes that the apart rule doesn't rename, in the hot code's .text.* region; built for size it splits nothing, so
+ * these 12 bytes, never run, keep that region's size and every .text.* function after them in place: RetroGPU's
+ * docs/glwin-w3.md, "Layout") */
+__attribute__((used, aligned(4), section(".text.unlikely"))) static const unsigned char keep_unlikely_[12] = { 0 };
+#endif
+
 #define GUARD 4.0f                      /* clip space: the clipper's x and y planes, NDC units either side */
 #define MAX_LOG2 9                      /* the engine's largest texture: 512 x 512 */
 #define MIN_LOG2 3                      /* slots at least 8 x 8 (a flat texture's rows 8 bytes at least: tri.c; textures
