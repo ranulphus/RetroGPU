@@ -377,7 +377,7 @@ conformance at 8, 16 and 32 bits, the tile check). Logs: `out/regress/host-20261
 - **W6:** the TNT2 and the NV1x through this device (their 3D objects, `tnt2_3d_init`, at the renew; the NV1x's 640 KB
   top too, the TNT2's 128 KB).
 
-## 10. The ViRGE's A/B (prepared, not run; bench C on the coordinator's word)
+## 10. The ViRGE's A/B (the conformance run on devserver; bench C's speed parts dropped)
 
 The size build's cost on the ViRGE/DX and its correctness: `/srv/bulk/w3nv-virge-ab` (`PLAN.md`, `plan.sh`,
 `build.sh`, `compare.py`). Two kits of b5d08dc, otherwise identical: `o2/` (`make VIRGE_OPT=-O2`: the ViRGE's two
@@ -394,3 +394,16 @@ APITEST, no restart):
 
 The owner's direction for the ViRGE is correctness, not speed: the size build stays if it draws the same; its speed is
 recorded.
+
+Run (12-22): bench C off on the owner's word, so the speed parts (1 and 3, `speed.sh`) were dropped and the
+conformance (2) ran in Loop A on devserver instead: `tools/conform/run.py --card virge --machine bf6`, each kit's own
+tree (b5d08dc at -Os, and at `VIRGE_OPT=-O2`), two emulators, nice 10; os 13:30-13:45 (15 min 12 s), o2 13:47-14:02
+(15 min 25 s). The same in both: all 88 verdicts line for line; 55 tests ran, 54 PASS and t86 FAIL; 33 skipped (the
+card's skips). `compare.py`: 84 tests with a result directory the same (verdict and every frame, 75 frames, t86's
+failing frame too), 0 differ, 0 in one build only. The size build draws what the -O2 build draws: it stays.
+
+t86 (GL_DGL_texture_env_exact, 12-16, newer than VR3's 53) fails in both builds, so not because of -Os: frame
+`t86_mod` 27.4% of its pixels off, worst 124. The back end's `env_exact` calls MODULATE exact, but where the vertices'
+alpha is under 1 it draws MODULATE's alpha as the texel's alone (its DGL-WARN in the run). That is the ViRGE's own
+answer to fix (an inexact MODULATE where it can be told, or the frame's skip), not W3's. Results:
+`/srv/bulk/w3nv-virge-ab/devserver` (both result trees, the logs, `compare.txt`); devserver's copy removed.
