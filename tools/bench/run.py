@@ -379,6 +379,9 @@ def main():
     ap.add_argument("--transport", choices=["auto", "ssh", "poller"], default="auto",
                     help="ssh: through GLOS's agent on the PC; poller: its BENCH.BAT; auto (default): ssh if "
                     "GLOS answers at the PC's ssh address, else the poller")
+    ap.add_argument("--out", help="DIR for the job's outputs (DIR/<pc>/<job>) and its staging (DIR/<pc>/dist) instead "
+                    "of this tree's out/bench and dist/bench: a PC reached by ssh only, so a read-only tree "
+                    "(/srv/bulk/rgpu-snap) can run jobs")
     ap.add_argument("--extender", choices=sorted(EXTENDERS),
                     help="DPMI host shipped with the job (default: CWSDPMI for DJGPP programs, else DOS/4GW)")
     a = ap.parse_args()
@@ -395,8 +398,12 @@ def main():
     job = "%s-%d" % (a.name or a.game or (os.path.basename(a.exe).split(".")[0].lower() if a.exe else "cmd"),
                      int(time.time()))
     token = secrets.token_hex(6)
-    pub = os.path.join(ROOT, "dist/bench", a.pc)
-    out = os.path.join(ROOT, "out/bench", a.pc, job)
+    if a.out:                                   # (2026-12-22: jobs from a read-only snapshot, the owner's pinned
+        base = os.path.join(os.path.abspath(a.out), a.pc)  # checkouts; the poller's HTTP serves this tree only)
+        pub, out = os.path.join(base, "dist"), os.path.join(base, job)
+    else:
+        pub = os.path.join(ROOT, "dist/bench", a.pc)
+        out = os.path.join(ROOT, "out/bench", a.pc, job)
     os.makedirs(out, exist_ok=True)
     glos = None
     if a.transport != "poller" and pc.get("ssh"):
@@ -408,6 +415,8 @@ def main():
         if not glos.up():
             glos.close()
             glos = None
+    if a.out and not glos:
+        sys.exit("bench: --out needs a PC reached by ssh (the poller's files are served from this tree)")
     if a.transport == "ssh" and not glos:
         sys.exit("bench: GLOS doesn't answer at %s (bench.toml: pc.%s.ssh)" % (pc.get("ssh") or "no address", a.pc))
     http_srv = sink = runner = direct_job = None
