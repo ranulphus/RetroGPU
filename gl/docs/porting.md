@@ -346,7 +346,7 @@ calls exact with Mesa's.
 | Savage4 (savage) | every mode by family (GL_BLEND with a colour on unit 0 alone), REPLACE, MODULATE, ADD, ADD_SIGNED and SUBTRACT, INTERPOLATE by an alpha, scales on the last unit | INTERPOLATE by a colour, the alpha's ADD_SIGNED and INTERPOLATE by one less, a scale on unit 0 under unit 1, GL_BLEND with a colour on unit 1 or with two textures, two different constant colours |
 | Permedia 2 (3dlabs) | MODULATE, DECAL, REPLACE of a texture with colour and alpha | GL_BLEND; REPLACE of an RGB or luminance texture (its alpha 1, not the fragment's) or an alpha texture (its white) |
 | SiS 6326 (sis) | MODULATE, REPLACE, DECAL, GL_BLEND of luminance textures (and of alpha ones) | GL_BLEND of a colour texture |
-| ViRGE (s3) | MODULATE, REPLACE, DECAL, GL_BLEND with black of a texture with colour | DECAL of a texture with alpha while blending, fog or the alpha test is on (the texel alone); GL_BLEND with a colour, or of an alpha or intensity texture |
+| ViRGE (s3) | REPLACE; MODULATE, DECAL and GL_BLEND with black of an opaque texture (RGB or luminance, or every texel's alpha 1 in the copy it draws; GL_BLEND's with colour); DECAL of a texture with alpha where nothing blends, fogs or alpha-tests (two passes) | MODULATE and GL_BLEND of a texture with alpha (the fragment's alpha the texel's alone, not times the vertex's); DECAL of a texture with alpha while blending, fog or the alpha test is on (the texel alone); GL_BLEND with a colour, or of an alpha or intensity texture |
 
 The Rage 128's, TNT2's and Savage4's answers rest on their back ends' combiner words (host tests `test_r128env`,
 `test_tnt2env`, `test_savageenv`); some of the words they now use are not yet proven on the cards (`gl/docs/dx7.md`,

@@ -168,7 +168,7 @@ presented from then (BEGIN and END still: GLOS fills the window from the last fr
 | `gl/src/backend/nv30/backend.c` | `synced_win` (cold), `synced` out of line, the table's `.synced` |
 | `gl/src/dgl/context.c` | `backend_later`'s line for the window table |
 | `hal/include/rg/device.h`, `rg/nvidia_dev.h` | the declarations |
-| `hal/src/rg/glwin.c` | `RG_COLD_RESERVE` 7,820 (section 6) |
+| `hal/src/rg/glwin.c` | `RG_COLD_RESERVE` 7,748 (section 6) |
 | `gl/Makefile`, `gl/src/backend/s3/backend.c`, `hal/src/s3/tri.c` | the ViRGE's apart code built for size (`VIRGE_OPT`), its `.text.unlikely` kept, fp.h's floor at -Os (section 6.2) |
 | build lists | `gl/Makefile` (and the object's flags), `Makefile`'s `RG_SRCS`, `glide/glide.mk`'s hreplay, `tests/unit/unit.mk` |
 
@@ -256,7 +256,8 @@ passing. Host tier: section 8.
 
 libGL's cold region had w5's `RG_COLD_RESERVE` (2,644 bytes) as this step's budget. The window needed more (6.1); the
 owner chose to pay for it by building the ViRGE's apart code for size (6.2), which put every program's `.data` and
-`.bss` back where w5's are and left a reserve of **7,820 bytes** for W4 and W6.
+`.bss` back where w5's are and left a reserve of 7,820 bytes for W4 and W6; the ViRGE's truthful answer for
+MODULATE took 72 of them (6.4): **7,748 bytes** are left.
 
 ### 6.1 The window alone (df8af0e)
 
@@ -338,6 +339,24 @@ link line in DOS-Ports' build tree:
 - **Data:** the window's pointer at `.data`'s end, +16, inside every program's data slack (the smallest, QDOSDGL's,
   80 to 64).
 
+### 6.4 The ViRGE's answer for MODULATE (t86, after section 10's run)
+
+Section 10's run found t86's MODULATE frame drawn wrong where the ViRGE called it exact: GL's MODULATE alpha is the
+texel's times the vertex's, and the engine takes one of the two, the texel's where the texture has alpha
+(validate's `asrc`). The back end's `env_exact` now says what validate draws, as far as it can be told before drawing:
+a texture is opaque by its format (RGB or luminance), or where prepare's copy is the one validate draws and no texel's
+alpha in it is below 1 (a paletted texture's never); MODULATE and GL_BLEND with black are exact for an opaque texture
+alone (GL_BLEND's alpha is MODULATE's), DECAL for an opaque one whatever else is on. REPLACE as before. Fifth Wheel's
+and GLOS Bench's queries are for unit 1, behind GL_ARB_multitexture (the ViRGE has one unit); no other program in
+dgk, FifthWheel, DOS-Ports or GLOSBench asks.
+
+- **Cost:** `env_exact` (cold, built -Oz) 223 -> 295 bytes, +72; `RG_COLD_RESERVE` 7,820 -> 7,748 (its section moves in
+  16-byte steps: -64, the other 8 bytes the ones that were free).
+- **Measured** (`/srv/bulk/w3nv-layout`: `env1/`, `cmp-env1.txt`, against w5's `base/`): the 94 programs' etext are
+  w5's now (b5d08dc's 8 bytes below, PRBOOMP's 16, are used), their `.data` and `.bss` w5's, the smallest text slack
+  4 (w5's own: T08, T20, T35, T58, T59); every object's hot code b5d08dc's (364 sections; version.o's build ID string
+  apart, its length the same). The next cold code takes all its bytes from the reserve.
+
 ## 7. The bench plan (on the owner's word, after GLOS's side)
 
 **p4cuda (the 7600 GT; C:\BENCH only, no restart of any kind; now at 192.168.1.61 on a GLOS NIC test kernel):**
@@ -407,3 +426,12 @@ t86 (GL_DGL_texture_env_exact, 12-16, newer than VR3's 53) fails in both builds,
 alpha is under 1 it draws MODULATE's alpha as the texel's alone (its DGL-WARN in the run). That is the ViRGE's own
 answer to fix (an inexact MODULATE where it can be told, or the frame's skip), not W3's. Results:
 `/srv/bulk/w3nv-virge-ab/devserver` (both result trees, the logs, `compare.txt`); devserver's copy removed.
+
+Fixed (6.4): the ViRGE's `env_exact` calls MODULATE (and GL_BLEND) of a texture with alpha inexact. Rerun in Loop A
+on devserver (bf6, `--card virge`, 12-22 14:17, 46 s): t86 PASS, `t86_mod` left out (its answer 0, CT-SKIP-FRAME), its
+other answers and frames as before (`b0`, `ra`, `rrgb` the same pixel for pixel); t07, t09 and t13 PASS, their frames
+the same as the morning's. test_virgebe checks the answers against validate's own decisions (`mod_alpha`, `decal2`)
+for RGB, luminance, RGBA and luminance-alpha textures, opaque or not, before and after their copy is made: 2,122
+checks; the old answer fails 10 of them. The host tier, on devserver in a tree of its own (the fix before that test
+case, built clean, 21 min): every step PASS but no-3dfx, which needs a git checkout (PASS here). Results:
+`/srv/bulk/w3nv-virge-ab/t86fix`.

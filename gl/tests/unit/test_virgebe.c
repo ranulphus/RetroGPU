@@ -8,7 +8,8 @@
  * outside), textured ones, wide lines, big points, non-finite vertices, and clears. VR2's: the alpha test's exact cut
  * on the vertices' alpha (the pixels against GL's test at their centres), the host's level a piece (its pieces tile
  * the triangle), the keyed and lightmap copies' texels, and fog's white texel; clamped textures' cuts (their pieces
- * tile the triangle, every coordinate sent on the texture). */
+ * tile the triangle, every coordinate sent on the texture); GL_DGL_texture_env_exact's answers against validate's own
+ * decisions (t86's MODULATE). */
 #include "unit.h"
 #include "../../src/backend/s3/backend.c"
 #include <stdarg.h>
@@ -559,6 +560,50 @@ static void copies(void)
     CHECK(tex.be == NULL && white_ok);
 }
 
+/* GL_DGL_texture_env_exact as validate draws: MODULATE and GL_BLEND (whose alpha is MODULATE's) exact for an opaque
+ * texture alone (the texel's alpha alone where it has some: validate's mod_alpha, blended), DECAL blended likewise
+ * (decal2 off), REPLACE always; an opaque texture by its format, or by its copy once made and while it is the one
+ * drawn (a texture with alpha in its format not known opaque before, nor once changed) */
+static void exact(void)
+{
+    static const int ifc[4] = { DGL_IF_RGB, DGL_IF_LUMINANCE, DGL_IF_RGBA, DGL_IF_LUMINANCE_ALPHA };
+    static const GLenum ifmt[4] = { GL_RGB, GL_LUMINANCE, GL_RGBA, GL_LUMINANCE_ALPHA };
+    static unsigned char texels[8 * 8 * 4];
+    static dgl_texture tex;
+    int i, k, opaque;
+    for (opaque = 0; opaque < 2; opaque++)
+        for (k = 0; k < 4; k++) {
+            const int by_format = k < 2, known = by_format || opaque;
+            for (i = 0; i < 64; i++) {
+                texels[4 * i] = texels[4 * i + 1] = texels[4 * i + 2] = (unsigned char)(i * 4);
+                texels[4 * i + 3] = known ? 255 : (unsigned char)(i * 4);
+            }
+            memset(&tex, 0, sizeof tex);
+            tex.level[0].w = tex.level[0].h = 8, tex.level[0].ifc = ifc[k], tex.level[0].ifmt = (GLint)ifmt[k];
+            tex.level[0].rgba = texels;
+            tex.min_filter = tex.mag_filter = GL_NEAREST, tex.wrap_s = tex.wrap_t = GL_REPEAT;
+            tex.dirty = 1;
+            defaults();
+            bound = &tex, all[0] = &tex, nall = 1;
+            dgl_gl.texture_2d = 1, env.mode = GL_MODULATE;
+            dgl_gl.blend = 1, dgl_gl.blend_src = GL_SRC_ALPHA, dgl_gl.blend_dst = GL_ONE_MINUS_SRC_ALPHA;
+            CHECK(env_exact(0) == by_format);                   /* (no copy yet) */
+            CHECK(tb_begin());
+            CHECK(env_exact(0) == known && env_exact(0) == !mod_alpha);
+            env.mode = GL_BLEND;
+            CHECK(env_exact(0) == known);
+            env.mode = GL_REPLACE;
+            CHECK(env_exact(0) == 1);
+            env.mode = GL_DECAL, dgl_gl.dirty = ~0u;
+            CHECK(tb_begin() && !decal2 && env_exact(0) == known);
+            dgl_gl.blend = 0, dgl_gl.dirty = ~0u;
+            CHECK(tb_begin() && decal2 == !known && env_exact(0) == 1);
+            env.mode = GL_MODULATE, tex.dirty = 1;              /* (changed: its copy not the one drawn) */
+            CHECK(env_exact(0) == by_format);
+        }
+    tex_reset(0x30000u, sizeof vram);
+}
+
 /* Clamped textures: each triangle cut where s or t leaves the texture, the pieces outside held at its edge texel */
 static void clamps(void)
 {
@@ -618,6 +663,7 @@ void unit_run(void)
     alpha_cut();
     host_levels();
     copies();
+    exact();
     clamps();
     clears();
     printf("virgebe: %d triangles sent, %d outside the target; pixels %d right, %d twice, %d missing, %d outside the "

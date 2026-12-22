@@ -766,10 +766,11 @@ with its .data and .bss where main's are, etext +4 (PRBOOMP 0), the cold BSS +80
 
 **After W3** (branch w3nv, docs/glwin-w3.md "Layout"): the NVIDIA window took this reserve and 1,172 bytes more; the
 owner chose to pay with the ViRGE's apart code built for size (its back end and its layer's triangle at -Os: -9,004),
-and `RG_COLD_RESERVE` is now **7,820**: the same 94 programs, relinked clean against w5's library and w3nv's, have
+and `RG_COLD_RESERVE` was then 7,820: the same 94 programs, relinked clean against w5's library and w3nv's, have
 their .data and .bss where w5's are (etext 8 bytes lower, PRBOOMP 16; the cold BSS's pointer +16), no code symbol below
 the cold region moved, and every object's hot code is w5's byte for byte but the ViRGE back end's kept 12-byte
-`.text.unlikely` (its size and place w5's).
+`.text.unlikely` (its size and place w5's). The ViRGE's truthful answer for MODULATE (`env_exact`, glwin-w3.md 6.4)
+then took 72 of the reserve: **7,748**, every program's etext, .data and .bss where w5's are.
 
 **Why P9 saw 2,048 bytes:** its main library came from /srv/bulk/wt-rgpu-batch-1219b, whose `agp.o` dates from
 2026-12-19 21:27, before softwhy's commit (fabc54d, 2026-12-20) built agp.c at -Os. No object lists its own compile flags
