@@ -6,23 +6,36 @@
 #   tools/regress-remote.sh TIER [COMMIT]
 #
 # It sends COMMIT (default HEAD; uncommitted changes are not sent), keeps in
-# step on the other machine what the tiers read (the toolchains, the emulator
-# build and its ROMs, the fixtures, traces and game images, DOS-GL's mirrors
-# and its ports' local repositories, GLOS's headers, and for DOS-Ports' builds
-# dgk and GLOS's FM driver and SDK sources: rsync, so only changes
+# step on the other machine what the tiers read (rsync, so only changes
 # travel), runs the tier there inside the dev container with the whole home
 # mounted (nothing is built on that machine's own system), and brings the
 # logs back to out/regress-remote/. Exit status: the tier's.
+#
+# What the tiers read goes there two ways, as dgk's tools/remote.sh sends its own (2026-12-22: other sessions'
+# runners use the machine too, GLOS's gates and dgk's games, and their running suites read the same home; this
+# script's rsync --delete into it could take a file from under one, or put another version of a tree in its place):
+#   shared inputs, at the same paths as here, added to and updated, never deleted from (rsync's temp-and-rename
+#     leaves a file a running job has open as it was): the toolchains, the emulator's ROMs, the fixtures, traces,
+#     Loop A's and the games' images and the downloads in ~/.cache/mga-glide, DOS-GL's mirrors (~/.cache/dosgl/mirrors)
+#     and ~/DOSGAMES; never their lock files (*.lock: a job there may hold one; a copy would be another file), nor the
+#     parent directories' attributes; the commit's emulator (86Box-<key>, every runner's) only when it is missing
+#     there, never replaced;
+#   its own, in a private root there (~/rgpu-regress-deps; --delete only inside it), the trees other runners may hold
+#     at other versions: DOS-Ports (the tier's DOSPORTS), dgk (DGK) and GLOS's include, kernel/drv, kernel/include
+#     and sdk (GLOS); and the commit's checkout, ~/rgpu-regress (fed by its own ~/rgpu-regress.git).
+# (Loop A's emulator slots, ~/.cache/mga-glide/loopa-slots, stay the shared cache's: LOOPA_MAX_VMS counts every
+# runner's emulators.)
 #
 # One tier at a time there: the machine has one checkout (rgpu-regress), so a
 # tier holds a lock on it (~/.cache/rgpu-regress.lock, flock) from the sync to
 # the logs, and one that finds it held waits, saying whose it is (2026-12-14:
 # a second tier checked its commit out under a running one). Its emulator is
-# the commit's series' own (86Box-<key>), from a directory of its own there
-# (~/.cache/mga-glide/86box-regress-<key>, REGRESS_BOX86_DIR for regress.sh):
-# the shared link (86box/bin/86Box), which other jobs there run (GLOS's gates
-# have their own, 86box-glosgate), is never changed; a key not built yet is
-# built in that directory and added to 86box/bin beside the others.
+# the commit's series' own (86Box-<key>), from a directory of its own in the
+# private root (86box-<key>: links to the shared build and ROMs;
+# REGRESS_BOX86_DIR for regress.sh): the shared link (86box/bin/86Box), which
+# other jobs there run, is never changed. A key built nowhere yet is built in
+# the private root (86box-build, with ROMs of its own; the shared 86Box source
+# only read) and added to 86box/bin beside the others.
 #
 # Environment: REGRESS_HOST (retro@devserver), REGRESS_JOBS (lanes, 4),
 # LOOPA_MAX_VMS (emulators at once, 8), MGA_NICE (10), ONLY (as regress.sh), LOOPA_MIN_FREE_MB (8192: an
@@ -30,8 +43,8 @@
 # out-of-memory killer ends our processes first): the owner's choice of 2026-11-17, as GLOS's gates there, after
 # devserver ran out of memory with another project's job running. GLOS_REMOTE_SRC: the GLOS tree the tier builds
 # against there (a checkout or a worktree of GLOS's, or `git archive <commit> include kernel/drv kernel/include sdk`
-# unpacked: its include, kernel/drv, kernel/include and sdk are sent, to ~/glos-src there, and the tier runs with
-# GLOS at it); unset: ~/GLOS's, as ~/GLOS is checked out (sent as GLOS/ there, the tier's default).
+# unpacked: its include, kernel/drv, kernel/include and sdk are sent); unset: ~/GLOS's, as ~/GLOS is checked out.
+# Either goes to the private root's GLOS there. (DOS-Ports and dgk: ~/DOS-Ports and ~/dgk, as checked out.)
 set -euo pipefail
 tier=${1:?usage: tools/regress-remote.sh host|smoke|merge [COMMIT]}
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -40,10 +53,13 @@ commit=$(git rev-parse --verify "${2:-HEAD}^{commit}")
 host=${REGRESS_HOST:-retro@devserver}
 jobs=${REGRESS_JOBS:-4} vms=${LOOPA_MAX_VMS:-8} niceness=${MGA_NICE:-10}
 minfree=${LOOPA_MIN_FREE_MB:-8192} oomfirst=${LOOPA_OOM_FIRST:-1}
-glos_src=${GLOS_REMOTE_SRC:-} glos_env=
+deps=rgpu-regress-deps                  # (the private root there, relative to its home)
+glos_src=${GLOS_REMOTE_SRC:-}
 if [ -n "$glos_src" ]; then
     glos_src=$(cd "$glos_src" && pwd -P)
     [ -f "$glos_src/include/glos/api.h" ] || { echo "regress-remote: no $glos_src/include/glos/api.h" >&2; exit 2; }
+else
+    glos_src=$HOME/GLOS
 fi
 if [ -z "${2:-}" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "regress-remote: uncommitted changes are not sent; running $(git log -1 --format='%h' "$commit")" >&2
@@ -75,26 +91,37 @@ got=
 read -r got <&"${LOCK[0]}" || true
 [ "$got" = locked ] || { echo "regress-remote: no lock on $host" >&2; exit 1; }
 echo "regress-remote: $host locked for this tier"
+# The shared inputs: added to and updated, never deleted from (no --delete), never a lock file, the parent
+# directories left as they are there (--no-implied-dirs); the emulator only when it is missing there.
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)"
        .cache/mga-glide/86box/roms .cache/mga-glide/fixtures .cache/mga-glide/traces .cache/mga-glide/loopa
-       .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors
-       DOS-Ports GLOS/include DOSGAMES
-       dgk GLOS/kernel/drv GLOS/kernel/include GLOS/sdk)   # (DOS-Ports' check-deps: dgk, and GLOS's FM driver and
-                                                           # sdk/libglos that dgk's libraries build from; never GLOS-gate)
-[ -x "$HOME/.cache/mga-glide/86box/bin/86Box-$key" ] && paths+=(".cache/mga-glide/86box/bin/86Box-$key")
+       .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors DOSGAMES)
 present=()
 for p in "${paths[@]}"; do [ -e "$HOME/$p" ] && present+=("$p"); done
-echo "regress-remote: syncing ${#present[@]} paths to $host"
-( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude /DOS-Ports/build --exclude /DOS-Ports/out --exclude /dgk/build \
-    --exclude /DOS-Ports/dist "${present[@]}" "$host:" )
-if [ -n "$glos_src" ]; then              # (GLOS_REMOTE_SRC: its four folders, as the tiers read them)
-    gp=()
-    for d in include kernel/drv kernel/include sdk; do [ -e "$glos_src/$d" ] && gp+=("$glos_src/./$d"); done
-    rsync -aR --delete --exclude __pycache__ "${gp[@]}" "$host:glos-src/"
-    glos_env="GLOS=\$HOME/glos-src "
-    echo "regress-remote: GLOS from $glos_src ($(sed -n 's/^#define GLOS_MINOR *\([0-9]*\).*/API 2.\1/p' \
-         "$glos_src/include/glos/api.h"))"
+echo "regress-remote: syncing ${#present[@]} shared inputs to $host (added to and updated, nothing deleted)"
+( cd "$HOME" && rsync -aR --no-implied-dirs --exclude __pycache__ --exclude '*.lock' "${present[@]}" "$host:" )
+box86=.cache/mga-glide/86box/bin/86Box-$key
+if [ -x "$HOME/$box86" ]; then
+    ( cd "$HOME" && rsync -aR --no-implied-dirs --ignore-existing "$box86" "$host:" )
 fi
+# Its own trees, in the private root (--delete inside it only): DOS-Ports and dgk (DOS-Ports' check-deps: dgk, and
+# GLOS's FM driver and sdk/libglos that dgk's libraries build from), GLOS's four folders as the tiers read them. A
+# tree missing here is removed there (the tier says SKIP, as it would here).
+ssh -o BatchMode=yes "$host" "mkdir -p $deps"
+mine() {    # SRC NAME [RSYNC OPTION...]: SRC's files as $deps/NAME there
+    local src=$1 name=$2; shift 2
+    if [ -d "$src" ]; then
+        rsync -a --delete --exclude __pycache__ "$@" "$src/" "$host:$deps/$name/"
+    else
+        ssh -o BatchMode=yes "$host" "rm -rf $deps/$name"
+    fi
+}
+mine "$HOME/DOS-Ports" DOS-Ports --exclude /build --exclude /out --exclude /dist
+mine "$HOME/dgk" dgk --exclude /build
+mine "$glos_src" GLOS --delete-excluded --include '/include/***' --include /kernel/ --include '/kernel/drv/***' \
+    --include '/kernel/include/***' --include '/sdk/***' --exclude '*'
+api=$(sed -n 's/^#define GLOS_MINOR *\([0-9]*\).*/ (API 2.\1)/p' "$glos_src/include/glos/api.h" 2>/dev/null || true)
+echo "regress-remote: its own DOS-Ports, dgk and GLOS in ~/$deps there; GLOS from $glos_src$api"
 
 # ---- the commit, checked out there --------------------------------------------
 ssh -o BatchMode=yes "$host" '[ -d rgpu-regress.git ] || git init -q --bare rgpu-regress.git
@@ -111,19 +138,28 @@ ssh -o BatchMode=yes "$host" "set -e
     git clean -fdq
     git submodule update -q --init --depth 1 || git submodule update -q --init   # (older git: no --filter)
     export MGA_EXTRA_DIR=\$HOME MGA_NICE=$niceness LOOPA_MAX_VMS=$vms LOOPA_MIN_FREE_MB=$minfree LOOPA_OOM_FIRST=$oomfirst
-    box=\$HOME/.cache/mga-glide/86box-regress-$key shared=\$HOME/.cache/mga-glide/86box
-    mkdir -p \$box/bin
-    ln -sfn ../86box/roms \$box/roms
-    ln -sfn ../86box/src-$box86_commit \$box/src-$box86_commit
-    if [ -x \$shared/bin/86Box-$key ]; then
-        ln -sfn ../../86box/bin/86Box-$key \$box/bin/86Box
-    else
-        BOX86_DIR=\$box tools/dev tools/86box/build.sh > /dev/null
-        cp -p \$box/bin/86Box-$key \$shared/bin/.86Box-$key.tmp && mv \$shared/bin/.86Box-$key.tmp \$shared/bin/86Box-$key
-        ln -sfn ../../86box/bin/86Box-$key \$box/bin/86Box && rm -f \$box/bin/86Box-$key
+    deps=\$HOME/$deps shared=\$HOME/.cache/mga-glide/86box
+    box=\$deps/86box-$key
+    if [ ! -x \$shared/bin/86Box-$key ]; then       # (built nowhere yet: built in the private root, then added)
+        build=\$deps/86box-build src=\$deps/86box-build/src-$box86_commit
+        mkdir -p \$build
+        [ ! -L \$src ] || rm -f \$src
+        [ -e \$src ] || [ ! -d \$shared/src-$box86_commit/.git ] || ln -s \$shared/src-$box86_commit \$src
+        BOX86_DIR=\$build tools/dev tools/86box/build.sh > /dev/null
+        if [ ! -e \$shared/bin/86Box-$key ]; then
+            mkdir -p \$shared/bin
+            cp -p \$build/bin/86Box-$key \$shared/bin/.86Box-$key.tmp.\$\$
+            mv -n \$shared/bin/.86Box-$key.tmp.\$\$ \$shared/bin/86Box-$key
+            rm -f \$shared/bin/.86Box-$key.tmp.\$\$
+        fi
+        rm -f \$build/bin/86Box-$key \$build/bin/86Box
     fi
+    mkdir -p \$box/bin
+    ln -sfn \$shared/bin/86Box-$key \$box/bin/86Box
+    ln -sfn \$shared/roms \$box/roms
     echo \"regress-remote: emulator \$(readlink -f \$box/bin/86Box), the shared link \$(readlink \$shared/bin/86Box)\"
-    tools/dev env ${glos_env}REGRESS_JOBS=$jobs ONLY='${ONLY:-}' REGRESS_BOX86_DIR=\$box tools/regress.sh $tier" || rc=$?
+    tools/dev env GLOS=\$deps/GLOS DGK=\$deps/dgk DOSPORTS=\$deps/DOS-Ports REGRESS_JOBS=$jobs ONLY='${ONLY:-}' \
+        REGRESS_BOX86_DIR=\$box tools/regress.sh $tier" || rc=$?
 
 # ---- the logs, back here ------------------------------------------------------
 latest=$(ssh -o BatchMode=yes "$host" "ls -td rgpu-regress/out/regress/$tier-* 2>/dev/null | head -1")
