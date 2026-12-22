@@ -296,6 +296,10 @@ waiter, and GLOS's own video BIOS calls no longer counted as vif-stuck. The kit 
   notwithstanding. The log shows `GLOS-VM ints-off in the video BIOS ... at=008c:00000737`, `GLOS-SESSION begin ...
   mode=03`, then `GLOS-DISPLAY sis settled: sr20=e0 sr21=9b sr27=00 sr2c=00 sr39=00 sr0b=04 sr07=60 put back` and
   `GLOS-SESSION end ... why=stub ... remode=1 t=2287`. The values put back are the desktop mode's own.
+- **On pm2own d685bf1c** (2026-12-22 09:30, pack stamp d2032281; the note compared without the module's window bits
+  and SR39 D2) the start is unchanged: still `sis settled: sr20=e0 sr21=9b sr27=00 sr2c=00 sr39=00 sr0b=04 sr07=60 put
+  back` and `GLOS-SESSION end ... why=stub ... remode=1 t=2303`. One windowed TEXCUBE drew at 46.9 fps, `0 renews, 0
+  frames dropped, 0 timeouts`, `presents=1464 refused=37 errors=0/0/0/0/0`, settle=0, and no GLOS-WARN was logged.
 - Steps 4-7 were not repeated (their results above stand).
 - Left on the P3: the desktop at 800x600x16; `C:\TEST\W5` and the W02 frame in `C:\OUT` deleted. The ssh master was
   closed.
