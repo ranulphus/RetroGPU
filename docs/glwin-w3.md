@@ -376,3 +376,21 @@ conformance at 8, 16 and 32 bits, the tile check). Logs: `out/regress/host-20261
 - **The layer's wrap corner** (section 2, "The ring"): benign with the open-group test, fixable in hot code with an A/B.
 - **W6:** the TNT2 and the NV1x through this device (their 3D objects, `tnt2_3d_init`, at the renew; the NV1x's 640 KB
   top too, the TNT2's 128 KB).
+
+## 10. The ViRGE's A/B (prepared, not run; bench C on the coordinator's word)
+
+The size build's cost on the ViRGE/DX and its correctness: `/srv/bulk/w3nv-virge-ab` (`PLAN.md`, `plan.sh`,
+`build.sh`, `compare.py`). Two kits of b5d08dc, otherwise identical: `o2/` (`make VIRGE_OPT=-O2`: the ViRGE's two
+objects byte for byte df8af0e's) and `os/` (the default); every other member of libGL.a the same in both. Each kit
+TEXCUBE, T01-T88, GLQuake's 486 build (VR3's: MAX_LIGHTMAPS 64, MAX_MOD_KNOWN 512, against the kit's libGL), libGL.a,
+BUILD.txt and SHA256SUMS; the Mesa references made in the dev container. On bench C (C:\TEST and C:\OUT only, no
+APITEST, no restart):
+
+1. TEXCUBE `--bench --frames 300`, o2, os, o2, os;
+2. the conformance, os then o2, against the same references; `compare.py`: the verdicts (VR3's 53 of 53 run tests)
+   and every frame of os the same as o2's;
+3. GLQuake demo1 timedemo, o2, os, o2, os, with VR3's arguments (gl_picmip 2; the game's default mode), last: in VR3
+   this 486 build faulted at start-up under GLOS at 32 MB.
+
+The owner's direction for the ViRGE is correctness, not speed: the size build stays if it draws the same; its speed is
+recorded.
