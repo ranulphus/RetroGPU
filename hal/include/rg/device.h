@@ -400,14 +400,16 @@ extern const rg_device rg_sis6326_device;   /* (the SiS 6326: hal/src/rg/sis.c, 
 extern const rg_device rg_mga_device, rg_virge_device, rg_tnt2_device, rg_r128_device, rg_radeon_device, rg_vbe_device,
                        rg_mem_device;
 /* The devices' window hooks (hal/src/rg/win_*.c, each a file of its own: added to a device's own file they changed the
- * order GCC put its functions in). The TNT2's, the Rage 128's and the Savage4's (win_nvidia.c, win_rage.c,
- * win_savage.c: W0's, no window device used them) left out at W5 for libGL's cold room, until W3 and W6 (docs/glwin-w5.md,
- * "Layout"; git show b90586b:hal/src/rg/win_nvidia.c and the others) */
+ * order GCC put its functions in). The Rage 128's and the Savage4's (win_rage.c, win_savage.c: W0's, no window device
+ * used them) left out at W5 for libGL's cold room, until W6 (docs/glwin-w5.md, "Layout"; git show
+ * b90586b:hal/src/rg/win_rage.c and the other); the TNT2 device's are its window's own (W3: nv_glwin.c's rg_tnt2_win) */
 extern const rg_win_hooks rg_mga_win, rg_radeon_win, rg_mem_win;
 /* The Radeon's GLOS window (hal/src/rg/radeon_glwin.c; the windowed-GL plan's W2, docs/glwin-w2.md): rg_radeon_win's
  * window_dev */
 extern const rg_device rg_radeon_win_device;
 /* The Permedia 2's GLOS window (hal/src/rg/pm2_glwin.c; W5, docs/glwin-w5.md): rg_pm2_win's window_dev */
 extern const rg_device rg_pm2_win_device;
+/* The NV30 and NV40 GLOS window (hal/src/rg/nv_glwin.c; W3, docs/glwin-w3.md): rg_tnt2_win's window_dev */
+extern const rg_device rg_nv_win_device;
 
 #endif

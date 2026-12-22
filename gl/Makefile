@@ -80,7 +80,7 @@ HAL_SRCS := $(addprefix $(MGAHAL)/hal/,src/debug/serial.c src/pci.c src/chip.c s
               src/rg/win_radeon.c src/rg/win_mem.c \
               src/soft/raster.c src/soft/texture.c port/djgpp.c src/rg/glwin.c src/rg/mga_glwin.c src/rg/radeon_glwin.c \
               src/rg/pm2_glwin.c \
-              src/rg/softwhy.c src/rg/sis_glwin.c src/x87math.c)
+              src/rg/softwhy.c src/rg/sis_glwin.c src/rg/nv_glwin.c src/x87math.c)
 hal_objs = $(patsubst $(MGAHAL)/%.c,build/$(1)/mgahal/%.o,$(2))
 # Per-test build flags of the conformance tests: those that ask for stencil bits (t33, t45, t59; ct.h's CT_STENCIL) and
 # depth bits other than 16 (t45: CT_DEPTH).
@@ -127,13 +127,15 @@ build/djgpp/src/gl/fogcoord.o build/djgpp/src/gl/pixpack.o build/djgpp/src/gl/te
 # every object's data, so the drawing paths' data keep their places too)
 build/djgpp/mgahal/hal/src/rg/glwin.o build/djgpp/mgahal/hal/src/rg/mga_glwin.o \
 build/djgpp/mgahal/hal/src/rg/radeon_glwin.o build/djgpp/mgahal/hal/src/rg/sis_glwin.o \
-build/djgpp/src/backend/sis/window.o: DJ_CFLAGS += -fdata-sections
+build/djgpp/mgahal/hal/src/rg/nv_glwin.o build/djgpp/src/backend/sis/window.o: DJ_CFLAGS += -fdata-sections
 # (W5: wholly cold files of the present path, run at an open and once a frame, built for size: with softwhy.c's they
 # pay for the SiS 6326's window, itself at -Oz with its data unpadded, so the cold code ends where it did: RetroGPU's
 # docs/glwin-w5.md, "Layout". The Permedia 2's window pays for itself the same way.)
 build/djgpp/mgahal/hal/src/rg/mga_glwin.o build/djgpp/mgahal/hal/src/rg/win_mga.o \
 build/djgpp/mgahal/hal/src/rg/win_radeon.o: DJ_CFLAGS += -Oz
 build/djgpp/mgahal/hal/src/rg/sis_glwin.o build/djgpp/src/backend/sis/window.o: DJ_CFLAGS += -Oz -malign-data=abi
+# (the NV30 and NV40 window, W3: the same; docs/glwin-w3.md "Layout")
+build/djgpp/mgahal/hal/src/rg/nv_glwin.o: DJ_CFLAGS += -Oz -malign-data=abi
 # (the Permedia 2's window, W5: the same, and for size (-Oz): correctness over speed on this card, its present's own
 # work a few calls; docs/glwin-w5.md "Layout")
 build/djgpp/mgahal/hal/src/rg/pm2_glwin.o: DJ_CFLAGS += -fdata-sections -Oz

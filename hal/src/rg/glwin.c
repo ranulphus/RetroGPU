@@ -18,9 +18,10 @@ static char *why_;                      /* the last refusal's reason (allocated:
  * files): the next cold code takes its bytes from here, shrinking it by as much, and the layout check (relinked
  * TEXCUBE, the conformance programs and the five games' etext against main's: ~/bench-archive/layout-tools) says it
  * stayed put. Never below 0: a change that needs more pays for itself. Only DJGPP's libGL keeps it (MGA_COLD_DATA is
- * a section there alone). */
-#if defined(MGA_DJGPP) && defined(__GNUC__)
-#define RG_COLD_RESERVE 2644
+ * a section there alone). W3's NVIDIA window (nv_glwin.c, the nv30 back end's sync hook, context.c's line, tnt2.c's
+ * name) took all 2,644 and needs 1,172 bytes more, not yet paid for (docs/glwin-w3.md, "Layout"). */
+#define RG_COLD_RESERVE 0
+#if defined(MGA_DJGPP) && defined(__GNUC__) && RG_COLD_RESERVE > 0
 __attribute__((used)) static const char cold_reserve_[RG_COLD_RESERVE] MGA_COLD_DATA = { 0 };
 #endif
 

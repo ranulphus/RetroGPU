@@ -106,6 +106,7 @@ extern volatile uint8_t *tnt2_fb;       /* BAR1, once mapped */
 #define TNT2_PGRAPH_BUSY(status, arch) ((arch) == 40 ? (status) & ~0x4000u : (status))
 
 int  tnt2_find(void);           /* 0: an NV4-family chip on PCI (buses 0-3); fills tnt2's PCI fields */
+const char *tnt2_chip_name(uint16_t id);    /* (W3) a listed chip's name (TNT2_CHIP_LIST), else NULL; cold */
 int  tnt2_map(void);            /* 0: the registers and the frame buffer mapped, the memory size read */
 void tnt2_unmap(void);
 

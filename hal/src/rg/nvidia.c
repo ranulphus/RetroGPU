@@ -7,7 +7,7 @@
  * colour, Z24S8 with 32), each 4 KB aligned, at the colour's pitch; then what is left for drawing (textures), below
  * the 128 KB the layer keeps at the top (its command ring, image scratch and the white texel). The engine is set up
  * after the BIOS's mode set. A swap shows the hidden buffer by the display start (PCRTC), in the vertical blank when
- * vsync is on. No GLOS window (B3's software path shows a window's pixels for cards other than Matrox ones). */
+ * vsync is on. Its GLOS window is a table of its own (W3: rg/nv_glwin.c, the NV30 and NV40 families). */
 #include "rg/device.h"
 #include "rg/tribuf.h"
 #include "rg/nvidia_dev.h"
@@ -445,8 +445,8 @@ const rg_device rg_tnt2_device = {
     .info = get_info,
     .stats = get_stats,
     .crash = crash_lines,
-    /* (.win: none until W3 (NV4x) and W6 (TNT2, NV1x) bring this device's GLOS window. Its W0 hooks, win_nvidia.c,
-       were left out at W5 to make room in libGL's cold region (docs/glwin-w5.md, "Layout"): git show
-       b90586b:hal/src/rg/win_nvidia.c, and tests/unit/test_winhooks.c's case there; restore both with the window
-       device) */
+#if !defined(__WATCOMC__)
+    .win = &rg_tnt2_win,                        /* (W3: the NV30 and NV40 families' GLOS window, nv_glwin.c; the TNT2
+                                                   and NV1x at W6) */
+#endif
 };

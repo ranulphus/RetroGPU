@@ -170,6 +170,9 @@ static DGL_COLD const dgl_backend *backend_later(const rg_device *d)
     if (d == dgl_sis_win_backend.dev)           /* (the SiS 6326's GLOS window, W5: the full-screen back end through
                                                  * window.c, which loads the textures again after GLOS's take) */
         return &dgl_sis_win_backend;
+    if (d == &rg_nv_win_device)                 /* (the NV30 and NV40 GLOS window, W3: the full-screen table's back end,
+                                                 * whose sync hook answers the window's renew) */
+        return &dgl_nv30_backend;
     return NULL;
 }
 

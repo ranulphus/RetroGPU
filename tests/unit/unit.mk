@@ -125,6 +125,16 @@ UNIT_test_sis_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c \
 UNIT_CFLAGS_test_sis_glwin := -DSIS6326_MODEL -DRG_GLOS_FAKE -I$(GLOS)/include
 build/host/tests/test_sis_glwin: hal/src/rg/sis_glwin.c tests/unit/sismodel.h hal/include/rg/sis_dev.h hal/include/rg/glwin.h \
                                  hal/include/rg/device.h
+# (the NV30 and NV40 GLOS window, W3: nv_glwin.c (included by the test) with the shared present path, nvidia.c and the
+# TNT2 layer's ring, set-up, 2D and 3D set-up on the test's model of the card's pusher and 2D (its memory a memfd mapped
+# twice: the chip's, and GLOS's view, which holds only what GLOS lends); settle.c and vramres.c; GLOS's header as
+# test_glwin's)
+UNIT_test_nv_glwin := hal/src/rg/glwin.c hal/src/rg/glos.c hal/src/rg/log.c hal/src/rg/rgpresent.c hal/src/rg/nvidia.c \
+                      hal/src/rg/tribuf.c hal/src/nvidia/tnt2.c hal/src/nvidia/rankine.c hal/src/nvidia/rkfprog.c \
+                      hal/src/nvidia/ctxnv40.c hal/src/rg/settle.c hal/src/rg/vramres.c
+UNIT_CFLAGS_test_nv_glwin := -DRG_GLOS_FAKE -I$(GLOS)/include
+build/host/tests/test_nv_glwin: hal/src/rg/nv_glwin.c hal/include/rg/nvidia_dev.h hal/include/rg/glwin.h \
+                                hal/include/nvidia/tnt2.h hal/include/rg/device.h
 # (why the software renderer draws: the reason, and its facts against a fake GLOS present or absent; GLOS's header as
 # test_glwin's, the GLOS part SKIP without it)
 UNIT_test_softwhy := hal/src/rg/softwhy.c hal/src/rg/log.c

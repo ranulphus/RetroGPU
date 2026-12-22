@@ -3681,7 +3681,8 @@ static void resolve(void)
     dgl_gl.dirty |= DGL_DIRTY_RASTER | DGL_DIRTY_TARGET | DGL_DIRTY_TEXTURE | DGL_DIRTY_FOG;
 }
 
-static void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free) */
+static MGA_NOINLINE void synced(void) { dgl_vram_sync_done(); }   /* (the blocks retired before it are free;
+                                                                       out of line: synced_win calls it) */
 
 /* (tex_sub) A swizzled level's rectangle of one- or two-byte texels (luminance, intensity, alpha; luminance-alpha)
  * rounded out to whole 64-byte lines of the layout (8 x 8 texels of a byte, 8 x 4 of two: the swizzle's low bits),
@@ -3892,6 +3893,25 @@ static DGL_COLD_ONCE int tables(void)
     return 0;
 }
 
+/* (W3) The device's sync hook, through which the NVIDIA GLOS window (RetroGPU's docs/glwin-w3.md; the HAL's
+ * nv_glwin.c) tells this back end at once of a renew: GLOS took the engine from the window (a session, a mode set) and
+ * copied none of the blocks, and the device has set PFIFO, PGRAPH, the ring and the objects up again. Before anything
+ * more is drawn: the heap's copies given up (tex_reset: the textures, the programs' slots and ring, the queries'
+ * reports; GL's own copies stand, each made again at its next use; a level a framebuffer object drew is lost, as W2's),
+ * the 3D class started again and the chip's state forgotten (install: Rankine or Curie, the vertex programs, the
+ * streaming area and the caches), the multisample buffers made again. Full screen: one call more each sync. Cold:
+ * the table's pointer is all that changed of the drawing paths. */
+static DGL_COLD void synced_win(void)
+{
+    if (rg_nv_glwin_renewed()) {
+        tex_reset(rg_tnt2.heap_off, rg_tnt2.heap_end);
+        install();
+        if (dgl_ctx.samples > 1)
+            (void)msaa(dgl_ctx.samples);
+    }
+    synced();
+}
+
 /* (No env_exact hook: the fixed function's environments become a fragment program each (GL 1.3's by the texture's
  * family, every GL_COMBINE_ARB function and dot3, the scales), so GL_DGL_texture_env_exact answers 1 here: envexact.c) */
 const dgl_backend dgl_nv30_backend = {
@@ -3900,7 +3920,7 @@ const dgl_backend dgl_nv30_backend = {
     .caps = caps,
     .install = install,
     .clear = clear,
-    .synced = synced,
+    .synced = synced_win,                       /* (a GLOS window's take answered: W3) */
     .msaa = msaa,
     .resolve = resolve,
     .tex_sub = tex_sub,

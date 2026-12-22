@@ -57,6 +57,10 @@ static const char *chip_name(uint16_t id)
 #undef CHIP_CASE
 }
 
+/* (W3) The name for the GLOS window (rg/nv_glwin.c), which finds the card in GLOS's list of PCI functions: cold, the
+   function above as it was (tnt2_find's call, and every function's code, unchanged) */
+MGA_COLD_ONCE const char *tnt2_chip_name(uint16_t id) { return chip_name(id); }
+
 int tnt2_find(void)
 {
     int bus, dev;

@@ -1,0 +1,348 @@
+# Windowed DOS-GL, W3: the NV30 and NV40 families (host first, 2026-12-22)
+
+This is step W3 of the approved plan "Windowed DOS-GL on every card: the app presents its own frames" (2026-12-12): a
+DOS-GL program draws in a GLOS desktop window on the card's own engine and presents each finished frame through GLOS's
+visible rectangles with the card's 2D engine (DRAW_PRESENT_BEGIN and END), as W2 did for the Radeons
+([glwin-w2.md](glwin-w2.md)) and W5 for the SiS 6326 and the Permedia 2 ([glwin-w5.md](glwin-w5.md)). GLOS's side is
+GLOS's code; what it needs is section 5.
+
+The cards: the TNT2 layer's arch 30 and 40 ([nv30.md](nv30.md), [nv40.md](nv40.md)): p4cuda's GeForce 7600 GT (G73,
+10DE:0391, 256 MB), the GeForce 6200 (NV43, 10DE:014F, 128 MB) and bench G's FX 5200 (NV34, 10DE:0322, 128 MB). The
+TNT2 and the NV1x (arch 4 and 10) wait for W6. Branch `w3nv`, on `w5` (d3c300c). Host only: no bench was touched.
+
+## 1. What existed (w5, d3c300c)
+
+- **The full-screen device** (`hal/src/rg/nvidia.c`): VBE modes, the layer's bring-up after the mode set
+  (`tnt2_accel_init`), buffers from offset 0, flips by the display start. `window_ok` 0, `open_glos` 1, no `.win`
+  (W0's hooks, `win_nvidia.c`, were left out at W5 for libGL's cold room).
+- **The layer** (`hal/src/nvidia/tnt2.c`): one DMA channel, a 32 KB command ring in video memory at `fb_usable`, read
+  through a DMA object; RAMHT, the objects and (from the NV1x on) the context images in PRAMIN, reached through BAR0's
+  1 MB window at 700000h and lying reversed over the card's top 512 KB; the images' scratch (64 KB), the white texel and
+  the NV34's cursor after the ring. All of it is the top `TNT2_TOP_RESERVED` (640 KB from the NV1x on), which
+  `rg_vram_reserved` already gives GLOS as one `RG_VRES_LAYER` range.
+- **The back end** (`gl/src/backend/nv30`): every video-memory user of its own comes from the heap the device gives it
+  (`tex_reset(mem_start, mem_end)`): the fragment programs' 32 slots and their 256 KB ring, the queries' reports, the
+  transform's 2 MB streaming area, the 1 MB index cache, the buffer objects' cache (4 MB and up), the multisample
+  buffers, the renderbuffers and every texture. Its 3D class is started by its `install` (`tnt2_rankine_init`: NV34's
+  context image and table, or the NV40's context program and image, then the object and its defaults).
+- **The settle** (`hal/src/rg/settle.c`): NV's was there (the user area's GET and PUT, PGRAPH's status; else PFIFO and
+  PGRAPH reset through PMC), but no GLOS path called it.
+
+## 2. The design
+
+### Who owns the engine
+
+GLOS has no NVIDIA 2D module: its desktop and pointer are drawn by the CPU into the VBE frame buffer, and nothing of
+GLOS's drives PFIFO or PGRAPH. So the claim is W2's "owned" rule with nothing to detach: DRAW_GPU answers
+`GLOS_GPU_ENGINE_OWNED`, the engine is the program's for the claim's life, and GLOS takes it back only for a session, a
+mode set, a machine, the program's end, kill or release, each with a settle (section 2, "Settle").
+
+**The bring-up at the open is the layer's own, whole** (`tnt2_accel_init`, as full screen runs it after its mode set):
+PFIFO and PGRAPH reset through PMC_ENABLE's bits 8-15 (the display's units are not among them), PTIMER's rate, PMC's
+interrupt enable 0, PFB's tile regions off, PGRAPH's set-up, RAMHT and the objects, the channel in DMA mode, the ring
+from its start. Every full-screen open has done this with the BIOS's mode on the screen since T1, and the display was
+never disturbed (NSHOW, NSPLIT and RGDEV, watched on all three cards). It is safe under GLOS's desktop for the same
+reason, and GLOS uses none of the units it resets. One write of it is a display unit's: on the G73, X.org's G7x set-up
+ORs bit 20 into PRAMDAC 680608h (TEST_CONTROL; the bit isn't named in nouveau's headers). Full screen sets it at every
+open and it stays set; the window does the same rather than change the layer's hot file. The bench's first step reads
+the register under GLOS's desktop before and after a claim (section 7). Nothing else of the open writes a CRTC, DAC,
+cursor or VBE register (the host test compares PCRTC to PRAMDAC, 600000h-6FFFFFh, before and after).
+
+### The open (the window device, `hal/src/rg/nv_glwin.c`)
+
+`rg/nvidia.c`'s table can't be a window's, so the window has a table of its own, `rg_nv_win_device`, handed out through
+the full-screen table's new `.win` (`rg_tnt2_win`, its `window_dev`), as W2's Radeon and W5's two. Its drawing is the
+same layer's on the same context (`rg_tnt2`), by the same back end (`context.c`'s `backend_later` maps the window table
+to `dgl_nv30_backend`).
+
+1. **Pre-flight** (`window_ok`): an arch-30 or arch-40 chip of `TNT2_CHIP_LIST` (a VGA controller) in GLOS's list of
+   PCI functions (`rg_glwin_pci_find`: an app reaches no port), else silence: an NV11's, a TNT2's or a Radeon's desktop
+   never sees this device's DRAW_GPU. Then glwin.c's (VERSION, CORE_INIT, DRAW_GPU with `gpuwin` 1). `DGL_GLWIN` other
+   than `present`: one `DGL-WARN GLWIN no present path (DGL_GLWIN): the software window`.
+2. **The chip** from DRAW_GPU, no register touched: the card found; the engine OWNED; `regs_bytes` at least 801000h
+   (PRAMIN's window at 7 MB and the FIFO's user area, PUT at 800040h); 16 MB of memory at least, whole megabytes; a
+   screen at a 64-byte offset with rows of a multiple of 64 bytes holding its width (the 2D surfaces' rule;
+   1400x1050x16's 2800-byte rows fail it). The layer's `tnt2` from the answer: PCI location bus FFh (no PCI cycle),
+   arch, name (`tnt2_chip_name`, a cold accessor of tnt2.c's table), `fb_size` GLOS's measure, `fb_usable` below the
+   reserved top, `tnt2_regs` GLOS's BAR0, `tnt2_fb` GLOS's view. Any refusal gives the card back and says why once.
+3. **The blocks** (glwin.c, op 0; op 2 is op 0 on this card): rows of 32 pixels (64 or 128 bytes: Rankine's and the 2D
+   surfaces' multiple of 64), front, back and depth (Z16 at 16 bits, Z24S8 at 32: the chip pairs the depth's size with
+   the colour's) at that pitch, then the texture heap: 4 MB at least (the back end's fixed areas: the streams 2 MB, the
+   index cache 1 MB, the programs' ring and slots), as much as GLOS has at most (`DGL_TEXHEAP_KB` caps it).
+4. **Attach**, under the lock: PFB 10020Ch's size equal to GLOS's measure (the ring and PRAMIN are placed from the
+   top), the engine found idle within 100 ms by PFIFO's own registers (below: else another program's ring, or no
+   settle), then `tnt2_accel_init`, the colour buffers black and depth at its farthest by 2D fills, idle within 500 ms.
+   The back end's install then starts its 3D class as full screen.
+
+**Where every video-memory user lies:**
+
+| What | Where |
+|---|---|
+| Front, back, depth | three GLOS blocks |
+| Textures, renderbuffers, multisample buffers | the heap block (the back end's allocator over `mem_start`..`mem_end`) |
+| Fragment programs: 32 slots of 2 KB, the 256 KB program ring | the heap block (`tex_reset`'s first 64 KB, then the allocator) |
+| The transform's streaming area (2 MB), the index cache (1 MB), the buffer objects' cache (4 MB and up) | the heap block |
+| The occlusion queries' reports (2.3 KB) | the heap block; counted only below 16 MB (QUERY_GET's 24-bit offset): GLOS's heap lies in its 32 MB kernel window, top down, so a heap of several MB starts below 16 MB; past it the back end says so once and counts 0 |
+| The ring (32 KB), the images' scratch (64 KB), the white texel, the NV34's cursor (unused in a window) | the reserved top, from `fb_usable` |
+| RAMHT, the objects, the NV34's context table and image, the NV40's context image | PRAMIN, the reserved top's 512 KB, through BAR0's window |
+| The screen | GLOS's, written only by the present's blits |
+
+The CPU of the program touches only its blocks, the reserved top and the card memory's first byte: the layer's kick
+reads video memory byte 0 before each PUT write (nv_local.h's WRITE_PUT, so the ring's writes are out first). Reading
+the ring's own first byte instead would be the same flush, but GCC then keeps the ring's pointer in a register across
+`ring_wait_for` and tnt2.o's hot code shrinks by 16 bytes; so the line stays, and GLOS maps that page (section 5).
+
+### The present
+
+glwin.c's order: the drain (the device's sync), BEGIN, one blit per visible rectangle, the fence, END. Each blit is the
+layer's copy from another surface (`tnt2_set_target` on the screen, the clip, `tnt2_copy_from`: the surfaces' pitches
+and the source's offset, the image blit, the target's pitch again, PUT), 565 to 565 or x888 to x888 (the 32-bit
+surface format is Y32: every bit copied), clipped in software to the rectangle (the blit ignores the clip object). The
+fence and the drain: the layer's `tnt2_sync`, then PFIFO's own test: the ring's DMA GET at its PUT, no group open in the
+pusher (DMA_STATE's METHOD_COUNT 0), the cache empty (CACHE1's GET at its PUT), PGRAPH idle. No flip, retrace, display
+start or cursor. The back end draws no 2D of its own (its clears are Rankine's CLEAR_BUFFERS), so the screen as the 2D
+target after a present disturbs nothing; the swap answers `RG_SWAP_TARGET` as every device's.
+
+### The ring
+
+- **PUT at group ends.** The layer writes PUT in one function (`write_put`), from three places: `tnt2_kick` (called
+  only between groups: after each 2D operation, at a draw's end, by the waits), `tnt2_accel_init` (after the binds) and
+  `ring_wait_for`, which runs before a group's header is written: its ordinary wrap gives PUT = SKIPS after the jump,
+  so the chip sees whole groups to the jump. Every group is written by one `ring_start` and its words; nothing else
+  writes the ring (the back end goes through `tnt2_methods`, `tnt2_methods_ni` and the layer's draws).
+- **The one exception: the wrap's corner** (nv_xaa.c's, kept as it is): when a whole lap was written with no kick and
+  the chip waits at the ring's start, the layer gives PUT = SKIPS + 1 for a moment (the chip reads the lap's first
+  header and waits inside that group), waits for GET to pass it, then gives PUT = SKIPS (the lap whole). The back end's
+  long vertex runs can meet it. A take can't come between the two writes (GLOS takes a claimant only at its present);
+  a kill there leaves the pusher inside a group with GET at PUT. So the idle test, the settle's and the window's, now
+  includes DMA_STATE's METHOD_COUNT (envytools' rnndb): such a pusher is not idle, the drain's wait runs out and the
+  settle resets PFIFO and PGRAPH, and the window never sets `quiet` there. Fixing the corner itself is a hot-code change
+  (a GLQuake A/B), not made here.
+- **Quiet** only with nothing written past PUT (`tnt2_idle` kicks what is written), the ring and the cache empty and
+  PGRAPH idle: at the swap's end, after the fence.
+- **The lock after END** (`after_end`): a take inside END is renewed before the next frame's first method, which the
+  back end writes without a look of its own.
+
+### The renew (`lost` moved)
+
+GLOS's settle drained the ring or reset PFIFO and PGRAPH; a session's full-screen program may have run its own ring and
+objects over the layer's (the same reserved top) or a mode set cleared the memory; GLOS copied none of the blocks. The
+device's resync runs the layer's bring-up again (`tnt2_accel_init`: the ring, RAMHT, the objects), marks the next swap
+to present nothing, and tells the back end at once through its sync hook (`rg_open.on_sync`, context.c's `dev_synced`,
+which calls the back end's `synced`), before anything more goes into the ring. The nv30 back end's `synced` is now a
+cold `synced_win` (the table's pointer is all that changed of the drawing paths; the old function kept out of line and
+called from it): when `rg_nv_glwin_renewed()` says so, `tex_reset` over the window's heap (every texture's copy, the
+programs' slots and ring, the queries' reports, the renderbuffers: GL's own copies stand, each made again at its next
+use), `install` (the 3D class and its context again, the chip's state, the vertex programs, the streaming area and the
+caches forgotten) and the multisample buffers again. Full screen pays one call more each sync. A level a framebuffer
+object drew is lost with the blocks (W2's rule). A renew inside END (GLOS's safe point) presents the next frame; one
+elsewhere drops the frame drawn across it. If the bring-up fails (the pusher stuck past the settle), nothing is
+presented from then (BEGIN and END still: GLOS fills the window from the last front) and the syncs fail at once.
+
+### Settle (`hal/src/rg/settle.c`, GLOS's kill and release)
+
+`rg_engine_settle(0x10DE, device, BAR0, NULL)` and now `rg_engine_drain(0x10DE, ...)` too:
+
+1. **Reads first:** idle is PFIFO's DMA GET at its PUT (CACHE1 240h/244h: the pusher's copies of the user area's, for
+   the one channel the layer runs), no group open (DMA_STATE 228h's METHOD_COUNT), the cache empty (CACHE1 210h at
+   270h) and PGRAPH idle (400700h, the NV40's bit 14 masked). IDLE at once, DRAINED within 100 ms (bounded by the clock
+   and by 400,000 reads). The drain stops there: DEAD, nothing written.
+2. **Else the layer's own reset:** PFIFO's caches, the channel's push and pull off, PMC_ENABLE's bits 8-15 off then on
+   (20 us each), then PGRAPH idle within the wait: RESET, else DEAD. These are PFIFO's and PMC's own registers: an NV
+   card's MMIO reaches its units directly (nothing is queued behind the command FIFO; the user area's PUT is never
+   written here), as nouveau's PFIFO pause and engine reset write them under a stuck PGRAPH. The display's units are
+   not in bits 8-15. Nothing to put back after it: the next claim's or full-screen open sets everything up.
+3. **The mapping:** nothing at or past 401000h is read or written (the user area at 8 MB isn't the test any more), so
+   GLOS's kernel needs only BAR0's first 4 MB + 4 KB beside its heap window (own.c already maps 6.5 MB of BAR0 on the
+   NV34 for its own modes). `bus_master` is unused: the ring and every object are in video memory.
+
+## 3. DOS-GL's part (branch `w3nv`)
+
+| File | What |
+|---|---|
+| `hal/src/rg/nv_glwin.c` (new, cold, -Oz) | the window device (`rg_nv_win_device`), its hooks (`rg_tnt2_win`: renew, present copy, fence, `window_dev`), `rg_nv_glwin_renewed`; state one pointer at .data's end, the rest allocated |
+| `hal/src/rg/nvidia.c` | the table's `.win` (a pointer value; its code unchanged) |
+| `hal/src/nvidia/tnt2.c` | `tnt2_chip_name`, cold (`MGA_COLD_ONCE`): `chip_name`'s and every function's code unchanged |
+| `hal/include/nvidia/tnt2.h` | PFIFO's CACHE1 registers (PUT, DMA_STATE, DMA_PUT, DMA_GET, GET) and METHOD_COUNT's mask |
+| `hal/src/rg/settle.c`, `hal/include/rg/settle.h` | NV's idle test by PFIFO's own registers with the open group; `rg_engine_drain` for NV |
+| `gl/src/backend/nv30/backend.c` | `synced_win` (cold), `synced` out of line, the table's `.synced` |
+| `gl/src/dgl/context.c` | `backend_later`'s line for the window table |
+| `hal/include/rg/device.h`, `rg/nvidia_dev.h` | the declarations |
+| `hal/src/rg/glwin.c` | `RG_COLD_RESERVE` 0 (section 6) |
+| build lists | `gl/Makefile` (and the object's flags), `Makefile`'s `RG_SRCS`, `glide/glide.mk`'s hreplay, `tests/unit/unit.mk` |
+
+Not in a window: the cursor, the gamma ramp, the display start, triple buffering, the vertical sync (`vsync` 0), the
+2D hooks (nothing calls them on a window).
+
+## 4. Tests (host)
+
+`tests/unit/test_nv_glwin.c` (396 checks): the real glwin.c, nvidia.c, the layer's tnt2.c, rankine.c (with rkfprog.c
+and ctxnv40.c), settle.c and vramres.c against a fake GLOS and a model of the card:
+
+- **The model:** BAR0 as a register file whose channel 0 is read as the chip's DMA pusher reads it (envytools'
+  dma-pusher.rst: headers, data words, jumps, the non-incrementing flag), eight dwords at each clock read, so the chip
+  takes its time and a fence that doesn't wait is caught; its methods to the 2D surfaces, the image blit and the GDI
+  rectangles drawing into the card's memory at 16 and 32 bits; the NV40's context loaded at the first method; the
+  pusher's state kept across PUTs (a PUT inside a group is seen as the chip sees it, and counted); every write of the
+  chip's checked against the lent blocks, the reserved top and, inside a present only, the screen.
+- **The card's memory twice** (one memfd): the chip's whole, and GLOS's view for the program, which holds only what the
+  fake GLOS maps (each block it lends, the reserved top, the first page read-only). A CPU access anywhere else ends the
+  test with the offset named (taking out the first page's mapping does: the kick's read).
+- **Cases:** the pre-flight (no NV chip in the list, an NV11, `DGL_GLWIN`, no GPUWIN: no DRAW_GPU; the 7600 GT taken
+  with nothing written, the chip's fields and name, the window's modes, `rg_vram_reserved`'s range at `fb_usable`; each
+  refusal: GLOS's card a Radeon, not owned, 4 MB of registers, 8 MB of memory, 2800-byte rows, an offset of 20h, a
+  24-bit desktop, each giving the card back); the open on the 7600 GT at 16 and 32 bits, the 6200 at 16 and the FX 5200
+  at 16 and 32 (rows of 608 pixels for 600, every buffer in a block in GLOS's window, the ring's DMA object at
+  `fb_usable`, RAMHT written, the clears at every row's ends, the first present, quiet, no GLOS call inside the present,
+  the display's registers as found but the G73's bit 20, no PCI, map or VBE call; then the 3D class started as the back
+  end's install starts it, the NV40's context loaded); the engine busy past 100 ms and PFB's size not GLOS's: refused,
+  everything given back; a swap at 16 and 32 bits on an 800x600 desktop (every screen pixel checked: the back buffer's
+  inside the two rectangles, the desktop's outside; END naming the presented block, the buffers exchanged, no copy left
+  queued at END); BEGIN refused and OBSCURED (no blit, END still); a take inside END (the settle IDLE, the pusher at a
+  group's end and GET at PUT; renewed as END returns with no lock call, the back end told once, the context loaded
+  again, RAMHT the layer's again; the next frame presented); a take between frames (that swap presents nothing, the
+  next does); `sync`, `idle` and `read` taking the lock; a take leaving the pusher stuck (no blits, no hang, the syncs
+  failing, the close line's `dead 1`); groups across four laps of the ring with every PUT at a group's end, a kill
+  with groups past PUT (the settle drains whole groups), the wrap's corner met and the open group not idle; the settle
+  and the drain with BAR0 past 401000h unmapped (idle, drained, the reset, dead).
+- **Mutations** that each fail it: a blit one pixel off, no look after END, a renew telling no one, the idle test
+  without the open group, the owned check dropped, no skip after a renew, a fence that doesn't wait.
+
+`test_vramres`'s NV settle cases are rewritten for PFIFO's registers (and: the user area is never read; the cache not
+empty is not idle; an open group is not idle; the drain for NV; nothing past 401000h touched). `test_glwin`,
+`test_radeon_glwin`, `test_sis_glwin`, `test_pm2_glwin`, `test_winhooks`, `test_rgdev`, `test_softwhy` unchanged and
+passing. Host tier: section 8.
+
+## 5. GLOS's side (proposed; GLOS's code)
+
+1. **GPUWIN and DRAW_GPU** on 10DE's arch-30 and arch-40 IDs of `TNT2_CHIP_LIST` (0320-0323, 0326, 0327, 032A, 032B;
+   0140-0143, 0145, 0147, 014A, 014D-014F; 0390-0395; `TNT2_ARCH_OF` >= 30), on a 16-bit 565 or 32-bit x888 desktop
+   whose offset and pitch are multiples of 64 bytes (else the software window: GLOS may ask 4F06 for the next multiple
+   of 64 as agreed for the Radeon at 1400x1050). `engine` = OWNED; GLOS's desktop and pointer stay CPU-drawn, as now;
+   nothing to detach or lend back.
+2. **What DRAW_GPU maps** (into the claimant's space while it holds the lock, as the Radeon's):
+   - `regs`: BAR0, the register BAR (16 MB on these chips), `regs_bytes` at least 801000h (the whole 16 MB is simplest:
+     PRAMIN's window at 700000h, the FIFO's user area at 800000h); `regs2` none.
+   - `base`: the frame buffer BAR's view (BAR1; 64-bit prefetchable on the NV40s, its low half used), holding the
+     claimant's blocks, **the reserved top** (`rg_vram_reserved`'s `RG_VRES_LAYER` range, [`vram` - 640 KB, `vram`):
+     the ring, the scratch; read-write, never lent, never copied: `g_extra` already maps such ranges) and **the card
+     memory's first 4 KB, readable** (the kick's read of byte 0; read-only is enough).
+   - `vram`: `rg_vram_measure` (PFB 10020Ch), the whole memory: the window compares it with PFB and refuses otherwise.
+     BAR1 is as large on all three cards (128, 128, 256 MB).
+   - **Write-combining** on the view's pages (UC- under GLOS's WC MTRR, or PAT WC), as full screen has them by the MTRR:
+     the ring and the vertex streams are written by the CPU into video memory, and uncached they cost GLQuake 2.8 times
+     (nv40.md C5: 68 against 191 fps on the 6200).
+   - The screen's offset, pitch and format; the bus-master bit needs nothing (no DMA from system memory).
+3. **The heap** as the Radeon's (`radeon_gpu.c`): [the screen's end + 64 KB, min(`vram`, the kernel window)), less every
+   reserved range, top down; the reserved top lies past a 32 MB window on these cards anyway. DRAW_VRAM op 0 (op 2 the
+   same). A W x H window asks three blocks of roundup(W, 32) x bpp/8 x H bytes (640x480x32: 1.2 MB each) and a heap of
+   4 MB at least, as much as there is at most.
+4. **Takes** only inside PRESENT_END (after the fence, preferred) or BEGIN, and at the claimant's end, kill or release,
+   as the SiS 6326's (`radeon_gpu_end_only` extended to 10DE). Never at a DOS or GLOS call mid-frame or by the 1 s
+   fallback: the back end's hot code has no lock look, so a take mid-frame with a session's program between would leave
+   the claimant's next PUT on a channel the session set up again (garbage drawn, or a stuck pusher) until its next swap.
+5. **The settle** at each take and at the release, kill or claim's end: `rg_engine_drain(0x10DE, device, regs)` (up to
+   10, as `take_from_claimant`), then `rg_engine_settle(0x10DE, device, regs, NULL)`; its mapping of BAR0's first
+   401000h bytes (own.c's 6.5 MB mapping on the NV34 serves; on the NV40s a new 4 MB + 4 KB one, beside the heap's
+   window in the kernel's 40 MB of device space: the window shrinks in its 4 MB steps if they don't all fit). IDLE is
+   expected at END. RESET needs nothing put back. DEAD: log it; the next claimant's attach refuses a busy engine (the
+   software window). No copy of the blocks at a
+   take; their contents are undefined after it (the window drops one frame and reloads its textures).
+6. **The release:** the settle, the blocks freed; nothing else (no NV module to attach again).
+7. **Machines** stay out (system-VM apps only), as on the Radeon.
+
+## 6. Layout
+
+libGL's cold region had w5's `RG_COLD_RESERVE` (2,644 bytes) as this step's budget. Measured (DJGPP, both libraries
+built clean with one fixed build ID, objdump; base w5 d3c300c):
+
+| Object | Change (bytes) |
+|---|---|
+| `nv_glwin.o` (new, -Oz, data unpadded) | +3,264 code, +420 data (cold), +16 `.gnu.linkonce.d` |
+| nv30 `backend.o`: `synced_win` | +96 (cold) |
+| `context.o`: `backend_later`'s line | +32 (cold) |
+| `tnt2.o`: `tnt2_chip_name` | +16 (cold) |
+| **Needed** | **+3,828 cold, +16 data** |
+| `glwin.o`: the reserve (and its 12 bytes of alignment) | -2,656 |
+| **Over the budget** | **+1,172** |
+
+Every object's hot code (`.text`, `.text.*`) is byte for byte as w5's with the relocated fields masked (364 sections,
+all of libGL's objects: `tnt2.o`, `nvidia.o`, the nv30 back end and `context.o` among them).
+
+**The window doesn't fit the reserve.** The device is as small as the SiS 6326's (3.1 KB of code, 0.6 KB of data at
+-Oz): a window device of this shape costs about 3.3 KB, and the reserve held 2.6 KB. With the reserve spent, the cold
+region ends 1,172 bytes later than w5's, so every program's `.data` and `.bss` move two or three 512-byte steps
+(section 6.1). Ways to pay, none taken here (each the coordinator's or the owner's call):
+
+- **The ViRGE's apart code at -Os** (its back end and its layer's triangle, -O2 now, after every other code): 28,060 to
+  21,012 and 7,328 to 5,184 bytes, **-9,192**: the window and some 8 KB of room for W4 and W6. The ViRGE is a slow card
+  whose direction is correctness, not speed (the owner, 2026-12-15), but its own speed would change: a ViRGE A/B.
+- **One window core for the register-driven devices:** the SiS 6326's, the Permedia 2's and this window share most of
+  their tables' functions (the pre-flight's shape, the modes, the open's and the close's ends, the swap, the lock
+  looks, the read-back, the caps, info and stats: about 1.1 KB of each device's code); in glwin.c once, about -1.5 to
+  -2 KB over the three. A rework of two bench-proven devices, but the base W6's windows (the Rage 128, the Savage4, the
+  TNT2 and NV1x) would build on.
+- `glwin.o` and `radeon_glwin.o` from -Os to -Oz: -64 and -68.
+
+### 6.1 The real programs
+
+Relinked against both libraries (`/srv/bulk/w3nv-layout`: its `relink.sh`, `base/`, `new/` and `cmp.txt`), each built
+clean with one fixed build ID: TEXCUBE and T01-T88 by gl's make, QDOSDGL and Q2DGL by DOS-Ports' quake makefiles,
+FWHEEL and ECHOES by their own makes (copies of w5pm2-layout's trees), PRBOOMP by its CMake link line in DOS-Ports'
+build tree:
+
+| Program | etext | Text slack | Data | .data and .bss starts |
+|---|---|---|---|---|
+| TEXCUBE | +1,172 | 500 -> 352 | +16 | +1,024 |
+| QDOSDGL | +1,172 | 196 -> 48 | +16 | +1,024 |
+| Q2DGL | +1,172 | 68 -> 432 | +16 | +1,536 |
+| FWHEEL | +1,172 | 204 -> 56 | +16 | +1,024 |
+| ECHOES | +1,172 | 188 -> 40 | +16 | +1,024 |
+| PRBOOMP | +1,168 | 80 -> 448 | +16 | +1,536 |
+| T01-T88 (88) | +1,172 | | +16 | +1,024 in 69, +1,536 in 19 |
+
+- **Code:** no symbol below the cold region moved in any of the 94: the lowest that moved is `fit_colour_555`,
+  context.c's cold code, +32 (`backend_later`'s line before it), as at W5.
+- **Data:** the window's pointer at `.data`'s end, +16; the smallest data slack QDOSDGL's 80 to 64.
+- So every program's `.data` and `.bss` start 1,024 or 1,536 bytes later than w5's: a move like any other, owing the
+  GLQuake A/Bs (on the 7600 GT and the FX 5200 at least) unless it is paid for first (section 6's options).
+
+## 7. The bench plan (on the owner's word, after GLOS's side)
+
+**p4cuda (the 7600 GT; C:\BENCH only, no restart of any kind; now at 192.168.1.61 on a GLOS NIC test kernel):**
+
+0. Needs: a GLOS kernel with section 5 (GLOS's session installs it; p4cuda isn't restarted by DOS-GL), DOS-GL `w3nv`'s
+   kit (libGL, TEXCUBE, T01-T88, GLQuake, FW1, Echoes, PrBoom relinked) in `C:\BENCH\W3`, read back.
+1. **Read-only first:** GLOS's present-card and heap lines (the reserved range at 0FF60000h kept out), `GLOS-GPU gpuwin`
+   with `engine=owned`, DOS-GL's `DGL-GLWIN 640x480x16 engine=owned pitch=640 front=... screen=0/1600` line; PRAMDAC
+   680608h read before the first claim and after it (bit 20); a read-back of a lent block.
+2. **Picture:** `bench_glwin.py` conformance in a window at 800x600x16 and 800x600x32 against full screen's frames.
+3. **TEXCUBE windowed:** a drag, a cover, a minimise (the overlap script).
+4. **Speed:** GLQuake demo1 windowed against full screen (`DGL_FULLSCREEN=1`), 640x480, two runs each, alternating,
+   `DGL_STATS=1` (present_ms, the DGL-GLWIN close lines); FW1, Echoes and PrBoom the same. At least 80% of full screen,
+   or the reason (full screen's flips have no window counterpart; the window drains each frame; write-combining in the
+   view).
+5. **A session switch** mid-run and back: one frame dropped at most, `DGL-NV window: renews 1 dropped 0 timeouts 0
+   dead 0` at the close (a take inside END drops none), the textures right after.
+6. **A kill mid-frame,** last: GLOS's settle (drained, or the reset), the desktop drawn again, the next program's window
+   right. A card left stuck is the owner's to power-cycle; DOS-GL restarts nothing.
+
+**Bench G (the FX 5200; ROSS's PC: asked before every step; D:\TEST and D:\OUT, C: never written):** steps 1, 2 and 4
+(GLQuake only), then 5, each on ROSS's OK; GLOS's write-combining for 10DE:0322 is in its auto list (nv30.md FX6).
+
+## 8. Host tier
+
+`MGA_NICE=10 tools/regress.sh host` (GLOS's checkout as `MGA_EXTRA_DIR`), 2026-12-22 03:08: **PASS**, 25 minutes, every
+step (the builds of Glide, librg and DOS-GL, tests-host with `test_nv_glwin` 396/396 and `test_vramres` 418/418 in the
+dev container, hal-kernel-check with settle.c, the four kmods, DOS-GL's host tests and conformance, the software
+conformance at 8, 16 and 32 bits, the tile check). Logs: `out/regress/host-20261222-030821`. No Loop A was run.
+
+## 9. Open
+
+- **Layout:** 1,172 bytes over the reserve (section 6): the coordinator's call (the ViRGE at -Os; a shared window core;
+  or the move with A/Bs).
+- **Silicon:** section 7, after GLOS's side (section 5). First on the bench: PRAMDAC 680608h around a claim; the
+  view's write-combining; the queries' 16 MB rule with GLOS's real heap.
+- **The layer's wrap corner** (section 2, "The ring"): benign with the open-group test, fixable in hot code with an A/B.
+- **W6:** the TNT2 and the NV1x through this device (their 3D objects, `tnt2_3d_init`, at the renew; the NV1x's 640 KB
+  top too, the TNT2's 128 KB).

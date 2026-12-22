@@ -99,7 +99,7 @@ check-clib: build/ow/GLIDE2X.OVL
 HR_SRCS := $(RT_SRCS) $(HAL_HOST) $(HAL_OW_RG) hal/src/rg/glos.c hal/src/rg/rgpresent.c \
            hal/src/rg/win_radeon.c hal/src/rg/radeon_glwin.c \
            hal/src/rg/pm2_glwin.c \
-           hal/src/rg/sis_glwin.c \
+           hal/src/rg/sis_glwin.c hal/src/rg/nv_glwin.c \
            tests/unit/refrast.c \
            glide/tools/hreplay/hreplay.c
 HR_GEN  := build/gen/thunks.c build/gen/stubs.c build/gen/api_names.c build/gen/replay_gen.c build/gen/glapi_static.c
