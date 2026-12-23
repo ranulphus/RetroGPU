@@ -91,6 +91,41 @@ The ViRGE/DX's 3D engine draws 16 bits only as RGB555 and has fewer modes than t
 | `strict` | `0` | `1` skips every approximated draw state (to find them; see `docs/combine-coverage.md`) |
 | `hooks` | `1` | Fault and exit hooks that put the display back in text mode |
 
+## A game drawing through the VGA beside Glide (Matrox)
+
+| Option | Default | Effect |
+|---|---|---|
+| `vga_keep` | `0` | `1`: the first 256 KB of video memory, the VGA's, kept out of Glide's way. Matrox cards only: another back end ignores it and says so once in the log |
+
+For a port whose game still writes through the VGA window at A0000 while Glide has the card: DOS-Ports' Car &
+Driver, a real-mode game drawing Mode X pages and keeping data such as its font off the screen in VGA memory, whose
+host shows each page with `grLfbWriteRegion`. With `vga_keep=0` Glide's layout starts at 0, where the VGA's memory
+is: the game's writes show as noise in the top rows of a buffer, and Glide's clears and swaps wipe what the game
+keeps there.
+
+- Everything starts 256 KB further on: the display buffers (and the display start with them: 128 lines into the
+  usual 16-bit 1024-pixel pitch, 64 at 32 bits), the render buffers of the scaled sizes, the depth buffer and the
+  texture heap, which is 256 KB smaller. Offsets keep their 4 KB steps, so every alignment the chips need holds
+  (the CRTC's start address counts 8 bytes on every family from the G100). Where a 32-bit depth buffer would leave
+  less than 2 MB of textures after the 256 KB, the depth buffer is 16-bit, as it would be on a smaller card (8 MB
+  cards: 1024x768 and 512x384 with two buffers, 800x600 and 640x400 with three).
+- `grSstWinOpen` asks the BIOS not to clear video memory (VBE 4F02h bit 15) and puts back the two words its
+  memory-size probe writes there. Whether what the game drew before the window opened stays is the BIOS's: in
+  86Box the G100's BIOS keeps it, the G200's, G400's and G450's clear the first 256 KB at every mode set whatever
+  bit 15 says (and a Matrox BIOS ignores bit 15 while the BIOS data area's 0040:0088 bit 7 is set). So the window
+  is best opened before the game draws.
+- Where the game's writes land is the card's. In 86Box all four Matrox models keep decoding A0000 in Glide's
+  mode, but as one linear 64 KB window at CRTCEXT4's page (0: video memory 0-64 KB), not as planes: the map mask
+  only lets through the byte whose plane is the address's low two bits, and reads ignore the read map, so Mode X's
+  four planes don't arrive as four planes (VGAKEEP's `HX-STAT a0000`). The page stays inside the 256 KB unless
+  something (the BIOS's own text output through the window, a 4F05h) moves it. Real cards are not measured yet.
+- A size that no longer fits is refused: `grSstWinOpen` fails, the log saying how far the buffers reach and that
+  the size fits with `vga_keep=0`. With two buffers and a depth buffer that is only 640x350 on a 4 MB card; with three, also 320x240,
+  400x256, 512x256 and 640x480 there. On 8 MB everything that fits at `vga_keep=0` fits.
+- `MGL-VGAKEEP` says where the display, the buffers and the heap are. `VGAKEEP.EXE` (glide/tests/vgakeep; `make
+  vgakeep` runs it in Loop A on the four emulated cards) checks the first 256 KB survive the window, clears, draws,
+  LFB writes and swaps, and that the monitor shows the buffers.
+
 ## Diagnostics
 
 | Option | Effect |

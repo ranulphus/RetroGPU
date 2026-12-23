@@ -55,6 +55,7 @@ static void set_opt(const char *key, const char *val)
     else if (!strcmp(key, "savage_dma")) mg_config.savage_dma = to_int(val);
     else if (!strcmp(key, "savage_kick")) mg_config.savage_kick = to_int(val);
     else if (!strcmp(key, "wc")) mg_config.wc = to_int(val);
+    else if (!strcmp(key, "vga_keep")) mg_config.vga_keep = to_int(val);
     else if (!strcmp(key, "clock")) {
         if (!strcmp(val, "auto")) mg_config.clock = SYS_CLOCK_AUTO;
         else if (!strcmp(val, "pit")) mg_config.clock = SYS_CLOCK_PIT;

@@ -677,6 +677,7 @@ help:
 	@echo "setup-nasm                  build the pinned NASM (Build engine assembly for gl/tools/duke3d)"
 	@echo "loopa TEST=..  run a DOS test in 86Box (see tools/loopa)"
 	@echo "conform-ci     the Glide conformance suite on every card (glide/tools/conform)"
+	@echo "vgakeep        MGAGLIDE vga_keep=1 keeps the VGA's 256 KB: VGAKEEP.EXE on the Matrox cards in Loop A"
 	@echo "fleet-exes     every DOS program a fleet visit sends (GLOSBench's fleet/: probes, clock readers, Glide)"
 	@echo "86box          the pinned, locally patched 86Box every part's Loop A runs"
 	@echo "gl-TARGET      a DOS-GL target in gl/ (make gl-lib, make gl-conform CARD=g400; make gl-help lists them)"

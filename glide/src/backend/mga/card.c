@@ -39,6 +39,16 @@ static int probe(void)
     return 0;
 }
 
+/* vga_keep=1 (MGAGLIDE.CFG, docs/config.md): the layout starts here instead of at 0, past the VGA's memory. A
+ * real-mode game behind a port's host (DOS-Ports' Car & Driver: Mode X pages, its font kept off the screen) still
+ * writes through A0000 while Glide has the card, and those writes land in the first 256 KB of video memory: the four
+ * 64 KB planes in VGA mode, CRTCEXT4's 64 KB page (0) in the native mode, where 86Box's model takes the window
+ * linearly. Every later offset stays on 4 KB as before, so every alignment the layout keeps holds: DSTORG and the
+ * textures on 64 bytes, ZORG on 512, the G100's YDSTORG in whole pixels, the display start in the CRTC's 8-byte units
+ * on every family from the G100 (startadd 8000h for 256 KB; 4F07 writes it, from line and pixel). The mode set then
+ * leaves video memory as it is (4F02 D15) and the size probe puts back the two words it writes there. */
+#define VGA_KEEP_BYTES (256u << 10)
+
 /* Clear the rw x rh drawable area of a buffer at pitch (and, for the
  * display buffers, the whole mode). */
 static void clear_buffer(uint32_t off, int pitch, int w, int h)
@@ -55,7 +65,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
 {
     int pitch = 0, want, i, direct, bpp_bytes;
     unsigned flags;
-    uint32_t off, bytes, zbytes32;
+    uint32_t off, bytes, zbytes32, base = mg_config.vga_keep ? VGA_KEEP_BYTES : 0;
     mg.bpp = mg_config.bpp == 32 ? 32 : 16;
     /* How the game's size is shown (hal.h, vbe_plan_mode): natively,
      * zoomed, scaled by the engine into a BIOS mode, or top-left. */
@@ -95,13 +105,21 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     /* Display pitch 1024 while the mode fits it (the Voodoo's 2048-byte LFB
      * stride), else the width rounded up to 32 pixels. */
     want = mg.mode.width <= 1024 ? 1024 : (mg.mode.width + 31) & ~31;
-    if (vbe_set_mode(&mg.mode, want, &pitch) < 0 || pitch < mg.mode.width || (pitch & 31)) {
+    if ((base ? vbe_set_mode_keep(&mg.mode, want, &pitch) : vbe_set_mode(&mg.mode, want, &pitch)) < 0 ||
+        pitch < mg.mode.width || (pitch & 31)) {
         mg_log(MG_LOG_ERROR, "VBE mode %03x failed (pitch %d)", mg.mode.mode, pitch);
         return FXFALSE;
     }
     vbe_set_zoom(mg.plan.zoom);
-    if (!mga.vram_bytes)
+    if (!mga.vram_bytes) {
+        volatile uint32_t *first = (volatile uint32_t *)mga_fb;
+        uint32_t keep0 = base ? first[0] : 0, keep1 = base ? first[1] : 0;
         mga.vram_bytes = mga_probe_vram();
+        if (base) {                     /* (the probe's two words in the VGA's memory: put back) */
+            first[1] = keep1;
+            first[0] = keep0;
+        }
+    }
     mg.width = w;
     mg.height = h;
     mg.nbuffers = nColBuffers < 2 ? 2 : (nColBuffers > MG_MAX_BUFFERS ? MG_MAX_BUFFERS : nColBuffers);
@@ -109,7 +127,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     mg.color_format = color_format;
     mg.st.origin = origin_location == GR_ORIGIN_LOWER_LEFT ? GR_ORIGIN_LOWER_LEFT : GR_ORIGIN_UPPER_LEFT;
     bpp_bytes = mg.bpp / 8;
-    off = 0;
+    off = base;
     if (direct) {
         /* The game draws into the display buffers: whole screens of the
          * mode so page flips land on line boundaries (a zoomed mode shows
@@ -122,8 +140,8 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
          * (at least 1024, the Voodoo's stride) that engine_present samples. */
         bytes = (uint32_t)pitch * (uint32_t)bpp_bytes * mg.mode.height;
         mg.disp_pitch_px = pitch;
-        mg.disp_off[0] = 0;
-        mg.disp_off[1] = (bytes + 0xFFF) & ~0xFFFu;
+        mg.disp_off[0] = base;
+        mg.disp_off[1] = (base + bytes + 0xFFF) & ~0xFFFu;
         off = (mg.disp_off[1] + bytes + 0xFFF) & ~0xFFFu;
         mg.pitch_px = mga_pow2_pitch(mg.plan.w) < 1024 ? 1024 : mga_pow2_pitch(mg.plan.w);
         mg.rw = mg.plan.w;
@@ -136,7 +154,8 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
         off = (off + bytes + 0xFFF) & ~0xFFFu;
     }
     /* 32-bit depth keeps W-buffering precise; use it whenever the buffers,
-     * a 32-bit aux buffer and a 2 MB texture heap fit. */
+     * a 32-bit aux buffer and a 2 MB texture heap fit (after vga_keep's
+     * 256 KB too: off counts from them). */
     zbytes32 = (uint32_t)mg.pitch_px * 4u * (uint32_t)mg.rh;
     if (mg_config.force_z32 >= 0)
         mg.zbits = mg_config.force_z32 ? 32 : 16;
@@ -149,7 +168,12 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     mg.heap_off = off;
     mg.heap_end = mga.vram_bytes;
     if (mg.heap_off >= mg.heap_end) {
-        mg_log(MG_LOG_ERROR, "not enough VRAM for %d buffers at %dx%d", mg.nbuffers, w, h);
+        if (base && mg.heap_off - base < mg.heap_end)
+            mg_log(MG_LOG_ERROR, "not enough VRAM for %d buffers at %dx%d after the 256 KB vga_keep=1 keeps for the "
+                   "VGA: they end at %lu KB of %lu, no texture memory left (it fits with vga_keep=0)", mg.nbuffers, w,
+                   h, (unsigned long)(mg.heap_off >> 10), (unsigned long)(mga.vram_bytes >> 10));
+        else
+            mg_log(MG_LOG_ERROR, "not enough VRAM for %d buffers at %dx%d", mg.nbuffers, w, h);
         return FXFALSE;
     }
     tex_heap_init(mg.heap_off, mg.heap_end);
@@ -178,6 +202,10 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     mg_gamma_apply();
     mg.fogcol_valid = 0;
     mg_hooks_install();
+    if (base)
+        mg_line("MGL-VGAKEEP %lu KB kept for the VGA: display %06lx, buffers %06lx, heap %06lx-%06lx",
+                (unsigned long)(base >> 10), (unsigned long)(mg.present_scaled ? mg.disp_off[0] : mg.buf_off[mg.front]),
+                (unsigned long)mg.buf_off[0], (unsigned long)mg.heap_off, (unsigned long)mg.heap_end);
     mg_line("MGL-WINOPEN %dx%d mode=%03x bpp=%d scale=%dx%d pitch=%d buffers=%d aux=%d z%d vram=%u heap=%u "
             "display=%dx%d fit=%s dpitch=%d filter=%s",
             w, h, mg.mode.mode, mg.bpp, mg_hx(w), mg_hy(h), mg.pitch_px, mg.nbuffers, mg.has_aux, mg.zbits,

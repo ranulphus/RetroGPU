@@ -128,3 +128,14 @@ conform-s3: runtime dostests
 # (conform-virge: its name before the families' rename, docs/families.md)
 conform-virge: conform-s3
 .PHONY: conform-s3 conform-virge
+# vga_keep=1 (docs/config.md): VGAKEEP.EXE on the four emulated Matrox cards (the G100 with 4 MB), with the key
+# and without it, the control (which passes when Glide's buffers overwrite the VGA's memory).
+vgakeep: runtime dostests
+	@set -e; for c in g100 g200 g400 g450; do mb=8; [ $$c = g100 ] && mb=4; for k in 1 0; do \
+	  $(DEV) $(PYTHON) tools/loopa/run.py --name vgakeep-$$c-$$k --exe build/ow/dos/VGAKEEP.EXE \
+	    --ovl build/ow/GLIDE2X.OVL --card $$c --g100-mb $$mb --pre "SET MGAGLIDE=vga_keep=$$k gamma=0" \
+	    --timeout 400 --idle 120 >/dev/null || true; \
+	  grep -ah 'HX-TEST\|HX-STAT a0000\|HX-STAT vgakeep bios' out/vgakeep-$$c-$$k/serial.log || true; \
+	  [ "$$(cat out/vgakeep-$$c-$$k/status)" = PASS ] || { echo "vgakeep: $$c vga_keep=$$k fails"; exit 1; }; \
+	done; done; echo "vgakeep: every card passes"
+.PHONY: vgakeep

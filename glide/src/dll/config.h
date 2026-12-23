@@ -64,6 +64,9 @@ typedef struct {
     int  clock;                /* the HAL's clock (mga/sys.h's SYS_CLOCK_, clock=auto|pit|tsc|ticks|bios): auto (the
                                   default) the TSC where the CPU has one, else the PC's timer; bios the BIOS tick alone,
                                   the clock before 2026-12-16 (hal/port/ow_dos4g.c) */
+    int  vga_keep;             /* the Matrox cards: 1 starts the buffers and the texture heap at 256 KB, past the VGA's
+                                  memory, which a real-mode game behind the port's host still draws in through A0000
+                                  (docs/config.md); 0 (default) at 0. Other back ends ignore it */
 } mg_config_t;
 
 extern mg_config_t mg_config;

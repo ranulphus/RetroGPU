@@ -196,8 +196,13 @@ GR_ENTRY(FxBool, grSstWinOpen, (FxU32 hWnd, GrScreenResolution_t screen_resoluti
         }
     sys_wc_again();                     /* (after a shutdown that gave the range back) */
     {
-        static int said;
-        FxBool ok = mg_be->win_open(w, h, color_format, origin_location, nColBuffers, nAuxBuffers);
+        static int said, said_vga_keep;
+        FxBool ok;
+        if (mg_config.vga_keep && mg_be != &mg_mga_backend && !said_vga_keep) {
+            said_vga_keep = 1;          /* (the Matrox back end's alone: docs/config.md) */
+            mg_log(MG_LOG_WARN, "config: vga_keep is for the Matrox cards: the %s back end ignores it", mg_be->name);
+        }
+        ok = mg_be->win_open(w, h, color_format, origin_location, nColBuffers, nAuxBuffers);
         if (ok && !said) {              /* (the frame buffer write-combining or not, once: where it could be) */
             said = 1;
             if (sys_wc_state >= 0)
