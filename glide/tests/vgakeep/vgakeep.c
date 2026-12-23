@@ -14,7 +14,9 @@
  *   frames    written again, it is still there after frames of clears, triangles, a texture, LFB writes to both
  *             buffers and swaps;
  *   display   the picture on the monitor (86Box's unit tester) is video memory from the CRTC's start address on,
- *             at the CRTC's pitch; with vga_keep=1 the start is past the 256 KB.
+ *             at the CRTC's pitch; with vga_keep=1 the start is past the 256 KB;
+ *   page      the VGA window's page (CRTCEXT4), set to 5 before grSstWinOpen as another program might leave it,
+ *             is 0 after it and still 0 after the frames' swaps (their 4F07s), so A0000 stays in the 256 KB.
  * With MGAGLIDE vga_keep=1 every byte must survive. Without it (the control) the damage is counted and expected:
  * the test passes when Glide's buffers overwrote part of it, so it would see the fault it guards against. Run with
  * gamma=0 too (a linear ramp, so the monitor's pixels are the memory's). HX-STAT a0000 says where the window's
@@ -234,6 +236,21 @@ static int display_check(const char *name, uint32_t start, uint32_t pitch)
     return bad;
 }
 
+#define LEFT_PAGE 5                     /* (a window page another program left, outside the 256 KB) */
+
+/* The VGA window's page (CRTCEXT4) checked: 0 with vga_keep=1, reported without. */
+static void page_check(const char *name, const char *when)
+{
+    char t[40];
+    unsigned page = rd(0x3DE, 4);
+    snprintf(t, sizeof t, "%s-page-%s", name, when);
+    if (keep)
+        hx_test(t, page == 0, "the VGA window's page (CRTCEXT4) is %u, %s (%u before grSstWinOpen)", page, when,
+                LEFT_PAGE);
+    else
+        hx_log("HX-STAT vgakeep %s control: CRTCEXT4 %u (%u before grSstWinOpen)", t, page, LEFT_PAGE);
+}
+
 static void one(GrScreenResolution_t code, int w, int h, const char *name, uint32_t seed)
 {
     uint32_t n, first, start = 0, pitch = 0;
@@ -241,10 +258,13 @@ static void one(GrScreenResolution_t code, int w, int h, const char *name, uint3
     char t[32];
     (void)bios_set();                   /* (the display mode already set: what grSstWinOpen itself adds is seen) */
     put_pattern(seed);
+    wr(0x3DE, 4, LEFT_PAGE);
+    hx_log("HX-STAT vgakeep %s CRTCEXT4 %u before grSstWinOpen", name, rd(0x3DE, 4));
     if (!gl.grSstWinOpen(0, code, GR_REFRESH_60Hz, GR_COLORFORMAT_ARGB, GR_ORIGIN_UPPER_LEFT, 2, 1)) {
         hx_test(name, 0, "grSstWinOpen failed");
         return;
     }
+    page_check(name, "open");
     n = damaged(seed, &first);
     if (n)
         hx_log("HX-STAT vgakeep %s open: at %05lx %08lx, written %08lx; BIOS data 0040:0088 = %02x", name,
@@ -263,6 +283,7 @@ static void one(GrScreenResolution_t code, int w, int h, const char *name, uint3
     probe_a0000(name);
     put_pattern(seed ^ 0x5A5A5A5Au);
     frames(w, h, 6);
+    page_check(name, "swaps");
     n = damaged(seed ^ 0x5A5A5A5Au, &first);
     snprintf(t, sizeof t, "%s-frames", name);
     if (keep)
@@ -280,6 +301,17 @@ static void one(GrScreenResolution_t code, int w, int h, const char *name, uint3
     hx_test(t, bad >= 0 && (!keep || start >= KEEP_BYTES), "the monitor shows memory from %06lx at %lu bytes a line "
             "(%d pixels differ%s)", (unsigned long)start, (unsigned long)pitch, bad,
             keep && start < KEEP_BYTES ? ", start inside the 256 KB" : "");
+    {
+        /* Does anything in Glide's frames (the swaps' 4F07 among them) write the page? Another value set while the
+         * window is open, two frames, read back (informative), then 0 again. */
+        unsigned after;
+        wr(0x3DE, 4, LEFT_PAGE);
+        frames(w, h, 2);
+        after = rd(0x3DE, 4);
+        wr(0x3DE, 4, 0);
+        hx_log("HX-STAT vgakeep %s CRTCEXT4 set to %u with the window open, %u after two frames' swaps (%s)", name,
+               LEFT_PAGE, after, after == LEFT_PAGE ? "nothing wrote it" : "written");
+    }
     gl.grSstWinClose();
 }
 

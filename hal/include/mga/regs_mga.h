@@ -146,6 +146,7 @@
 #define CRTC_STARTADD_HI    0x0C        /* startadd<15:8> */
 #define CRTC_STARTADD_LO    0x0D        /* startadd<7:0> */
 #define CRTCEXT0            0x00        /* <3:0> startadd<19:16>, <6> startadd<20>; <5:4>, <7> kept */
+#define CRTCEXT4            0x04        /* page<7:0>: the 64 KB of video memory the VGA window at A0000 reaches */
 
 /* ---- DWGCTL ----------------------------------------------------------- */
 #define DWG_OPCOD_LINE_OPEN     0x0

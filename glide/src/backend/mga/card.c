@@ -46,8 +46,24 @@ static int probe(void)
  * linearly. Every later offset stays on 4 KB as before, so every alignment the layout keeps holds: DSTORG and the
  * textures on 64 bytes, ZORG on 512, the G100's YDSTORG in whole pixels, the display start in the CRTC's 8-byte units
  * on every family from the G100 (startadd 8000h for 256 KB; 4F07 writes it, from line and pixel). The mode set then
- * leaves video memory as it is (4F02 D15) and the size probe puts back the two words it writes there. */
+ * leaves video memory as it is (4F02 D15) and the size probe puts back the two words it writes there. The window's
+ * page (CRTCEXT4) is set to 0 after the mode set, whatever the BIOS or another program left there, so the game's
+ * writes stay in the 256 KB; nothing of Glide's writes it after (in 86Box a page set with the window open stays
+ * through clears, LFB writes and the swaps' 4F07; its four BIOSes' 4F02 leave 0 already: VGAKEEP). */
 #define VGA_KEEP_BYTES (256u << 10)
+
+/* The VGA window's page (CRTCEXT4). */
+static void vga_page_set(uint8_t page)
+{
+    MGA_WR8(MGAREG_CRTCEXT_INDEX, CRTCEXT4);
+    MGA_WR8(MGAREG_CRTCEXT_DATA, page);
+}
+
+static unsigned vga_page(void)
+{
+    MGA_WR8(MGAREG_CRTCEXT_INDEX, CRTCEXT4);
+    return MGA_RD8(MGAREG_CRTCEXT_DATA);
+}
 
 /* Clear the rw x rh drawable area of a buffer at pitch (and, for the
  * display buffers, the whole mode). */
@@ -111,6 +127,8 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
         return FXFALSE;
     }
     vbe_set_zoom(mg.plan.zoom);
+    if (base)
+        vga_page_set(0);                /* (A0000 into the 256 KB kept) */
     if (!mga.vram_bytes) {
         volatile uint32_t *first = (volatile uint32_t *)mga_fb;
         uint32_t keep0 = base ? first[0] : 0, keep1 = base ? first[1] : 0;
@@ -203,9 +221,9 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     mg.fogcol_valid = 0;
     mg_hooks_install();
     if (base)
-        mg_line("MGL-VGAKEEP %lu KB kept for the VGA: display %06lx, buffers %06lx, heap %06lx-%06lx",
+        mg_line("MGL-VGAKEEP %lu KB kept for the VGA: display %06lx, buffers %06lx, heap %06lx-%06lx, page=%u",
                 (unsigned long)(base >> 10), (unsigned long)(mg.present_scaled ? mg.disp_off[0] : mg.buf_off[mg.front]),
-                (unsigned long)mg.buf_off[0], (unsigned long)mg.heap_off, (unsigned long)mg.heap_end);
+                (unsigned long)mg.buf_off[0], (unsigned long)mg.heap_off, (unsigned long)mg.heap_end, vga_page());
     mg_line("MGL-WINOPEN %dx%d mode=%03x bpp=%d scale=%dx%d pitch=%d buffers=%d aux=%d z%d vram=%u heap=%u "
             "display=%dx%d fit=%s dpitch=%d filter=%s",
             w, h, mg.mode.mode, mg.bpp, mg_hx(w), mg_hy(h), mg.pitch_px, mg.nbuffers, mg.has_aux, mg.zbits,

@@ -117,8 +117,12 @@ keeps there.
 - Where the game's writes land is the card's. In 86Box all four Matrox models keep decoding A0000 in Glide's
   mode, but as one linear 64 KB window at CRTCEXT4's page (0: video memory 0-64 KB), not as planes: the map mask
   only lets through the byte whose plane is the address's low two bits, and reads ignore the read map, so Mode X's
-  four planes don't arrive as four planes (VGAKEEP's `HX-STAT a0000`). The page stays inside the 256 KB unless
-  something (the BIOS's own text output through the window, a 4F05h) moves it. Real cards are not measured yet.
+  four planes don't arrive as four planes (VGAKEEP's `HX-STAT a0000`). Real cards are not measured yet.
+- `grSstWinOpen` sets that page (CRTCEXT4) to 0 after the mode set, whatever the BIOS or another program left, so
+  the window lands in the 256 KB kept; `MGL-VGAKEEP` reads it back (`page=0`). Nothing Glide does after writes it:
+  in 86Box a page set with the window open stays through clears, LFB writes and swaps (4F07h), scaled sizes too, and
+  the four BIOSes' 4F02h already leave it 0. Something outside Glide can still move it (the BIOS's own text output
+  through the window, a 4F05h); the next `grSstWinOpen` sets it again.
 - A size that no longer fits is refused: `grSstWinOpen` fails, the log saying how far the buffers reach and that
   the size fits with `vga_keep=0`. With two buffers and a depth buffer that is only 640x350 on a 4 MB card; with three, also 320x240,
   400x256, 512x256 and 640x480 there. On 8 MB everything that fits at `vga_keep=0` fits.
