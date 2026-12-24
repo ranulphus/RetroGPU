@@ -92,8 +92,9 @@ read -r got <&"${LOCK[0]}" || true
 [ "$got" = locked ] || { echo "regress-remote: no lock on $host" >&2; exit 1; }
 echo "regress-remote: $host locked for this tier"
 # The shared inputs: added to and updated, never deleted from (no --delete), never a lock file, the parent
-# directories left as they are there (--no-implied-dirs); the emulator only when it is missing there.
-paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)"
+# directories left as they are there (--no-implied-dirs); the emulator only when it is missing there. NASM for the merge
+# tier's gl-build-duke (DOS-Ports' tools/duke3d/build.sh looks for it at ~/.local/opt/nasm-2.16.03).
+paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" .local/opt/nasm-2.16.03
        .cache/mga-glide/86box/roms .cache/mga-glide/fixtures .cache/mga-glide/traces .cache/mga-glide/loopa
        .cache/mga-glide/games .cache/mga-glide/dl .cache/dosgl/mirrors DOSGAMES)
 present=()
