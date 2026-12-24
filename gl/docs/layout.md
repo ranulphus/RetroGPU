@@ -144,7 +144,7 @@ from Fifth Wheel's and Echoes' HEAD built against the snapshot, each linked agai
 
 ## The A/B round (prepared 2026-12-24, not run)
 
-`/srv/bulk/coldpad-ab` (its `README.txt`): one commit built twice from nothing with its ID as the build ID, **A** at
+`/srv/bulk/coldpad-ab` (its `README.txt`): 7dc236f built twice from nothing with build ID `7dc236f`, **A** at
 e6fbe6c's totals (main's layout) and **B** at the Makefile's caps; the two archives differ in `coldpad.o` alone. QDOSDGL,
 DUKEDGL and PRBOOMP (DOS-Ports' build tree of 2026-12-24, its objects copied), FWHEEL and ECHOES (Fifth Wheel ebb9520's
 and Echoes d04516a's sources, each compiled once to its own objects against the snapshot) and TEXCUBE, each relinked
@@ -154,6 +154,8 @@ from the same objects against both (`relink.sh`), with their maps and section ta
   edata and end, no symbol outside libGL's cold runs moved.
 - **B against A**, all six: the hot code where it was, etext and .data +0xE000, edata, .bss and end +0x10000, every
   moved distance a multiple of 0x1000, the code up to libGL's cold run byte for byte but relocated fields.
+- **Loop A (g400, TEXCUBE):** B's PASS, its 64 KB larger image loaded and run, the frame (crc e5559bcb) the one
+  13e1031's A and B drew.
 - **To run:** A B A B per game per card on p4cuda's 7600 GT, athlon64's X1650 Pro, bench A's G400 and t42pro's
   RV350 (the owner's word for the laptop), full screen, desktop off, the same kernel, the games' own exits (GLQuake
   demo1, FW1 and FW1H, Polymost, PBD1 at 16 bits, ECHB and Echoes' OK); a third pair where the pairs disagree in sign
