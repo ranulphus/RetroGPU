@@ -30,10 +30,10 @@ contiguous run.
 
 | Run | libGL's sections | Alignment | e6fbe6c's total | Cap (`gl/Makefile`) |
 |---|---|---|---|---|
-| `.ro*` | the cold code and its data, the apart code (`DGL_COLD_RO`) | 4 | 105,292 (`RG_COLD_RESERVE`'s 7,760 among them) | 166,732 |
-| `.data.*` | the apart objects' data (`DGL_COLD_DATA`) | 4 | 16 | 272 |
-| `.bss.*` | MGA_COLD_BSS, `-fdata-sections`' statics (`DGL_COLD_BSS`) | 4 | 1,772 | 5,356 |
-| `.gnu.linkonce.d*` | three words at .data's end (`DGL_COLD_LNKD`) | 16 | 48 | 304 |
+| `.ro*` | the cold code and its data, the apart code (`DGL_COLD_RO`) | 4 | 105,292 (`RG_COLD_RESERVE`'s 7,760 among them) | 162,636 |
+| `.data.*` | the apart objects' data (`DGL_COLD_DATA`) | 4 | 16 | 4,112 |
+| `.bss.*` | MGA_COLD_BSS, `-fdata-sections`' statics (`DGL_COLD_BSS`) | 4 | 1,772 | 5,868 |
+| `.gnu.linkonce.d*` | three words at .data's end (`DGL_COLD_LNKD`) | 16 | 48 | 48 |
 
 Every one of libGL's sections in a run has the run's alignment (BFD's COFF gives `.gnu.linkonce.d*` 16 by its name,
 every other name 4) and a size that is a multiple of it, so libGL's part of a run is exactly the sum of its sections,
@@ -56,9 +56,11 @@ object's bytes in each.
 - **It fails** on a section in libGL whose name the script places elsewhere (`.ctors`, `.eh_frame`,
   `.gnu.linkonce.t`, `.const`...: they would move hot code or data), on a section aligned otherwise than its run or
   of a size no multiple of it, on a linkonce name twice (the linker keeps one), on an object with such sections and no
-  global of its own, and on a run over its cap: "cold region full: raising a cap is a layout move and owes an A/B
-  round". It warns under 8 KB of headroom in `.ro*` (512 bytes in `.bss.*`, 64 in the others). A PROF, REGCRC or
-  PROBE build, never a layout's, only warns.
+  global of its own, and on a run over its cap: "cold region full: raise DGL_COLD_... in gl/Makefile, a layout move
+  that owes an A/B round". It warns under 8 KB of headroom in `.ro*` and 512 bytes in `.data.*` and `.bss.*`.
+  linkonce.d has no headroom by design and never warns: one word more there fails, its message saying to raise
+  `DGL_COLD_LNKD` or to keep the state in MGA_COLD_BSS, whose run has room. A PROF, REGCRC or PROBE build, never a
+  layout's, only warns.
 - The caps are in `build/djflags`' checksum (W5's rule), so a cap given on make's command line rebuilds every object.
 
 What it does not do: a change to hot code or hot data (`.text`, `.text.*`, `.data`, `.bss`; GCC's own `.text.unlikely`
@@ -68,29 +70,29 @@ A program that links libGL without `dglInit` (HELLO) has no pad.
 
 ## The 2026-12-24 caps: the one move
 
-The caps are e6fbe6c's totals and **61,440 bytes of headroom for the cold code** (68,972 usable: `RG_COLD_RESERVE`'s
-7,760 come back, the anchor table takes 224 and glos.c's word 4) and **4,096 for the data runs** (256 for `.data.*`,
-3,584 for `.bss.*`, 256 for linkonce.d). Against e6fbe6c every program that links `dglInit` has:
+The caps are e6fbe6c's totals and **57,344 bytes of headroom for the cold code** (0xE000; 64,876 usable:
+`RG_COLD_RESERVE`'s 7,760 come back, the anchor table takes 224 and glos.c's word 4), **4,096 each for `.data.*` and
+`.bss.*`, and none for linkonce.d** (the coordinator's split, 2026-12-24: every move a multiple of 4 KB, the plan's
+256/3,584/256 having moved libGL's own `.bss.*` statics by 0xF100 and 0xFF00). In .data the runs come `.data.*`,
+`.bss.*`, the EH frame, linkonce.d, each pad after the members the linker took in its first pass, so every address
+moves by the sum of the pads before it. Against e6fbe6c every program that links `dglInit` has:
 
 | | Move |
 |---|---|
 | hot code (every symbol below libGL's cold run) | none |
-| etext | +61,440 (each program's text slack as before) |
-| .data, its hot data | +0xF000 |
-| libGL's `.bss.*` before the pad (texq.c's immediate-mode words, the DJGPP port's clock, the window devices' and the cards' cold state, the ViRGE's back end's) | +0xF100 |
-| libGL's `.bss.*` after it (agp.c's, the ViRGE's triangle's, glwin.c's), the EH frame, linkonce.d's words | +0xFF00 |
-| edata, .bss, end, the stack and the heap | +0x10000 |
-| libGL's cold code after the pad, and what lies after libGL's `.ro*` run (C++'s runtime type data, a program's own vtables) | +0xF000 |
+| etext | +0xE000 (57,344; each program's text slack as before) |
+| .data, its hot data (and a program's own `.data.*`, which precede libGL's) | +0xE000 |
+| libGL's `.data.*` after its pad (the ViRGE's triangle's), its `.bss.*` before the BSS pad (texq.c's immediate-mode words, the DJGPP port's clock, the window devices' and the cards' cold state, the ViRGE's back end's), a later library's `.data.*` (C++'s runtime) | +0xF000 |
+| libGL's `.bss.*` after the BSS pad (agp.c's, the ViRGE's triangle's, glwin.c's), the EH frame, linkonce.d's words, edata, .bss, end, the stack and the heap | +0x10000 |
+| libGL's cold code after the pad, and what lies after libGL's `.ro*` run (C++'s runtime type data, a program's own vtables) | +0xE000 |
 
-.data and .bss move by multiples of 4 KB, so their addresses keep their offsets in a page (4K aliasing, the L1's sets)
-and .bss its 64 KB offset. Each program is about 64 KB bigger on disk and needs 64 KB more DPMI memory (GLOS's five
-savers 320 KB more on the stick and CD; no DOS-GL program is on the 1.2 MB floppy). Consumers change nothing but relink
-once: DOS-Ports, Fifth Wheel, Echoes, Pilot Islands, GLOS's savers and GLOS Bench start their speed baselines again at
-this commit. Programs that never linked `get.o` link it now through the anchor, and their layout moved once (the examples
-TEXCUBE, CLEAR, CUBE, PROBE, RESGL, TEXEXP and TRI; TEXCUBE's code 17,856 bytes longer); every conformance program and
-game already did. If the A/B round shows a cost, the fallback is the
-headroom split otherwise (`.ro*` +65,536 and the data runs 0, or the data runs' 4,096 all in linkonce.d), so that every
-move is a multiple of 64 KB or 4 KB.
+Every address that moves keeps its offset in its 4 KB page (4K aliasing, the L1's sets), and .bss its 64 KB offset.
+Each program is about 64 KB bigger on disk and needs 64 KB more DPMI memory (GLOS's five savers 320 KB more on the
+stick and CD; no DOS-GL program is on the 1.2 MB floppy). Consumers change nothing but relink once: DOS-Ports, Fifth
+Wheel, Echoes, Pilot Islands, GLOS's savers and GLOS Bench start their speed baselines again at this commit. Programs
+that never linked `get.o` link it now through the anchor, and their layout moved once (the examples TEXCUBE, CLEAR,
+CUBE, PROBE, RESGL, TEXEXP and TRI; TEXCUBE's code 17,856 bytes longer); every conformance program and game already
+did. If the A/B round shows a cost, the fallback is `.ro*` +65,536 and the data runs 0, every move exactly 64 KB.
 
 W4 and W6 (four more window devices) and the window code for the Rage 128, Savage4 and TNT2 have no byte budget to
 meet any more; the `-Os` and `-Oz` builds of the run-once code (W5's, W3's) may stay or go back to `-O2` at no layout
@@ -117,7 +119,7 @@ cost while the headroom lasts.
 
 ## Measured (2026-12-24, against main e6fbe6c's snapshot)
 
-Both libraries built with build ID `e6fbe6c` (version.o's string the same length), TEXCUBE and T01-T88 from the same
+Every library built with build ID `e6fbe6c` (version.o's string the same length), TEXCUBE and T01-T88 from the same
 objects, QDOSDGL, Q2DGL, PRBOOMP and DUKEDGL from DOS-Ports' (its 2026-12-24 build tree, copied), FWHEEL and ECHOES
 from Fifth Wheel's and Echoes' HEAD built against the snapshot, each linked against main's libGL, A's and B's:
 
@@ -126,30 +128,37 @@ from Fifth Wheel's and Echoes' HEAD built against the snapshot, each linked agai
   +4 (about 525 symbols) and the cold code after the pad by +0x1E50 (about 97: `RG_COLD_RESERVE`'s 7,760 bytes now
   before them). Their code up to the cold run byte for byte but fields +4 and +0x1E50 (calls into that cold code).
   TEXCUBE moved: `get.o` (above).
-- **B (the Makefile's caps)**, against A: in all 95 the hot code where it was; etext +61,440; .data +0xF000; edata,
-  .bss and end +0x10000; the code up to the cold run byte for byte but relocated fields moved by +0xF000, +0xF100,
-  +0xFF00 or +0x10000 (T01: 1,661, 250, 1 and 21,321 of them).
+- **B (the Makefile's caps)**, against A, all 95: every distance any symbol, section or mark moved is a multiple of
+  0x1000 (the table, all programs together; `tools/layout/layout.py`), and the code up to libGL's cold run is byte for
+  byte but relocated fields moved by +0xE000, +0xF000 or +0x10000 (`tools/layout/codesame.py`):
+
+| Where | Moved |
+|---|---|
+| .text's start, hot code | 0 |
+| etext; libGL's cold code (8,692 symbols in the 89, 580 in the six games); after libGL's `.ro*` run (PRBOOMP 25, DUKEDGL 5) | +0xE000 |
+| .data's start; data outside libGL's runs (the hot .data) | +0xE000 |
+| libGL's `.data.*` (all after the pad), its `.bss.*` before the BSS pad (89 a program), C++'s runtime `.data.*` (PRBOOMP 2) | +0xF000 |
+| libGL's `.bss.*` after the BSS pad (17 a program), linkonce.d, the EH frame, edata, .bss's start, everything in .bss, end | +0x10000 |
+
 - **check-layout:** PASS, and the same cases on the four DOS-Ports games: PASS.
 
 ## The A/B round (prepared 2026-12-24, not run)
 
-`/srv/bulk/coldpad-ab` (its `README.txt`): 13e1031 built twice from nothing with build ID `13e1031`, **A** at e6fbe6c's
-totals (main's layout) and **B** at the Makefile's caps; the two archives differ in `coldpad.o` alone. QDOSDGL,
+`/srv/bulk/coldpad-ab` (its `README.txt`): one commit built twice from nothing with its ID as the build ID, **A** at
+e6fbe6c's totals (main's layout) and **B** at the Makefile's caps; the two archives differ in `coldpad.o` alone. QDOSDGL,
 DUKEDGL and PRBOOMP (DOS-Ports' build tree of 2026-12-24, its objects copied), FWHEEL and ECHOES (Fifth Wheel ebb9520's
 and Echoes d04516a's sources, each compiled once to its own objects against the snapshot) and TEXCUBE, each relinked
 from the same objects against both (`relink.sh`), with their maps and section tables.
 
 - **A against main** (the same objects against the snapshot's libGL): the five games with the same sections, etext,
   edata and end, no symbol outside libGL's cold runs moved.
-- **B against A**, all six: the hot code where it was, etext +61,440, .data +0xF000, edata, .bss and end +0x10000, the
-  code up to libGL's cold run byte for byte but relocated fields moved by +0xF000, +0xF100, +0xFF00 or +0x10000.
-- **Loop A (g400, TEXCUBE):** A's and B's both PASS, the same frame (crc e5559bcb), B's 64 KB larger image loaded and
-  run.
+- **B against A**, all six: the hot code where it was, etext and .data +0xE000, edata, .bss and end +0x10000, every
+  moved distance a multiple of 0x1000, the code up to libGL's cold run byte for byte but relocated fields.
 - **To run:** A B A B per game per card on p4cuda's 7600 GT, athlon64's X1650 Pro, bench A's G400 and t42pro's
   RV350 (the owner's word for the laptop), full screen, desktop off, the same kernel, the games' own exits (GLQuake
   demo1, FW1 and FW1H, Polymost, PBD1 at 16 bits, ECHB and Echoes' OK); a third pair where the pairs disagree in sign
   or exceed the spread. The slow cards (the P3's SiS 6326, the Tualatin's Permedia 2) load the bigger image only.
 - **The verdict to merge:** on every fast card no benchmark's B mean more than 1% below A's (or below by more than its
   spread, if larger) and each card's six-benchmark mean no worse than -0.5%. On a failure: PROF=1, DGL_STATS=2's
-  per-stage sums; that card again with the headroom split otherwise (`.ro*` +65,536, the data runs 0: every move 64 KB);
-  then the owner.
+  per-stage sums; that card again with `.ro*` +65,536 and the data runs 0 (every move exactly 64 KB); then the
+  owner.

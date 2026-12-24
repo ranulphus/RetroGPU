@@ -28,19 +28,24 @@ It fails on a section whose name no part of the script places as above (an orpha
 .gnu.linkonce.t ... would move hot code or data), on a section aligned otherwise than its run or of a size that is no
 multiple of it, on a linkonce name twice (the linker keeps one), on an object with such sections but no global to
 anchor, and on a run over its cap: the cold region is full, and raising a cap is a layout move that owes an A/B
-round. Under WARN_AT bytes of headroom it warns. --warn-only (PROF, REGCRC, PROBE builds: never measured for
-layout) reports the same as warnings, the pads as small as they can be. The report (--report) gives each run's cap,
-sum, pad and headroom, and every object's bytes in each.
+round (the message names the cap to raise). Under a run's warning level of headroom (RUNS) it warns. --warn-only
+(PROF, REGCRC, PROBE builds: never measured for layout) reports the same as warnings, the pads as small as they can
+be. The report (--report) gives each run's cap, sum, pad and headroom, and every object's bytes in each.
 """
 import argparse, fnmatch, os, subprocess, sys
 
 # The runs, in the script's order: (key, title, patterns, alignment, warn under this much headroom)
+# (linkonce.d has no headroom by design, the 2026-12-24 caps: its words are at .data's end, after every pad, so it never
+# warns; one more word there fails, and the message says what to do)
 RUNS = (
     ("ro", ".ro*", (".ro*",), 4, 8192),
-    ("data", ".data.*", (".data.*",), 4, 64),
+    ("data", ".data.*", (".data.*",), 4, 512),
     ("bss", ".bss.*", (".bss.*",), 4, 512),
-    ("lnkd", ".gnu.linkonce.d*", (".gnu.linkonce.d*",), 16, 64),
+    ("lnkd", ".gnu.linkonce.d*", (".gnu.linkonce.d*",), 16, 0),
 )
+# Each run's cap in gl/Makefile, and what else a change over it can do
+CAP = {"ro": ("DGL_COLD_RO", ""), "data": ("DGL_COLD_DATA", ""), "bss": ("DGL_COLD_BSS", ""),
+       "lnkd": ("DGL_COLD_LNKD", "; or keep the state in MGA_COLD_BSS (.bss.*), whose run has headroom")}
 # Every other section name i386go32.x places, in its order (the first pattern that matches takes a section, as the
 # linker's): those that are hot or not loaded are fine in libGL; the rest would move hot code or data, so they fail.
 SCRIPT = (
@@ -56,7 +61,7 @@ PAD = "dgl_cold_pad"
 # The pad's directive for each run (gas, coff-go32): its section, flags as GCC gives such sections
 DIRECTIVE = {"ro": '.section .rodata.%s,"dr"' % PAD, "data": '.section .data.%s,"w"' % PAD,
              "bss": '.section .bss.%s,"wb"' % PAD, "lnkd": '.section .gnu.linkonce.d.%s,"w"' % PAD}
-FULL = "cold region full: raising a cap is a layout move and owes an A/B round (gl/docs/layout.md)"
+FULL = ("cold region full: raise %s in gl/Makefile, a layout move that owes an A/B round (gl/docs/layout.md)%s")
 
 
 def kind_of(name):
@@ -161,7 +166,7 @@ def main():
         room = rooms[k] = cap - total - own
         if room < 0:
             errors.append("%s: libGL's %d bytes%s are %d over its cap of %d: %s"
-                          % (title, total, " and the anchor table's %d" % own if own else "", -room, cap, FULL))
+                          % (title, total, " and the anchor table's %d" % own if own else "", -room, cap, FULL % CAP[k]))
             pads[k] = own
         else:
             pads[k] = cap - total

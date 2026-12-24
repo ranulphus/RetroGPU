@@ -101,13 +101,14 @@ LIB := build/lib/libGL.a
 # the cold code and its data (.ro*), the cold .data.*, .bss.* and .gnu.linkonce.d*, in bytes. tools/coldpad.py pads
 # each run to its cap (build/gen/coldpad.s, the archive's last member) and fails when one is over: a raise is a layout
 # move, and owes an A/B round. Set 2026-12-24: the totals of e6fbe6c (105,292; 16; 1,772; 48; RG_COLD_RESERVE's 7,748
-# and its 12 bytes of alignment among the first) and 61,440 bytes of headroom for the cold code, 4,096 for the data runs
-# (256, 3,584, 256), so .data starts 60 KB and .bss 64 KB later than before, both moves multiples of 4 KB. The A/B
-# round's A is e6fbe6c's totals alone.
-DGL_COLD_RO   ?= 166732
-DGL_COLD_DATA ?= 272
-DGL_COLD_BSS  ?= 5356
-DGL_COLD_LNKD ?= 304
+# and its 12 bytes of alignment among the first) and headroom of 57,344 bytes for the cold code, 4,096 each for .data.*
+# and .bss.*, none for linkonce.d: .data starts 0xE000 later, .bss and end 0x10000, and every address in between moves
+# by a multiple of 4 KB too (the pads in .data's order: .data.*'s, .bss.*'s, then linkonce.d's), so each keeps its
+# offset in its page. The A/B round's A is e6fbe6c's totals alone.
+DGL_COLD_RO   ?= 162636
+DGL_COLD_DATA ?= 4112
+DGL_COLD_BSS  ?= 5868
+DGL_COLD_LNKD ?= 48
 DGL_COLD_CAPS := $(DGL_COLD_RO),$(DGL_COLD_DATA),$(DGL_COLD_BSS),$(DGL_COLD_LNKD)
 COLDPAD := build/djgpp/build/gen/coldpad.o
 

@@ -16,8 +16,8 @@ i586-pc-msdosdjgpp-gcc ... -I<dosgl>/include -L<dosgl>/build/lib -lGL -lc -lm
 
 Ship `CWSDPMI.EXE` next to the program (or on the `PATH`).
 
-libGL's rarely-run code and data are a region of fixed size (`docs/layout.md`, since 2026-12-24), about 160 KB of the
-program's code and 6 KB of its data, so a new DOS-GL moves nothing in your program but its own cold code: relink and
+libGL's rarely-run code and data are a region of fixed size (`docs/layout.md`, since 2026-12-24), about 159 KB of the
+program's code and 10 KB of its data, so a new DOS-GL moves nothing in your program but its own cold code: relink and
 your hot code, .data and .bss stay where they were, until a cap is raised (an announced layout move).
 
 **Link libc before libm (`-lc -lm`), and know where your maths come
