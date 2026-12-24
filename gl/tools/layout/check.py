@@ -82,6 +82,7 @@ def facts(prefix, exe, mapfile, lib):
 def link(prefix, prog, lib, exe):
     """A program from its objects (a list: linked as gl's Makefile links them), or by its own recipe (ports.py's:
     (directory, command), libGL's directory @LIBDIR@, the program @OUT@), against lib."""
+    exe = os.path.abspath(exe)                              # (a recipe runs in its own directory: paths absolute)
     mapfile = exe[:-4] + ".map"
     if isinstance(prog, tuple):
         libdir = os.path.join(os.path.dirname(exe), "lib")
