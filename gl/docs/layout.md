@@ -130,3 +130,26 @@ from Fifth Wheel's and Echoes' HEAD built against the snapshot, each linked agai
   .bss and end +0x10000; the code up to the cold run byte for byte but relocated fields moved by +0xF000, +0xF100,
   +0xFF00 or +0x10000 (T01: 1,661, 250, 1 and 21,321 of them).
 - **check-layout:** PASS, and the same cases on the four DOS-Ports games: PASS.
+
+## The A/B round (prepared 2026-12-24, not run)
+
+`/srv/bulk/coldpad-ab` (its `README.txt`): 13e1031 built twice from nothing with build ID `13e1031`, **A** at e6fbe6c's
+totals (main's layout) and **B** at the Makefile's caps; the two archives differ in `coldpad.o` alone. QDOSDGL,
+DUKEDGL and PRBOOMP (DOS-Ports' build tree of 2026-12-24, its objects copied), FWHEEL and ECHOES (Fifth Wheel ebb9520's
+and Echoes d04516a's sources, each compiled once to its own objects against the snapshot) and TEXCUBE, each relinked
+from the same objects against both (`relink.sh`), with their maps and section tables.
+
+- **A against main** (the same objects against the snapshot's libGL): the five games with the same sections, etext,
+  edata and end, no symbol outside libGL's cold runs moved.
+- **B against A**, all six: the hot code where it was, etext +61,440, .data +0xF000, edata, .bss and end +0x10000, the
+  code up to libGL's cold run byte for byte but relocated fields moved by +0xF000, +0xF100, +0xFF00 or +0x10000.
+- **Loop A (g400, TEXCUBE):** A's and B's both PASS, the same frame (crc e5559bcb), B's 64 KB larger image loaded and
+  run.
+- **To run:** A B A B per game per card on p4cuda's 7600 GT, athlon64's X1650 Pro, bench A's G400 and t42pro's
+  RV350 (the owner's word for the laptop), full screen, desktop off, the same kernel, the games' own exits (GLQuake
+  demo1, FW1 and FW1H, Polymost, PBD1 at 16 bits, ECHB and Echoes' OK); a third pair where the pairs disagree in sign
+  or exceed the spread. The slow cards (the P3's SiS 6326, the Tualatin's Permedia 2) load the bigger image only.
+- **The verdict to merge:** on every fast card no benchmark's B mean more than 1% below A's (or below by more than its
+  spread, if larger) and each card's six-benchmark mean no worse than -0.5%. On a failure: PROF=1, DGL_STATS=2's
+  per-stage sums; that card again with the headroom split otherwise (`.ro*` +65,536, the data runs 0: every move 64 KB);
+  then the owner.
