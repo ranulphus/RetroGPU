@@ -57,3 +57,27 @@ int dgl_glos_modes(DGLMode *out, int max)
 }
 
 unsigned int dglGetGlosWindow(void) { return dgl_ctx.window; }   /* (0 full-screen: no window was opened) */
+
+/* The full-screen device for an open that wants the screen (W5 step 8; RetroGPU's docs/glwin-w5.md): dgl_pick_device's,
+ * and when that choice stopped on a Permedia 2 with its VGA off under GLOS (whose desktop draws in its own modes with
+ * the VGA off: a program started full screen from it, a glw=1 session, has no take yet), once more after GLOS was
+ * asked for the screen (rg_pm2_glos_screen: INT 10h 0003h, which GLOS takes for the session; never without GLOS,
+ * where that call is the hang), the choice's stop forgotten; GLOS not switching stops it for good with that reason,
+ * so GLOS is asked once (rg_choose_final). Only the opens that want the screen call it: dglInit's after the window
+ * path, and dglEnumModes' when no window is wanted (dgl_glos_want 0: DGL_FULLSCREEN, or no window device; dglInit's
+ * choice too). Never dglGetDeviceInfo's: a windowed program asking before its dglInit would be taken full screen.
+ * Cold (run once); its callers' code as it was, the same call to another function. */
+MGA_COLD_ONCE const rg_device *dgl_glos_screen(void)
+{
+    const rg_device *d = dgl_pick_device();
+    int r;
+    if (d || rg_choose_final())
+        return d;
+    r = rg_pm2_glos_screen();
+    if (r < 0)
+        rg_choose_stop();                       /* (GLOS's reason, every later choice's) */
+    if (r <= 0)
+        return NULL;
+    rg_choose_reset();
+    return dgl_pick_device();
+}

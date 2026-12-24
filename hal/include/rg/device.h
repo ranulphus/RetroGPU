@@ -192,7 +192,16 @@ int rg_present_trim(const rg_surface *src, const rg_screen *dst, int *x, int *y,
    Permedia 2 left with its VGA off: the VBE device's INT 10h would hang the PC). rg_choose then fails at once, by
    name or not, with the probe's reason, for the rest of the run. */
 #define RG_PROBE_STOP 2
-void rg_choose_reset(void);             /* (the unit tests': the stop forgotten) */
+void rg_choose_reset(void);             /* the stop forgotten (the unit tests', dgl_glos_screen's) */
+void rg_choose_stop(void);              /* the choice stopped for good, by rg_error()'s reason (dgl_glos_screen's) */
+int  rg_choose_final(void);             /* nonzero once rg_choose_stop has (until rg_choose_reset) */
+/* Under GLOS, a full-screen open's second chance after the Permedia 2's stop (W5 step 8, docs/glwin-w5.md): GLOS's
+   desktop in its own modes leaves the card's VGA off, so a program started full screen from it finds it off. 1 when
+   GLOS took INT 10h 0003h (the session full screen, its text mode turning the VGA on): the device's stop forgotten,
+   the caller's to forget the choice's (rg_choose_reset) and choose again; -1 when the VGA is still off: rg_error()
+   says GLOS didn't switch (the caller's rg_choose_stop); 0, nothing asked, without GLOS (plain DOS: no BIOS call,
+   ever) or without that stop. DOS-GL's full-screen opens alone call it, once (dgl_glos_screen: rg_choose_final). */
+int rg_pm2_glos_screen(void);
 
 #define RG_SWAP_TARGET 1
 #define RG_SWAP_ENGINE 2

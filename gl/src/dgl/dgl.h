@@ -88,6 +88,9 @@ void dgl_yield_maybe(int engine);         /* long work: the program's wait hook,
  * itself is the device's (rg_device's open_glos). */
 int  dgl_glos_want(void);                 /* GLOS can show this program's GL in a window (and DGL_FULLSCREEN isn't set) */
 int  dgl_glos_modes(DGLMode *out, int max);       /* the sizes a window can have on the desktop */
+/* The full-screen device for an open that wants the screen (dglInit's, dglEnumModes' without a window): dgl_pick_device's,
+ * once more after GLOS was asked for the screen where a Permedia 2's VGA was off under it (W5 step 8) */
+const rg_device *dgl_glos_screen(void);
 /* Before each piece of work with the engine: GLOS's lock, and the device told
  * if someone else had the engine (rg/device.h's rg_lock). */
 #define DGL_GPU_ENTER() RG_GPU_ENTER()

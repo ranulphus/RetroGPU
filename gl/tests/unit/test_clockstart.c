@@ -53,6 +53,13 @@ void dgl_mode_out(DGLMode *d, const rg_mode *m)
     (void)m;
 }
 
+/* (glos.c's dgl_glos_screen, the full-screen choice under GLOS, calls these: test_glosscreen's) */
+const rg_device *dgl_pick_device(void) { return NULL; }
+int rg_pm2_glos_screen(void) { return 0; }
+int rg_choose_final(void) { return 0; }
+void rg_choose_stop(void) { }
+void rg_choose_reset(void) { }
+
 static void test_first_read_at_init(void)
 {
     CHECK(sys_clock_busy == NULL);

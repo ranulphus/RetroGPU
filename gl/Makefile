@@ -371,7 +371,14 @@ build/host/test_gl_h_abi: tests/unit/test_gl_h_abi.c include/GL/gl.h include/GL/
 # Unit tests: tests/unit/test_<name>.c + UNIT_<name> sources, host gcc.
 GL_SRCS := $(wildcard src/gl/*.c)
 UNIT_TESTS := matrix clip assembly texconv texstore vram lists buffer rkfprog r500fp progff nv40vp r500vs progparse progfff nvfp r300fp \
-              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe r128env tnt2env savageenv ffvcache
+              cpurate alpha0 kcache clockstart fogcoord pixpack texq pm2be virgebe r128env tnt2env savageenv ffvcache \
+              glosscreen
+# (glosscreen: a full-screen open on a Permedia 2 whose VGA is off under GLOS, W5 step 8: dglEnumModes and glos.c's
+# dgl_glos_screen on RetroGPU's chooser and the Permedia 2 device's probe, which the test includes, linked with
+# --gc-sections so that only the probe's path needs the layer's calls)
+UNIT_glosscreen := src/dgl/device.c src/dgl/glos.c $(MGAHAL)/hal/src/rg/device.c $(MGAHAL)/hal/src/rg/log.c
+build/host/test_glosscreen: $(MGAHAL)/hal/src/rg/3dlabs.c $(MGAHAL)/hal/include/rg/device.h
+build/host/test_glosscreen: HOST_CFLAGS += -ffunction-sections -fdata-sections -Wl,--gc-sections
 # (virgebe: the ViRGE back end, which the test includes, on the real clipper and heap)
 UNIT_virgebe := src/gl/clip.c src/backend/mga/vram.c
 build/host/test_virgebe: src/backend/s3/backend.c $(MGAHAL)/hal/include/s3/virge.h

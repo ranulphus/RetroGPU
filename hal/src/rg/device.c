@@ -18,7 +18,7 @@ static const rg_device *const devices[] = { &rg_mga_device, &rg_virge_device, &r
 #define NDEV ((int)(sizeof devices / sizeof devices[0]))
 
 
-static int stopped;                     /* a probe returned RG_PROBE_STOP: its reason */
+static int stopped;                     /* a probe returned RG_PROBE_STOP: its reason (2: for good, rg_choose_stop) */
 static char stop_why[240];
 
 void rg_choose_reset(void) { stopped = 0, stop_why[0] = 0; }
@@ -28,6 +28,20 @@ static void stop_here(void)
     stopped = 1;
     snprintf(stop_why, sizeof stop_why, "%s", rg_error());
 }
+
+/* (W5 step 8) stop_here's, from outside a probe and for good: the Permedia 2's refusal when GLOS didn't switch
+   (rg_pm2_glos_screen's -1, DOS-GL's dgl_glos_screen), every later choice saying so, and no second chance
+   (rg_choose_final: GLOS asked once). Cold, written out (a third caller of stop_here could change how GCC inlines it);
+   `stopped` 2 holds it (no new state). */
+RG_COLD_ONCE void rg_choose_stop(void)
+{
+    stopped = 2;
+    snprintf(stop_why, sizeof stop_why, MGA_COLD_STR("%s"), rg_error());
+}
+
+/* (nonzero for 2 alone: `stopped` is 0, 1 or 2; the test as `& 2`, 4 bytes shorter than `== 2`, keeps every program's
+   etext where it was: the cold region's sections are 4 and 16 bytes long by steps) */
+RG_COLD_ONCE int rg_choose_final(void) { return stopped & 2; }
 
 const rg_device *rg_choose_from(const rg_device *const *list, int n, const char *want)
 {

@@ -33,13 +33,22 @@ static const rg_device *device(void)
     return dgl_dev;
 }
 
+/* ... for the screen: dglEnumModes' with no window wanted, a full-screen open to come, whose choice may ask GLOS for
+   the screen (dgl_glos_screen, W5 step 8); dglGetDeviceInfo's stays device()'s (a windowed program may ask first) */
+static const rg_device *screen_device(void)
+{
+    if (!dgl_dev && !(dgl_dev = dgl_glos_screen()))
+        dgl_set_error("%s", rg_error());
+    return dgl_dev;
+}
+
 int dglEnumModes(DGLMode *out, int max_modes)
 {
     rg_mode m[64];
     int n, i;
     if (dgl_glos_want())                        /* under GLOS: the sizes a window can have */
         return dgl_glos_modes(out, max_modes);
-    if (!device() || dgl_dev->probe() != 0)
+    if (!screen_device() || dgl_dev->probe() != 0)
         return 0;
     n = dgl_dev->modes(m, 64);
     for (i = 0; i < n && i < 64 && i < max_modes && out; i++)

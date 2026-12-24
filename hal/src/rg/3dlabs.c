@@ -34,6 +34,7 @@
 #include "3dlabs/regs_pm2.h"
 #include "mga/sys.h"
 #if !defined(__WATCOMC__)
+#include "rg/glos.h"                        /* (rg_glos_present: rg_pm2_glos_screen) */
 #include <stdio.h>
 #include <stdlib.h>
 #endif
@@ -128,6 +129,44 @@ static int probe(void)
             (unsigned long)info.vram_bytes);
     return 0;
 }
+
+#if !defined(__WATCOMC__)
+/* (W5 step 8, docs/glwin-w5.md) The probe's stop (its VGA off) under GLOS, for a full-screen open (DOS-GL's
+ * dgl_glos_screen: dglInit's and dglEnumModes' full-screen paths, never a window's, and once: it asks the chooser).
+ * GLOS draws its desktop in its own modes with the card's VGA off, and a program started full screen from it
+ * (DGL_FULLSCREEN=1, its window mark: a glw=1 session) has no take and no text mode yet. So INT 10h 0003h, which
+ * GLOS's display_quiet takes: the session full screen (the take), GLOS's text mode with the Permedia 2's own text
+ * return (the VGA on), the PCI command put back, then the BIOS's mode 3. The VGA read again: on, `found` forgotten
+ * and 1 (the caller forgets the choice's stop and chooses again: the probe finds the card as on plain DOS); still off,
+ * the refusal's reason set and said and -1 (the caller stops the choice for good with it); 0, nothing asked, without
+ * GLOS (plain DOS, where that INT 10h is the hang: never made) or without that stop. A card that no longer maps is
+ * the probe's to say. No call of the chooser's here: Glide's host replay builds this file without device.c. Cold,
+ * its strings in the cold data, no state of its own: no other code or data moves. */
+RG_COLD_ONCE int rg_pm2_glos_screen(void)
+{
+    sys_rmregs r;
+    uint32_t cc;
+    if (found != RG_PROBE_STOP || !rg_glos_present())
+        return 0;
+    RG_WARN(MGA_COLD_STR("DGL-PM2 VGA off under GLOS: asked GLOS for full screen (INT 10h 0003h)"));
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    sys_rm_int(0x10, &r);
+    if (pm2_find() == 0 && pm2_map() == 0) {
+        cc = pm2_chip_config();
+        pm2_unmap();
+        if (!(cc & PM2_CC_VGA_ENABLE)) {
+            rg_set_error(MGA_COLD_STR("the Permedia 2's VGA is still off after INT 10h 0003h (ChipConfig %08lx): "
+                                      "GLOS didn't switch the session to full screen (its text mode). Nothing is "
+                                      "opened"), (unsigned long)cc);   /* (157 characters: rg_error's 160) */
+            RG_ERR(MGA_COLD_STR("DGL-ERR pm2: %s"), rg_error());
+            return -1;
+        }
+    }
+    found = 0;
+    return 1;
+}
+#endif
 
 static void caps(rg_caps *c)
 {

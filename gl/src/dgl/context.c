@@ -444,7 +444,8 @@ int dglInit(const DGLConfig *cfg)
         /* (1: GLOS won't have it as an app: the screen, as on DOS) */
     }
     if (!dgl_dev)
-        dgl_dev = dgl_pick_device();
+        dgl_dev = dgl_glos_screen();            /* (dgl_pick_device's; under GLOS a Permedia 2 with its VGA off, after
+                                                   GLOS was asked for the screen: glos.c, W5 step 8) */
     if (!dgl_dev) {
         dgl_set_error("%s", rg_error());
         return -1;
