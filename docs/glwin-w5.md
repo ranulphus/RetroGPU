@@ -633,6 +633,22 @@ low, far 110 m, fog haze, soft shadows in both):
   GLOS's owner session's display on and off before it left the card able to set modes. It's GLOS's to find; no
   PCI write was made from here. Logs: /srv/bulk/w5-bench/tualatin/win/.
 
+**The rerun on pm2fb 0233ea93** (2026-12-24 00:35; pm2_bus_master(1) sets bus mastering, and pm2_settle puts the PCI
+command's I/O, memory and bus-master bits back at each session's end):
+- **Steps 1-2:** as before. Desktop `on ... 800x600x16 pitch=1600 lfb=e5000000`, heap f0000-400000 (3,136 KB).
+- **Step 3:** TEXCUBE windowed, 69.7 fps, presents 593, refused 8, renews 0, 2 blocks, release settle=0.
+  - At the stub session's end (the window's open) GLOS logs `3dlabs pci command 0006 put back to 0007's bits (as
+    found at the start)`, then the settle with `cmd=06` (the value read before it).
+- **Still not 07 after a window.** With the desktop off, the next full-screen program (T01, a direct start: a
+  session of its own, not a machine) found `Permedia 2 registers not reachable ... port 3C8h's write didn't reach the
+  RAMDAC` and failed on the software renderer.
+  - At that session's end GLOS put 0006 back to 07, and the next one (T02) drew on the card at cmd=07. Its frame
+    equals the windowed T02's (crc 33f9a9cc).
+  - In the windowed T01 and T02, each window's stub session again found 0006 and put it back.
+  - So the I/O bit goes off again during each claim, after the stub session's put-back, and nothing puts it back
+    at the program's end (`GLOS-RGPU release ... settle=0`): the first session after a window starts at 0006.
+  - Stopped there, by the rule (07 after every window); the desktop was left on at 800x600x16.
+
 ## Layout of both (branch w5)
 
 Branch w5 is main 9451b74 (libGL as b90586b's) with w5pm2's commits, then w5sis's SiS 6326 window and its run-once
