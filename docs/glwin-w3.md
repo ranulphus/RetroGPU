@@ -259,6 +259,10 @@ owner chose to pay for it by building the ViRGE's apart code for size (6.2), whi
 `.bss` back where w5's are and left a reserve of 7,820 bytes for W4 and W6; the ViRGE's truthful answer for
 MODULATE took 72 of them (6.4): **7,748 bytes** are left.
 
+**Since 2026-12-24** the reserve is gone: libGL's cold region is a fixed size, padded by its own build to caps in
+`gl/Makefile` (`gl/docs/layout.md`), with 68,972 bytes of headroom for cold code (the reserve's among them) and 4,096
+for cold data. W4's and W6's window devices pay nothing in bytes; the size builds of this section may stay or go.
+
 ### 6.1 The window alone (df8af0e)
 
 Measured (DJGPP, both libraries built clean with one fixed build ID, objdump; base w5 d3c300c):

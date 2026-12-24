@@ -128,6 +128,7 @@ if [ -d "${GLOS:-$HOME/GLOS}/kernel/include" ]; then
 else skip kmod-s3 "no GLOS checkout at ${GLOS:-$HOME/GLOS} (GLOS)"; skip kmod-3dlabs "no GLOS checkout"
      skip kmod-radeon "no GLOS checkout"; skip kmod-sis "no GLOS checkout"; fi
 step gl-build              make -s -C gl lib examples conform-dos
+step gl-layout             make -s -C gl check-layout      # (libGL's cold region at its caps: gl/docs/layout.md)
 step gl-tests-host         make -s -C gl tests-host
 step gl-layers             sh gl/tools/layers.sh
 step gl-conform-host       tools/dev make -s -C gl conform-host
@@ -155,7 +156,11 @@ dp() { make -s -C "$dosports" RETROGPU="$root" DOSPORTS_BUILD="$root/build/dos-p
 if [ "$tier" = merge ]; then
     step gl-build            make -s -C gl rig sdl sdl-examples sdl-host
     if [ -f "$dosports/Makefile" ]; then step gl-build-ports dp quake halflife doom classicube
-    else skip gl-build-ports "no DOS-Ports checkout at $dosports (DOSPORTS)"; fi
+        # (the cold region's check on four games from their own objects: QDOSDGL, Q2DGL, PRBOOMP and DUKEDGL, Duke3D's
+        # DOS build alone for it; gl/docs/layout.md)
+        step gl-build-duke   env RETROGPU="$root" DOSPORTS_BUILD="$root/build/dos-ports" "$dosports/tools/duke3d/build.sh"
+        step gl-layout-ports make -s -C gl check-layout-ports DOSPORTS_BUILD="$root/build/dos-ports"
+    else skip gl-build-ports "no DOS-Ports checkout at $dosports (DOSPORTS)"; skip gl-layout-ports "no DOS-Ports checkout"; fi
     pstep loopa-selftest     tools/dev make -s loopa-selftest
     pstep loopa-selftest-ext tools/dev make -s loopa-selftest-ext
     pstep loopa-twodtest     tools/dev make -s loopa-twodtest

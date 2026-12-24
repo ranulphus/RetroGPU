@@ -18,6 +18,16 @@
  * (dglInit asks dgl_glos_want). */
 __attribute__((used)) char __dgl_glwin_mark[16] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0, 1 };
 
+/* libGL's cold region at its fixed size (gl/docs/layout.md): the pad tools/coldpad.py writes (build/gen/coldpad.s, the
+ * archive's last member), linked by this word wherever this file is, as dglInit is. Its anchors link every object
+ * with cold code or data, so libGL's part of each cold run is its cap in every such program, and a change in the cold
+ * code or data moves no hot code, .data, .bss, stack or heap. The word is in the cold data; it is here, in gl/src, not
+ * the HAL, as GLOS's kernel builds HAL files and has no pad. */
+#if defined(MGA_DJGPP) && defined(__GNUC__)
+extern const char dgl_cold_pad[];
+__attribute__((used)) static const char *const cold_pad_ MGA_COLD_DATA = dgl_cold_pad;
+#endif
+
 /* (Its environment variable's name beside the clock's strings, after the code: DJGPP's strings are .text's, and
    this file's .text keeps its size with the clock's call below, so the code after it keeps its addresses.) */
 static const char fullscreen_env[] __attribute__((section(".text.clockro"))) = "DGL_FULLSCREEN";

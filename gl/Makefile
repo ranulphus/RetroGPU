@@ -11,6 +11,7 @@
 #   make soft-conform [BPP=8|16|32] [TESTS=...]   the software renderer's, natively (docs/b2.md)
 #   make soft-tilecheck   its tiles against drawing at once, every frame byte for byte (docs/b2.md B2.7)
 #   make soft-meshbench [PROF=1]   its per-triangle cost through GL, a 65k-triangle mesh (docs/b2.md B2.9)
+#   make check-layout     libGL's cold region at its caps: programs linked against a grown library move nothing (docs/layout.md)
 # The Matrox HAL, harness and 86Box patches are RetroGPU's: this directory's
 # parent, the repository root (PRD D15), so a HAL change and its effect on GL
 # are one commit. MGAHAL is always the parent, whatever the environment says.
@@ -96,6 +97,19 @@ DGL_SRCS := $(filter-out $(DGL_LAST),$(wildcard src/dgl/*.c)) $(wildcard src/gl/
 # (the ViRGE's back end, V4: the archive's last member, after the clock's; see DGL_APART)
 DGL_LATE := src/backend/s3/backend.c
 LIB := build/lib/libGL.a
+# libGL's cold region at a fixed size (docs/layout.md): the caps of its four runs in every program that links dglInit -
+# the cold code and its data (.ro*), the cold .data.*, .bss.* and .gnu.linkonce.d*, in bytes. tools/coldpad.py pads
+# each run to its cap (build/gen/coldpad.s, the archive's last member) and fails when one is over: a raise is a layout
+# move, and owes an A/B round. Set 2026-12-24: the totals of e6fbe6c (105,292; 16; 1,772; 48; RG_COLD_RESERVE's 7,748
+# and its 12 bytes of alignment among the first) and 61,440 bytes of headroom for the cold code, 4,096 for the data runs
+# (256, 3,584, 256), so .data starts 60 KB and .bss 64 KB later than before, both moves multiples of 4 KB. The A/B
+# round's A is e6fbe6c's totals alone.
+DGL_COLD_RO   ?= 166732
+DGL_COLD_DATA ?= 272
+DGL_COLD_BSS  ?= 5356
+DGL_COLD_LNKD ?= 304
+DGL_COLD_CAPS := $(DGL_COLD_RO),$(DGL_COLD_DATA),$(DGL_COLD_BSS),$(DGL_COLD_LNKD)
+COLDPAD := build/djgpp/build/gen/coldpad.o
 
 .PHONY: all lib examples sdl sdl-host sdl-examples loopa-sdl tests-host loopa conform conform-dos conform-host soft-conform soft-tilecheck soft-meshbench setup-djgpp setup-ow setup-nasm dostools 86box clean help
 all: lib examples
@@ -198,7 +212,7 @@ build/djgpp/src/dgl/version.o: build/build_id
 # libGL linked from it laid every program out otherwise than a clean build's. A worktree's agp.o from before softwhy's
 # -Os, 2,000 bytes longer, moved .data 2,048 bytes in W5's A/B, 2026-12-21. build/djflags holds the flags lines'
 # checksum; prof_mode's content stays the three switches, which DOS-Ports' build reads.)
-DJ_FLAGS_TEXT = { grep -h 'DJ_CFLAGS' Makefile; echo '$(VIRGE_OPT)'; } | cksum     # (VIRGE_OPT: W3's, below)
+DJ_FLAGS_TEXT = { grep -h 'DJ_CFLAGS' Makefile; echo '$(VIRGE_OPT) $(DGL_COLD_CAPS)'; } | cksum   # (VIRGE_OPT: W3's; the caps)
 build/prof_mode: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(PROF) $(REGCRC) $(PROBE)' | cmp -s - $@ || echo '$(PROF) $(REGCRC) $(PROBE)' > $@
@@ -212,13 +226,24 @@ $(GEN_SRCS) &: tools/gen_stubs.py src/gl/gl11.api $(DGL_SRCS) $(DGL_LAST)
 
 # It takes no function from DJGPP's libm (fdlibm, software): its maths are the x87's (mga/x87math.h), whatever
 # order a program links in. tools/nolibm.sh refuses a library that would.
-$(LIB): $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS)) \
-        $(DGL_LAST:%.c=build/djgpp/%.o) $(DGL_LATE:%.c=build/djgpp/%.o)
+LIB_OBJS := $(DGL_SRCS:%.c=build/djgpp/%.o) $(GEN_SRCS:%.c=build/djgpp/%.o) $(call hal_objs,djgpp,$(HAL_SRCS)) \
+            $(DGL_LAST:%.c=build/djgpp/%.o) $(DGL_LATE:%.c=build/djgpp/%.o)
+$(LIB): $(LIB_OBJS) $(COLDPAD)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  AR      $@"
 	$(Q)rm -f $@ && $(DJAR) rcs $@ $^
 	$(Q)sh tools/nolibm.sh $@ $(DJGPP_PREFIX) || { rm -f $@; exit 1; }
 lib: $(LIB)
+# The cold region's pad (docs/layout.md): every other object's cold runs summed, each padded to its cap, and the
+# anchor table; the report in build/gen/coldpad.txt. A PROF, REGCRC or PROBE build (never a layout's) only warns.
+build/gen/coldpad.s: tools/coldpad.py $(LIB_OBJS) build/prof_mode
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/coldpad.py --prefix $(DJGPP_PREFIX) --caps $(DGL_COLD_CAPS) --out $@ --report build/gen/coldpad.txt \
+	  $(if $(PROF)$(REGCRC)$(PROBE),--warn-only) $(LIB_OBJS)
+$(COLDPAD): build/gen/coldpad.s
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJAS    $<"
+	$(Q)$(DJCC) -c -o $@ $<
 
 # Examples: one directory each, linked with the guest test shim (HX- lines).
 EXAMPLES := hello probe clear tri cube texcube g4exp texexp resgl shadow plants
@@ -289,6 +314,36 @@ build/host/conform/%: $$(wildcard tests/conform/$$*_*.c) tests/conform/ct_host.c
 	  -lOSMesa -lm
 conform-dos: $(foreach t,$(CONFORM),build/exe/conform/$(shell echo $(t) | tr a-z A-Z).EXE)
 conform-host: $(foreach t,$(CONFORM),build/host/conform/$(t))
+# The cold region's own check (docs/layout.md; the host tier's gl-layout): a second libGL with an object of N bytes of
+# cold code, M of cold BSS and K of cold data, TEXCUBE and T01-T88 linked against both from their own objects (compiled
+# once, below), every address but those in libGL's cold runs the same; N one word over the headroom makes coldpad.py
+# fail (tools/layout/check.py). Out in build/layout.
+LAYOUT_PROGS := TEXCUBE $(foreach t,$(CONFORM),$(shell echo $(t) | tr a-z A-Z))
+LAYOUT_OBJS := $(LAYOUT_PROGS:%=build/layout/obj/%.objs)
+build/layout/obj/TEXCUBE.objs: $(wildcard examples/texcube/*.c) examples/common/texscene.h $(MGAHAL)/tests/shim/hx.c \
+                               build/prof_mode
+	@mkdir -p build/layout/obj/TEXCUBE
+	$(Q)for s in $(wildcard examples/texcube/*.c) $(MGAHAL)/tests/shim/hx.c; do \
+	  $(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -c -o build/layout/obj/TEXCUBE/$$(basename $$s .c).o $$s || exit 1; done
+	$(Q)echo $(patsubst %.c,build/layout/obj/TEXCUBE/%.o,$(notdir $(wildcard examples/texcube/*.c) hx.c)) > $@
+build/layout/obj/T%.objs: $$(wildcard tests/conform/t$$*_*.c) tests/conform/ct_dos.c tests/conform/ct.h tests/conform/ct_tex.h \
+                          $(MGAHAL)/tests/shim/hx.c build/prof_mode
+	@mkdir -p build/layout/obj/T$*
+	$(Q)for s in $(filter %.c,$^); do \
+	  $(DJCC) $(DJ_CFLAGS) $(DJ_TESTFLAGS) -DCT_NAME='"T$*"' $(call ct_flags,t$*) -c -o build/layout/obj/T$*/$$(basename $$s .c).o $$s \
+	  || exit 1; done
+	$(Q)echo $(patsubst %.c,build/layout/obj/T$*/%.o,$(notdir $(filter %.c,$^))) > $@
+check-layout: $(LIB) $(LAYOUT_OBJS)
+	$(Q)python3 tools/layout/check.py --prefix $(DJGPP_PREFIX) --caps $(DGL_COLD_CAPS) --lib $(LIB) --out build/layout/run \
+	  --progs build/layout/obj $(LIB_OBJS)
+# The same for DOS-Ports' QDOSDGL, Q2DGL, PRBOOMP and DUKEDGL, relinked from their objects by their own link lines
+# (tools/layout/ports.py): the merge tier's gl-layout-ports, after its builds of the ports against this library
+# (DOSPORTS_BUILD: their build tree).
+check-layout-ports: $(LIB)
+	$(Q)python3 tools/layout/ports.py $(DOSPORTS_BUILD) build/layout/ports
+	$(Q)python3 tools/layout/check.py --prefix $(DJGPP_PREFIX) --caps $(DGL_COLD_CAPS) --lib $(LIB) \
+	  --out build/layout/ports-run --progs build/layout/ports $(LIB_OBJS)
+.PHONY: check-layout check-layout-ports
 # The software renderer's conformance (docs/b2.md): each test's Linux build
 # drawing in memory, compared with OSMesa natively, in the dev container; at
 # BPP bits a pixel (16 by default; 8 dithered, 32).
@@ -439,4 +494,4 @@ clean:
 	rm -rf build out
 
 help:
-	@sed -n '3,12p' Makefile
+	@sed -n '3,14p' Makefile

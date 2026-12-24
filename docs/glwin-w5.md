@@ -772,6 +772,10 @@ the cold region moved, and every object's hot code is w5's byte for byte but the
 `.text.unlikely` (its size and place w5's). The ViRGE's truthful answer for MODULATE (`env_exact`, glwin-w3.md 6.4)
 then took 72 of the reserve: **7,748**, every program's etext, .data and .bss where w5's are.
 
+**Since 2026-12-24** (`gl/docs/layout.md`) `RG_COLD_RESERVE` is gone: libGL's cold region is a fixed size, padded by
+its build (`gl/tools/coldpad.py`) to caps in `gl/Makefile`, and `make check-layout` in the host tier says that growing
+it moves nothing else; the layout tools are in `gl/tools/layout`.
+
 **Why P9 saw 2,048 bytes:** its main library came from /srv/bulk/wt-rgpu-batch-1219b, whose `agp.o` dates from
 2026-12-19 21:27, before softwhy's commit (fabc54d, 2026-12-20) built agp.c at -Os. No object lists its own compile flags
 as a prerequisite, so that worktree's make kept the -O2 object (6,528 bytes against a clean build's 4,528) and linked a
