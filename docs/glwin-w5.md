@@ -731,6 +731,62 @@ all read `lfb=e5000000`, the game starts' re-modes included. Logs: /srv/bulk/w5-
 release ... settle=0`, the put-back at release, and the desktop's 2D engine back, all clean. The session then stopped
 by its rule, so the next window's draw wasn't run. The desktop was turned off at the end (put back at text).
 
+### P12. Step 8's full screen: DOS-GL asks GLOS for the screen (branch `pm2fs`, 2026-12-24)
+
+Step 8's refusal was DOS-GL's probe doing what it must: on a Permedia 2 with its VGA off it makes no BIOS call
+(INT 10h on one hung bench E, 2026-12-11), and in a glw=1 session nothing had turned the VGA on. On the VBE-desktop
+cards the full-screen open's own 4F02 reaches GLOS's INT 10h handler (display_quiet), which makes the session full
+screen; the Permedia 2's open never gets that far. GLOS's answer (its session's design, agreed): no new call; under
+GLOS, DOS-GL asks for text mode before it looks at the card again.
+
+- **The fix:** `dgl_glos_screen` (gl/src/dgl/glos.c, cold) is the full-screen choice: `dgl_pick_device`'s, and when that
+  stopped on the Permedia 2's VGA (RG_PROBE_STOP) with GLOS there (`rg_glos_present`: GLOS's DPMI entry),
+  `rg_pm2_glos_screen` (hal/src/rg/3dlabs.c, cold) issues INT 10h AX=0003h once. display_quiet takes it: the session
+  full screen (the take), GLOS's text mode with the card's own text return (the VGA on), the PCI command put back, then
+  the BIOS's mode 3. The VGA is read again; on (1), the probe's `found` and then the chooser's stop are forgotten and
+  the choice runs again, finding the card as on plain DOS. Still off (-1), the open is refused with `the Permedia 2's
+  VGA is still off after INT 10h 0003h (ChipConfig ...): GLOS didn't switch the session to full screen (its text mode).
+  Nothing is opened` (157 characters: rg_error's 160), and the choice stops for good with that reason (`rg_choose_stop`:
+  the chooser's `stopped` at 2, which `rg_choose_final` reads, so there is never a second INT 10h). The chooser's calls
+  are `dgl_glos_screen`'s, not 3dlabs.c's: Glide's host replay (hreplay) builds 3dlabs.c without device.c. The log says
+  `DGL-PM2 VGA off under GLOS: asked GLOS for full screen (INT 10h 0003h)` (RG_WARN: RG_INFO lines compile out of the
+  default build).
+- **Only the opens that want the screen ask:** dglInit's choice after the window path (its `dgl_pick_device` call is now
+  `dgl_glos_screen`'s), and dglEnumModes' when `dgl_glos_want` says no window (DGL_FULLSCREEN set, or no window device:
+  dglInit takes the screen then too, and a refused `open_glos`, 1, falls through to the same full screen).
+  dglGetDeviceInfo keeps the plain choice: QDOSDGL, Q2DGL, Xash, GLOS Bench, dgk and ClassiCube ask it once their
+  context is up, but a windowed program asking first would otherwise be taken full screen. A windowed program never
+  reaches the chooser: its dglEnumModes lists the window's sizes and its dglInit opens through `open_glos`. SDL's bridge
+  calls dglEnumModes from its vesa driver only (video init), which under GLOS it uses when DGL_FULLSCREEN is set or GLOS
+  offers no windows; its glos driver lists none.
+- **Unchanged:** on plain DOS `rg_glos_present` is 0, so the refusal and its reason are as before and no BIOS call is
+  made. A program in an NDOS machine is `pm2_ports_real`'s as before; its INT 10h is its machine's (display_quiet
+  answers none for TU_NDOS), whose take of the screen runs GLOS's text mode first (ndscreen.c's R_TAKE).
+- **Layout:** +576 bytes of cold code and cold data (3dlabs.o 176 + 264, device.o 56 + 16, glos.o 64), and
+  `RG_COLD_RESERVE` 7,748 -> 7,172 (glwin.c). There's no cold BSS: the flag is the chooser's. The cold sections grow by
+  4 or 16 bytes at a time and the reserve's by 16, so the total has to be a multiple of 16 for etext to stay put:
+  `rg_choose_final` tests `stopped & 2` (4 bytes shorter than `== 2`), which made it 576 where it was 580. Every
+  object's hot code is e6fbe6c's byte for byte (349 sections, relocated fields masked: the two retargeted calls are the
+  same bytes in the same places). Relinked clean with one build ID (/srv/bulk/pm2fs-layout: TEXCUBE and T01-T88 by gl's
+  make, QDOSDGL and Q2DGL by DOS-Ports 7daff27's quake makefiles with tools/quake/build.sh's flags), every program's
+  etext, .data and .bss are where e6fbe6c's are. No data symbol moved, and no code below the cold region (the lowest
+  that moved, the clipper's `dgl_nf_cvtx`, +64). FWHEEL, ECHOES and PRBOOMP weren't relinked (they need SDL's DOS
+  build); 576 is a multiple of 64, so no section's padding changes with it.
+- **Host:** `test_glosscreen` (gl/tests/unit) runs dglEnumModes and `dgl_glos_screen` on the real chooser and the
+  device's real probe and `rg_pm2_glos_screen` (3dlabs.c included), with a model of ChipConfig and a fake GLOS. It
+  checks plain DOS (refused as before, no INT 10h, no later device probed); GLOS with the screen wanted (DGL_FULLSCREEN,
+  no window device, DGL_DEVICE=3dlabs: one INT 10h before the second look, then the card and its modes); the VGA on
+  already (no INT 10h); GLOS not switching (its reason, every later choice's too, no second INT 10h); and windowed (no
+  probe, no INT 10h; dglGetDeviceInfo first refused without one). 57 checks. A mutation of each guard fails it: no INT
+  10h at all 25 checks, no GLOS test 8, no once-guard 2, dglGetDeviceInfo through `dgl_glos_screen` 5. `MGA_NICE=10
+  tools/regress.sh host` on the commit (2026-12-24 03:01): **PASS**, 24 minutes, every step (Glide's host replay, which
+  builds 3dlabs.c without the chooser, among them; `test_glosscreen` 57/57 in gl-tests-host). Logs:
+  `out/regress/host-20261224-030142`. No Loop A (86Box has no Permedia 2).
+- **Silicon** (on the Tualatin, once GLOS's side lands: display_quiet taking a glw=1 session's INT 10h 0003h as above,
+  and no settle of an engine a live claim owns): W02 with DGL_FULLSCREEN=1 over a windowed TEXCUBE should log the
+  DGL-PM2 line, then GLOS's take and text mode, then the card's full screen; the window's renew on the way back is step
+  8 as planned. 86Box has no Permedia 2.
+
 ## Layout of both (branch w5)
 
 Branch w5 is main 9451b74 (libGL as b90586b's) with w5pm2's commits, then w5sis's SiS 6326 window and its run-once
@@ -770,7 +826,8 @@ and `RG_COLD_RESERVE` was then 7,820: the same 94 programs, relinked clean again
 their .data and .bss where w5's are (etext 8 bytes lower, PRBOOMP 16; the cold BSS's pointer +16), no code symbol below
 the cold region moved, and every object's hot code is w5's byte for byte but the ViRGE back end's kept 12-byte
 `.text.unlikely` (its size and place w5's). The ViRGE's truthful answer for MODULATE (`env_exact`, glwin-w3.md 6.4)
-then took 72 of the reserve: **7,748**, every program's etext, .data and .bss where w5's are.
+then took 72 of the reserve: **7,748**, every program's etext, .data and .bss where w5's are. The Permedia 2's full
+screen under GLOS (P12) took 576: **7,172**, the same.
 
 **Since 2026-12-24** (`gl/docs/layout.md`) `RG_COLD_RESERVE` is gone: libGL's cold region is a fixed size, padded by
 its build (`gl/tools/coldpad.py`) to caps in `gl/Makefile`, and `make check-layout` in the host tier says that growing
