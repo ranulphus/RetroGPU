@@ -592,6 +592,46 @@ low, far 110 m, fog haze, soft shadows in both):
 - **PrBoom: the colour depth.** The kit's PBD1 ran without DGL_COLOR_BITS=16, so PrBoom asked for 8-8-8
   (SDL_GL_BUFFER_SIZE 24): a 32-bit screen, with more of its textures as CI8 copies in 4 MB. GLOSBench sets 16, and
   with it PrBoom gets 18.49 and 18.40 against the fleet's 18.33.
+- **e756c36** (Fifth Wheel's branch atmlow: LOW and MEDIUM draw the sky as before d321dc6), linked with main's
+  library, 2026-12-22: FW1 at 3000 frames, alternating:
+
+  | Build | fps |
+  |---|---|
+  | e756c36 | 41.01, 41.05 |
+  | 389cd25 | 41.13, 41.28 |
+  | 1ec6fdb | 27.16 |
+
+  Per frame, e756c36 matches 389cd25: 913 chip triangles, 8,303 FIFO words, 535 K pixels.
+
+### P10. The window session on GLOS's own modes (2026-12-24, GLOS pm2fb 316f05b0, API 2.44 built Dec 23)
+
+**What worked:**
+- **Boot:** `GLOS-DISPLAY own-modes=3 max-pclk=230000 family=3dlabs`, `modes=6`; the w5 line
+  `104c:3d07 mem=bar2 e5000000+800000h regs=e6000000+20000h vram=4096KB reserved=0`.
+- **Desktop:** `glos display on 800x600x16` gave `GLOS-DISPLAY on mode=7fff 800x600x16 pitch=1600 lfb=e5000000
+  rgb=5.6.5 dac=0`, then `GLOS-RGPU up 3d07 heap=f0000-400000 free=3136KB`, the 3dlabs module's 2D and its cursor.
+- **TEXCUBE windowed** (600 frames, `--bench`):
+  - the start: `GLOS-SESSION begin ... glw=1`, no re-mode;
+  - the claim: `GLOS-GPU gpuwin app=1`, `2d desktop=cpu app=1 (lent ...; the cursor kept)`;
+  - the open: `DGL-GLWIN 640x480x16 engine=owned pitch=640 front=36a000 back=2d4000 z=23e000 heap=f0000..23e000
+    screen=0/1600`;
+  - **69.5 fps**: presents 595, refused 6 (why=desk), renews 0, blocks 2;
+  - a present's 4.0 ms of copies (a rectangle a row, 640 to the screen's 800) and its 0.76 ms fence;
+  - the close: `GLOS-RGPU release app=1 settle=0`, the 3dlabs module's 2D back.
+
+**Then a fault, which stopped the session at step 4:**
+- The settle line at TEXCUBE's stub session's end read `settle=drained ... fifodiscon=80000000 cmd=02`. The PCI
+  command had memory decode only, where the full-screen runs (P8, P9) read 07.
+- After `glos display off`, the conformance reference's FULL.BAT ran T01 and T02 in a machine. DOS-GL found
+  `Permedia 2 registers not reachable: the VGA's ports are virtual (port 3C8h's write didn't reach the RAMDAC: bb
+  read 1e)` and fell to the software renderer, which has no 640x480x16 mode on this BIOS (HX-DONE 2). The settle
+  again read cmd=02.
+- The next `glos display on 800x600x16` was refused: `GLOS-OWN 3dlabs refused 800x600 ... why=the VGA's ports
+  aren't the card's (a GLOS machine's virtual VGA)`, the same for 640x480, `error=own-mode ... fb=00000000`, then
+  `GLOS-DISPLAY error=mode-set mode=100 ax=014f`. The display stays off.
+- The likely reading is that the card's I/O decode is off (cmd=02) since the windowed claim and nothing put it back.
+  GLOS's owner session's display on and off before it left the card able to set modes. It's GLOS's to find; no
+  PCI write was made from here. Logs: /srv/bulk/w5-bench/tualatin/win/.
 
 ## Layout of both (branch w5)
 
