@@ -649,6 +649,88 @@ command's I/O, memory and bus-master bits back at each session's end):
     at the program's end (`GLOS-RGPU release ... settle=0`): the first session after a window starts at 0006.
   - Stopped there, by the rule (07 after every window); the desktop was left on at 800x600x16.
 
+### P11. Steps 3-8 on pm2fb 509d6632 (2026-12-24 00:45-02:20)
+
+GLOS puts the PCI command's bits 0-2 back at four points (release, take, text, session). The full-screen runs were
+direct starts with the desktop off, since on this kernel a batch file's programs run in a machine with a virtual VGA.
+After every run the PCI command was checked, and so were dead ports and software fallbacks. The desktop's on lines
+all read `lfb=e5000000`, the game starts' re-modes included. Logs: /srv/bulk/w5-bench/tualatin/win/.
+
+**Put-backs** (all `0006 put back to 0007's bits`):
+
+| At | Count | When |
+|---|---|---|
+| session | 180 | the windowed start's stub session ends after the window opened (TEXCUBE, the conformance programs, W02) |
+| release | 193 | every windowed program's end, after `GLOS-RGPU release ... settle=0` |
+| text | 19 | every display off and every desktop depth change; also a GLQuake start's text mode while the desktop was on |
+| take | 0 | no take happened (step 8, below) |
+
+- Every full-screen session's settle read cmd=07, including T01 right after TEXCUBE's window.
+- The command was 0006 again whenever the desktop had been up since the last put-back, which supports GLOS's
+  reading: the chip drops its I/O decode while its VGA is off in the own mode.
+
+**Step 3, TEXCUBE windowed:**
+- 69.5 fps at 800x600x16: glw=1, no re-mode, presents 594, refused 7, 2 blocks.
+- 43.1 fps at 800x600x32, with `DGL-WARN GLWIN 640x480x32: memory short, one colour block`, heap 1e0000..23e000.
+
+**Step 4, conformance** (88 programs each way):
+
+| Desktop | Result | Notes |
+|---|---|---|
+| 800x600x16 | **PASS** | 88 claims, owned, lent; 88 releases, all settle=0; 73 frames each way, all identical |
+| 800x600x32 | 86 of 88 frames | 88 claims, all one colour block |
+
+- At 32 bits, T27 (copytex) differs in 222,123 pixels and T79 (vramsize) in 184,310, both up to 255 a channel. In the
+  window both log `DGL-WARN pm2: out of texture memory: a texture drawn untextured`: the one-block window's heap is
+  376 KB (P3's table: about 420).
+- Each conformance window's single present was refused at the first BEGIN (why=desk), so GLOS filled it from the
+  front buffer; the frames are glReadPixels' and not affected.
+
+**Step 5, games at 800x600x16, two runs each, alternating, re-timed full screen on this kernel:**
+
+| Game | Window | Full screen | Ratio |
+|---|---|---|---|
+| GLQuake demo1 | 14.20, 14.20 | 14.84, 14.87 | 95.6% |
+| PrBoom PBD1 (DGL_COLOR_BITS=16) | 16.23, 16.23 | 18.49, 18.66 | 87.4% |
+| FW1 (1ec6fdb, 3000 frames) | 29.93, 29.93 | 27.69, 27.66 | 108% |
+| Echoes ECHB fly high | 8.06, 8.06 | 8.01, 8.00 | 100.7% |
+
+- Every window was owned and double-buffered (pitch 640, heap f0000..23e000). A present cost about 4.8 ms: 4.0 ms
+  of copies, a rectangle a row, and a 0.76 ms fence.
+- The games' windowed starts carry no glw=1 and re-mode the desktop once at the stub session's put-back (GLQuake
+  through its GLOS.CFG profile; PrBoom, FW1 and Echoes too). TEXCUBE and the conformance programs don't.
+- **The copy A/B** (GLQuake windowed, DGL_STATS=1):
+
+  | Rows | Pitch | Heap | fps | A present |
+  |---|---|---|---|---|
+  | default | 640 | 1,336 KB | 14.19, 14.19 | 4.1 ms of copies + 0.76 ms fence |
+  | `DGL_PM2_WINPITCH=screen` | 800 | 880 KB | 13.77, 13.78 | 13 us of copies + 4.7 ms fence |
+
+  The chip's copy costs the same either way, and the screen pitch costs texture memory, so the default stays.
+
+**Step 6, the 32-bit desktop:**
+- One GLQuake windowed: **8.11** fps, one colour block, the texture heap short. A present cost 11 ms: 9.3 ms of
+  copies and a 1.7 ms fence.
+- Then back to 800x600x16 (`lfb=e5000000`).
+
+**Step 7, drag, cover and minimise** over a running TEXCUBE:
+- The drag moved the window (158,79 -> 258,129) and Notepad covered it, with TEXCUBE drawing throughout.
+- The minimise click left the window shown, and Notepad's close click missed: Notepad was closed by hand after the
+  session. The script's box positions don't match this desktop, so these are not judged.
+
+**Step 8, a session switch: fails.**
+- W02 (T02 under another name) with DGL_FULLSCREEN=1 over the running window got a session with `glw=1` (its EXE
+  carries the window mark).
+- So GLOS made no take and no text mode. DOS-GL's full-screen device found `the Permedia 2's ChipConfig is 00000004:
+  its VGA (bit 1) is off` and refused (HX-DONE 2).
+- That session's end then settled the engine while the windowed TEXCUBE owned it (`settle=drained ... infifo=125`).
+- It's GLOS's to fix: a glw=1 start must still get a full screen when it asks for one, and no settle should touch an
+  engine a live claim owns.
+
+**Step 9** was not reached as planned. On step 8's failure the script ended TEXCUBE with `glos kill`: `GLOS-RGPU
+release ... settle=0`, the put-back at release, and the desktop's 2D engine back, all clean. The session then stopped
+by its rule, so the next window's draw wasn't run. The desktop was turned off at the end (put back at text).
+
 ## Layout of both (branch w5)
 
 Branch w5 is main 9451b74 (libGL as b90586b's) with w5pm2's commits, then w5sis's SiS 6326 window and its run-once
