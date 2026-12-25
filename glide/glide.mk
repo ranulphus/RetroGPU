@@ -141,3 +141,15 @@ vgakeep: runtime dostests
 	  [ "$$(cat out/vgakeep-$$c-$$k/status)" = PASS ] || { echo "vgakeep: $$c vga_keep=$$k fails"; exit 1; }; \
 	done; done; echo "vgakeep: every card passes"
 .PHONY: vgakeep
+# The refresh after a game's own VGA writes (glide/tests/vsync/refresh.c): REFRESH --quick on the four emulated Matrox
+# cards: Mode X's sequencer index (2) kept through grSstWinOpen, so the game's next 3C5h write (0Fh) is a map mask,
+# not SEQ1's dot clock divide (Car & Driver's 29.8 Hz on the G400), and grBufferSwap(1) at the BIOS mode's refresh.
+refresh: runtime dostests
+	@set -e; for c in g100 g200 g400 g450; do mb=8; [ $$c = g100 ] && mb=4; \
+	  $(DEV) $(PYTHON) tools/loopa/run.py --name refresh-$$c --exe build/ow/dos/REFRESH.EXE --args=--quick \
+	    --ovl build/ow/GLIDE2X.OVL --card $$c --g100-mb $$mb --pre "SET MGAGLIDE=gamma=0" \
+	    --timeout 600 --idle 200 >/dev/null || true; \
+	  grep -ah 'HX-TEST\|insts1:\|swap(1)' out/refresh-$$c/serial.log || true; \
+	  [ "$$(cat out/refresh-$$c/status)" = PASS ] || { echo "refresh: $$c fails"; exit 1; }; \
+	done; echo "refresh: every card passes"
+.PHONY: refresh

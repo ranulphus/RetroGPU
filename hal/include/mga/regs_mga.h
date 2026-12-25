@@ -122,6 +122,7 @@
 /* VGA/CRTC through MMIO. */
 #define MGAREG_SEQ_INDEX    0x1FC4
 #define MGAREG_SEQ_DATA     0x1FC5
+#define MGAREG_GCTL_INDEX   0x1FCE      /* the graphics controller's (3CEh) */
 #define MGAREG_CRTC_INDEX   0x1FD4
 #define MGAREG_CRTC_DATA    0x1FD5
 #define MGAREG_INSTS1       0x1FDA

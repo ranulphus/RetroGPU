@@ -39,6 +39,8 @@ $(eval $(call dos_exe,GLRES,build/ow/exe/glide/tests/glres/glres.obj))
 $(eval $(call dos_exe,TEXPROBE,build/ow/exe/glide/tests/spike/texprobe.obj))
 # (VGAKEEP: MGAGLIDE's vga_keep=1 keeps the first 256 KB of video memory, the VGA's; glide/docs/config.md)
 $(eval $(call dos_exe,VGAKEEP,build/ow/exe/glide/tests/vgakeep/vgakeep.obj))
+# (REFRESH: a Matrox card's refresh by its retrace bit and VCOUNT, in Glide's 640x480 as the BIOS and grSstWinOpen set it)
+$(eval $(call dos_exe,REFRESH,build/ow/exe/glide/tests/vsync/refresh.obj))
 CONFORM_OBJS := $(patsubst %.c,build/ow/exe/%.obj,$(wildcard glide/tests/conform/*.c))
 GLPLAY_OBJS := build/ow/exe/glide/tests/replay/glplay.obj build/ow/exe/build/gen/replay_gen.obj build/ow/exe/glide/src/trace/trfmt.obj
 $(eval $(call dos_exe,GLPLAY,$(GLPLAY_OBJS)))
