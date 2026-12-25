@@ -151,6 +151,7 @@ static void warp_prepare(void)
             warp_list_div = mg_config.dma_list_div;
         if (mg_config.dma_kick_kb >= 1)
             warp_kick_bytes = (uint32_t)mg_config.dma_kick_kb << 10;
+        warp_dma_mem = mg_config.dma_mem;
     }
     if (warp_ok && warp_select(WARP_S | WARP_A | WARP_F) != 0) {
         warp_ok = 0;

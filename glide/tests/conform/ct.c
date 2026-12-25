@@ -1,5 +1,6 @@
-/* ct.c - conformance-test driver: CONFORM.EXE <test> [--glide=PATH]. */
+/* ct.c - conformance-test driver: CONFORM.EXE <test> [--glide=PATH] [--dosleft=KB]. */
 #include "ct.h"
+#include <i86.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,10 +147,38 @@ void ct_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t
     gl.grDrawTriangle(&a, &b, &c);
 }
 
+/* --dosleft=KB: conventional memory held (DPMI 0100h) but KB of it in one block, before the runtime opens: a game
+ * that needs nearly all of it (DOS-Ports' Car & Driver, 551 of GLOS's 563 KB), where the WARP's DMA rings go to an
+ * XMS block (docs/g400-warp.md, "The rings in extended memory"). A program's own, after DOS/4GW's start: DOSHOG.COM
+ * can't leave less than DOS/4GW needs to start, which leaves 32 KB rings room. */
+static void dos_left(unsigned kb)
+{
+    union REGS r;
+    unsigned held = 0, n, largest = 0;
+    for (n = 0; n < 8; n++) {
+        memset(&r, 0, sizeof r);
+        r.w.ax = 0x0100;
+        r.w.bx = 0xFFFFu;
+        int386(0x31, &r, &r);           /* (refused: BX the largest block's paragraphs) */
+        if (!n)
+            largest = r.w.bx;
+        if (r.w.bx <= kb * 64u)
+            break;
+        r.w.bx = n ? r.w.bx : r.w.bx - kb * 64u;    /* (the first block all but KB, any other as big whole) */
+        held += r.w.bx;
+        r.w.ax = 0x0100;
+        int386(0x31, &r, &r);
+        if (r.x.cflag)
+            break;
+    }
+    hx_log("HX-STAT dosleft largest=%u held=%u left=%u", largest / 64u, held / 64u, kb);
+}
+
 int main(int argc, char **argv)
 {
     char err[128] = "";
     int missing, i;
+    unsigned dosleft = 0;
     const char *which = NULL;
     const char *path;
     le_module *m;
@@ -160,7 +189,16 @@ int main(int argc, char **argv)
             argc--;
             break;
         }
+    for (i = 1; i < argc; i++)
+        if (!strncmp(argv[i], "--dosleft=", 10)) {
+            dosleft = (unsigned)atoi(argv[i] + 10);
+            memmove(&argv[i], &argv[i + 1], (size_t)(argc - i) * sizeof argv[0]);
+            argc--;
+            break;
+        }
     hx_init(argc, argv, "conform");
+    if (dosleft)
+        dos_left(dosleft);
     if (!which) {
         hx_log("usage: CONFORM <test>");
         hx_done(HX_BAD_ARGS);

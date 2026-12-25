@@ -92,6 +92,173 @@ void sys_dos_free(void *p)
     }
 }
 
+/* ---- Extended memory for a card's DMA: one XMS block (sys.h's sys_xms_alloc) ------------------------------------
+ *
+ * The XMS driver's entry (INT 2Fh AX=4310h) called by DPMI 0301h with the host's stack; the block locked for its
+ * physical address and mapped by DPMI 0800h (sys_map_phys: a near pointer). Given back at exit (atexit) and on the
+ * signals a fault or Ctrl-Break raises, by handlers put before those there (DOS-GL's crash.c, then DJGPP's own, which
+ * ends the program by _exit: no atexit), each after the owner's stop. Cold, run once (MGA_COLD_ONCE, MGA_COLD_BSS,
+ * MGA_COLD_STR: gl/docs/layout.md): nothing of it in this file's .text, .data or .bss. */
+uint32_t sys_xms_err MGA_COLD_BSS;
+#define XMS_SIGS 5
+static struct {
+    unsigned short seg, off;            /* the driver's entry */
+    int found;                          /* 1 a driver, -1 none, 0 not asked */
+    unsigned short handle;
+    volatile void *p;                   /* the block mapped (NULL: none held) */
+    uint32_t bytes;
+    void (*stop)(void);
+    int at_exit, hooked;
+    void (*prev[XMS_SIGS])(int);
+} xms MGA_COLD_BSS;
+static const int xms_sigs[XMS_SIGS] MGA_COLD_DATA = { SIGSEGV, SIGILL, SIGFPE, SIGINT, SIGABRT };
+
+/* The driver's function r->h.ah: 0, or -1 (AX not 1: BL the driver's error; FFh when DPMI refused the call). DPMI
+ * 0301h itself, not libc's __dpmi_simulate_real_mode_procedure_retf: its member, linked into every program, would move
+ * the C library's code. */
+static MGA_COLD_ONCE int xms_call(__dpmi_regs *r)
+{
+    unsigned a = 0x0301u, b = 0, c = 0;
+    void *di = r;
+    r->x.cs = xms.seg, r->x.ip = xms.off;
+    r->x.ss = r->x.sp = 0, r->x.flags = 0;
+    __asm__ __volatile__("pushl %%es\n\tpushl %%ds\n\tpopl %%es\n\tint $0x31\n\tpopl %%es\n\tsbbl %0, %0"
+                         : "+a"(a), "+b"(b), "+c"(c), "+D"(di) :: "memory", "cc");
+    if (a) {
+        r->x.ax = 0, r->x.bx = 0xFF;            /* (DPMI refused the call) */
+        return -1;
+    }
+    return r->x.ax == 1 ? 0 : -1;
+}
+
+static MGA_COLD_ONCE int xms_find(void)
+{
+    __dpmi_regs r;
+    if (!xms.found) {
+        xms.found = -1;
+        memset(&r, 0, sizeof r);
+        r.x.ax = 0x4300;
+        if (__dpmi_int(0x2F, &r) == 0 && r.h.al == 0x80) {
+            memset(&r, 0, sizeof r);
+            r.x.ax = 0x4310;
+            if (__dpmi_int(0x2F, &r) == 0)
+                xms.seg = r.x.es, xms.off = r.x.bx, xms.found = 1;
+        }
+    }
+    return xms.found;
+}
+
+/* (handle's lock and block given back: 0Dh, 0Ah) */
+static MGA_COLD_ONCE void xms_drop(unsigned short handle, int locked)
+{
+    __dpmi_regs r;
+    if (locked) {
+        memset(&r, 0, sizeof r);
+        r.h.ah = 0x0D, r.x.dx = handle;
+        (void)xms_call(&r);
+    }
+    memset(&r, 0, sizeof r);
+    r.h.ah = 0x0A, r.x.dx = handle;
+    (void)xms_call(&r);
+}
+
+MGA_COLD_ONCE void sys_xms_free(void)
+{
+    if (!xms.p)
+        return;
+    sys_unmap_phys(xms.p, xms.bytes);
+    xms_drop(xms.handle, 1);
+    xms.p = NULL;
+    xms.stop = NULL;
+}
+
+MGA_COLD_ONCE void sys_xms_exit(void)
+{
+    void (*stop)(void) = xms.stop;
+    if (!xms.p)
+        return;
+    xms.stop = NULL;                    /* (once: a fault in stop itself comes here again) */
+    if (stop)
+        stop();
+    sys_xms_free();
+}
+
+/* A fault's or Ctrl-Break's signal: the block given back, then the handler before this one (the port's own chain()) */
+static MGA_COLD_ONCE void xms_signal(int sig)
+{
+    void (*prev)(int) = SIG_DFL;
+    int i;
+    for (i = 0; i < XMS_SIGS; i++)
+        if (xms_sigs[i] == sig)
+            prev = xms.prev[i];
+    sys_xms_exit();
+    signal(sig, prev);
+    if (prev != SIG_DFL && prev != SIG_IGN && prev != SIG_ERR)
+        prev(sig);
+    else
+        raise(sig);
+}
+
+MGA_COLD_ONCE void *sys_xms_alloc(uint32_t bytes, uint32_t *phys, void (*stop)(void))
+{
+    __dpmi_regs r;
+    const uint32_t kb = (bytes + 1023u) >> 10;
+    unsigned short handle;
+    uint32_t ph;
+    volatile void *p;
+    int i;
+    if (xms.p) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_HELD, 0);
+        return NULL;
+    }
+    if (xms_find() < 0 || !kb || kb > 0xFFFFu) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_NONE, 0);
+        return NULL;
+    }
+    memset(&r, 0, sizeof r);
+    r.h.ah = 0x09, r.x.dx = (unsigned short)kb;
+    if (xms_call(&r) != 0) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_ALLOC, r.h.bl);
+        return NULL;
+    }
+    handle = r.x.dx;
+    memset(&r, 0, sizeof r);
+    r.h.ah = 0x0C, r.x.dx = handle;
+    if (xms_call(&r) != 0) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_LOCK, r.h.bl);
+        xms_drop(handle, 0);
+        return NULL;
+    }
+    ph = (uint32_t)r.x.dx << 16 | r.x.bx;
+    __dpmi_error = 0;
+    if ((p = sys_map_phys(ph, kb << 10)) == NULL) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_MAP, __dpmi_error);
+        xms_drop(handle, 1);
+        return NULL;
+    }
+    xms.handle = handle, xms.p = p, xms.bytes = kb << 10, xms.stop = stop;
+    sys_xms_err = 0;
+    *phys = ph;
+    if (!xms.at_exit++)
+        atexit(sys_xms_exit);
+    if (!xms.hooked) {                  /* (a signal the program ignores stays ignored) */
+        xms.hooked = 1;
+        for (i = 0; i < XMS_SIGS; i++)
+            if ((xms.prev[i] = signal(xms_sigs[i], xms_signal)) == SIG_IGN)
+                signal(xms_sigs[i], SIG_IGN);
+    }
+    return (void *)p;
+}
+
+/* DGL_DMA_MEM: auto, dos or xms (its first letter) */
+MGA_COLD_ONCE int sys_dma_mem_env(void)
+{
+    const char *e = getenv(MGA_COLD_STR("DGL_DMA_MEM"));
+    if (!e)
+        return -1;
+    return (*e | 0x20) == 'a' ? 0 : (*e | 0x20) == 'd' ? 1 : (*e | 0x20) == 'x' ? 2 : -1;
+}
+
 /* ---- The clock: the CPU's time-stamp counter, or DJGPP's uclock() (mga/tscclock.h) ----------------------------
  *
  * uclock() reads a tick (54.9 ms) behind when the PIT has wrapped but IRQ 0

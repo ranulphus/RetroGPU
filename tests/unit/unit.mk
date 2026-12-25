@@ -187,6 +187,10 @@ build/host/tests/test_agp: hal/src/agp.c hal/include/mga/agp.h
 # (test_vds includes hal/src/vds.c itself, on its models of VDS hosts: vds_lock_map's ways)
 UNIT_test_vds :=
 build/host/tests/test_vds: hal/src/vds.c hal/include/mga/vds.h
+# (test_xmsring includes hal/src/warp.c itself, on its models of DOS memory, GLOS's DRAW CACHE, VDS and an XMS
+# driver: the DMA rings' memory, docs/g400-warp.md)
+UNIT_test_xmsring :=
+build/host/tests/test_xmsring: hal/src/warp.c hal/include/mga/warp.h hal/include/mga/sys.h
 # (test_cplost includes hal/src/radeon/cp.c itself, on its model of t42pro's RV350: a ring turned off under the program
 # told from a stuck engine, docs/radeon.md "A ring turned off under DOS-GL")
 UNIT_test_cplost :=

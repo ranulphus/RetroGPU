@@ -268,9 +268,11 @@ static void win_close(void)
     sys_unhook_faults();
     sys_unhook_exit();
     mg_line("MGL-WINCLOSE frames=%u engine_resets=%u timeouts=%u warp_tris=%lu warp_failures=%lu kicks=%lu ring=%d/%luK "
-            "wc=%d/%d fence_stuck=%lu", mg.frame, engine_resets, engine_timeouts, (unsigned long)warp_tris,
+            "mem=%s xms=%lx wc=%d/%d fence_stuck=%lu", mg.frame, engine_resets, engine_timeouts, (unsigned long)warp_tris,
             (unsigned long)warp_failures, (unsigned long)warp_dma_kicks, warp_ring_mode, (unsigned long)warp_ring_kb,
-            warp_wc_status, sys_cache_wc_err, (unsigned long)engine_fence_stuck);
+            warp_ring_mem == WARP_MEM_XMS ? "xms" : warp_ring_mem == WARP_MEM_DOS ? "dos" : "none",
+            (unsigned long)sys_xms_err, warp_wc_status, sys_cache_wc_err, (unsigned long)engine_fence_stuck);
+    warp_release();                 /* (rings in an XMS block given back: the next window's sets them up again) */
     if (engine_timeouts)
         mg_line("MGL-TIMEOUT status=%08lx fifo=%08lx dwgsync=%08lx tag=%08lx primaddress=%08lx primend=%08lx "
                 "warp0=%08lx warp1=%08lx", (unsigned long)engine_timeout_diag[0], (unsigned long)engine_timeout_diag[1],
@@ -283,6 +285,7 @@ static void fault(void)
 {
     warp_abort();                   /* (no waiting for a chip that may be stuck) */
     engine_reset();
+    warp_release();                 /* (an XMS block's rings given back: the chip stopped above) */
     vbe_set_text_mode();
 }
 
@@ -290,6 +293,7 @@ static void exit_restore(void)
 {
     engine_sync(200000);
     mg_warp_stop();
+    warp_release();
     vbe_set_text_mode();
 }
 

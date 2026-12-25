@@ -7,6 +7,8 @@
  *   WARPTRI starts=N [reload] [pads=K] [keep] [pio] [pci]
  *   WARPTRI switch=N [pipe=P]: the cycles of a T0/T2 pipe switch (N triangles on one pipe, then N switching)
  *   WARPTRI hazards: each hazard 86Box's silicon checks report (local patch 0124), beside its safe form
+ *   WARPTRI ... mem=auto|dos|xms: where the DMA rings may live (warp_dma_mem: docs/g400-warp.md, "The rings in
+ *   extended memory"); HX-STAT warptri rings says where they were
  *
  * The vertices go by bus-master DMA (warp.c's default) or, with pio,
  * through the DMA window by the CPU. By DMA, the HAL turns AGP on where the
@@ -241,6 +243,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "seqf=", 5)) seq_fan = (uint32_t)strtoul(argv[i] + 5, NULL, 16);
         else if (!strncmp(argv[i], "seqs=", 5)) seq_strip = (uint32_t)strtoul(argv[i] + 5, NULL, 16);
         else if (!strcmp(argv[i], "hazards")) hazards = 1;      /* 86Box's silicon checks (local patch 0124) */
+        else if (!strncmp(argv[i], "mem=", 4))                  /* the rings' memory: auto, dos or xms (warp_dma_mem) */
+            warp_dma_mem = argv[i][4] == 'x' ? WARP_MEM_XMS : argv[i][4] == 'd' ? WARP_MEM_DOS : WARP_MEM_AUTO;
     }
     hx_init(1, argv, "warptri");
     ok = mga_find(&mga) == 0 && mga_map(&mga) == 0;
@@ -686,6 +690,10 @@ out:
     hx_log("HX-STAT warptri warp tris=%lu failures=%lu dma_kicks=%lu engine resets=%lu timeouts=%lu clock_backs=%lu",
            (unsigned long)warp_tris, (unsigned long)warp_failures, (unsigned long)warp_dma_kicks,
            (unsigned long)engine_resets, (unsigned long)engine_timeouts, (unsigned long)sys_time_backs);
+    hx_log("HX-STAT warptri rings mode=%d kb=%lu mem=%s xms=%lx wc=%d", warp_ring_mode, (unsigned long)warp_ring_kb,
+           warp_ring_mem == WARP_MEM_XMS ? "xms" : warp_ring_mem == WARP_MEM_DOS ? "dos" : "none",
+           (unsigned long)sys_xms_err, warp_wc_status);
+    warp_release();                             /* (an XMS block's rings given back) */
     vbe_set_text_mode();
     hx_done(hx_failures() ? HX_FAIL : HX_PASS);
     return 0;

@@ -35,9 +35,11 @@ int warp_list_div = 8;                 /* the list's share of the block: 1/warp_
 int warp_use_agp = 1;
 int warp_agp_rate;                  /* 0: the fastest the card and the bridge both have (1x on a 440BX); 1 or 2: at most 1x or 2x */
 int warp_agp_rate_on;               /* the rate AGP last ran at: 1 or 2 (0: never on) */
-int warp_ring_mode;                 /* 0 none, 1 cached rings (PCI), 2 write-combining (PCI), 3 write-combining by AGP */
-int warp_wc_status;                 /* write-combining rings: 0 not asked, 1 given, -1 no DOS memory for them, -2 refused */
+int warp_ring_mode;                 /* 0 none, 1 cached rings (PCI), 2 write-combining (PCI), 3 write-combining by AGP; 4 more in XMS */
+int warp_wc_status;                 /* write-combining rings: 0 not asked, 1 given, -1 no memory for them (DOS's, then XMS's), -2 refused */
 uint32_t warp_ring_kb;
+int warp_dma_mem MGA_COLD_BSS;      /* where the rings may live: WARP_MEM_AUTO, _DOS or _XMS (mga/warp.h) */
+int warp_ring_mem MGA_COLD_BSS;     /* where they came from: 0 none, WARP_MEM_DOS or WARP_MEM_XMS */
 int warp_start_pads = 3;
 /* 1: the G400's pipes run from memory, as Linux's DRM runs them (microcode
  * caching: WMISC 0Bh, each pipe's code in conventional memory, fetched by
@@ -626,7 +628,8 @@ static void agp_disable(void)
     agp_on = 0;
 }
 
-static void rings_at(void *p, uint32_t phys, uint32_t bytes)
+/* (MGA_COLD: the rings' setup alone calls it) */
+static MGA_COLD void rings_at(void *p, uint32_t phys, uint32_t bytes)
 {
     lring = (uint32_t *)p;
     lphys = phys;
@@ -636,25 +639,100 @@ static void rings_at(void *p, uint32_t phys, uint32_t bytes)
     vcap = bytes - lcap * 4u;
 }
 
-static void dma_setup(void)
+/* Rings in an XMS block (sys.h's sys_xms_alloc): held, and the write-combining range to give back (GLOS's DRAW CACHE
+ * on the block's pages, its linear address and bytes; 0 bytes: cached rings). */
+static int xms_held MGA_COLD_BSS;
+static uint32_t xms_wc_lin MGA_COLD_BSS, xms_wc_bytes MGA_COLD_BSS;
+
+/* The XMS block's stop (sys_xms_alloc's, and warp_release's before it gives the block back): the stream and the WARPs
+ * forgotten without waiting (warp_abort), then a soft reset if the primary channel may still be fetching from the
+ * block (kicks not known fetched, or the stream open, and STATUS.endprdmasts clear); the pages write-back again (GLOS
+ * 2.11's DRAW CACHE type 6) if they were write-combining; the rings gone (dma_state 0: the next warp_select sets them
+ * up again). warp_ring_mode, warp_ring_kb and warp_ring_mem stay, for the line a close prints after. */
+static MGA_COLD_ONCE void xms_stop(void)
+{
+    const int busy = kq_head != kq_tail || mga_cmd_open || running;
+    if (!xms_held)
+        return;
+    warp_abort();
+    if (busy && mga_mmio && !(MGA_RD32(MGAREG_STATUS) & (1u << 17)))
+        engine_reset();
+    if (xms_wc_bytes)
+        (void)sys_cache_type(xms_wc_lin, xms_wc_bytes, 6);
+    xms_wc_bytes = 0;
+    xms_held = 0;
+    ring_wc = 0;
+    warp_agp_xfer = 0;                  /* (AGP stays as it is until warp_stop: no fetches by it from cached rings) */
+    lring = vring = NULL;
+    dma_state = 0;
+}
+
+/* An XMS block for rings of bytes, 64 KB more when align asks (write-combining rings: whole 64 KB units, as in
+ * conventional memory), mapped: the rings' pointer and their physical address, or NULL (sys_xms_err says why). */
+static MGA_COLD void *xms_get(uint32_t bytes, int align, uint32_t *ph)
+{
+    uint32_t phys, off = 0;
+    char *p = (char *)sys_xms_alloc(bytes + (align ? 0x10000u : 0u), &phys, xms_stop);
+    if (!p)
+        return NULL;
+    if (align)
+        off = (0x10000u - (phys & 0xFFFFu)) & 0xFFFFu;
+    *ph = phys + off;
+    xms_held = 1;
+    return p + off;
+}
+
+MGA_COLD_ONCE void warp_release(void)
+{
+    if (!xms_held)
+        return;
+    xms_stop();
+    sys_xms_free();
+}
+
+/* warp_select's size as it was with the rings' setup inline (before 2026-12-25): DOS-GL's code after it, every program's,
+ * where it was (gl/docs/layout.md). Bytes jumped over, once a program (the first select); DJGPP's build alone (the
+ * size is GCC 12.2's at DOS-GL's flags: `make -C gl check-layout` and tools/layout/moved.py tell when it is off). */
+#if defined(__GNUC__) && defined(MGA_DJGPP)
+#  define WARP_SETUP_PAD_BYTES 875
+#  define WARP_SETUP_PAD_S2(n) #n
+#  define WARP_SETUP_PAD_S(n) WARP_SETUP_PAD_S2(n)
+#  define WARP_SETUP_PAD() __asm__ __volatile__("jmp 1f\n\t.skip " WARP_SETUP_PAD_S(WARP_SETUP_PAD_BYTES) ", 0xCC\n1:")
+#else
+#  define WARP_SETUP_PAD() ((void)0)
+#endif
+
+/* The rings' memory (docs/g400-warp.md, "Memory"), in this order, so that a program whose conventional memory holds
+ * them keeps the rings it had (the same blocks, at the same time: the first warp_select):
+ *   1. write-combining rings in conventional memory (GLOS's DRAW CACHE, then AGP: "AGP" below);
+ *   2. the same in an XMS block, when DOS had no room for them;
+ *   3. cached rings in conventional memory, halved down to RING_LEAST until DOS has them (VDS: contiguous);
+ *   4. cached rings in an XMS block, halved likewise;
+ *   5. none: the WARP fed through the DMA window by the CPU.
+ * warp_dma_mem (or DOS-GL's DGL_DMA_MEM) WARP_MEM_DOS leaves out 2 and 4, WARP_MEM_XMS 1 and 3. Cold (gl/docs/layout.md:
+ * warp_select had it inline, and keeps its size: WARP_SETUP_PAD). */
+static MGA_COLD void dma_setup(void)
 {
     uint16_t seg;
-    uint32_t cmd, bytes;
+    uint32_t cmd, bytes, ph;
     void *p = NULL;
+    int mem = warp_dma_mem, e;
+    const int wc = warp_use_agp && (!g200() || warp_agp_rate);
     dma_state = -1;
+    warp_ring_mem = 0;
     if (!warp_use_dma)
         return;
+    if (mem == WARP_MEM_AUTO && (e = sys_dma_mem_env()) > WARP_MEM_AUTO)
+        mem = e;
     /* Write-combining rings: whole 64 KB units, so a block 64 KB larger
        than the rings to align them in. */
     /* Not on the G200 unless warp_agp_rate asks: a real G200 drew nothing by
        AGP, 1x or 2x, and PCI's bandwidth isn't what limits it (docs/g200-warp.md). */
-    if (warp_use_agp && (!g200() || warp_agp_rate) &&
-        (p = sys_dos_alloc(warp_ring_bytes + 0x10000u - 16u, &seg)) == NULL)
+    if (wc && mem != WARP_MEM_XMS && (p = sys_dos_alloc(warp_ring_bytes + 0x10000u - 16u, &seg)) == NULL)
         warp_wc_status = -1;
     if (p) {
         uint32_t lin = (uint32_t)seg << 4, al = (lin + 0xFFFFu) & ~0xFFFFu;
         warp_wc_status = -2;
-        uint32_t ph;
         if (sys_cache_wc(al, warp_ring_bytes) == 0 && vds_lock_life(al, warp_ring_bytes, &ph, warp_abort) == 0) {
             warp_wc_status = 1;
             rings_at((char *)p + (al - lin), ph, warp_ring_bytes);
@@ -666,21 +744,50 @@ static void dma_setup(void)
             p = NULL;
         }
     }
-    if (!p) {
-        uint32_t ph;
+    /* (an XMS block only where DOS had no room: refused in DOS memory, GLOS would refuse it there too) */
+    if (!p && wc && mem != WARP_MEM_DOS && (mem == WARP_MEM_XMS || warp_wc_status == -1)) {
+        void *x = xms_get(warp_ring_bytes, 1, &ph);
+        if (!x)
+            warp_wc_status = -1;
+        else if (sys_cache_wc(sys_linear(x), warp_ring_bytes) == 0) {
+            warp_wc_status = 1;
+            xms_wc_lin = sys_linear(x), xms_wc_bytes = warp_ring_bytes;
+            rings_at(x, ph, warp_ring_bytes);
+            ring_wc = 1;
+            p = x;
+            if (agp_enable() == 0)
+                warp_agp_xfer = 1;
+        } else {
+            warp_wc_status = -2;
+            xms_held = 0;
+            sys_xms_free();             /* (GLOS can't: cached rings, conventional memory's first) */
+        }
+    }
+    if (!p && mem != WARP_MEM_XMS) {
         for (bytes = warp_ring_bytes; bytes >= RING_LEAST && !p; bytes /= 2)
             p = sys_dos_alloc(bytes, &seg);
-        if (!p)
-            return;
-        if (vds_lock_life((uint32_t)seg << 4, bytes * 2u, &ph, warp_abort) != 0) {
-            sys_dos_free(p);                    /* (VDS: not contiguous: no DMA rings, the FIFO as before) */
-            return;
+        if (p && vds_lock_life((uint32_t)seg << 4, bytes * 2u, &ph, warp_abort) != 0) {
+            sys_dos_free(p);                    /* (VDS: not contiguous: an XMS block, or no DMA rings) */
+            p = NULL;
         }
-        rings_at(p, ph, bytes * 2u);            /* (the loop's last halving) */
+        if (p)
+            rings_at(p, ph, bytes * 2u);        /* (the loop's last halving) */
     }
+    if (!p && mem != WARP_MEM_DOS) {
+        for (bytes = warp_ring_bytes; bytes >= RING_LEAST && !p; bytes /= 2) {
+            p = xms_get(bytes, 0, &ph);
+            if (!p && sys_xms_err >> 16 != SYS_XMS_ALLOC)
+                break;                          /* (no driver, or the lock or the mapping refused: no smaller block) */
+        }
+        if (p)
+            rings_at(p, ph, bytes * 2u);
+    }
+    if (!p)
+        return;
     ring_reset();
     warp_ring_kb = (lcap * 4u + vcap) >> 10;
-    warp_ring_mode = !ring_wc ? 1 : warp_agp_xfer ? 3 : 2;
+    warp_ring_mem = xms_held ? WARP_MEM_XMS : WARP_MEM_DOS;
+    warp_ring_mode = (!ring_wc ? 1 : warp_agp_xfer ? 3 : 2) + (xms_held ? 4 : 0);
     cmd = mga_pci_read32(mga.bus, mga.dev, mga.fn, 0x04);
     if (!(cmd & 4u))
         mga_pci_write32(mga.bus, mga.dev, mga.fn, 0x04, cmd | 4u);   /* bus master */
@@ -838,8 +945,10 @@ int warp_select(int pipe)
     }
     if (!warp_available() || pipe_code(pipe, &code, &len) != 0)
         return -1;
-    if (!dma_state)
+    if (!dma_state) {
         dma_setup();
+        WARP_SETUP_PAD();
+    }
     check_lost();
     sel_pipe = pipe;
     if (running && pipe == cur_pipe)

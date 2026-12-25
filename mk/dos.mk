@@ -47,7 +47,7 @@ $(eval $(call dos_exe,GLPLAY,$(GLPLAY_OBJS)))
 $(eval $(call dos_exe,CONFORM,$(CONFORM_OBJS)))
 
 # 16-bit .COM helpers.
-DOS_TOOLS := UTEXIT SERSAY WAITSEC REBOOT VMODE KEYWAIT VECCHK SBCHK VBEINFO COM2ECHO XMSINFO RTCSET UMBINFO WCSET
+DOS_TOOLS := UTEXIT SERSAY WAITSEC REBOOT VMODE KEYWAIT VECCHK SBCHK VBEINFO COM2ECHO XMSINFO RTCSET UMBINFO WCSET DOSHOG
 define dos_com
 build/ow/dos/$(1).COM: tools/dos/$(2).c
 	@mkdir -p build/ow/dos/obj16
@@ -74,6 +74,8 @@ $(eval $(call dos_com,COM2ECHO,com2echo))
 $(eval $(call dos_com,XMSINFO,xmsinfo))
 $(eval $(call dos_com,RTCSET,rtcset))
 $(eval $(call dos_com,UMBINFO,umbinfo))
+# (DOSHOG: a program run with little conventional memory left, the WARP rings' XMS fallback: docs/g400-warp.md)
+$(eval $(call dos_com,DOSHOG,doshog))
 
 dostools: $(DOS_TOOLS:%=build/ow/dos/%.COM)
 dostests: $(DOS_EXES) dostools

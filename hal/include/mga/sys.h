@@ -38,6 +38,28 @@ int sys_rm_int(uint8_t intno, sys_rmregs *r);
 void *sys_dos_alloc(uint32_t bytes, uint16_t *rm_segment);
 void  sys_dos_free(void *p);
 
+/* Extended memory for a card's DMA where conventional memory can't hold it (the G400's WARP rings: docs/g400-warp.md,
+ * "Memory"): an XMS block, physically contiguous (HIMEMX's blocks are; GLOS's are runs of frames), through the XMS
+ * driver's entry (INT 2Fh AX=4310h, called by DPMI 0301h): allocated (09h, whole KB), locked (0Ch: DX:BX its physical
+ * address, *phys) and mapped (DPMI 0800h). Returns a pointer to it, or NULL with nothing held and sys_xms_err saying
+ * why. One block at a time. sys_xms_free gives it back (DPMI 0801h, XMS 0Dh, 0Ah). stop is called before the port
+ * gives the block back itself, at the program's exit or a fault (the DJGPP port's atexit and signal handlers; the Open
+ * Watcom port's exit and fault hooks, through sys_xms_exit): the caller's DMA from it halted there, without waiting.
+ * The ports with no real mode (the host, Linux; GLOS's kernel builds no caller) have none: NULL. */
+void *sys_xms_alloc(uint32_t bytes, uint32_t *phys, void (*stop)(void));
+void  sys_xms_free(void);
+void  sys_xms_exit(void);       /* (stop, then sys_xms_free; nothing when no block is held) */
+extern uint32_t sys_xms_err;    /* the last refusal, SYS_XMS_ERR(step, code); 0 none */
+#define SYS_XMS_ERR(step, code) ((uint32_t)(step) << 16 | ((uint32_t)(code) & 0xFFFFu))
+enum { SYS_XMS_NONE = 1,        /* no XMS driver (INT 2Fh AX=4300h: AL not 80h), or a port without */
+       SYS_XMS_ALLOC,           /* 09h refused: code its BL (A0h: no memory left) */
+       SYS_XMS_LOCK,            /* 0Ch refused: its BL */
+       SYS_XMS_MAP,             /* DPMI 0800h refused: code its AX where the port has it (8021h: a GLOS machine's) */
+       SYS_XMS_HELD };          /* a block held already */
+/* DOS-GL's DGL_DMA_MEM (the DJGPP port, read once): 0 auto, 1 dos, 2 xms (mga/warp.h's WARP_MEM_*); -1 not set, or
+ * another port (Glide sets warp_dma_mem from its dma_mem setting). */
+int sys_dma_mem_env(void);
+
 /* GLOS (API 2.0, DRAW CACHE; 1.4 had it as GLOS_FN_CACHE): conventional memory the program has from
  * DOS made write-combining, `lin` its linear address (the segment times
  * 16), whole 64 KB units below 80000h. 0, or -1 without GLOS or when it

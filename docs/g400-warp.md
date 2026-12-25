@@ -55,10 +55,11 @@ hangs the PC. `WARPTRI` checks wbusy after starting and waits for FIFO room with
   write first sends the list and waits until it has been fetched, then goes direct: OPMODE, the microcode memories,
   RST, ILOAD data through the DMA window, the CRTC. `MGA_WR32_DIRECT` always writes at once (the kick registers, the
   failure path). FIFO pacing is off while the list holds anything.
-- **Memory.** The list and the vertices are two rings in one block of conventional memory (`sys_dos_alloc`; the
-  physical address is the segment times 16 under DOS and GLOS): 256 KB when DOS has it, halved down to 32 KB until it
-  does, an eighth of it for the list (`warp_ring_bytes`, `warp_list_div`). Glide asks for 128 KB, half of it list,
-  as it writes many registers a triangle (its `dma_ring` and `dma_list` options).
+- **Memory.** The list and the vertices are two rings in one physically contiguous block (the chip fetches them by
+  PRIMADDRESS and PRIMEND, with no scatter/gather): 256 KB, an eighth of it for the list (`warp_ring_bytes`,
+  `warp_list_div`). Glide asks for 128 KB, half of it list, as it writes many registers a triangle (its `dma_ring` and
+  `dma_list` options). The block is conventional memory where DOS has room for it, and an XMS block where it hasn't
+  (below, "The rings in extended memory").
 - **Kicks.** A kick hands the chip what is new by writing PRIMEND further on; the specification allows that while the
   channel is still fetching, provided the last packet before each end is DMAPADs (G400 specification 4-16), which it
   is. PRIMADDRESS is written only with the chip idle: at the first kick, and after a wait for everything. A kick
@@ -206,6 +207,75 @@ On bench-g400 under GLOS, DOS-GL's scenes (frames per second):
 With the rings the bus is no longer what limits these scenes, so AGP adds about 4%. Write-combining memory wants
 each line written once, in order: DOS-GL's fast path wrote a vertex and then went back for its texture coordinates'
 wrap and flat shading's colour, and was 5% to 11% slower by AGP than by PCI until it wrote each word once.
+
+## The rings in extended memory
+
+A game that needs nearly all of its conventional memory leaves none for the rings: DOS-Ports' Car & Driver uses about
+551 KB of the 563 KB GLOS leaves, and Glide opens inside its run, so it had no rings (`MGL-WINCLOSE ... kicks=0
+ring=0/0K`) and fed the WARP through the DMA window, about 24 register writes a triangle: 7.9 ms of the 17.6 ms its
+Glide took a frame. Since 2026-12-25 (branch xmsring) the rings may live in an XMS block (`sys_xms_alloc`,
+hal/include/mga/sys.h, a hook of each port):
+
+- **XMS:** the driver's entry from INT 2Fh AX=4310h, called by DPMI 0301h; the block allocated (09h, whole KB), locked
+  (0Ch: DX:BX its physical address) and mapped (DPMI 0800h) for the CPU's writes. DOS/4GW as its own host (plain DOS,
+  no DPMI host under it) refuses 0301h and 0302h (carry, AX as it was: Loop A, 2026-12-25), so the Open Watcom port
+  then calls the driver from a 10-byte thunk in DOS memory (`CALL FAR` to the entry, `IRET`) that DPMI 0300h runs as a
+  real-mode interrupt's handler, through a vector nobody uses (0000:0000 in the IVT, FFh down to F0h) pointed at it for
+  the call alone. Given back (DPMI 0801h, XMS 0Dh, 0Ah)
+  by `warp_release` at Glide's window close (after `warp_stop`) and on its fault and exit hooks, and by the ports
+  themselves at the program's exit and on a fault (DJGPP: `atexit` and handlers for SIGSEGV, SIGILL, SIGFPE, SIGINT and
+  SIGABRT put before DOS-GL's crash hooks, since DJGPP's own fault exit is `_exit`; Open Watcom: the exit and fault
+  hooks), each time after the stop (`warp_abort`, then a soft reset if the primary channel may still be fetching, the
+  pages write-back again if GLOS made them write-combining). DOS-GL keeps its block for the program's life, as its
+  conventional memory's rings.
+- **Plain DOS:** DOS/4GW (without a DPMI host under it) and CWSDPMI each take the largest free XMS block when they
+  start, which is nearly all of it, so a game there finds none left (`xms=200a0`: 09h's A0h) and keeps the rings as
+  before. DOS/4GW takes less with `DOS16M=:8M` (8 MB: too little for GLPLAY's 20 MB trace), and either leaves a block
+  it doesn't want: Loop A's tests make one with `DOSHOG.COM 640 X=1024` (a free 1 MB block below a small one held).
+  Under GLOS the host is GLOS, whose XMS a program shares.
+- **Contiguous:** HIMEMX's blocks are; GLOS's XMS blocks are runs of frames, 0Ch gives the true physical address, and a
+  machine's blocks go back at the machine's end. Not DPMI 0501h with VDS 8103h: 0501h's memory is scattered page by
+  page, and VDS gives a copy buffer of at most 64 KB or refuses.
+- **The order** (`dma_setup`, at the first `warp_select`, or the first after `warp_release`), so that a program whose
+  conventional memory holds the rings keeps the rings, the blocks and the times it had:
+  1. write-combining rings in conventional memory (GLOS's DRAW CACHE; AGP: above);
+  2. write-combining rings in an XMS block, 64 KB more to align them to 64 KB, `sys_cache_wc` on the mapped range,
+     AGP as in 1: only when DOS had no room for 1 (when GLOS refused 1 it would refuse 2 too);
+  3. cached rings in conventional memory, halved down to 32 KB until DOS has them, VDS-locked;
+  4. cached rings in an XMS block, halved likewise (only while XMS says it has no room: no driver, or the lock or the
+     mapping refused, ends it);
+  5. none: the WARP fed through the DMA window by the CPU.
+- **The switch:** `warp_dma_mem` (`WARP_MEM_AUTO`, the default, the order above; `WARP_MEM_DOS` leaves out 2 and 4, the
+  rings as before; `WARP_MEM_XMS` leaves out 1 and 3, for tests). Glide: `dma_mem=auto|dos|xms` (glide/docs/config.md);
+  DOS-GL: `DGL_DMA_MEM=auto|dos|xms`, read by the DJGPP port (`sys_dma_mem_env`) while `warp_dma_mem` is auto.
+- **What the log says:** `warp_ring_mem` (0 none, 1 conventional memory, 2 XMS) and `warp_ring_mode` 4 more in an XMS
+  block: 5 cached, 6 write-combining by PCI, 7 by AGP. Glide's `MGL-WINCLOSE` has `ring=7/128K mem=xms xms=0`
+  (`xms=` the last refusal, `sys_xms_err`: the step (1 no driver, 2 allocate, 3 lock, 4 map, 5 one held already) in
+  the high word, XMS's BL or DPMI's AX in the low: `48021` is a GLOS machine's 0800h before GLOS's fix); DOS-GL's
+  `DGL-WARP` its `ring=5/256K`, its line unchanged (rg/mga.c's close is hot code: gl/docs/layout.md).
+- **Under GLOS:** in the system VM (sessions, DOS/4GW and CWSDPMI programs started over SSH) 0800h maps an XMS block.
+  In a machine 0800h refuses everything but the card's BARs (8021h) until GLOS's next round: the XMS steps fail there
+  and the rings are as before (`xms=48021` in the log). GLOS's DRAW CACHE makes only DOS memory and a card's own pages
+  write-combining (kernel/app/api.c's cache_card refuses other memory above 10FFFFh: `GLOS_E_ARGUMENT`, Glide's
+  `wc=-2/3`), so an XMS block's rings are cached ones fetched by PCI (`ring=5`) until GLOS takes a program's XMS
+  pages too; then they are write-combining and fetched by AGP (`ring=7`) with no change here.
+- **Layout:** the setup is cold code (`MGA_COLD`, its state `MGA_COLD_BSS`; the ports' XMS code `MGA_COLD_ONCE`, its
+  real-mode call DPMI 0301h by inline assembly, as libc's `__dpmi_simulate_real_mode_procedure_retf` would have moved
+  the C library's code). `warp_select` had the setup inline; it calls the cold `dma_setup` now and keeps its size with
+  `WARP_SETUP_PAD` (875 bytes jumped over once a program, DJGPP's build alone), so every other function and every
+  program's hot code, .data and .bss stay where main's are: against 2fc2d97 (the same build ID), 168 of libGL's 169
+  objects' .text, .data and .bss byte for byte and warp.o's .text the same size, 98 of the 99 programs with etext,
+  edata and end where they were and only libGL's cold runs moved (cold code +1,712 and +2,732, cold BSS +20 and +84:
+  `tools/layout/moved.py`; HELLO, which links libGL without `dglInit`, has no pad and moved), `make -C gl
+  check-layout` PASS, the cold region's headroom 61,564 (`.ro*`, 2,736 less) and 4,012 (`.bss.*`, 84 less).
+  `warp_select`'s own code differs: GCC allocated its registers anew without the inline setup (a smaller frame).
+- **Tests:** `tests/unit/test_xmsring.c` (the order, the switches, the give-back and the stop on models of DOS memory,
+  GLOS's DRAW CACHE, VDS and an XMS driver); `DOSHOG.COM KB [X=HOLE] [PROGRAM ARGS]` (tools/dos/doshog.c) runs a
+  program with KB of conventional memory left, and with X= leaves a free XMS block of HOLE KB that a host taking the
+  largest block leaves alone; `CONFORM.EXE TEST --dosleft=KB` holds all of its conventional memory but KB before Glide
+  opens, as a game does (DOSHOG can't: DOS/4GW didn't start with 71 KB left, and with 74 KB Glide still had 32 KB
+  rings); `WARPTRI
+  mem=auto|dos|xms` with its `HX-STAT warptri rings` line.
 
 ## On silicon (bench-g400, `WARPTRI`, 2026-10-26 and 27)
 

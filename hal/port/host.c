@@ -91,6 +91,18 @@ void *sys_dos_alloc(uint32_t bytes, uint16_t *rm_segment)
 
 void sys_dos_free(void *p) { MGA_UNUSED(p); }
 
+/* (no XMS here: sys.h's sys_xms_alloc) */
+uint32_t sys_xms_err;
+void *sys_xms_alloc(uint32_t bytes, uint32_t *phys, void (*stop)(void))
+{
+    (void)bytes, (void)phys, (void)stop;
+    sys_xms_err = SYS_XMS_ERR(SYS_XMS_NONE, 0);
+    return NULL;
+}
+void sys_xms_free(void) { }
+void sys_xms_exit(void) { }
+int sys_dma_mem_env(void) { return -1; }
+
 uint32_t sys_time_us(void)
 {
     struct timespec ts;

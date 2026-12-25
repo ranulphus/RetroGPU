@@ -102,10 +102,27 @@ extern uint32_t warp_ring_bytes;        /* the rings' size at most (256 KB) */
 extern uint32_t warp_kick_bytes;        /* vertex bytes between kicks (6 KB) */
 extern int warp_list_div;               /* the list's share of the rings' block: 1/warp_list_div (8) */
 /* What dma_setup got: 0 no rings, 1 cached (PCI), 2 write-combining (PCI),
- * 3 write-combining by AGP; and their size. */
+ * 3 write-combining by AGP, each 4 more (5, 6, 7) when the rings are in an XMS
+ * block (warp_ring_mem); and their size. */
 extern int warp_ring_mode;
 extern uint32_t warp_ring_kb;
-extern int warp_wc_status;              /* write-combining rings: 0 not asked, 1 given, -1 no DOS memory, -2 refused */
+extern int warp_wc_status;              /* write-combining rings: 0 not asked, 1 given, -1 no memory (DOS's, then XMS's), -2 refused */
+/* Where the rings may live (docs/g400-warp.md, "Memory"): WARP_MEM_AUTO (the
+ * default) conventional memory, and an XMS block where DOS has no room for them
+ * (sys.h's sys_xms_alloc: a game that leaves too little, Car & Driver);
+ * WARP_MEM_DOS conventional memory alone (as before 2026-12-25); WARP_MEM_XMS an
+ * XMS block alone (tests). Glide: dma_mem=auto|dos|xms; DOS-GL: DGL_DMA_MEM (the
+ * DJGPP port's sys_dma_mem_env, read while this is WARP_MEM_AUTO). Read when the
+ * rings are set up: the first warp_select, and the first after warp_release. */
+enum { WARP_MEM_AUTO, WARP_MEM_DOS, WARP_MEM_XMS };
+extern int warp_dma_mem;
+extern int warp_ring_mem;               /* where the rings came from: 0 none, WARP_MEM_DOS or WARP_MEM_XMS */
+/* Rings in an XMS block given back (their DMA halted first: abandoned, and the
+ * engine reset if it was still fetching), so that the next warp_select sets
+ * rings up again: at a window's close, after warp_stop (Glide's), and on a
+ * fault. Conventional memory's rings stay the program's, as before. The ports
+ * give the block back themselves at exit and on a fault (sys_xms_alloc). */
+void warp_release(void);
 /* DMAPAD writes just before the start (Linux's mga DRM writes three: "Padding
  * required due to hardware bug"). */
 extern int warp_start_pads;

@@ -93,6 +93,18 @@ void sys_unmap_phys(volatile void *p, uint32_t size)
 int sys_rm_int(uint8_t intno, sys_rmregs *r) { MGA_UNUSED(intno); MGA_UNUSED(r); return -1; }
 void *sys_dos_alloc(uint32_t bytes, uint16_t *rm_segment) { MGA_UNUSED(bytes); MGA_UNUSED(rm_segment); return NULL; }
 void sys_dos_free(void *p) { MGA_UNUSED(p); }
+
+/* (no XMS here: sys.h's sys_xms_alloc) */
+uint32_t sys_xms_err;
+void *sys_xms_alloc(uint32_t bytes, uint32_t *phys, void (*stop)(void))
+{
+    (void)bytes, (void)phys, (void)stop;
+    sys_xms_err = SYS_XMS_ERR(SYS_XMS_NONE, 0);
+    return NULL;
+}
+void sys_xms_free(void) { }
+void sys_xms_exit(void) { }
+int sys_dma_mem_env(void) { return -1; }
 void *sys_real_ptr(uint16_t seg, uint16_t off) { MGA_UNUSED(seg); MGA_UNUSED(off); return NULL; }
 
 uint32_t sys_time_us(void)

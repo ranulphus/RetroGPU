@@ -101,6 +101,193 @@ void sys_dos_free(void *p)
     }
 }
 
+/* ---- Extended memory for a card's DMA: one XMS block (sys.h's sys_xms_alloc) ------------------------------------
+ * The XMS driver's entry (INT 2Fh AX=4310h) called by DPMI 0301h with the host's stack; the block locked for its
+ * physical address and mapped by DPMI 0800h (flat: the linear address is the pointer). Given back by Glide at the
+ * window's close (warp_release), and here at exit and on a fault (exit_dispatch, fault_dispatch: sys_xms_exit), after
+ * the owner's stop. Under DOS/4GW with no memory manager the block's address is its physical one (paging off). */
+uint32_t sys_xms_err;
+static struct {
+    uint16_t seg, off;                  /* the driver's entry */
+    int found;                          /* 1 a driver, -1 none, 0 not asked */
+    uint16_t handle;
+    volatile void *p;                   /* the block mapped (NULL: none held) */
+    uint32_t bytes;
+    void (*stop)(void);
+} xms;
+
+/* DPMI 0301h: the far procedure at rm->cs:rm->ip, with a far return, on the host's stack; 0, or -1 */
+static int rm_far(sys_rmregs *rm)
+{
+    union REGS r;
+    struct SREGS s;
+    memset(&r, 0, sizeof r);
+    segread(&s);
+    r.w.ax = 0x0301;
+    r.h.bh = 0;
+    r.w.cx = 0;
+    s.es = s.ds;
+    r.x.edi = (uint32_t)rm;
+    int386x(0x31, &r, &r, &s);
+    return r.x.cflag ? -1 : 0;
+}
+
+/* DOS/4GW as its own host (plain DOS, no DPMI host under it) refuses 0301h and 0302h (Loop A, 2026-12-25: carry, AX as
+ * it was): the driver is called then from a thunk in DOS memory (CALL FAR to the entry, IRET) that DPMI 0300h runs as a
+ * real-mode interrupt's handler, through a vector nobody uses (0000:0000 in the IVT, from FFh down to F0h) pointed at
+ * it for the call alone. 0, or -1 (no such vector, no DOS memory, or 0300h refused). */
+static struct { uint8_t *code; uint16_t seg; uint8_t vec; } thunk;
+static int thunk_call(sys_rmregs *rm)
+{
+    volatile uint32_t *iv;
+    int r, v;
+    if (!thunk.code) {
+        for (v = 0xFF; v >= 0xF0 && *(volatile uint32_t *)sys_real_ptr(0, (uint16_t)(v * 4)); v--)
+            ;
+        if (v < 0xF0 || (thunk.code = (uint8_t *)sys_dos_alloc(16, &thunk.seg)) == NULL)
+            return -1;
+        thunk.vec = (uint8_t)v;
+        thunk.code[0] = 0x2E, thunk.code[1] = 0xFF, thunk.code[2] = 0x1E;     /* call far [cs:0006] */
+        thunk.code[3] = 0x06, thunk.code[4] = 0x00;
+        thunk.code[5] = 0xCF;                                                   /* iret */
+        thunk.code[6] = (uint8_t)xms.off, thunk.code[7] = (uint8_t)(xms.off >> 8);
+        thunk.code[8] = (uint8_t)xms.seg, thunk.code[9] = (uint8_t)(xms.seg >> 8);
+    }
+    iv = (volatile uint32_t *)sys_real_ptr(0, (uint16_t)(thunk.vec * 4u));
+    if (*iv)
+        return -1;                      /* (taken since: not ours to borrow) */
+    *iv = (uint32_t)thunk.seg << 16;
+    r = sys_rm_int(thunk.vec, rm);
+    *iv = 0;
+    return r;
+}
+
+/* The driver's function rm->eax's AH: 0, or -1 (AX not 1: BL the driver's error; FFh when neither way could call it) */
+static int xms_call(sys_rmregs *rm)
+{
+    static int way;                     /* 1 DPMI 0301h, 2 the thunk (0301h refused once), 0 not known */
+    int r = -1;
+    rm->cs = xms.seg, rm->ip = xms.off;
+    rm->ss = rm->sp = 0, rm->flags = 0;
+    if (way != 2 && (r = rm_far(rm)) == 0)
+        way = 1;
+    else if (way != 1 && (r = thunk_call(rm)) == 0)
+        way = 2;
+    if (r != 0) {
+        rm->eax = 0, rm->ebx = 0xFFu;
+        return -1;
+    }
+    return (rm->eax & 0xFFFFu) == 1u ? 0 : -1;
+}
+
+static int xms_find(void)
+{
+    sys_rmregs rm;
+    if (!xms.found) {
+        xms.found = -1;
+        memset(&rm, 0, sizeof rm);
+        rm.eax = 0x4300;
+        if (sys_rm_int(0x2F, &rm) == 0 && (rm.eax & 0xFFu) == 0x80u) {
+            memset(&rm, 0, sizeof rm);
+            rm.eax = 0x4310;
+            if (sys_rm_int(0x2F, &rm) == 0)
+                xms.seg = rm.es, xms.off = (uint16_t)rm.ebx, xms.found = 1;
+        }
+    }
+    return xms.found;
+}
+
+static void xms_fn(sys_rmregs *rm, unsigned fn, uint16_t dx)
+{
+    memset(rm, 0, sizeof *rm);
+    rm->eax = (uint32_t)fn << 8;
+    rm->edx = dx;
+}
+
+/* (handle's lock and block given back: 0Dh, 0Ah) */
+static void xms_drop(uint16_t handle, int locked)
+{
+    sys_rmregs rm;
+    if (locked) {
+        xms_fn(&rm, 0x0D, handle);
+        (void)xms_call(&rm);
+    }
+    xms_fn(&rm, 0x0A, handle);
+    (void)xms_call(&rm);
+}
+
+void sys_xms_free(void)
+{
+    if (!xms.p)
+        return;
+    sys_unmap_phys(xms.p, xms.bytes);
+    xms_drop(xms.handle, 1);
+    xms.p = NULL;
+    xms.stop = NULL;
+}
+
+void sys_xms_exit(void)
+{
+    void (*stop)(void) = xms.stop;
+    if (!xms.p)
+        return;
+    xms.stop = NULL;                    /* (once: a fault in stop itself comes here again) */
+    if (stop)
+        stop();
+    sys_xms_free();
+}
+
+void *sys_xms_alloc(uint32_t bytes, uint32_t *phys, void (*stop)(void))
+{
+    union REGS r;
+    sys_rmregs rm;
+    const uint32_t kb = (bytes + 1023u) >> 10;
+    uint16_t handle;
+    uint32_t ph;
+    if (xms.p) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_HELD, 0);
+        return NULL;
+    }
+    if (xms_find() < 0 || !kb || kb > 0xFFFFu) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_NONE, 0);
+        return NULL;
+    }
+    xms_fn(&rm, 0x09, (uint16_t)kb);
+    if (xms_call(&rm) != 0) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_ALLOC, rm.ebx & 0xFFu);
+        return NULL;
+    }
+    handle = (uint16_t)rm.edx;
+    xms_fn(&rm, 0x0C, handle);
+    if (xms_call(&rm) != 0) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_LOCK, rm.ebx & 0xFFu);
+        xms_drop(handle, 0);
+        return NULL;
+    }
+    ph = (rm.edx & 0xFFFFu) << 16 | (rm.ebx & 0xFFFFu);
+    memset(&r, 0, sizeof r);
+    r.w.ax = 0x0800;                    /* (sys_map_phys's call, here for its error code) */
+    r.w.bx = (uint16_t)(ph >> 16);
+    r.w.cx = (uint16_t)(ph & 0xFFFF);
+    r.w.si = (uint16_t)((kb << 10) >> 16);
+    r.w.di = (uint16_t)((kb << 10) & 0xFFFF);
+    int386(0x31, &r, &r);
+    if (r.x.cflag) {
+        sys_xms_err = SYS_XMS_ERR(SYS_XMS_MAP, r.w.ax);
+        xms_drop(handle, 1);
+        return NULL;
+    }
+    xms.handle = handle;
+    xms.p = (volatile void *)(((uint32_t)r.w.bx << 16) | r.w.cx);
+    xms.bytes = kb << 10;
+    xms.stop = stop;
+    sys_xms_err = 0;
+    *phys = ph;
+    return (void *)xms.p;
+}
+
+int sys_dma_mem_env(void) { return -1; }        /* (Glide's dma_mem setting: warp_dma_mem) */
+
 /* (The clock, sys_time_us and sys_delay_us: at the end, after the CPU's and GLOS's calls it uses.) */
 
 /* DPMI 0501h block allocator: simple bump arena with a free list is
@@ -168,6 +355,7 @@ static void fault_dispatch(void)
         return;
     hk_busy = 1;
     fault_fn(hk_exc, hk_err, hk_eip);
+    sys_xms_exit();                     /* (an XMS block the WARP's rings held: given back after the stop, sys.h) */
     hk_busy = 0;
 }
 
@@ -180,6 +368,7 @@ static void exit_dispatch(void)
         exit_fn();
     sys_wc_release();                   /* (the MTRR range the runtime set, as it was before the game) */
     vds_exit();                         /* (the WARP's VDS locks, its DMA halted first: mga/vds.h) */
+    sys_xms_exit();                     /* (an XMS block for its rings likewise: sys.h) */
     hk_busy = 0;
 }
 
