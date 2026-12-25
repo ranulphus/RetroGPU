@@ -277,6 +277,29 @@ hal/include/mga/sys.h, a hook of each port):
   rings); `WARPTRI
   mem=auto|dos|xms` with its `HX-STAT warptri rings` line.
 
+Loop A, 2026-12-25 (the g400, bf6; plain DOS with `--boot-cfg himemx` and `DOSHOG.COM 640 X=1024` before each test,
+or GLOS natively):
+
+| Run | Rings | Result |
+|---|---|---|
+| Glide conformance, 27 tests, DOS memory | `ring=1/128K mem=dos` | 27 PASS |
+| ... `dma_mem=xms` | `ring=5/128K mem=xms xms=0` | 27 PASS; all 50 frames byte for byte the DOS run's; every test's kicks the same but t23's (a timed benchmark: 9,976 and 9,960) |
+| DOS-GL conformance t01-t20, DOS memory / `DGL_DMA_MEM=xms` (CWSDPMI) | `ring=1/256K wc=-2` / `ring=5/256K wc=-2`, 31 kicks each | 20 PASS / 20 PASS; all 21 frames byte for byte the same; every test's kicks the same |
+| GTA replay (295 frames), DOS memory / `dma_mem=xms` | `ring=1/128K`, `ring=5/128K mem=xms`, 993 kicks each | both PASS, the four frames byte for byte the same |
+| Glide t04 `--dosleft=16`, no switch | `ring=5/128K mem=xms xms=0`, kicks 1 | PASS: the fallback by itself |
+| Glide t10 `--dosleft=16`, no switch, the OVLs for DOS-Ports (7fa2800, plain and prof) | `ring=5/128K mem=xms xms=0`, kicks 29 | PASS, both |
+| Glide t04 under `DOSHOG.COM KB`: 160, 120 / 90, 80, 77, 75 / 71, 63, 51 KB left | `ring=1/64K` / `ring=1/32K` / - | PASS / PASS / DOS/4GW didn't start |
+| Glide t04 `dma_mem=xms`, DOS/4GW with all of XMS (no hole) | `ring=0/0K mem=none xms=200a0` | PASS: refused cleanly (A0h) |
+| ... before the thunk, a build that logged DPMI's AX: 0301h, then 0302h | `xms=20301`, `xms=20302` | PASS, no rings: DOS/4GW refused both calls (now `ff` when neither way can call the driver) |
+| WARPTRI (DJGPP, CWSDPMI) `mem=xms` | `rings mode=5 kb=256 mem=xms`, 9 kicks | all five tests PASS |
+| GLOS (~/GLOS's build of 2026-12-19, natively, the agent over SSH; system VM): DOS-GL T04 / `DGL_DMA_MEM=xms` | `ring=3/256K wc=1 agp=1x` / `ring=5/256K wc=-2` | PASS / PASS |
+| ... Glide t04 pinned to the system VM / `dma_mem=xms` | `ring=3/128K mem=dos wc=1/0` / `ring=5/128K mem=xms xms=0 wc=-2/3` | PASS / PASS |
+| ... Glide t04 `dma_mem=xms` in a machine | `ring=0/0K mem=none xms=48021` | PASS: 0800h refused (8021h), no rings, as before |
+
+With the switch off nothing changes: REGCRC=1 builds of 2fc2d97 and 7fa2800, the Glide conformance on the g200, g400
+and g450 (default boot, no XMS driver), every MGL-REGCRC line (each register write and WARP vertex) and every frame
+the same (`glide/tools/conform/regcrc.py compare`: 26 tests a card, t23 not compared). Host tier PASS (7fa2800).
+
 ## On silicon (bench-g400, `WARPTRI`, 2026-10-26 and 27)
 
 - **Microcode:** WARP0's instruction memory reads back exactly.
