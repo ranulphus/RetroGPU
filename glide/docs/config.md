@@ -123,6 +123,14 @@ keeps there.
   in 86Box a page set with the window open stays through clears, LFB writes and swaps (4F07h), scaled sizes too, and
   the four BIOSes' 4F02h already leave it 0. Something outside Glide can still move it (the BIOS's own text output
   through the window, a 4F05h); the next `grSstWinOpen` sets it again.
+- With either `vga_keep`, `grSstWinOpen` puts the VGA's index registers (the sequencer's 3C4h, the graphics
+  controller's 3CEh, the CRTC's 3D4h) back as the game left them once its mode set is done, as a Voodoo never
+  touches the VGA: a game that set an index once and writes only the data port after (Mode X's map mask: 3C4h = 2,
+  then 3C5h at each plane's write) writes the register it means. The G400's 4F02h leaves the sequencer's index at 1,
+  the clocking mode, and Car & Driver's next 3C5h write (0Fh, all four planes) set its dot clock divide (bit 3):
+  every line twice as long, the refresh 59.7 Hz -> 29.8, grBufferSwap(1) at half the refresh, on bench A's G400 and
+  86Box's alike. The swaps' 4F07h moves only the CRTC's index. `REFRESH.EXE` (glide/tests/vsync; `make refresh` runs
+  its `--quick` steps on the four emulated cards) plays that order and checks the index, the retraces and the swaps.
 - A size that no longer fits is refused: `grSstWinOpen` fails, the log saying how far the buffers reach and that
   the size fits with `vga_keep=0`. With two buffers and a depth buffer that is only 640x350 on a 4 MB card; with three, also 320x240,
   400x256, 512x256 and 640x480 there. On 8 MB everything that fits at `vga_keep=0` fits.

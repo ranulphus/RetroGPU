@@ -59,6 +59,30 @@ static void vga_page_set(uint8_t page)
     MGA_WR8(MGAREG_CRTCEXT_DATA, page);
 }
 
+/* The VGA's index registers (the sequencer's, the graphics controller's, the CRTC's), read before the window's mode
+ * set and put back at the end of its open. A game on a Voodoo has the VGA to itself, and one that sets an index once
+ * and then writes only the data port (Mode X's map mask: 3C4h = 2, then 3C5h at each plane's write) finds it where it
+ * left it. The BIOS's 4F02h leaves its own: on the G400 the sequencer's at 1, the clocking mode, and DOS-Ports' Car &
+ * Driver's next 3C5h write, 0Fh for all four planes, set SEQ1's dot clock divide (bit 3): every line twice as long,
+ * the refresh 59.7 Hz -> 29.8 and grBufferSwap(1) with it, on bench A's G400 and 86Box's alike (2026-12-25; REFRESH,
+ * glide/tests/vsync/refresh.c). The swaps' 4F07h is left alone: it moves the CRTC's index alone (to the start
+ * address, which a game's own flip writes with its index), not the sequencer's or the graphics controller's. */
+static const uint16_t vga_index_reg[3] = { MGAREG_SEQ_INDEX, MGAREG_GCTL_INDEX, MGAREG_CRTC_INDEX };
+
+static void vga_index_save(uint8_t *idx)
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        idx[i] = MGA_RD8(vga_index_reg[i]);
+}
+
+static void vga_index_restore(const uint8_t *idx)
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        MGA_WR8(vga_index_reg[i], idx[i]);
+}
+
 static unsigned vga_page(void)
 {
     MGA_WR8(MGAREG_CRTCEXT_INDEX, CRTCEXT4);
@@ -82,6 +106,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     int pitch = 0, want, i, direct, bpp_bytes;
     unsigned flags;
     uint32_t off, bytes, zbytes32, base = mg_config.vga_keep ? VGA_KEEP_BYTES : 0;
+    uint8_t vga_index[3];
     mg.bpp = mg_config.bpp == 32 ? 32 : 16;
     /* How the game's size is shown (hal.h, vbe_plan_mode): natively,
      * zoomed, scaled by the engine into a BIOS mode, or top-left. */
@@ -121,6 +146,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     /* Display pitch 1024 while the mode fits it (the Voodoo's 2048-byte LFB
      * stride), else the width rounded up to 32 pixels. */
     want = mg.mode.width <= 1024 ? 1024 : (mg.mode.width + 31) & ~31;
+    vga_index_save(vga_index);
     if ((base ? vbe_set_mode_keep(&mg.mode, want, &pitch) : vbe_set_mode(&mg.mode, want, &pitch)) < 0 ||
         pitch < mg.mode.width || (pitch & 31)) {
         mg_log(MG_LOG_ERROR, "VBE mode %03x failed (pitch %d)", mg.mode.mode, pitch);
@@ -218,6 +244,7 @@ static FxBool win_open(int w, int h, GrColorFormat_t color_format, GrOriginLocat
     else
         vbe_set_display_start(mg.buf_off[mg.front], mg.pitch_px * bpp_bytes, mg.bpp);
     mg_gamma_apply();
+    vga_index_restore(vga_index);
     mg.fogcol_valid = 0;
     mg_hooks_install();
     if (base)
