@@ -549,6 +549,41 @@ it lasts for the rest of the program.
         tag, and the vertices sent just before SECADDRESS.
       - A test for a stopped engine quicker than 1 s, which would cut each failure's cost to tens of ms whatever
         the cause.
+  - **The two arms (bench A, 2026-12-29, the owner's OK).** The same DUKEDGL, 9 jobs of 3 demos in each arm,
+    the arms taking turns job by job.
+    - **The results:**
+
+      | Arm | Rings, pipes | Failures | Clean demos against the default (today's 22 clean) |
+      |---|---|---|---|
+      | Default (12-24, and today above) | `ring=3` AGP 1x, pipes from memory | 5 of 27, 5 of 27 | 81.36 / 88.51 / 91.35 fps |
+      | `DGL_AGP=0` | `ring=1` cached by PCI, `agp=0x` | 2 of 27 | +1.30% time (80.22 / 87.46 / 90.16 fps) |
+      | `DGL_WARPCACHE=0` | `ring=3`, loaded pipes (`resets=` one a switch, `uc_switches=0`) | 0 of 27 | +10.8% time (75.04 / 80.15 / 80.42 fps) |
+
+    - **Switches in the stream are what it needs.** At the default's rate (10 in 54 demos) 5 were expected in
+      each arm. With no switch in the stream (each switch drains the stream, idles the engine and loads the
+      pipe after a soft reset) none came; that by chance alone is about 1 in 150. With the rings by PCI two
+      came, so the 440BX's AGP is not the cause (fewer, but within chance: about 1 in 8).
+    - **Both of the AGP-off failures had the idle picture:**
+      ```
+      P2/2 site=2 status=000d0004 pa=1a90 kick_end=22c4 sa=8bf0 secend=8c70 wiaddrnb=00053620/00053620 uc_end=19e8 uc_kicks=5
+      P4/1 site=2 status=000d0004 pa=1e34 kick_end=1f68 sa=5670 secend=5670 wiaddrnb=00053620/00053620 uc_end=1d80 uc_kicks=3
+      ```
+      Both WARPs sit at pipe 7 +20h (the copy at 51A00h with these rings) with the engine busy. The list stopped
+      A8h and B4h past the last switch's end, as in today's default 5/2 (B4h): the sizes and the second pass's
+      state after a switch, then the first vertex run. Its triangles were set up, and the engine hung on them.
+    - **So:** about once in 45,000 switches into pipe 7 in the stream (90,000 switches of either kind), the
+      engine hangs on the first triangles after the switch. Those switches are from pipe 15, so each carries the DRM's "flush the WARP pipe"
+      sequence: the one-pixel texture trap, DWGSYNC, TEXCTL2 single, dual, single. The mid-batch picture (one
+      WARP at +350h) came with AGP only, three times; it may be the same hang seen later.
+    - **What it is not:**
+      - Neither switch is a remedy. The default's failures cost about 0.5% of Duke's time on average (10 x ~1 s in
+        54 demos of ~38 s), the AGP-off arm 1.3% on every demo and the cache-off arm 10.8%.
+    - **Candidates (hot code, an A/B each):**
+      - Wait for the engine before a switch from pipe 15 to pipe 7 only, keeping the pipes in memory: no reset,
+        no load, half the switches.
+      - Compare the flush sequence with the DRM's own source. Its DWGCTL for the trap is recalled as having
+        `clipdis`, which `uc_switch`'s lacks: unverified here.
+      - The quicker test for a stopped engine.
 
 ## In 86Box (local patch 0122)
 
