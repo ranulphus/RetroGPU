@@ -6,7 +6,8 @@
  * (hal/src/rg/3dlabs.c, included: its table renamed, the test's own holding the probe, so only the probe's path needs
  * the layer), on a model of the card's ChipConfig, a fake GLOS (present or not; its INT 10h turning the VGA on, or
  * not) and fake other devices (a window device among them):
- * - plain DOS: the refusal as it was, no INT 10h, no later device probed (the VBE device's INT 10h would hang);
+ * - plain DOS: the refusal (whole, in rg_error's 160 bytes), no INT 10h, no later device probed (the VBE device's INT
+ *   10h would hang);
  * - GLOS, the screen wanted (DGL_FULLSCREEN=1; or no window device; DGL_DEVICE=3dlabs too): one INT 10h 0003h before
  *   the card is probed again, a line saying so, then the card chosen and its modes listed;
  * - GLOS, the VGA on already: no INT 10h;
@@ -190,9 +191,11 @@ static void start(int glos_on, int switches, int vga_on, const char *fullscreen,
     unsetenv("DGL_DEVICE");
 }
 
-#define OLD_REASON "its VGA (bit 1) is off, as a program killed in one of its modes leaves it"
-#define GLOS_REASON "the Permedia 2's VGA is still off after INT 10h 0003h (ChipConfig 00000004): GLOS didn't switch " \
-                    "the session to full screen (its text mode). Nothing is opened"
+/* (both whole in rg_error's 160 bytes, the instruction at their ends: 141 and 142 characters) */
+#define OLD_REASON "the Permedia 2's VGA is off (ChipConfig 00000004), as a killed program leaves it: no BIOS call made " \
+                   "(it would hang); switch the PC off and on"
+#define GLOS_REASON "the Permedia 2's VGA is still off after INT 10h 0003h (ChipConfig 00000004): GLOS didn't switch to " \
+                    "full screen (its text mode); nothing opened"
 #define ASKED "DGL-PM2 VGA off under GLOS: asked GLOS for full screen (INT 10h 0003h)"
 
 static void test_plain_dos(void)
@@ -207,12 +210,12 @@ static void test_plain_dos(void)
     CHECK(later_probes == 0);
     CHECK(dgl_glos_screen() == NULL);           /* dglInit's choice after it: the same */
     CHECK(int10s == 0 && later_probes == 0);
-    CHECK(strstr(rg_error(), OLD_REASON) != NULL);
+    CHECK(strcmp(rg_error(), OLD_REASON) == 0);
     CHECK(strstr(logged, "INT 10h") == NULL);
     start(0, 1, 0, NULL, 0);
     CHECK(dgl_glos_screen() == NULL);           /* (dglInit first) */
     CHECK(int10s == 0 && later_probes == 0);
-    CHECK(strstr(rg_error(), OLD_REASON) != NULL);
+    CHECK(strcmp(rg_error(), OLD_REASON) == 0);
 }
 
 static void test_glos_switches(void)
@@ -259,7 +262,7 @@ static void test_glos_does_not_switch(void)
     CHECK(dglEnumModes(m, 8) == 0);
     CHECK(int10s == 1);
     CHECK(strcmp(ev, "map unmap int10:0003 map unmap") == 0);
-    CHECK(strcmp(err, GLOS_REASON) == 0);       /* (whole: 157 characters, rg_error's 160) */
+    CHECK(strcmp(err, GLOS_REASON) == 0);
     CHECK(strstr(logged, ASKED "\n") != NULL);
     CHECK(strstr(logged, "DGL-ERR pm2: " GLOS_REASON "\n") != NULL);
     CHECK(later_probes == 0);

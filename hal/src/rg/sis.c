@@ -333,16 +333,24 @@ static int open_screen(const rg_open *o, rg_opened *out)
     if (sis_found_stuck == 2)               /* (an earlier program's leaving, brought back: recover.c) */
         RG_WARN("DGL-SIS6326 the 2D engine was stuck before this program used it (82AA %04x, 8284 %08lx): it came "
                 "back by %s", (unsigned)sis_stuck_state.cmd, (unsigned long)sis_stuck_state.dst, sis_recovered_by);
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-contains-nul"
+#endif
     if (sis_dead) {
         if (sis_found_stuck == 1)
-            rg_set_error("the SiS 6326's 2D engine was already stuck before this program used it (82AA %04x, 8284 "
-                         "%08lx): an earlier program left it so, and none of the layer's recovery steps brought it "
-                         "back; SISRESET.EXE may, else the PC needs a power cycle", (unsigned)sis_stuck_state.cmd,
-                         (unsigned long)sis_stuck_state.dst);
+            rg_set_error("the SiS 6326's 2D engine was stuck before this program (82AA %04x, 8284 %08lx); no recovery "
+                         "step worked: SISRESET.EXE, else a power cycle" MGA_NUL10 MGA_NUL10 MGA_NUL10 MGA_NUL10
+                         MGA_NUL10 MGA_NUL10 MGA_NUL10 MGA_NUL10 MGA_NUL10 "\0\0\0\0\0",
+                         (unsigned)sis_stuck_state.cmd, (unsigned long)sis_stuck_state.dst);
+                                            /* (140 characters: rg_error's 160; padded to the size it had, mga/types.h) */
         else
             dead_error();
         return -1;
     }
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (st.pitch_bytes != cur_mode.pitch_bytes && sis_set_pitch(st.pitch_bytes) != 0) {
         rg_set_error("the pitch of %d bytes was refused", st.pitch_bytes);
         return -1;

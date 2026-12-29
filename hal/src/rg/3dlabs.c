@@ -92,22 +92,31 @@ static int probe(void)
         rg_set_error("no Permedia 2 found");
         return -1;
     }
+    /* (the two reasons below within rg_error's 160 bytes, 149 and 141 characters at most, each literal padded to the
+       size it had: mga/types.h's MGA_NUL10) */
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-contains-nul"
+#endif
     if (pm2_map() != 0) {
-        rg_set_error("cannot map the Permedia 2 at %02x:%02x.0 (region 0 %08lx, frame buffer %08lx, PCI command %04x): "
-                     "%s", pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys, (unsigned long)pm2.fb_phys, pm2.pci_command,
-                     pm2_map_why());
+        rg_set_error("cannot map the Permedia 2 at %02x:%02x.0 (regs %08lx, FB %08lx, cmd %04x): %s" MGA_NUL10 MGA_NUL10
+                     "\0\0", pm2.bus, pm2.dev, (unsigned long)pm2.r0_phys, (unsigned long)pm2.fb_phys,
+                     pm2.pci_command, pm2_map_why());
         RG_ERR("DGL-PM2 %s", rg_error());
         return -1;
     }
     if (!pm2_vga_on()) {                    /* (left in a mode by a killed program: no BIOS call can reach it) */
-        rg_set_error("the Permedia 2's ChipConfig is %08lx: its VGA (bit 1) is off, as a program killed in one of "
-                     "its modes leaves it. Nothing is opened and no BIOS call is made (it would hang): switch the PC "
-                     "off and on", (unsigned long)pm2_chip_config());
+        rg_set_error("the Permedia 2's VGA is off (ChipConfig %08lx), as a killed program leaves it: no BIOS call "
+                     "made (it would hang); switch the PC off and on" MGA_NUL10 MGA_NUL10 MGA_NUL10 MGA_NUL10 MGA_NUL10
+                     "\0\0\0\0\0\0\0\0\0", (unsigned long)pm2_chip_config());
         RG_ERR("DGL-ERR pm2: %s", rg_error());
         pm2_unmap();
         found = RG_PROBE_STOP;
         return RG_PROBE_STOP;
     }
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (!pm2_ports_real(&was, &seen)) {     /* (a virtual VGA: GLOS's NDOS machine for an unmarked program) */
         rg_set_error("Permedia 2 registers not reachable: the VGA's ports are virtual (port 3C8h's write didn't "
                      "reach the RAMDAC: %02x read %02x)", was ^ 0xA5u, seen);
@@ -157,8 +166,8 @@ RG_COLD_ONCE int rg_pm2_glos_screen(void)
         pm2_unmap();
         if (!(cc & PM2_CC_VGA_ENABLE)) {
             rg_set_error(MGA_COLD_STR("the Permedia 2's VGA is still off after INT 10h 0003h (ChipConfig %08lx): "
-                                      "GLOS didn't switch the session to full screen (its text mode). Nothing is "
-                                      "opened"), (unsigned long)cc);   /* (157 characters: rg_error's 160) */
+                                      "GLOS didn't switch to full screen (its text mode); nothing opened"),
+                         (unsigned long)cc);            /* (142 characters: rg_error's 160) */
             RG_ERR(MGA_COLD_STR("DGL-ERR pm2: %s"), rg_error());
             return -1;
         }

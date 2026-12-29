@@ -68,6 +68,12 @@
 #  define MGA_COLD_BSS
 #endif
 
+/* Ten NULs, for a literal shortened in a function's file outside the cold code: padded to its old size, as DJGPP keeps
+ * literals in .text among the code, and a shorter one would move every function after it (rg_error's reasons made to
+ * fit its 160 bytes, 2026-12-29). A format string so padded is checked up to its first NUL: -Wformat-contains-nul off
+ * around it. */
+#define MGA_NUL10 "\0\0\0\0\0\0\0\0\0\0"
+
 #define MGA_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define MGA_UNUSED(x) ((void)(x))
 

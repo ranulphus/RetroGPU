@@ -84,8 +84,8 @@ const char *pm2_map_why(void)
 {
     switch (pm2_map_fail) {
     case PM2_MAP_DECODING: return "memory decoding off or no BARs (as the BIOS left the card)";
-    case PM2_MAP_REGS: return "region 0's map refused (DPMI 0800h; in a GLOS machine: GLOS doesn't know this card as "
-                              "the PC's display)";
+    case PM2_MAP_REGS: return "DPMI 0800h refused region 0 (GLOS machines map only GLOS's display card)" MGA_NUL10
+                              MGA_NUL10 MGA_NUL10 "\0";      /* (rg/3dlabs.c's probe: rg_error's 160; mga/types.h) */
     case PM2_MAP_RESET: return "a software reset under way";
     case PM2_MAP_NO_CHIP: return "region 0 reads all ones";
     case PM2_MAP_FB: return "the frame buffer's map refused (DPMI 0800h)";

@@ -635,8 +635,9 @@ int sis_set_mode(const sis_mode *m)
                 sis_found_stuck = 2;
             else {
                 sis_dead = 1;
-                sis_dead_why = "already stuck when this program set its mode (an earlier program left it so): "
-                               "SISRESET, or a power cycle";
+                sis_dead_why = "left stuck by an earlier program: SISRESET or a power cycle" MGA_NUL10 MGA_NUL10
+                               MGA_NUL10 MGA_NUL10 "\0\0\0\0\0";   /* (rg/sis.c's dead_error: 142 characters
+                                                with it, rg_error's 160; padded to the size it had, mga/types.h) */
                 sis_dead_status = sis_stuck_state.cmd, sis_dead_dst = sis_stuck_state.dst;
                 sis_dead_tstatus = sis_stuck_state.tstatus, sis_dead_polls = 0, sis_dead_us = 0;
             }
