@@ -698,6 +698,36 @@ it lasts for the rest of the program.
     `warp_select`'s inside (`codesame.py`); in libGL only warp.o's, emit.o's and backend.o's sections changed (emit.o
     and the two waits by their calls alone, backend.o in its cold code), `make -C gl check-layout` PASS (`.ro*`
     headroom 60,436, `.bss.*` 3,976).
+  - **Bench A (2026-12-29, the owner's OK; GLOS 97899bfb, DOS-GL's rings `ring=3/256K` by AGP 1x):**
+    - **S1, the drain.** The WARPDIAG build of this branch (kit RD), 9 jobs of 3 Atomic timedemos without and 9 with
+      `DGL_WARPDRAIN=1`, taking turns.
+      - Without: 3 of 27 demos stalled (job 3 demo 3, jobs 4 and 8 demo 2). Each was a flush's wait (site 2) with the
+        engine busy (`004d0004`, `000d0004`), each was ended by the new test at `wait_ms=100`, and each cost its demo
+        133-136 ms against the arm's clean median.
+      - Jobs 4 and 8 stopped at the same place (kick 20,768, switch 13,469, fence tag 1DE84h): the list short of the
+        last switch (to pipe 7), both WARPs at pipe 15 +20h (65C20h). So the engine hangs on pipe 15's triangles too,
+        not only on pipe 7's first after a switch.
+      - With the drain: 0 of 27, but its clean demos 4.9 / 7.4 / 9.5% slower (77.10 / 81.87 / 82.57 fps against
+        81.05 / 88.37 / 91.23), with 59-74% more kicks.
+      - By chance alone, at the pooled rate without it (22 stalls in 216 demos across this page's rounds with
+        switches in the stream), 0 in 27 comes about 1 time in 18: suggestive beside `DGL_WARPCACHE=0`'s 0 of 27, not
+        proof. At 5-10% of Duke's time, against about 0.04% for the stalls now, it is no remedy: off by default, kept
+        as the experiment.
+    - **S2, the speed.** Normal builds: M (main 0c5cf88), P (4e61359), R (this branch), taking turns, 3 rounds of
+      each benchmark (fps means; Duke's clean demos alone):
+
+      | Benchmark | M | P | R |
+      |---|---|---|---|
+      | GLQuake demo1 | 57.55 | 57.59 (+0.08%) | 57.58 (+0.06%) |
+      | FW1 | 67.12 | 67.17 (+0.07%) | 67.18 (+0.08%) |
+      | Duke demo 1 | 81.49 | 81.52 (+0.04%) | 81.44 (-0.06%) |
+      | Duke demo 2 | 88.27 | 88.40 (+0.15%) | 88.55 (+0.32%) |
+      | Duke demo 3 | 91.27 | 91.53 (+0.28%) | 91.32 (+0.05%) |
+
+      No benchmark more than 1% below M: a pass. M's nine Duke demos had one stall, which cost it 1,050 ms (the 1 s
+      limit); P's and R's none.
+    - **S3, a stall's cost.** About 0.135 s under the 100 ms test (S1's three), against 1.05 s on main (S2's) and
+      0.97-1.1 s in the earlier rounds: at about 3 stalls in 27 demos, some 0.04% of Duke's time instead of 0.3-0.5%.
 
 ## In 86Box (local patch 0122)
 
