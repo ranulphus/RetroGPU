@@ -330,6 +330,16 @@ the same (`glide/tools/conform/regcrc.py compare`: 26 tests a card, t23 not comp
   - **Not affected:** restarting without a load (the same pipe) always works.
   - **Fix:** `warp_select` takes a soft reset before each load (`engine_reset`; `engine_resets` moves, so callers
     write their drawing state again).
+    - **In the logs (2026-12-29):** this reset is no recovery, and every program that draws a WARP triangle takes
+      one: its first start is a load. It goes by `engine_reset_planned`, which counts it in `engine_resets_planned`
+      as well. Glide's `MGL-WINCLOSE` prints `engine_resets=` less them (the recoveries alone: 0 in a run that went
+      right) and the planned ones as `load_resets=` (one for each window that drew triangles, one more after each
+      recovery, since the WARPs then start again the loaded way). Before, every Glide run with triangles showed
+      `engine_resets=1`.
+    - **DOS-GL's `DGL-WARP` line** still counts them in `resets=` (its close is hot code: `gl/docs/layout.md`).
+      There `resets=1` is the program's first load, with the pipes from memory after it (`wmisc=03`). Each failure
+      or timed-out wait adds two resets: its own, and the next start's load. So a healthy run has
+      `resets = 1 + 2 x (failures + timeouts)`, and anything more is a reset nobody counted.
   - **Evidence:** WARPTRI `starts=30 reload` (pipes 0 and 7 alternately) then started 30 of 30 by DMA and 20 of 20
     by PIO, and every start drew its triangle. Without the reset, every third start failed (`noreset`).
   - **Why it matters:** the two pipes DOS-GL uses (TGZSAF and T2GZSAF, 1,000 and 1,256 bytes) don't fit in the 2 KB

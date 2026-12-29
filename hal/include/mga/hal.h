@@ -179,6 +179,14 @@ int      engine_idle(void);                    /* 1 when the FIFO is empty and t
  * register goes back to its reset value. The HAL writes back what it owns
  * (the target, the clip and the MACCESS flags); callers write the rest. */
 void     engine_reset(void);
+/* The same, taken on purpose rather than to recover (warp.c: before each load
+ * of the WARPs' instruction memories, a program's first WARP start among
+ * them): engine_resets moves as for any reset (callers that keep register
+ * state see it), and engine_resets_planned with it, so a log line can count a
+ * recovery (a timed-out wait, a WARP failure, a fault) as engine_resets less
+ * engine_resets_planned. */
+void     engine_reset_planned(void);
+extern uint32_t engine_resets_planned;
 /* What OPMODE holds, for the modules that write it (engine.c's ILOAD,
  * warp.c's vertices); MGA_OPMODE_UNKNOWN after a reset or a change of hands. */
 #define MGA_OPMODE_UNKNOWN 0xFFFFFFFFu

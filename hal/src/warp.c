@@ -1018,9 +1018,10 @@ int warp_select(int pipe)
         /* On a real G400 the third load of the instruction memories after a
          * soft reset leaves the WARPs dead (the start reads no busy bits), at
          * every pipe: so a soft reset before each load (docs/g400-warp.md).
-         * It clears the drawing registers: callers see engine_resets move. */
+         * It clears the drawing registers: callers see engine_resets move
+         * (and engine_resets_planned: no recovery, the log lines tell). */
         if (warp_reset_before_load) {
-            engine_reset();
+            engine_reset_planned();
             dma_mode(0);
         }
         MGA_WR32(MGAREG_WMISC, 0);                  /* no microcode caching: the instruction memories */

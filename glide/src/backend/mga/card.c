@@ -267,11 +267,17 @@ static void win_close(void)
     mg.open = 0;
     sys_unhook_faults();
     sys_unhook_exit();
-    mg_line("MGL-WINCLOSE frames=%u engine_resets=%u timeouts=%u warp_tris=%lu warp_failures=%lu kicks=%lu ring=%d/%luK "
-            "mem=%s xms=%lx wc=%d/%d fence_stuck=%lu", mg.frame, engine_resets, engine_timeouts, (unsigned long)warp_tris,
+    /* engine_resets: the recoveries alone (a timed-out wait, a WARP failure, a fault); load_resets: the soft reset
+     * before each load of the WARPs' instruction memories (engine_reset_planned): one at the first triangle of every
+     * window that draws any, and one after each recovery (the WARPs start again the loaded way), all of them in
+     * engine_resets until 2026-12-29 (every run with triangles showed engine_resets=1) */
+    mg_line("MGL-WINCLOSE frames=%u engine_resets=%lu timeouts=%u warp_tris=%lu warp_failures=%lu kicks=%lu ring=%d/%luK "
+            "mem=%s xms=%lx wc=%d/%d fence_stuck=%lu load_resets=%lu", mg.frame,
+            (unsigned long)(engine_resets - engine_resets_planned), engine_timeouts, (unsigned long)warp_tris,
             (unsigned long)warp_failures, (unsigned long)warp_dma_kicks, warp_ring_mode, (unsigned long)warp_ring_kb,
             warp_ring_mem == WARP_MEM_XMS ? "xms" : warp_ring_mem == WARP_MEM_DOS ? "dos" : "none",
-            (unsigned long)sys_xms_err, warp_wc_status, sys_cache_wc_err, (unsigned long)engine_fence_stuck);
+            (unsigned long)sys_xms_err, warp_wc_status, sys_cache_wc_err, (unsigned long)engine_fence_stuck,
+            (unsigned long)engine_resets_planned);
     warp_release();                 /* (rings in an XMS block given back: the next window's sets them up again) */
     if (engine_timeouts)
         mg_line("MGL-TIMEOUT status=%08lx fifo=%08lx dwgsync=%08lx tag=%08lx primaddress=%08lx primend=%08lx "

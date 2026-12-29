@@ -241,10 +241,14 @@ dglShutdown();
       says when it takes a start.
   - `DGL_WARP=0` sets every triangle up on the CPU on a G200, G400 or G450, which otherwise use the chip's WARP
     setup engine with vertices by bus-master DMA (RetroGPU's `docs/g400-warp.md`, `docs/g200-warp.md`). At exit a
-    `DGL-WARP tris= failures= kicks= ring= resets= timeouts= seqs=` line counts its triangles, failures (each one
-    sends the rest to the CPU) and DMA transfers, says what the rings were (1 cached, PCI; 2 write-combining, PCI; 3
-    write-combining fetched by AGP; and their size), counts the engine's resets and timed-out waits, and the
-    strips and fans sent whole (all / with two textures). `DGL_WARPDMA=0` sends the WARP's vertices by the CPU through
+    `DGL-WARP tris= failures= kicks= ring= resets= timeouts= seqs=` line counts its triangles, failures and DMA
+    transfers. A failure is a start that read no busy bits, which sends the rest to the CPU, or a DMA stream that
+    stopped for a second: then the engine is reset and the WARPs go on. It says what the rings were (1 cached, PCI;
+    2 write-combining, PCI; 3 write-combining fetched by AGP; and their size), and counts the engine's resets and
+    timed-out waits, and the strips and fans sent whole (all / with two textures). `resets=1` is the soft reset
+    before the WARPs' first load, taken on purpose (RetroGPU's `docs/g400-warp.md`, "On silicon": the third load). Each failure
+    or timeout adds two resets, its own and the next start's load, so a healthy run has
+    `resets = 1 + 2 x (failures + timeouts)`. `DGL_WARPDMA=0` sends the WARP's vertices by the CPU through
     the DMA window instead of the DMA command stream. In a GLOS window the CPU sets every triangle up, as with
     `DGL_WARP=0`: work left in the stream's list when GLOS takes the engine back would run after GLOS's own
     drawing, and the WARP fed by the CPU was slower than the CPU's setup on bench-g400 (and stalled DOSBench's

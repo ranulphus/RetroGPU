@@ -350,6 +350,16 @@ void engine_reset(void)
         engine_restore(&s);             /* (engine_init leaves the target at offset 0) */
 }
 
+/* (hal.h) Cold, and called with the same call instruction as engine_reset, so DOS-GL's hot code keeps its size and
+ * place (gl/docs/layout.md); its counter in the cold BSS. */
+uint32_t engine_resets_planned MGA_COLD_BSS;
+
+MGA_COLD void engine_reset_planned(void)
+{
+    engine_resets_planned++;
+    engine_reset();
+}
+
 static void write_origin(uint32_t color_off, int bpp, uint32_t z_off, int zbits)
 {
     uint32_t bpp_bytes = bpp >= 8 ? (uint32_t)bpp / 8 : 2u, zbytes = zbits == 24 ? 4u : (uint32_t)zbits / 8;   /* (no depth known: 16 bits,

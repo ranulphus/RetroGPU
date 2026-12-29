@@ -31,6 +31,7 @@ void mga_host_wr32(uint32_t off, uint32_t v) { (void)off, (void)v; }
 uint8_t mga_host_rd8(uint32_t off) { (void)off; return 0; }
 void mga_host_wr8(uint32_t off, uint8_t v) { (void)off, (void)v; }
 void engine_reset(void) { resets++; }
+void engine_reset_planned(void) { resets++; }
 int engine_sync(uint32_t limit) { (void)limit; return 0; }
 void fifo_reserve(int n) { (void)n; }
 void fifo_reset(void) { }
