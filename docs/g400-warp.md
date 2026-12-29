@@ -240,7 +240,8 @@ hal/include/mga/sys.h, a hook of each port):
   conventional memory holds the rings keeps the rings, the blocks and the times it had:
   1. write-combining rings in conventional memory (GLOS's DRAW CACHE; AGP: above);
   2. write-combining rings in an XMS block, 64 KB more to align them to 64 KB, `sys_cache_wc` on the mapped range,
-     AGP as in 1: only when DOS had no room for 1 (when GLOS refused 1 it would refuse 2 too);
+     AGP as in 1: only when DOS had no room for 1 (when GLOS refused 1 it would refuse 2 too); or write-through rings
+     there, where GLOS 2.45 gives that instead (below, "Write-through");
   3. cached rings in conventional memory, halved down to 32 KB until DOS has them, VDS-locked;
   4. cached rings in an XMS block, halved likewise (only while XMS says it has no room: no driver, or the lock or the
      mapping refused, ends it);
@@ -249,7 +250,9 @@ hal/include/mga/sys.h, a hook of each port):
   rings as before; `WARP_MEM_XMS` leaves out 1 and 3, for tests). Glide: `dma_mem=auto|dos|xms` (glide/docs/config.md);
   DOS-GL: `DGL_DMA_MEM=auto|dos|xms`, read by the DJGPP port (`sys_dma_mem_env`) while `warp_dma_mem` is auto.
 - **What the log says:** `warp_ring_mem` (0 none, 1 conventional memory, 2 XMS) and `warp_ring_mode` 4 more in an XMS
-  block: 5 cached, 6 write-combining by PCI, 7 by AGP. Glide's `MGL-WINCLOSE` has `ring=7/128K mem=xms xms=0`
+  block: 5 cached, 6 write-combining by PCI, 7 by AGP; 8 more again for write-through in place of write-combining (XMS
+  alone: 14 by PCI, 15 by AGP), with `warp_wc_status` 2 (DOS-GL's `wc=2`, Glide's `wc=2/0`). Glide's `MGL-WINCLOSE`
+  has `ring=7/128K mem=xms xms=0`
   (`xms=` the last refusal, `sys_xms_err`: the step (1 no driver, 2 allocate, 3 lock, 4 map, 5 one held already) in
   the high word, XMS's BL or DPMI's AX in the low: `48021` is a GLOS machine's 0800h before GLOS's fix); DOS-GL's
   `DGL-WARP` its `ring=5/256K`, its line unchanged (rg/mga.c's close is hot code: gl/docs/layout.md).
@@ -258,7 +261,21 @@ hal/include/mga/sys.h, a hook of each port):
   and the rings are as before (`xms=48021` in the log). GLOS's DRAW CACHE makes only DOS memory and a card's own pages
   write-combining (kernel/app/api.c's cache_card refuses other memory above 10FFFFh: `GLOS_E_ARGUMENT`, Glide's
   `wc=-2/3`), so an XMS block's rings are cached ones fetched by PCI (`ring=5`) until GLOS takes a program's XMS
-  pages too; then they are write-combining and fetched by AGP (`ring=7`) with no change here.
+  pages too; then they are write-combining and fetched by AGP (`ring=7`) with no change here. (GLOS 2.44, 12-25, took
+  them, by the PAT alone: a CPU without it, bench A's Pentium II, is refused with `GLOS_E_FUNCTION`, `wc=-2/1`.)
+- **Write-through** (2026-12-29, branch xmswt; GLOS 2.45's `GLOS_CACHE_WT`, 4, the owner's choice): where the XMS
+  block's write-combining is refused with `GLOS_E_FUNCTION` (no PAT) and GLOS's minor (`sys_glos_minor`: CORE VERSION,
+  both ports) is 45 or more, `dma_setup` asks for write-through on the same aligned range (PWT alone in the program's
+  page entries). Each write then reaches memory, so the G400's unsnooped AGP fetch reads the ring as written; the
+  rings count as write-combining ones (`ring_wc`: AGP on, the kick's locked drain, AGP again after a `warp_stop`),
+  `warp_wc_status` 2 adds the 8, and the close puts the pages back to write-back (type 6) as it does write-combining
+  ones.
+  Any other answer (an older GLOS's `GLOS_E_ARGUMENT` to type 4, GLOS 2.44, any refusal of write-through) gives the
+  block back and the cached rings follow by PCI as before (`ring=5`, Glide's `wc=-2/` and GLOS's error). Not asked for
+  conventional memory: GLOS's DRAW CACHE there is the fixed MTRRs', write-combining on any CPU with MTRRs (bench A's
+  `ring=3`), and it refuses type 4 there. Writes to write-through memory go out one by one, not gathered as
+  write-combining's are: what it costs or gains against the cached rings by PCI (bench A's G400, Car & Driver, Duke)
+  is for the A/B on bench A once a 2.45 kernel is there. Host test: `test_xmsring`'s `test_xms_wt`.
 - **Layout:** the setup is cold code (`MGA_COLD`, its state `MGA_COLD_BSS`; the ports' XMS code `MGA_COLD_ONCE`, its
   real-mode call DPMI 0301h by inline assembly, as libc's `__dpmi_simulate_real_mode_procedure_retf` would have moved
   the C library's code). `warp_select` had the setup inline; it calls the cold `dma_setup` now and keeps its size with

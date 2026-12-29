@@ -67,8 +67,12 @@ int sys_dma_mem_env(void);
 int sys_cache_wc(uint32_t lin, uint32_t bytes);
 extern int sys_cache_wc_err;    /* why the last call failed: -1 no GLOS, else GLOS's error code */
 /* The same with the type GLOS's DRAW CACHE takes: 1 write-combining (sys_cache_wc's), 0 uncached again (GLOS API
- * 2.11, for a display card's BAR pages as well as DOS memory), 6 write-back. */
+ * 2.11, for a display card's BAR pages as well as DOS memory), 6 write-back; 4 write-through (2.45: a locked XMS
+ * block's pages on a CPU without the PAT, warp.c's rings; an older GLOS refuses it, GLOS_E_ARGUMENT). */
 int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type);
+/* GLOS's API minor (CORE VERSION; 45 for 2.45), -1 without GLOS or for a major other than 2: whether a newer DRAW CACHE
+ * type may be asked for. The DJGPP and Open Watcom ports (cold, run once); -1 in the others. sys_cache_wc_err stays. */
+int sys_glos_minor(void);
 /* GLOS 2.19's question (DRAW CACHE, GLOS_CACHE_QUERY): how the CPU writes whole pages of a card's memory the
  * program mapped: 1 write-combining, 0 uncached, 0x101 some of each; -1 no answer (no GLOS, or one before 2.19). */
 int sys_cache_query(uint32_t lin, uint32_t bytes);

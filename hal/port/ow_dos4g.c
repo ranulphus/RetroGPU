@@ -669,6 +669,19 @@ int sys_cache_type(uint32_t lin, uint32_t bytes, unsigned type)
     return sys_cache_wc_err ? -1 : 0;
 }
 
+/* GLOS's API minor (sys.h; warp.c's write-through rings, GLOS 2.45): CORE VERSION with its structure's first three
+ * words (size, major, minor: GLOS writes back no more than the size); -1 without GLOS, or for a major other than 2. */
+int sys_glos_minor(void)
+{
+    static struct { uint32_t size, major, minor; } v;
+    if (glos_find() < 0)
+        return -1;
+    v.size = sizeof v, v.major = v.minor = 0;
+    if (glos_far(&glos_entry, 0x00020000ul, (uint32_t)&v, 0, 0) != 0 || v.major != 2u)  /* GLOS_CORE_VERSION */
+        return -1;
+    return (int)v.minor;
+}
+
 /* ---- The clock (sys_time_us, sys_delay_us): the CPU's time-stamp counter where it has one, else the PC's timer --------
  *
  * Until 2026-12-16 the BIOS tick alone (0x46C, 54.9 ms steps): a wait's limit under two ticks could end at once or a

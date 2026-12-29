@@ -103,10 +103,13 @@ extern uint32_t warp_kick_bytes;        /* vertex bytes between kicks (6 KB) */
 extern int warp_list_div;               /* the list's share of the rings' block: 1/warp_list_div (8) */
 /* What dma_setup got: 0 no rings, 1 cached (PCI), 2 write-combining (PCI),
  * 3 write-combining by AGP, each 4 more (5, 6, 7) when the rings are in an XMS
- * block (warp_ring_mem); and their size. */
+ * block (warp_ring_mem), and 8 more again (14, 15) for write-through in place of
+ * write-combining (an XMS block's alone: GLOS 2.45 on a CPU without the PAT,
+ * docs/g400-warp.md "Write-through"); and their size. */
 extern int warp_ring_mode;
 extern uint32_t warp_ring_kb;
 extern int warp_wc_status;              /* write-combining rings: 0 not asked, 1 given, -1 no memory (DOS's, then XMS's), -2 refused */
+                                        /* (2: an XMS block's write-through given in their place) */
 /* Where the rings may live (docs/g400-warp.md, "Memory"): WARP_MEM_AUTO (the
  * default) conventional memory, and an XMS block where DOS has no room for them
  * (sys.h's sys_xms_alloc: a game that leaves too little, Car & Driver);

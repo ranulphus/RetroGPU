@@ -259,6 +259,29 @@ MGA_COLD_ONCE int sys_dma_mem_env(void)
     return (*e | 0x20) == 'a' ? 0 : (*e | 0x20) == 'd' ? 1 : (*e | 0x20) == 'x' ? 2 : -1;
 }
 
+/* GLOS's API minor (sys.h; warp.c's write-through rings, GLOS 2.45): CORE VERSION, GLOS_FN(CORE, 0), through the entry
+ * DPMI 0A00h "GLOS" gives (as sys_cache_type's, looked up again here so that function, in .text among the hot code,
+ * stays byte for byte), with its structure's first three words (size, major, minor: GLOS writes back no more than the
+ * size). -1 without GLOS, or for a major other than 2. Cold, run once (gl/docs/layout.md). */
+MGA_COLD_ONCE int sys_glos_minor(void)
+{
+    struct { unsigned long off; unsigned short sel; } __attribute__((packed)) entry;
+    struct { unsigned size, major, minor; } v;
+    unsigned a = 0x00020000u, b = (unsigned)&v, c = 0, d = 0;      /* GLOS_CORE_VERSION */
+    unsigned char failed;
+    __dpmi_paddr p;
+    if (__dpmi_get_vendor_specific_api_entry_point((char *)MGA_COLD_STR("GLOS"), &p) != 0)
+        return -1;
+    entry.off = p.offset32;
+    entry.sel = p.selector;
+    v.size = sizeof v, v.major = v.minor = 0;
+    __asm__ __volatile__("lcall *%[e]\n\tsetc %[f]"
+                         : "+a"(a), "+b"(b), "+c"(c), "+d"(d), [f] "=m"(failed)
+                         : [e] "m"(entry)
+                         : "esi", "edi", "cc", "memory");
+    return failed || v.major != 2u ? -1 : (int)v.minor;
+}
+
 /* ---- The clock: the CPU's time-stamp counter, or DJGPP's uclock() (mga/tscclock.h) ----------------------------
  *
  * uclock() reads a tick (54.9 ms) behind when the PIT has wrapped but IRQ 0

@@ -36,7 +36,9 @@ int warp_use_agp = 1;
 int warp_agp_rate;                  /* 0: the fastest the card and the bridge both have (1x on a 440BX); 1 or 2: at most 1x or 2x */
 int warp_agp_rate_on;               /* the rate AGP last ran at: 1 or 2 (0: never on) */
 int warp_ring_mode;                 /* 0 none, 1 cached rings (PCI), 2 write-combining (PCI), 3 write-combining by AGP; 4 more in XMS */
+                                    /* (8 more for write-through in XMS: 14 by PCI, 15 by AGP) */
 int warp_wc_status;                 /* write-combining rings: 0 not asked, 1 given, -1 no memory for them (DOS's, then XMS's), -2 refused */
+                                    /* (2: an XMS block's write-through given in their place) */
 uint32_t warp_ring_kb;
 int warp_dma_mem MGA_COLD_BSS;      /* where the rings may live: WARP_MEM_AUTO, _DOS or _XMS (mga/warp.h) */
 int warp_ring_mem MGA_COLD_BSS;     /* where they came from: 0 none, WARP_MEM_DOS or WARP_MEM_XMS */
@@ -674,8 +676,8 @@ static MGA_COLD void rings_at(void *p, uint32_t phys, uint32_t bytes)
     vcap = bytes - lcap * 4u;
 }
 
-/* Rings in an XMS block (sys.h's sys_xms_alloc): held, and the write-combining range to give back (GLOS's DRAW CACHE
- * on the block's pages, its linear address and bytes; 0 bytes: cached rings). */
+/* Rings in an XMS block (sys.h's sys_xms_alloc): held, and the write-combining (or write-through: warp_wc_status 2)
+ * range to give back (GLOS's DRAW CACHE on the block's pages, its linear address and bytes; 0 bytes: cached rings). */
 static int xms_held MGA_COLD_BSS;
 static uint32_t xms_wc_lin MGA_COLD_BSS, xms_wc_bytes MGA_COLD_BSS;
 
@@ -737,10 +739,24 @@ MGA_COLD_ONCE void warp_release(void)
 #  define WARP_SETUP_PAD() ((void)0)
 #endif
 
+/* GLOS's DRAW CACHE for an XMS block's rings that a fetch which isn't snooped (AGP) may read (dma_setup's step 2):
+ * write-combining (GLOS 2.44, by the PAT), else write-through (2.45's GLOS_CACHE_WT, PWT alone, on a CPU without the
+ * PAT: bench A's Pentium II), asked only when write-combining was refused for want of the PAT (GLOS_E_FUNCTION) by a
+ * GLOS of 2.45 or later (an older one says GLOS_E_ARGUMENT to type 4). Write-through keeps memory current, each write
+ * going to it (not gathered as write-combining's are). Neither: the block given back, the rings cached and fetched by
+ * PCI (sys_cache_wc_err the last refusal). Conventional memory isn't asked for it: GLOS's DRAW CACHE there is the
+ * fixed MTRRs' (write-combining on any CPU with MTRRs, the Pentium II's too), and it refuses type 4 there. (Inline in
+ * dma_setup: a function of its own would come before dma_setup in this file's cold code, GCC's order, and warp_select's
+ * call to dma_setup, in the hot code, would change.) */
+#define XMS_CACHE_WT    4u              /* GLOS_CACHE_WT (the MTRR's encoding) */
+#define XMS_WT_REFUSAL  1               /* GLOS_E_FUNCTION: write-combining refused, the CPU has no PAT */
+#define XMS_WT_MINOR    45              /* the first GLOS with write-through for an XMS block */
+
 /* The rings' memory (docs/g400-warp.md, "Memory"), in this order, so that a program whose conventional memory holds
  * them keeps the rings it had (the same blocks, at the same time: the first warp_select):
  *   1. write-combining rings in conventional memory (GLOS's DRAW CACHE, then AGP: "AGP" below);
- *   2. the same in an XMS block, when DOS had no room for them;
+ *   2. the same in an XMS block, when DOS had no room for them (or write-through where GLOS 2.45 gives that instead:
+ *      above);
  *   3. cached rings in conventional memory, halved down to RING_LEAST until DOS has them (VDS: contiguous);
  *   4. cached rings in an XMS block, halved likewise;
  *   5. none: the WARP fed through the DMA window by the CPU.
@@ -782,18 +798,24 @@ static MGA_COLD void dma_setup(void)
     /* (an XMS block only where DOS had no room: refused in DOS memory, GLOS would refuse it there too) */
     if (!p && wc && mem != WARP_MEM_DOS && (mem == WARP_MEM_XMS || warp_wc_status == -1)) {
         void *x = xms_get(warp_ring_bytes, 1, &ph);
+        const uint32_t xl = x ? sys_linear(x) : 0;
         if (!x)
             warp_wc_status = -1;
-        else if (sys_cache_wc(sys_linear(x), warp_ring_bytes) == 0) {
+        else if (sys_cache_wc(xl, warp_ring_bytes) == 0)
             warp_wc_status = 1;
-            xms_wc_lin = sys_linear(x), xms_wc_bytes = warp_ring_bytes;
+        else if (sys_cache_wc_err == XMS_WT_REFUSAL && sys_glos_minor() >= XMS_WT_MINOR &&
+                 sys_cache_type(xl, warp_ring_bytes, XMS_CACHE_WT) == 0)
+            warp_wc_status = 2;         /* (write-through: fetched by AGP as write-combining) */
+        else
+            warp_wc_status = -2;
+        if (x && warp_wc_status > 0) {
+            xms_wc_lin = xl, xms_wc_bytes = warp_ring_bytes;
             rings_at(x, ph, warp_ring_bytes);
             ring_wc = 1;
             p = x;
             if (agp_enable() == 0)
                 warp_agp_xfer = 1;
-        } else {
-            warp_wc_status = -2;
+        } else if (x) {
             xms_held = 0;
             sys_xms_free();             /* (GLOS can't: cached rings, conventional memory's first) */
         }
@@ -822,7 +844,9 @@ static MGA_COLD void dma_setup(void)
     ring_reset();
     warp_ring_kb = (lcap * 4u + vcap) >> 10;
     warp_ring_mem = xms_held ? WARP_MEM_XMS : WARP_MEM_DOS;
-    warp_ring_mode = (!ring_wc ? 1 : warp_agp_xfer ? 3 : 2) + (xms_held ? 4 : 0);
+    /* (warp_wc_status 2 only from step 2 this time: write-through rings; no state of its own, so no cold BSS moves) */
+    warp_ring_mode = (!ring_wc ? 1 : warp_agp_xfer ? 3 : 2) + (xms_held ? 4 : 0) +
+                     (ring_wc && warp_wc_status == 2 ? 8 : 0);
     cmd = mga_pci_read32(mga.bus, mga.dev, mga.fn, 0x04);
     if (!(cmd & 4u))
         mga_pci_write32(mga.bus, mga.dev, mga.fn, 0x04, cmd | 4u);   /* bus master */

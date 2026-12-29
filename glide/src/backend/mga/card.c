@@ -270,7 +270,8 @@ static void win_close(void)
     /* engine_resets: the recoveries alone (a timed-out wait, a WARP failure, a fault); load_resets: the soft reset
      * before each load of the WARPs' instruction memories (engine_reset_planned): one at the first triangle of every
      * window that draws any, and one after each recovery (the WARPs start again the loaded way), all of them in
-     * engine_resets until 2026-12-29 (every run with triangles showed engine_resets=1) */
+     * engine_resets until 2026-12-29 (every run with triangles showed engine_resets=1); ring= 14 or 15 and wc=2/0: an
+     * XMS block's rings write-through (GLOS 2.45 on a CPU without the PAT), by PCI or AGP (docs/g400-warp.md) */
     mg_line("MGL-WINCLOSE frames=%u engine_resets=%lu timeouts=%u warp_tris=%lu warp_failures=%lu kicks=%lu ring=%d/%luK "
             "mem=%s xms=%lx wc=%d/%d fence_stuck=%lu load_resets=%lu", mg.frame,
             (unsigned long)(engine_resets - engine_resets_planned), engine_timeouts, (unsigned long)warp_tris,
