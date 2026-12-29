@@ -280,6 +280,8 @@ dglShutdown();
   - `DGL_WARPCACHE=0` loads the G400's and G450's WARP pipes into their instruction memories, as before, with a soft
     reset at each switch between one and two textures. By default they run from memory, as Linux's DRM runs them: a
     switch is register writes in the DMA stream, with no load, no reset and no wait. See `docs/g4path.md` (W).
+    `DGL_WARPDRAIN=1` (an experiment for bench A's Duke stalls: RetroGPU's `docs/g400-warp.md`) waits for the engine
+    to go idle before each such switch, either way, still with no load and no reset.
   - `DGL_ABLATE=n` is a diagnosis switch only: the frames are wrong on purpose. Each value switches off one layer,
     and the frame time saved is that layer's cost:
     - `1`: nothing is sent to the card;

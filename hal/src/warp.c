@@ -57,6 +57,7 @@ static int uc_active;                   /* the WARPs last started from memory (t
 static int uc_primed;                   /* this program has started the WARPs once the loaded way (with its soft reset) */
 uint32_t warp_uc_switches;              /* pipe switches made in the stream */
 int warp_reset_before_load = 1;
+int warp_switch_drain MGA_COLD_BSS;     /* (mga/warp.h) the engine idle before each switch in the stream */
 int warp_stall_ms MGA_COLD_BSS;         /* (mga/warp.h) the DMA's waits: no progress this long is a stall (0: 100) */
 uint32_t warp_stalls MGA_COLD_BSS;      /* (mga/warp.h) waits given up as stalls before the 1 s limit */
 int warp_agp_xfer;                  /* the channels fetch by AGP cycles (AGP on, write-combining rings) */
@@ -782,9 +783,10 @@ MGA_COLD_ONCE void warp_release(void)
  * size is GCC 12.2's at DOS-GL's flags: `make -C gl check-layout` and tools/layout/moved.py tell when it is off).
  * 811 since the WARP's order at switches and barriers (2026-12-29): engine.c's +80 bytes, setup/trap.c's +16 and
  * uc_switch's -32 taken back here, so warp_tex on, and every object after, stay where they were (FW1 lost 2% on
- * bench A's G400 to their 64-byte move alone). */
+ * bench A's G400 to their 64-byte move alone). 715 since uc_switch's drain (warp_switch_drain): its 96 bytes in
+ * warp_select. */
 #if defined(__GNUC__) && defined(MGA_DJGPP)
-#  define WARP_SETUP_PAD_BYTES 811
+#  define WARP_SETUP_PAD_BYTES 715
 #  define WARP_SETUP_PAD_S2(n) #n
 #  define WARP_SETUP_PAD_S(n) WARP_SETUP_PAD_S2(n)
 #  define WARP_SETUP_PAD() __asm__ __volatile__("jmp 1f\n\t.skip " WARP_SETUP_PAD_S(WARP_SETUP_PAD_BYTES) ", 0xCC\n1:")
@@ -993,6 +995,16 @@ static int uc_setup(void)
     return 1;
 }
 
+/* warp_switch_drain (DOS-GL's DGL_WARPDRAIN=1, an experiment for bench A's Duke stalls, off by default): before a
+ * switch in the stream, either way, the engine idle (engine_sync: the list sent and fetched, the FIFO empty, the
+ * engine idle, a fence passed), with no reset and no load, as DGL_WARPCACHE=0's loaded pipes had it, which never
+ * stalled there (docs/g400-warp.md). -1 when the wait reset the engine: no switch then (the next vertices start the
+ * pipe, the loaded way). Cold: one test of the flag in the hot code. */
+static MGA_COLD MGA_NOIPA int uc_drain(void)
+{
+    return engine_sync(200000) == 0 && running && mga_cmd_open ? 0 : -1;
+}
+
 /* The DRM's mga_g400_emit_pipe, into the open stream: the running WARPs
  * suspended, the pipe's registers, then started at its code in memory. From
  * the T2 pipes to the others, the DRM's flush first (a fence tag of the HAL's
@@ -1001,6 +1013,8 @@ static void uc_switch(int pipe)
 {
     const int t2 = (pipe & WARP_T2) != 0;
     int i;
+    if (warp_switch_drain && uc_drain() != 0)
+        return;
     MGA_WR32(MGAREG_WIADDR2, WMODE_SUSPEND);
     for (i = 0; i < 3; i++)
         MGA_WR32(MGAREG_DMAPAD, 0);

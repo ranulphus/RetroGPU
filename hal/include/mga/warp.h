@@ -139,6 +139,9 @@ extern uint32_t warp_uc_switches;
 /* 1 (the default): a soft reset (engine_reset) before each load of the
  * instruction memories; 0 only for experiments. */
 extern int warp_reset_before_load;
+/* 1: each switch in the stream (either way) waits for the engine first (engine_sync), with no reset and no load
+ * (DOS-GL's DGL_WARPDRAIN=1; an experiment for bench A's Duke stalls: docs/g400-warp.md). 0, the default: no wait. */
+extern int warp_switch_drain;
 /* The DMA's waits (a kick's for room, a flush's, vertex room) give up at 1 s, or as soon as the stream has made no
  * progress (PRIMADDRESS and SECADDRESS unchanged) for warp_stall_ms with the drawing engine busy: a stall, recovered
  * as at the limit (a soft reset; the next start loaded). 0: 100 ms, the default; 1000 or more: the 1 s limit alone, as

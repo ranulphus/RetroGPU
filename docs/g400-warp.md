@@ -673,6 +673,31 @@ it lasts for the rest of the program.
       counted); a stream stopped with the engine idle at 1 s; one that crawls (PRIMADDRESS or SECADDRESS on every 60
       ms, the wait 0.5-0.6 s) not at all; one that steps every 150 ms at 100 ms; after each, the next vertices start
       the pipe the loaded way (a planned reset, WIADDR2 at 0).
+  - **The drain at switches (`DGL_WARPDRAIN=1`, an experiment, off by default).** `DGL_WARPCACHE=0` never stalled
+    (0 of 27 demos): each switch there drains the stream, idles the engine, soft-resets and loads the pipe. With
+    `warp_switch_drain` each switch in the stream, either way, waits for the engine first (`engine_sync`: the list
+    sent and fetched, the FIFO empty, the engine idle, a fence passed), with no reset and no load: is an idle engine
+    at the switch enough? A wait that times out has reset the engine, and then no switch is made (the next vertices
+    start the pipe, loaded). Hot code: one test of the flag in `uc_switch` and its call out of line, inside
+    `warp_select`, whose `WARP_SETUP_PAD` (811 -> 715 bytes) keeps its size. The host test checks the order (the
+    wait, then the switch's suspend and start, either way), the queued vertices sent first, and no switch after a
+    wait that reset.
+  - **Loop A (g400), both:**
+    - Duke's Atomic demos 1, 2 and 3 and the shareware E1L1 hash run PASS with `LOOPA_HAZARDS=fail`, no hazard:
+      their hash lines, the hash run's frame and every `DGL-WARP` counter main's (kicks within 4), `failures=0`
+      (no stall seen where there is none). With `DGL_WARPDRAIN=1` the same hash lines and frame, no hazard, and
+      59-74% more kicks (each drain sends the list: demo 1 37,282 against 23,394); 86Box took 11-20% longer, which
+      says nothing of the bench's time.
+    - DOS-GL's t01-t20 and the multitexture tests a G400 runs 30/30, all 45 frames byte for byte main's, no
+      hazard, `failures=0`; with `DGL_WARPDRAIN=1` the same (t86's switch and t88's ten drained: a kick more each).
+    - Glide's conformance 27/27 with `LOOPA_HAZARDS=fail`, every frame byte for byte warp-order's, `engine_resets=0`.
+  - **Layout (normal builds, against warp-order's 4e61359: libGL with build ID 5ca65e4, DUKEDGL, QDOSDGL and FWHEEL
+    relinked from the same objects):** sections, etext, edata and end where they were and no symbol outside libGL's
+    cold runs moved (`tools/layout/layout.py`); the code up to the cold run byte for byte but fields into the moved
+    cold code (+0x1c, +0xa4, +0x1a4), the five calls retargeted (the waits' four, `dgl_emit_install`'s one) and
+    `warp_select`'s inside (`codesame.py`); in libGL only warp.o's, emit.o's and backend.o's sections changed (emit.o
+    and the two waits by their calls alone, backend.o in its cold code), `make -C gl check-layout` PASS (`.ro*`
+    headroom 60,436, `.bss.*` 3,976).
 
 ## In 86Box (local patch 0122)
 

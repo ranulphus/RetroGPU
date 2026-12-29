@@ -1,12 +1,14 @@
-/* test_warpstall.c - hal/src/warp.c's DMA waits on a stream that stops, on a model of the G400's channels
- * (docs/g400-warp.md, "The stream stops after pipe switches"): a clock that moves a microsecond at each register read
- * and each look at it, PRIMADDRESS, SECADDRESS and PRIMEND, STATUS's busy and ended bits, the WARPs' start and
- * suspend. Checked: a stream stopped with the engine busy is given up as a stall (warp_stalls) once
+/* test_warpstall.c - hal/src/warp.c's DMA waits on a stream that stops, and the pipe switch's drain, on a model of the
+ * G400's channels (docs/g400-warp.md, "The stream stops after pipe switches"): a clock that moves a microsecond at
+ * each register read and each look at it, PRIMADDRESS, SECADDRESS and PRIMEND, STATUS's busy and ended bits, the
+ * WARPs' start and suspend. Checked: a stream stopped with the engine busy is given up as a stall (warp_stalls) once
  * it has made no progress for warp_stall_ms (100 by default, 250, 1000: the 1 s limit alone, as before), at each of
  * the three waits (a kick's for room, a flush's, vertex room: fail()'s sites 1-3, by the WARPDIAG record, which this
  * test builds with); a stream stopped with the engine idle, and one that crawls (PRIMADDRESS or SECADDRESS on every
  * 60 ms), are not stalls (the 1 s limit, or none); the recovery is fail()'s (a soft reset, the stream closed) and the
- * next vertices start the pipe the loaded way (a planned reset, WIADDR2 at 0). */
+ * next vertices start the pipe the loaded way (a planned reset, WIADDR2 at 0); warp_switch_drain (DGL_WARPDRAIN=1)
+ * waits for the engine before each switch in the stream, either way, the queued vertices sent first, and a wait that
+ * resets makes no switch. */
 #include "unit.h"
 #include <stdlib.h>
 #include <string.h>
@@ -190,7 +192,7 @@ static void fresh(void)
 {
     dma_state = 0, ring_wc = 0, lring = vring = NULL, warp_ring_mode = 0, warp_wc_status = 0;
     warp_use_dma = 1, warp_use_agp = 0, warp_ring_bytes = 262144, warp_list_div = 8, warp_kick_bytes = 6144;
-    warp_dma_mem = WARP_MEM_AUTO, warp_ucode_cache = 1, warp_stall_ms = 0;
+    warp_dma_mem = WARP_MEM_AUTO, warp_ucode_cache = 1, warp_stall_ms = 0, warp_switch_drain = 0;
     warp_stalls = warp_failures = warp_uc_switches = warp_dma_kicks = 0;
     memset(warp_fail_diag, 0, sizeof warp_fail_diag);
     memset(&mga, 0, sizeof mga);
@@ -342,11 +344,66 @@ static void test_kick_room(void)
     recovers();
 }
 
+/* A switch in the stream: pipe 7 loaded, pipe 15 from memory (direct), then 15 -> 7 and 7 -> 15 in the stream. */
+static void two_pipes(int drain)
+{
+    program();
+    CHECK_EQ(warp_select(PIPE15), 0);
+    CHECK_EQ(uc_active, 1);
+    CHECK_EQ(cur_pipe, PIPE15);
+    CHECK_EQ(put_tri(), 0);
+    warp_switch_drain = drain;
+}
+
+static void test_drain(void)
+{
+    uint32_t end0;
+    /* off (the default): no wait, the switch straight into the stream */
+    two_pipes(0);
+    nev = 0, syncs = 0;
+    CHECK_EQ(warp_select(PIPE7), 0);
+    CHECK_EQ(warp_uc_switches, 1);
+    CHECK_EQ(syncs, 0);
+    CHECK_STR(ev, "ug");
+    CHECK_EQ(wiaddr2, uc_phys[PIPE7] | WMODE_START);
+    /* on: the engine idle first (the vertices queued sent and fetched), then the switch; either way */
+    two_pipes(1);
+    nev = 0, syncs = 0, end0 = c_end;
+    CHECK(mga_dma_pending);
+    CHECK_EQ(warp_select(PIPE7), 0);
+    CHECK_EQ(warp_uc_switches, 1);
+    CHECK_EQ(syncs, 1);
+    CHECK_STR(ev, "Sug");
+    CHECK(c_end != end0);                       /* (the triangle's run kicked by the drain's flush) */
+    CHECK_EQ(put_tri(), 0);
+    nev = 0;
+    CHECK_EQ(warp_select(PIPE15), 0);
+    CHECK_EQ(warp_uc_switches, 2);
+    CHECK_STR(ev, "Sug");
+    CHECK_EQ(wiaddr2, uc_phys[PIPE15] | WMODE_START);
+    CHECK_EQ(warp_failures, 0);
+    /* on, the wait timed out (engine_sync's reset): no switch; the next vertices start pipe 7 the loaded way */
+    two_pipes(1);
+    nev = 0, sync_fail = 1;
+    CHECK_EQ(warp_select(PIPE7), 0);
+    CHECK_EQ(warp_uc_switches, 0);
+    CHECK_STR(ev, "S");
+    CHECK_EQ(running, 0);
+    CHECK_EQ(mga_cmd_open, 0);
+    sync_fail = 0;
+    wiaddr2 = 0xFFFFFFFFu;
+    CHECK_EQ(put_tri(), 0);
+    CHECK_EQ(cur_pipe, PIPE7);
+    CHECK_EQ(wiaddr2, WMODE_START);
+    CHECK_EQ(planned, 2);
+}
+
 int unit_main(void)
 {
     test_flush();
     test_not_stalls();
     test_vertex_room();
     test_kick_room();
+    test_drain();
     return 0;
 }

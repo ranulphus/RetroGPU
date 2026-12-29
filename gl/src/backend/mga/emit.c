@@ -1905,7 +1905,7 @@ void dgl_emit_install(void)
     tri_sync = e && *e == '1';
     e = getenv("DGL_NOFOG");
     no_fog = e && *e == '1';
-    e = dgl_mga_warp_env("DGL_WARPCACHE");      /* (getenv, and DGL_WARPSTALL_MS: backend.c) */
+    e = dgl_mga_warp_env("DGL_WARPCACHE");      /* (getenv, and DGL_WARPDRAIN and DGL_WARPSTALL_MS: backend.c) */
     warp_ucode_cache = !(e && *e == '0');       /* the G400's pipes from memory (no reloads); DGL_WARPCACHE=0: loaded */
     e = getenv("DGL_AGP");
     warp_use_agp = !(e && *e == '0');          /* DGL_AGP=0: cached rings fetched by PCI, under GLOS too */

@@ -118,12 +118,15 @@ static DGL_COLD_ONCE void read_depth(int x, int y, int w, int h, float *out)
 }
 
 /* emit.c's dgl_emit_install reads DGL_WARPCACHE through this, in getenv's place with its argument, so that its code
- * kept its size and place (gl/docs/layout.md); the G400's WARP settings that came later are read here, after all other
- * code: DGL_WARPSTALL_MS=n (mga/warp.h's warp_stall_ms: the DMA's waits give up on a stream stopped for n ms with the
- * engine busy; 100 by default, 1000 or more the 1 s limit alone). */
+ * kept its size and place (gl/docs/layout.md); the G400's two WARP settings that came later are read here, after all
+ * other code: DGL_WARPDRAIN=1 (warp_switch_drain: the engine idle before every pipe switch in the stream, an experiment
+ * for bench A's Duke stalls) and DGL_WARPSTALL_MS=n (warp_stall_ms: the DMA's waits give up on a stream stopped for n
+ * ms with the engine busy; 100 by default, 1000 or more the 1 s limit alone). Both in mga/warp.h. */
 DGL_COLD_ONCE const char *dgl_mga_warp_env(const char *name)
 {
-    const char *e = getenv(MGA_COLD_STR("DGL_WARPSTALL_MS"));
+    const char *e = getenv(MGA_COLD_STR("DGL_WARPDRAIN"));
+    warp_switch_drain = e && *e == '1';
+    e = getenv(MGA_COLD_STR("DGL_WARPSTALL_MS"));
     warp_stall_ms = e && atoi(e) > 0 ? atoi(e) : 0;
     return getenv(name);
 }
