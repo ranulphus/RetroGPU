@@ -508,6 +508,47 @@ it lasts for the rest of the program.
     - A quicker way to see a stopped stream than the 1 s limit.
     - Any change there is DOS-GL's hot code (a layout move, `gl/docs/layout.md`), so it owes an A/B on bench A,
       where Duke's own runs would count the failures.
+  - **Caught (bench A, 2026-12-29).** The `WARPDIAG=1` DUKEDGL (sha256 30e1e0f7…) ran 9 jobs of 3 timedemos (GLOS
+    as found, `ring=3/256K` AGP 1x, `wmisc=03`; clean demos' counters the same as 12-24's). 5 of the 27 demos
+    failed once each: jobs 3 (demo 1), 5 (demo 2) and 6 (all three). Each cost 1,001-1,061 ms against the clean
+    demos' median.
+
+    | Job/demo | `site` | STATUS | `pa` / `kick_end` | `sa` / `secend` | WIADDRNB / 1 | `uc_end` (`uc_kicks`) |
+    |---|---|---|---|---|---|---|
+    | 3/1 | 2 | 000d0004 | a0 / 170c | 350 / 1800 | 63678 / 63850 | 13ac (3) |
+    | 5/2 | 2 | 000d0004 | 584 / 6f4 | 870 / 870 | 63520 / 63520 | 4d0 (3) |
+    | 6/1 | 2 | 007d0004 | 8c0 / 924 | 13bb0 / 13fe0 | 63850 / 63728 | none since the list began again (2474) |
+    | 6/2 | 2 | 000d0004 | 1798 / 31d8 | ab50 / abf0 | 63520 / 63520 | 3064 (3) |
+    | 6/3 | 2 | 007d0004 | f0 / dd4 | 2f0 / e40 | 63650 / 63850 | a48 (4) |
+
+    - **Every one** was a flush's wait (`site=2`). The drawing engine was busy (STATUS<16>) and the primary
+      channel not ended (<17> clear), with both WARPs running (<18>, <19>; <22:20> only the paths' sides).
+    - **The WARPs ran pipe 7 (TGZSAF) in all five.** In two failures both WARPs sat at 63520h. That is pipe 7's
+      code +20h, the idle address the DWGSYNC study saw (above), if the pipes' copy starts at 61900h: GLOS's rings
+      take 20000h-5FFFFh (`GLOS-MTRR set lin=20000 bytes=40000`), and the copy is allocated after them. Every
+      address then falls in pipe 7 (63500h-638E7h), and none in pipe 15 (65C00h on).
+    - **Two pictures:**
+      - Stopped mid-batch (3/1, 6/1, 6/3): one WARP at pipe 7 +350h each time, the other mid-code (+150h, +178h,
+        +228h), and the secondary channel part of the way into its run. The WARPs are waiting on the engine.
+      - Idle (5/2, 6/2): both WARPs waiting for vertices, the run fetched (or 160 bytes short), the engine still
+        busy and the list stopped a few packets further on.
+    - **Not the switch.** In three the list stopped before the last in-stream switch, which was never fetched;
+      in one no switch had come since the list began again; only in 5/2 did it stop after one (9 packets on,
+      with that switch taken: the WARPs idle in its pipe, its run fetched). A missed start would stop the list
+      at the first run after a switch, with the WARPs not running (November's failures: STATUS 00020000,
+      WIADDRNB 0) or in the old pipe's code. So the DRM's packing of the switch would not be expected to help.
+    - **What it is:** the drawing engine stops, or takes over a second on one primitive, and the WARPs, the
+      secondary channel and the list back up behind it until `fail()`'s soft reset.
+    - **Why only Duke** is still open. Echoes and FW send far more triangles and kicks, and GLQuake and PrBoom
+      a like number, with no failure. Duke alone switches pipes some 17,000 times a demo, but the stops don't come
+      at switches.
+    - **Next:**
+      - The same jobs with `DGL_AGP=0` (the rings fetched by PCI: the 440BX's AGP corrupted the WARPs' input at 2x).
+      - The same jobs with `DGL_WARPCACHE=0` (loaded pipes, no switches in the stream).
+      - `WARPDIAG` growing the engine's own state: the trapezoid registers that can be read back, DWGCTL, the fence
+        tag, and the vertices sent just before SECADDRESS.
+      - A test for a stopped engine quicker than 1 s, which would cut each failure's cost to tens of ms whatever
+        the cause.
 
 ## In 86Box (local patch 0122)
 
