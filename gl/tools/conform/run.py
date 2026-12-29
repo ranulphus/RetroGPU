@@ -7,7 +7,9 @@ per-test tolerances from tests/conform/manifest.json).
 Runs inside the dev container (make conform CARD=g450 [TESTS="t01 t02"]
 [PRE="SET DGL_GUARD_PX=800"], the last a RUN.BAT line before every test).
 Results: out/conform/<card>/<test>/ (serial.log, frames, diffs, result.json)
-and out/conform/summary-<card>.json. Exit status 0 when every test passes.
+and out/conform/summary-<card>.json, the references it drew for them in
+out/conform/ref/<card>/<test>/ (each card's apart: runs on two cards at once
+in one tree). Exit status 0 when every test passes.
 --machine M (make conform MACHINE=M [MEM=MB]) runs Loop A's board M (run.py's
 profiles: bf6, 486dx2, 486dx4) with MB of memory, its results apart:
 out/conform/<card>-<M>/<test>/ and out/conform/summary-<card>-<M>.json (the
@@ -138,7 +140,8 @@ def run_bench(test, pc, out):
 
 def run_ref(test, out):
     # (cleared first, as the card's and Loop A's runs are: a test that renames its frames must not leave the old names
-    # behind to be reported missing, t86 12-17)
+    # behind to be reported missing, t86 12-17; the PPMs dropped once converted: nothing reads them, and each card's
+    # run keeps references of its own, below)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     exe = os.path.join(ROOT, "build", "host", "conform", test)
@@ -146,6 +149,16 @@ def run_ref(test, out):
     for p in glob.glob(os.path.join(out, "*.ppm")):
         w, h, rgb = png.read_ppm(p)
         png.write_png(p[:-4] + ".png", w, h, rgb)
+        os.remove(p)
+
+
+def own_ref(test, card):
+    """The references a Loop A or software run renders for itself: out/conform/ref/<card>/<test> (with --machine the
+    board's too), never the shared out/conform/ref/<test> that --refs makes for the bench. Two cards' runs in one tree
+    at once (the merge tier's gl-conform-g200, -g400 and -g450, REGRESS_JOBS=4) each cleared and drew that one
+    directory, so one could find another's references gone mid-check: t86 on the g450, 2026-12-29, four frames
+    "unreadable: No such file" while the g400's t86 began, its own frames all within tolerance."""
+    return os.path.join(ROOT, "out", "conform", "ref", label(card), test)
 
 
 def skipped(out):
@@ -203,6 +216,7 @@ def check(test, card, pc=None):
                                                         # PC by its name or its card's, --card)
         return {"test": test, "card": pc or card, "run": "SKIPPED", "frames": {}, "ok": True}
     if card.startswith("soft") and not pc:
+        ref = own_ref(test, card)
         run_ref(test, ref)
         res = run_soft(test, out)
     elif pc:
@@ -210,6 +224,7 @@ def check(test, card, pc=None):
             sys.exit("conform: no references in %s (make them first: --refs, in the dev container)" % ref)
         res = run_bench(test, pc, out)
     else:
+        ref = own_ref(test, card)
         run_ref(test, ref)
         res = run_dos(test, card, out)
     report = {"test": test, "card": res.get("card", card) if pc else label(card), "run": res["status"], "frames": {}}
