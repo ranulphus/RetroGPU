@@ -55,6 +55,12 @@ endif
 ifeq ($(PROBE),1)
 DJ_CFLAGS += -DRADEON_FREEZE_PROBE=1
 endif
+# WARPDIAG=1: the G400's first WARP failure's state, at exit as a DGL-WARPDIAG line after DGL-WARP (hal/src/warp.c's
+# diag_fail, mga/warp.h's warp_fail_diag; RetroGPU's docs/g400-warp.md, "The stream stops after pipe switches"). A
+# diagnosis build only, never a layout's; building without WARPDIAG=1 again returns to the normal library.
+ifeq ($(WARPDIAG),1)
+DJ_CFLAGS += -DMGA_WARP_DIAG=1
+endif
 
 # The shared HAL (PRD D15) goes into libGL.a so consumers link only -lGL. Its
 # objects are built here, under build/*/mgahal/ (the root's hal/ is only read).
@@ -213,7 +219,7 @@ build/djgpp/src/dgl/version.o: build/build_id
 # libGL linked from it laid every program out otherwise than a clean build's. A worktree's agp.o from before softwhy's
 # -Os, 2,000 bytes longer, moved .data 2,048 bytes in W5's A/B, 2026-12-21. build/djflags holds the flags lines'
 # checksum; prof_mode's content stays the three switches, which DOS-Ports' build reads.)
-DJ_FLAGS_TEXT = { grep -h 'DJ_CFLAGS' Makefile; echo '$(VIRGE_OPT) $(DGL_COLD_CAPS)'; } | cksum   # (VIRGE_OPT: W3's; the caps)
+DJ_FLAGS_TEXT = { grep -h 'DJ_CFLAGS' Makefile; echo '$(VIRGE_OPT) $(DGL_COLD_CAPS)$(if $(WARPDIAG), WARPDIAG=$(WARPDIAG))'; } | cksum   # (VIRGE_OPT: W3's; the caps; WARPDIAG only when set)
 build/prof_mode: FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(PROF) $(REGCRC) $(PROBE)' | cmp -s - $@ || echo '$(PROF) $(REGCRC) $(PROBE)' > $@

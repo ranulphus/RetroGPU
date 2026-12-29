@@ -722,6 +722,17 @@ static void close_dev(void)
                (unsigned long)engine_resets, (unsigned long)engine_timeouts, (unsigned long)engine_fence_stuck,
                (unsigned long)warp_seqs, (unsigned long)warp_seqs_t2, (unsigned long)sys_time_backs,
                (unsigned long)warp_uc_switches, (unsigned long)warp_diag[5], warp_agp_rate_on);
+#ifdef MGA_WARP_DIAG
+        if (warp_fail_diag[0]) {                /* (WARPDIAG=1 builds: the first failure's state, warp.h) */
+            const uint32_t *d = warp_fail_diag;
+            RG_ERR("DGL-WARPDIAG fails=%lu site=%lu status=%08lx pa=%lx kick_end=%lx primend=%lx sa=%lx secend=%lx "
+                   "wiaddrnb=%08lx/%08lx uc_end=%lx uc_kicks=%lu switches=%lu pipe=%ld dwgsync=%08lx kicks=%lu",
+                   (unsigned long)d[0], (unsigned long)d[1], (unsigned long)d[2], (unsigned long)d[3],
+                   (unsigned long)d[4], (unsigned long)d[5], (unsigned long)d[6], (unsigned long)d[7],
+                   (unsigned long)d[8], (unsigned long)d[9], (unsigned long)d[10], (unsigned long)d[11],
+                   (unsigned long)d[12], (long)(int32_t)d[13], (unsigned long)d[14], (unsigned long)d[15]);
+        }
+#endif
     } else if (engine_timeouts)                 /* (a stalled engine, reset: say so) */
         RG_ERR("DGL-ENGINE resets=%lu timeouts=%lu status=%08lx", (unsigned long)engine_resets,
                (unsigned long)engine_timeouts, (unsigned long)engine_timeout_diag[0]);

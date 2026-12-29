@@ -229,6 +229,38 @@ void warp_stop(void)
 
 static void fail(void);
 
+#ifdef MGA_WARP_DIAG
+/* WARPDIAG=1 builds (gl/Makefile; a diagnosis, never a layout's: the default build has none of it): the first
+ * fail()'s state, for the stream that stops after pipe switches on bench A (docs/g400-warp.md), in warp.h's order. */
+uint32_t warp_fail_diag[WARP_FAIL_DIAG_N];
+static uint32_t diag_uc_end = 0xFFFFFFFFu, diag_uc_kicks;   /* the last in-stream switch's end in the list; kicks then */
+
+static void diag_fail(int site)
+{
+    uint32_t *d = warp_fail_diag;
+    if (d[0]++)
+        return;
+    d[1] = (uint32_t)site;
+    d[2] = MGA_RD32(MGAREG_STATUS);
+    d[3] = (MGA_RD32(MGAREG_PRIMADDRESS) & ~3u) - lphys;
+    d[4] = lkick * 4u;
+    d[5] = (MGA_RD32(MGAREG_PRIMEND) & ~3u) - lphys;
+    d[6] = (MGA_RD32(MGAREG_SECADDRESS) & ~3u) - vphys;
+    d[7] = (MGA_RD32(MGAREG_SECEND) & ~3u) - vphys;
+    d[8] = MGA_RD32(MGAREG_WIADDRNB);
+    d[9] = MGA_RD32(MGAREG_WIADDRNB1);
+    d[10] = diag_uc_end;
+    d[11] = warp_dma_kicks - diag_uc_kicks;
+    d[12] = warp_uc_switches;
+    d[13] = (uint32_t)cur_pipe;
+    d[14] = MGA_RD32(MGAREG_DWGSYNC);
+    d[15] = warp_dma_kicks;
+}
+#  define FAIL(site) (diag_fail(site), fail())
+#else
+#  define FAIL(site) fail()
+#endif
+
 /* The CPU's write-combining buffers out to memory: a locked instruction
  * (the DRM's mga_flush_write_combine), before the chip is told to fetch. */
 #if defined(__GNUC__) && defined(__i386__)
@@ -370,7 +402,7 @@ static void dma_kick(void)
     while (kq_tail - kq_head >= KICKS) {
         reap();
         if (kq_tail - kq_head >= KICKS && (WAIT_CAUSE(PROF_W_KQ), dma_wait()) != 0) {
-            fail();
+            FAIL(1);                    /* (a kick's wait for room) */
             return;
         }
     }
@@ -406,9 +438,12 @@ static void dma_flush(void)
         return;                         /* (a failed kick) */
     WAIT_CAUSE(PROF_W_FLUSH);
     if (dma_wait() != 0) {
-        fail();
+        FAIL(2);                        /* (a flush's wait) */
         return;
     }
+#ifdef MGA_WARP_DIAG
+    diag_uc_end = 0xFFFFFFFFu;          /* (the list starts again: no switch in it) */
+#endif
     lused = lkick = 0;
     lslots = 0;
     rewound = 1;
@@ -468,7 +503,7 @@ static int vert_room(uint32_t n)
         }
         if ((++polls & 63) == 0 && (uint32_t)(sys_time_us() - start) > 1000000u) {
             PROF_BACK(o);
-            fail();
+            FAIL(3);                    /* (vertex room) */
             return -1;
         }
     }
@@ -930,6 +965,10 @@ static void uc_switch(int pipe)
     cur_pipe = pipe;
     engine_regs_epoch++;                /* (the WARPs' registers: the caller writes its sizes again) */
     warp_uc_switches++;
+#ifdef MGA_WARP_DIAG
+    diag_uc_end = lused * 4u;           /* (the start's packet is still open: its header goes in with the next) */
+    diag_uc_kicks = warp_dma_kicks;
+#endif
 }
 
 int warp_select(int pipe)
@@ -1083,7 +1122,7 @@ static int started(uint32_t busy)
     warp_diag[3] = MGA_RD32(MGAREG_WIADDRNB);
     warp_diag[4] = g200() ? 0 : MGA_RD32(MGAREG_WIADDRNB1);
     if (!(st & busy)) {
-        fail();
+        FAIL(4);                        /* (a start) */
         return -1;
     }
     if (ring_wc && agp_hcap && !agp_on && agp_enable() == 0)
@@ -1368,7 +1407,7 @@ int warp_vertices(const mga_wvtx *v, int n)
         c.f = v[i].u1; d[8] = c.u;
         c.f = v[i].v1; d[9] = c.u;
         if (fifo_room(dw) != 0) {
-            fail();
+            FAIL(5);                    /* (the DMA window's FIFO) */
             return -1;
         }
         for (k = 0; k < dw; k++) {

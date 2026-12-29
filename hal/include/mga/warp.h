@@ -139,5 +139,15 @@ extern int warp_reset_before_load;
 /* The last start: STATUS at warp_select, before the start and after it,
  * then WARP0's and WARP1's instruction addresses (WIADDRNB, WIADDRNB1). */
 extern uint32_t warp_diag[6];
+#ifdef MGA_WARP_DIAG
+/* WARPDIAG=1 builds (gl/Makefile): the first failure's state (warp.c's diag_fail), for the stream that stops after
+ * pipe switches (docs/g400-warp.md): [0] failures, [1] where (1 a kick's wait for room, 2 a flush's wait, 3 vertex
+ * room, 4 a start, 5 the DMA window's FIFO), [2] STATUS, [3] PRIMADDRESS and [4] the last kick's end and [5] PRIMEND
+ * (bytes into the list), [6] SECADDRESS and [7] SECEND (bytes into the vertex ring), [8] WIADDRNB, [9] WIADDRNB1,
+ * [10] the last in-stream switch's end (bytes into the list; FFFFFFFF once the list has started again since), [11]
+ * kicks since that switch, [12] switches so far, [13] the pipe, [14] DWGSYNC, [15] kicks so far. */
+#define WARP_FAIL_DIAG_N 16
+extern uint32_t warp_fail_diag[WARP_FAIL_DIAG_N];
+#endif
 
 #endif

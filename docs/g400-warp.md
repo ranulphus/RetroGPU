@@ -479,6 +479,35 @@ it lasts for the rest of the program.
   off (`DGL_AGP=0`, PCI fetches) were all clean and bit-exact (52.6-53.1 fps), and 60 at 1x (`DGL_AGP=1`) too
   (54.0-54.1 fps: 2% faster than PCI). So on an Intel 440BX host bridge (8086:7190) AGP runs at 1x unless
   `warp_agp_rate` (DOS-GL's `DGL_AGP=2`) asks for 2x; `DGL-WARP`'s `agp=` says the rate used (`0x`: none).
+- **The stream stops after pipe switches (bench A, 2026-12-24; read 12-29).** This came from the layout A/B round
+  (GLOS API 2.34, `ring=3/256K` by AGP 1x, `wmisc=03`). 4 of 27 Duke3D (Polymost) demos had `failures=1`, one of
+  them `failures=2`.
+  - **The cost:** each failure took its demo 0.97 to 1.1 s. Demo 1 went from 33,330 to 34,298 ms and demo 2 from
+    44,641 to 45,747; the demo with two took 2,009 ms more.
+  - **No start:** that is the 1 s limit of `dma_wait` or `vert_room`, not a start (`started()` gives up within
+    0.4 s). `tris=` was what clean runs count, so the WARPs went on, where a failed start sends the rest to the
+    CPU. So the stream stopped: PRIMADDRESS stayed short of the last kick's end for a second, `fail()` reset, and
+    the next start was the loaded way, another reset (`resets=3`, `uc_switches` one short).
+  - **Only with switches:** every failure was in a program that switches pipes in the stream, Duke's 15,700 to
+    19,600 `uc_switches` a demo. GLQuake, PrBoom and Echoes have none: one pipe each, `uc_switches=0`, and millions
+    of triangles. FW's one demo with 6,000 switches had none either (0.3 expected). That is about one failure in
+    90,000 switches, as November's start failures were commoner with pipes from memory.
+  - **86Box** models no such failure: Loop A has none.
+  - **Open:**
+    - What the chip holds when it stops. DOS-GL's `WARPDIAG=1` build (`make -C gl WARPDIAG=1 lib`; the default
+      build has none of it) prints a `DGL-WARPDIAG` line after `DGL-WARP` with the first failure's state: where
+      it failed (`site=` 1 a kick's wait for room, 2 a flush's wait, 3 vertex room, 4 a start, 5 the DMA window's
+      FIFO), STATUS, PRIMADDRESS, the last kick's end and PRIMEND (`pa=`, `kick_end=`, `primend=`: bytes into the
+      list), SECADDRESS and SECEND (`sa=`, `secend=`: bytes into the vertex ring), WIADDRNB/WIADDRNB1, and the
+      last in-stream switch's end in the list (`uc_end=`) with the kicks since it (`uc_kicks=`). A stream that
+      stopped at the switch (WARPs that never took the start) would show `pa=` a few packets past `uc_end=` (the
+      sizes, then the first vertex run's packet), `sa=` short of `secend=` and few `uc_kicks=`.
+    - Whether the DRM's packets would help. Its `mga_g400_emit_pipe` gives each step a packet of its own, the three
+      DMAPADs and the start together. The HAL's `uc_switch` starts in whatever slot the list's open packet has, and
+      has four DMAPADs fewer.
+    - A quicker way to see a stopped stream than the 1 s limit.
+    - Any change there is DOS-GL's hot code (a layout move, `gl/docs/layout.md`), so it owes an A/B on bench A,
+      where Duke's own runs would count the failures.
 
 ## In 86Box (local patch 0122)
 
