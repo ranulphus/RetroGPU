@@ -729,9 +729,12 @@ MGA_COLD_ONCE void warp_release(void)
 
 /* warp_select's size as it was with the rings' setup inline (before 2026-12-25): DOS-GL's code after it, every program's,
  * where it was (gl/docs/layout.md). Bytes jumped over, once a program (the first select); DJGPP's build alone (the
- * size is GCC 12.2's at DOS-GL's flags: `make -C gl check-layout` and tools/layout/moved.py tell when it is off). */
+ * size is GCC 12.2's at DOS-GL's flags: `make -C gl check-layout` and tools/layout/moved.py tell when it is off).
+ * 811 since the WARP's order at switches and barriers (2026-12-29): engine.c's +80 bytes, setup/trap.c's +16 and
+ * uc_switch's -32 taken back here, so warp_tex on, and every object after, stay where they were (FW1 lost 2% on
+ * bench A's G400 to their 64-byte move alone). */
 #if defined(__GNUC__) && defined(MGA_DJGPP)
-#  define WARP_SETUP_PAD_BYTES 875
+#  define WARP_SETUP_PAD_BYTES 811
 #  define WARP_SETUP_PAD_S2(n) #n
 #  define WARP_SETUP_PAD_S(n) WARP_SETUP_PAD_S2(n)
 #  define WARP_SETUP_PAD() __asm__ __volatile__("jmp 1f\n\t.skip " WARP_SETUP_PAD_S(WARP_SETUP_PAD_BYTES) ", 0xCC\n1:")

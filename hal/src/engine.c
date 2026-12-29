@@ -21,7 +21,7 @@ static int clip_x0, clip_y0, clip_x1 = 0x7FFF, clip_y1 = 0x7FFF;
 int mga_dma_pending;                    /* vertices buffered or in flight by DMA (warp.c; hal.h) */
 int mga_warp_pending;                   /* WARP triangles since the engine was last idle (hal.h) */
 uint32_t mga_warp_dwgctl;               /* the DWGCTL they were drawn with (setup_dwgctl; hal.h) */
-int mga_warp_moved;                     /* DWGCTL or MACCESS changed under them (hal.h) */
+int mga_warp_moved MGA_COLD_BSS;        /* DWGCTL or MACCESS changed under them (hal.h; cold BSS: no hot global moves) */
 void (*mga_dma_flush)(void);            /* sends and waits for them: register writes come after */
 void (*mga_dma_kick)(void);             /* sends what is queued, without waiting (hal.h) */
 void (*mga_reset_hook)(void);
