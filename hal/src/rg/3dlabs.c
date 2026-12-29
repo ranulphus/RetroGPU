@@ -884,6 +884,24 @@ static void close_dev(void)
     found = 0;                              /* (mapped again at the next probe) */
 }
 
+/* The table's open: open_screen, then, the engine idle, the words a killed program's Sync left in the output FIFO read
+   out (fifo.c's pm2_out_fifo_drop; bench E, 2026-12-24) - else every Sync of this program's would come back one early,
+   the open's own taking that word. Cold, open_screen called through a pointer GCC can't see into: its address still
+   taken, never inlined here, it is built as before (no function in the drawing code moved). */
+static RG_COLD_ONCE int open_dev(const rg_open *o, rg_opened *out)
+{
+    int (*open_hot)(const rg_open *, rg_opened *) = open_screen;
+    int r, n;
+#if defined(__GNUC__)
+    __asm__("" : "+r"(open_hot));
+#endif
+    r = open_hot(o, out);
+    if (r == 0 && (n = pm2_out_fifo_drop(100000u)) > 0)
+        RG_ERR(MGA_COLD_STR("DGL-PM2 %d words left in the output FIFO read out after the open (a killed program's "
+                            "Sync tag)"), n);
+    return r;
+}
+
 static int window_ok(void) { return 0; }
 static int window_modes(rg_mode *out, int max) { (void)out; (void)max; return 0; }
 static int open_glos(const rg_open *o, rg_opened *out) { (void)o; (void)out; return 1; }
@@ -989,7 +1007,7 @@ const rg_device rg_pm2_device = {
     .probe = probe,
     .caps = caps,
     .modes = list_modes,
-    .open = open_screen,
+    .open = open_dev,
     .window_ok = window_ok,
     .window_modes = window_modes,
     .open_glos = open_glos,

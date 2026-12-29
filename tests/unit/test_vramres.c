@@ -18,9 +18,11 @@
 #include "3dlabs/regs_pm2.h"
 #include "sis/regs_sis6326.h"
 #include "mga/regs_mga.h"
+#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #define MB (1u << 20)
@@ -804,6 +806,103 @@ static void p2_fresh(int helps, uint32_t dma_after)
     on_tick = p2_watch;
 }
 
+/* The output FIFO (region 0 + 0x2000) as the chip gives it: its page kept unreadable while a case watches, each read
+   of it let through (the page readable for that one instruction: the trap flag) and counted, OutFIFOWords one less
+   after it. regs is page-aligned (unit_main's mmap). */
+static int p2_out_reads;
+static volatile uint8_t *p2_out_page(void) { return (volatile uint8_t *)regs + PM2_R0_OUT_FIFO; }
+static void p2_out_segv(int sig, siginfo_t *si, void *ctx)
+{
+    ucontext_t *uc = ctx;
+    const volatile uint8_t *a = si->si_addr;
+    (void)sig;
+    if (a < p2_out_page() || a >= p2_out_page() + 4096) {
+        signal(SIGSEGV, SIG_DFL);               /* (not the watched page: the fault as it would be) */
+        return;
+    }
+    mprotect((void *)p2_out_page(), 4096, PROT_READ | PROT_WRITE);
+    uc->uc_mcontext.gregs[REG_EFL] |= 0x100;
+}
+static void p2_out_trap(int sig, siginfo_t *si, void *ctx)
+{
+    ucontext_t *uc = ctx;
+    (void)sig, (void)si;
+    uc->uc_mcontext.gregs[REG_EFL] &= ~0x100;
+    mprotect((void *)p2_out_page(), 4096, PROT_NONE);
+    p2_out_reads++;
+    if (REG(PM2_R0_OUT_FIFO_WORDS))
+        REG(PM2_R0_OUT_FIFO_WORDS)--;
+}
+static void p2_out_watch(uint32_t words)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_flags = SA_SIGINFO;
+    sa.sa_sigaction = p2_out_segv;
+    sigaction(SIGSEGV, &sa, NULL);
+    sa.sa_sigaction = p2_out_trap;
+    sigaction(SIGTRAP, &sa, NULL);
+    REG(PM2_R0_OUT_FIFO_WORDS) = words;
+    p2_out_reads = 0;
+    rg_settle_pm2_out = 12345u;
+    mprotect((void *)p2_out_page(), 4096, PROT_NONE);
+}
+static void p2_out_unwatch(void)
+{
+    mprotect((void *)p2_out_page(), 4096, PROT_READ | PROT_WRITE);
+    signal(SIGSEGV, SIG_DFL);
+    signal(SIGTRAP, SIG_DFL);
+}
+
+static void test_settle_pm2_out(void)
+{
+    /* idle, a killed program's Sync tag in the output FIFO (bench E, 2026-12-29: OutFIFOWords 1 after the kill): read
+       out, the count said */
+    p2_fresh(0, 0);
+    p2_idle();
+    p2_out_watch(1);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_IDLE);
+    p2_out_unwatch();
+    CHECK_EQ(p2_out_reads, 1);
+    CHECK_EQ(REG(PM2_R0_OUT_FIFO_WORDS), 0u);
+    CHECK_EQ(rg_settle_pm2_out, 1u);
+    /* idle, nothing there: the count read alone */
+    p2_fresh(0, 0);
+    p2_idle();
+    p2_out_watch(0);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_IDLE);
+    p2_out_unwatch();
+    CHECK_EQ(p2_out_reads, 0);
+    CHECK_EQ(rg_settle_pm2_out, 0u);
+    /* drained: read out once the transfer finished */
+    p2_fresh(0, 0);
+    p2_busy(4000);
+    idle_at = clock_us + 2000, become_idle = p2_idle;
+    p2_out_watch(2);
+    CHECK_EQ(rg_engine_settle(0x3D3D, 0x0007, regs, bus_master), RG_SETTLE_DRAINED);
+    p2_out_unwatch();
+    CHECK_EQ(p2_out_reads, 2);
+    CHECK_EQ(rg_settle_pm2_out, 2u);
+    /* reset: read out after it */
+    p2_fresh(1, 0);
+    p2_busy(500);
+    p2_out_watch(1);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_RESET);
+    p2_out_unwatch();
+    CHECK_EQ(p2_out_reads, 1);
+    CHECK_EQ(rg_settle_pm2_out, 1u);
+    /* dead: nothing read (an engine that never went idle may still give words) */
+    p2_fresh(0, 0);
+    p2_busy(800);
+    p2_out_watch(1);
+    CHECK_EQ(rg_engine_settle(0x104C, 0x3D07, regs, bus_master), RG_SETTLE_DEAD);
+    p2_out_unwatch();
+    CHECK_EQ(p2_out_reads, 0);
+    CHECK_EQ(REG(PM2_R0_OUT_FIFO_WORDS), 1u);
+    CHECK_EQ(rg_settle_pm2_out, 0u);
+    on_tick = NULL;
+}
+
 static void test_settle_pm2(void)
 {
     /* idle: no words left, the FIFO empty (258), the processor not active */
@@ -1072,7 +1171,10 @@ static void test_drain_sis(void)
 
 int unit_main(void)
 {
-    regs = calloc(1, REGS_BYTES);
+    regs = mmap(NULL, REGS_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);   /* (page-aligned:
+                                                   test_settle_pm2_out's watched page) */
+    if (regs == MAP_FAILED)
+        return 1;
     test_reserved();
     test_measure_regs();
     test_measure_mga();
@@ -1083,9 +1185,10 @@ int unit_main(void)
     test_settle_virge();
     test_drain_radeon();
     test_settle_pm2();
+    test_settle_pm2_out();
     test_settle_sis();
     test_drain_sis();
     test_settle_mga();
-    free((void *)regs);
+    munmap((void *)regs, REGS_BYTES);
     return 0;
 }

@@ -48,6 +48,12 @@ int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void
  * after rg_engine_settle, whatever the result: the page table lies in the program's DOS memory, freed after. */
 extern uint32_t rg_settle_r500_status[4];
 
+/* The words the last Permedia 2 settle read out of the output FIFO once the engine was idle (IDLE, DRAINED or RESET;
+ * 0 when there were none, or DEAD), for the caller's log line: a program killed between its Sync and the tag's read
+ * leaves the tag there, and every later Sync - the desktop module's, the next program's - would come back one Sync
+ * early (bench E, 2026-12-24/29: RetroGPU's docs/3dlabs.md, "A killed program's Sync tag"). */
+extern uint32_t rg_settle_pm2_out;
+
 /* A Radeon (R100 to R500, 1002:any id the layer knows) or a Rage 128 left to finish what it has queued, bounded as the settle's
  * drain, with nothing written: IDLE or DRAINED (its command processor still on, for a machine switched away that comes
  * back), DEAD if it's still busy after the wait (then rg_engine_settle). Any other card: UNKNOWN. mmio: the register

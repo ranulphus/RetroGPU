@@ -287,6 +287,9 @@ DJ_SRC_SCURSOR := tests/savage/scursor.c build/djgpp/libsavage.a
 # The 3Dlabs Permedia 2 (docs/3dlabs.md, the SiS 6326 and Permedia 2 plan's PM0): PM2PROBE, its PCI, region 0's
 # control, memory and video registers, the RAMDAC, SR05/GR09, the VBE modes and the video BIOS (reads only).
 DJ_SRC_PM2PROBE := tests/3dlabs/pm2probe.c
+# PM2REGS: the engine's state as the next program finds it (InFIFOSpace, OutFIFOWords, the DMA, the graphics
+# registers' modes while idle), reads alone: no BIOS call, no write (a killed program's Sync tag, docs/3dlabs.md).
+DJ_SRC_PM2REGS := tests/3dlabs/pm2regs.c
 # PM1: its register layer as a library of its own (the Savage4's shape): the FIFO and the Sync, the modes it sets
 # itself (the timing generator, the pixel PLL, the RAMDAC; DMT's timings from hal/src/mode/timing.c), the display
 # start, 2D through the rectangle primitive, the RAMDAC's cursor. PM2MODE (one mode, colour bars, the PLL and
@@ -355,7 +358,7 @@ DJ_SRC_ELCRPROB := tests/sis/elcrprobe.c
 # GLOS's system VM with the card's own ports (tests/3dlabs/pm2util.h, tests/sis/sisrun.c, sisprobe.c,
 # tests/rg/rgdev.c). `make glw-check` builds them and checks each carries it (the string, its NUL and version 1: the
 # mark itself, not a message naming it).
-GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
+GLW_EXES := $(addprefix build/djgpp/,PM2PROBE.EXE PM2REGS.EXE PM2MODE.EXE PM2TWOD.EXE PATTACH.EXE PM2FLIP.EXE PM2CURS.EXE PM2TRI0.EXE \
             PM2TRI.EXE PM2FILL.EXE PM2STALL.EXE SISPROBE.EXE SISTWOD.EXE SISFLIP.EXE SISCURS.EXE SIS8MB.EXE \
             SISMMIO.EXE SISRESET.EXE SISTRI0.EXE SISTRI.EXE SISWC.EXE ELCRPROB.EXE RGDEV.EXE RATTACH.EXE R5STUCK.EXE \
             R3STUCK.EXE SATTACH.EXE)
@@ -533,6 +536,7 @@ build/djgpp/STWOD.EXE: tests/savage/stwod.c tests/hal/sw2d.c tests/hal/sw2d.h bu
 build/djgpp/STWOD.EXE: DJ_CFLAGS += -Itests/hal
 build/djgpp/SCURSOR.EXE: tests/savage/scursor.c build/djgpp/libsavage.a
 build/djgpp/PM2PROBE.EXE: tests/3dlabs/pm2probe.c
+build/djgpp/PM2REGS.EXE: tests/3dlabs/pm2regs.c hal/include/3dlabs/regs_pm2.h
 build/djgpp/PM2MODE.EXE: tests/3dlabs/pm2mode.c tests/3dlabs/pm2util.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TWOD.EXE: tests/3dlabs/pm2twod.c tests/3dlabs/pm2util.h tests/hal/sw2d.c tests/hal/sw2d.h build/djgpp/lib3dlabs.a
 build/djgpp/PM2TWOD.EXE: DJ_CFLAGS += -Itests/hal

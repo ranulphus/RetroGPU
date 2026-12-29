@@ -72,6 +72,10 @@ static uint32_t r0mem[0x10000 / 4];
 static uint32_t gr[0x1000];                     /* (the graphics registers by tag: (offset - 8000h) / 8) */
 #define GR(reg) gr[((reg) - 0x8000u) >> 3]
 static int busy;                                /* the graphics processor active (FIFODiscon bit 31), the FIFO full */
+/* The output FIFO: a Sync's tag, there once the Sync is written, and words no Sync of this program's waits for (a
+   killed program's tag). Its word reads are region 0's memory here, so a count read that finds words takes one out:
+   the layer follows each with one read of the FIFO (pm2_sync's, pm2_out_fifo_drop's) */
+static unsigned sync_due, stale_words, stale_reads;
 static int presenting;                          /* (the fake GLOS's: a present open) */
 static uint32_t screen_base;                    /* the screen's first pixel, in pixels of its depth */
 static int display_writes, copies_in, copies_out, bad_state, syncs;
@@ -90,7 +94,18 @@ static uint32_t pm2_rd(uint32_t off)
 {
     switch (off) {
     case PM2_R0_IN_FIFO_SPACE: return busy ? 0u : 258u;
-    case PM2_R0_OUT_FIFO_WORDS: return busy ? 0u : 1u;
+    case PM2_R0_OUT_FIFO_WORDS:
+        if (busy)
+            return 0;
+        if (sync_due) {
+            sync_due = 0;                       /* (pm2_sync reads its word next) */
+            return 1;
+        }
+        if (stale_words) {
+            stale_reads++;                      /* (pm2_out_fifo_drop reads one next) */
+            return stale_words--;
+        }
+        return 0;
     case PM2_R0_DMA_COUNT: return 0;
     case PM2_R0_FIFO_DISCON: return busy ? 0x80000000u : 0u;
     default: return r0mem[(off & 0xFFFFu) >> 2];
@@ -129,7 +144,7 @@ static void pm2_wr(uint32_t off, uint32_t v)
     gwrites++;
     gr[(off - 0x8000u) >> 3] = v;
     if (off == PM2_SYNC)
-        syncs++, note("sync");
+        syncs++, sync_due = 1, note("sync");
     if (off == PM2_RENDER && (g.rmode & PM2_FBRM_READ_SOURCE) && g.wbase == screen_base)
         check_copy();
     model_wr(off, v);
@@ -456,6 +471,7 @@ static void fresh(int sw, int sh, int bpp)
     r0mem[PM2_R0_MEM_CONFIG >> 2] = 0xA6002021u;
     r0mem[PM2_R0_OUT_FIFO >> 2] = PM2_SYNC_TAG;
     busy = presenting = display_writes = copies_in = copies_out = bad_state = syncs = 0;
+    sync_due = stale_words = stale_reads = 0;
     on_syncs = lost_told = 0;
     gwrites = 0;
     badbuf[0] = logbuf[0] = 0;
@@ -645,6 +661,8 @@ static void test_open(void)
     CHECK_EQ(px_at(rg_pm2.z_off, 1280, 16, 320, 240), 0xFFFF);
     CHECK_EQ(px_at(rg_pm2.z_off, 1280, 16, 639, 479), 0xFFFF);
     CHECK_EQ(pm2.fifo_idle, 258);
+    CHECK_EQ(stale_reads, 0u);                  /* (the output FIFO empty: nothing read out, nothing said) */
+    CHECK(strstr(logbuf, "output FIFO") == NULL);
     /* the first present: the cleared front in the two rectangles; END by GLOS's rules; quiet */
     CHECK_EQ(G.ends, 1);
     CHECK_EQ(G.end_front, rg_pm2.front_off);
@@ -854,11 +872,16 @@ static void test_takes(void)
     copies_in = 0;
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);       /* (the next frame shown) */
     CHECK_EQ(copies_in, 240);
-    /* A take found by the drain (the front end's sync, mid-frame): told at once, the frame not shown */
+    /* A take found by the drain (the front end's sync, mid-frame): told at once, the frame not shown; the take left two
+       words in the output FIFO (a program killed between its Sync and the tag's read): read out at the renew, said */
     glos_take(0);
     share.held = 0;
+    stale_words = 2, stale_reads = 0;
     CHECK_EQ(d->sync(), 0);
     CHECK_EQ(lost_told, 3);
+    CHECK_EQ(stale_words, 0u);
+    CHECK_EQ(stale_reads, 2u);
+    CHECK(strstr(logbuf, "DGL-PM2 window: 2 words left in the output FIFO read out at the GPU lock's return") != NULL);
     copies_in = 0;
     CHECK_EQ(d->swap(1), RG_SWAP_ENGINE);
     CHECK_EQ(copies_in, 0);
@@ -882,6 +905,39 @@ static void test_takes(void)
     d->close();
     CHECK_EQ(G.nlive, 0);
     CHECK_EQ(G.calls_in_present, 0);
+}
+
+/* A program killed between its Sync and the tag's read (bench E, 2026-12-24: GLOS's glos kill of a windowed
+   TEXCUBE): its tag left in the output FIFO, read out at the attach (the engine idle) before the clears' Sync, said
+   once; every Sync after it then takes its own word (the drain and the fence each one) */
+static void test_killed_tag(void)
+{
+    rg_open o = opts(320, 240, 16, 16);
+    rg_opened out;
+    unsigned before;
+    fresh(800, 600, 16);
+    two_rects(320, 240);
+    stale_words = 1;
+    CHECK(d->window_ok());
+    CHECK_EQ(d->open_glos(&o, &out), 0);
+    CHECK_EQ(stale_words, 0u);
+    CHECK_EQ(stale_reads, 1u);
+    CHECK(strstr(logbuf, "DGL-PM2 window: 1 words left in the output FIFO read out at the attach (a killed program's "
+                         "Sync tag)") != NULL);
+    before = syncs;
+    CHECK_EQ(d->sync(), 0);                     /* (the drain: its own word, nothing more read out) */
+    CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
+    CHECK_EQ(syncs, before + 3u);               /* (the drain, the present's drain, the fence) */
+    CHECK_EQ(stale_reads, 1u);
+    /* the engine busy at a look: nothing read out (-1), the words left for an idle look */
+    stale_words = 1, busy = 1;
+    CHECK_EQ(pm2_out_fifo_drop(0), -1);
+    CHECK_EQ(stale_words, 1u);
+    busy = 0;
+    CHECK_EQ(pm2_out_fifo_drop(0), 1);
+    CHECK_EQ(pm2_out_fifo_drop(0), 0);
+    d->close();
+    CHECK_EQ(G.nlive, 0);
 }
 
 /* 4 MB: what fits beside the desktop's screen */
@@ -1018,6 +1074,7 @@ int unit_main(void)
     test_screen_pitch();
     test_refused_obscured();
     test_takes();
+    test_killed_tag();
     test_vram();
     test_attach_refusals();
     test_lock_and_read();

@@ -515,26 +515,46 @@ static void pm2_settle_reset(volatile uint32_t *r, const pm2_display *d)
         R(PM2_R0_SCREEN_BASE + 8u * i) = d->vtg[i];
 }
 
+/* (bench E, 2026-12-24/29) The output FIFO read out, the engine idle: every Sync - DOS-GL's pm2_sync, GLOS's 3dlabs
+   module's - takes its own tag back out, so a word still there is a program's that was killed between its Sync and
+   the tag's read, and every later Sync would take that word and come back one early (the next window's drain waiting
+   out its frame inside the present, its fence back before the copies are drawn, quiet said too early). Each word read
+   only while OutFIFOWords (0x0020) says one is there (a read of the empty FIFO sets ErrorFlags bit 1), at most 4096;
+   the count in rg_settle_pm2_out. A live claimant has no Sync waiting at a take here: GLOS ends its turn at its
+   PRESENT_BEGIN or END (its drain's or fence's Sync done) or at a GLOS or DOS call; the second's fallback (TOOK_LATE)
+   could find it inside one, whose tag this would take (its pm2_sync then waits out its bound, and its device stops). */
+uint32_t rg_settle_pm2_out;
+
+static int pm2_out_drop(volatile uint32_t *r, int how)
+{
+    uint32_t n;
+    for (n = 0; n < 4096u && R(PM2_R0_OUT_FIFO_WORDS); n++)
+        (void)R(PM2_R0_OUT_FIFO);
+    rg_settle_pm2_out = n;
+    return how;
+}
+
 static int pm2_settle(volatile uint32_t *r, void (*bus_master)(int on))
 {
     pm2_display d;
+    rg_settle_pm2_out = 0;
     if (pm2_idle_regs(r, 0))
-        return RG_SETTLE_IDLE;
+        return pm2_out_drop(r, RG_SETTLE_IDLE);
     if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
-        return RG_SETTLE_DRAINED;
+        return pm2_out_drop(r, RG_SETTLE_DRAINED);
     pm2_display_read(r, &d);
     pm2_settle_reset(r, &d);
     if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US))
-        return RG_SETTLE_RESET;
+        return pm2_out_drop(r, RG_SETTLE_RESET);
     if (bus_master)
         bus_master(0);
     pm2_settle_reset(r, &d);
     if (wait_idle(r, 0, pm2_idle_regs, DRAIN_US)) {
         if (bus_master)
             bus_master(1);
-        return RG_SETTLE_RESET;
+        return pm2_out_drop(r, RG_SETTLE_RESET);
     }
-    return RG_SETTLE_DEAD;                  /* (bus mastering left off) */
+    return RG_SETTLE_DEAD;                  /* (bus mastering left off; the output FIFO not read: a dead engine) */
 }
 
 /* ---- The ViRGE/DX and /GX, the Trio3D (5333:8A01, 8904): the S3d engine ------------------------------------------- */

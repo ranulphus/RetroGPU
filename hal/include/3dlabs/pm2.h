@@ -146,6 +146,10 @@ int  pm2_fifo_wait(unsigned n);     /* room for n words (n <= 256), waited for u
    tag comes back: everything before it done. 0, or -1 (dead) */
 int  pm2_sync(uint32_t timeout_us);
 int  pm2_idle(void);                /* 1: no DMA, the FIFO empty, the GP not active (a look: no Sync) */
+/* Words in the output FIFO that no Sync waits for, read out (a killed program's Sync tag, which would end every later
+   pm2_sync one Sync early): with the engine idle within us microseconds (0: idle now), at most 4096, each read while
+   OutFIFOWords says a word is there. The words read, or -1 with the engine busy (nothing read). Cold: opens, attaches */
+int  pm2_out_fifo_drop(uint32_t us);
 extern unsigned pm2_sync_extra;     /* words other than the Sync tag the last pm2_sync drained */
 extern int pm2_quiet;               /* nothing written to the FIFO since the last pm2_sync came back (the engine idle) */
 uint32_t pm2_error_flags(int clear);/* ErrorFlags (bit 0: a write to a full FIFO), cleared if asked */

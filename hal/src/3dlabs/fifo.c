@@ -143,6 +143,27 @@ int pm2_idle(void)
            && !(pm2_rd(PM2_R0_FIFO_DISCON) & 0x80000000u);
 }
 
+/* (bench E, 2026-12-24: docs/3dlabs.md, "A killed program's Sync tag") Every pm2_sync takes its own tag back out of
+   the output FIFO, so with the engine idle any word there is someone else's: a program killed between its Sync and
+   the tag's read leaves that tag, and every pm2_sync after it, this program's and GLOS's 2D module's alike, takes the
+   word before its own and comes back one Sync early - a window's drain then waits out the frame inside the present,
+   its fence comes back before the copies are drawn, pm2_quiet says idle while the engine draws. Read out here at an
+   open or an attach, the engine idle. Cold, after all the drawing code: no function of this file moved. */
+MGA_COLD_ONCE int pm2_out_fifo_drop(uint32_t us)
+{
+    pm2_wait w = { 0, 0, 0 };
+    uint32_t n = 0;
+    if (!pm2.r0)
+        return 0;
+    while ((pm2_rd(PM2_R0_DMA_COUNT) & 0xFFFFu) || pm2_rd(PM2_R0_IN_FIFO_SPACE) < 256u
+           || (pm2_rd(PM2_R0_FIFO_DISCON) & 0x80000000u))
+        if (!us || pm2_wait_over(&w, us, PM2_POLLS_PER_US * us))
+            return -1;
+    for (; n < 4096u && pm2_rd(PM2_R0_OUT_FIFO_WORDS); n++)
+        (void)pm2.r0[PM2_R0_OUT_FIFO >> 2];     /* (OutFIFOWords said a word is there; pm2_rd refuses this one) */
+    return (int)n;
+}
+
 uint32_t pm2_error_flags(int clear)
 {
     uint32_t v;

@@ -2484,3 +2484,62 @@ Logs: `out/bench/tualatin/{pattach-1,pattach-2,pattach-3,pm2twod-24,pm2mode-*,vb
   copy of `pm2`, apart from the module's) or the module (`kmod-3dlabs-modes`, reached through `gfx_mod`).
 - **Owed:** GLOS's own.c family for the Permedia 2 on `pm2_own_set`, the glue and the module in GLOS's pack, then a
   watched desktop session on the Tualatin.
+
+## A killed program's Sync tag (bench E, 2026-12-24 and 12-29)
+
+**What was seen** (12-24, GLOS 35e974a2, the W5 session's step 9): after `glos kill` of a windowed TEXCUBE, every
+later windowed DOS-GL program spent ~4.66 ms a present in the window's drain (the device's sync before
+DRAW_PRESENT_BEGIN) instead of ~4 us, its fence fell from ~756 to ~100 us, DGL-STAT's drain_ms (the front end's drain
+before the swap) fell from ~330 a second to 0, and the frame rate stayed 69.7: the wait for the chip had moved from one
+Sync to the next.
+
+**The cause.** Every Sync (fifo.c's `pm2_sync`; GLOS's 3dlabs module calls the same code) writes FilterMode and Sync,
+then reads the output FIFO until the Sync tag comes back: each takes its own tag. A program killed between its Sync and
+the tag's read (a windowed TEXCUBE spends ~38% of its time there: the drain and the fence) leaves the tag in the output
+FIFO, and from then on every Sync takes the tag before its own and returns one Sync early, its own tag left for the
+next. So the front end's drain returned at once, the present's drain waited out the frame, and the fence returned
+before the copies were drawn (END given to GLOS with the copies still running, and `pm2_quiet` saying idle while the
+engine drew: GLOS could take an engine still busy, and the CPU could write a texture the chip still read). GLOS's kill
+path is a normal end (settle 0, IDLE): nothing reads the output FIFO, and GLOS's module's own Sync at its attach keeps
+the one word there.
+
+**PM2REGS** (`tests/3dlabs/pm2regs.c`, GLOS's window mark; reads alone: PCI configuration, region 0's control
+registers, OutFIFOWords five times 10 ms apart, the graphics registers' modes only while the engine reads idle; never
+the output FIFO itself, no write, no BIOS call), on the Tualatin under GLOS fcabb508, 12-29:
+
+| When | InFIFOSpace | OutFIFOWords | DMAAddress / DMACount | FIFODiscon | ErrorFlags | FilterMode | ChipConfig |
+|---|---|---|---|---|---|---|---|
+| desktop off, as found | 258 | 0 | 0 / 0 | 0 | 0 | 400h | 26h |
+| desktop on, before any TEXCUBE | 258 | 0 | 0 / 0 | 0 | 0 | 400h | 04h |
+| after a windowed TEXCUBE's own end | 258 | 0 | 0 / 0 | 0 | 0 | 400h | 04h |
+| **after `glos kill` of a windowed TEXCUBE** | 258 | **1** | 0 / 0 | 0 | 0 | 400h | 04h |
+| after the old TEXCUBE again (drain 4,661 us, fence 121 us) | 258 | **1** | 0 / 0 | 0 | 0 | 400h | 04h |
+| after the fixed TEXCUBE ("1 words ... read out at the attach"; drain 4 us, fence 752 us) | 258 | 0 | 0 / 0 | 0 | 0 | 400h | 04h |
+
+Every other register read the same in every row (IntFlags 30h, IntEnable 0, ResetStatus 0, MemConfig a6002021,
+VideoControl 00010029 with the desktop on; StatisticMode, RasterizerMode, ScissorMode, the texture, fog, colour, blend,
+dither, logic-op, depth and stencil modes 0; LBReadMode and FBReadMode 65h, FBWriteMode 1, Window 40000h). The old
+TEXCUBE after the fixed one: drain 4 us, fence 747 us. A full-screen run of the fixed TEXCUBE with the desktop off
+(54.6 fps, the clock at 75 MHz and put back) read nothing out and said nothing.
+
+**The fix: whoever starts on the engine reads the stale words out.** `pm2_out_fifo_drop(us)` (fifo.c, cold): with the
+engine idle (within `us`; 0: now) the output FIFO read out a word at a time while OutFIFOWords says one is there, at
+most 4096 (the words read, or -1 with the engine busy and nothing read). The word itself is read from region 0 directly,
+as `pm2_sync` does: `pm2_rd` refuses 0x2000-0x2FFF (the first silicon run's build read nothing and counted 4096). Called
+by the window's attach (the engine idle, before the clears' Sync) and by its renew after a take (`DGL-PM2 window: N words
+left in the output FIFO read out at the attach|the GPU lock's return (a killed program's Sync tag)`), and by the
+full-screen device's open (`open_dev`, the table's open: `open_screen`, then the drop with the engine idle within
+100 ms: `DGL-PM2 N words left in the output FIFO read out after the open`). And GLOS's take (radeon_gpu.c's
+`take_from_claimant`, at every handover and release: `rg_engine_settle`): settle.c's Permedia 2 branch reads them out
+once the engine is idle (IDLE, DRAINED or RESET; not DEAD), the count in `rg_settle_pm2_out` for GLOS's line, so the
+desktop module's Syncs and the next program's are right after a kill with no GLOS change.
+
+**The one race left.** A live claimant has no Sync outstanding at a take: GLOS ends a Permedia 2 claimant's turn at its
+PRESENT_BEGIN (its drain's Sync done) or END (its fence's done) or at a GLOS or DOS call. Only the second's fallback
+(gpu.c's TOOK_LATE: a claimant that hasn't reached END for a second, a long load) could find it inside a Sync's wait;
+the settle's read (or a full-screen program's open meanwhile) would then take its tag, and its `pm2_sync` would wait
+out its 500 ms bound and stop the device. Rare against a kill's ~38%; if it shows, the read moves to GLOS's release of
+a gone claimant alone.
+
+**Layout:** the drop and the wrappers are cold (fifo.o's and pm2_glwin.o's .text byte for byte as main's; 3dlabs.o's
+the same but the device table's open pointer); settle.c isn't in libGL.

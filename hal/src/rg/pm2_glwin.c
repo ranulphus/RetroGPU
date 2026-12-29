@@ -150,6 +150,17 @@ static RG_COLD int idle_within(uint32_t us)
     return 1;
 }
 
+/* (the engine idle) Words in the output FIFO no Sync of ours waits for, read out and said: a program killed between
+   its Sync and the tag's read left one, and every Sync after it would come back one early (fifo.c's
+   pm2_out_fifo_drop; bench E, 2026-12-24) */
+static RG_COLD void out_words(const char *when)
+{
+    const int n = pm2_out_fifo_drop(0);
+    if (n > 0)
+        RG_ERR(RG_COLD_STR("DGL-PM2 window: %d words left in the output FIFO read out at %s (a killed program's "
+                           "Sync tag)"), n, when);
+}
+
 static RG_COLD int chip(const rg_glwin_gpu *g, int bpp)
 {
     if (w.found <= 0 || g->vendor != w.vendor || g->device != w.device) {
@@ -264,6 +275,7 @@ static RG_COLD int attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened 
         rg_set_error(RG_COLD_STR("the engine busy for 100 ms"));
         return -1;
     }
+    out_words(RG_COLD_STR("the attach"));
     pm2.fifo_idle = pm2_rd(PM2_R0_IN_FIFO_SPACE);
     pm2_dead = 0;
     pm2_fifo_forget();
@@ -329,6 +341,7 @@ static RG_COLD void renew(void)
         return;
     }
     pm2_dead = 0;
+    out_words(RG_COLD_STR("the GPU lock's return"));
     pm2.fifo_idle = pm2_rd(PM2_R0_IN_FIFO_SPACE);
     (void)window_2d();
     if (pm2_3d_is_on())
