@@ -191,6 +191,11 @@ build/host/tests/test_vds: hal/src/vds.c hal/include/mga/vds.h
 # driver: the DMA rings' memory, docs/g400-warp.md)
 UNIT_test_xmsring :=
 build/host/tests/test_xmsring: hal/src/warp.c hal/include/mga/warp.h hal/include/mga/sys.h
+# (test_warpstall likewise, on its model of the G400's channels: the DMA's waits on a stopped stream,
+# docs/g400-warp.md)
+UNIT_test_warpstall :=
+UNIT_CFLAGS_test_warpstall := -Wno-maybe-uninitialized   # (dma_setup's ph through this model's XMS-less stubs: GCC 13's guess)
+build/host/tests/test_warpstall: hal/src/warp.c hal/include/mga/warp.h hal/include/mga/sys.h
 # (test_cplost includes hal/src/radeon/cp.c itself, on its model of t42pro's RV350: a ring turned off under the program
 # told from a stuck engine, docs/radeon.md "A ring turned off under DOS-GL")
 UNIT_test_cplost :=

@@ -57,6 +57,8 @@ static int uc_active;                   /* the WARPs last started from memory (t
 static int uc_primed;                   /* this program has started the WARPs once the loaded way (with its soft reset) */
 uint32_t warp_uc_switches;              /* pipe switches made in the stream */
 int warp_reset_before_load = 1;
+int warp_stall_ms MGA_COLD_BSS;         /* (mga/warp.h) the DMA's waits: no progress this long is a stall (0: 100) */
+uint32_t warp_stalls MGA_COLD_BSS;      /* (mga/warp.h) waits given up as stalls before the 1 s limit */
 int warp_agp_xfer;                  /* the channels fetch by AGP cycles (AGP on, write-combining rings) */
 void (*warp_pre_kick)(void);        /* EXPERIMENT: called before each kick (a cache flush for AGP cycles) */
 uint32_t warp_diag[6];
@@ -231,6 +233,52 @@ void warp_stop(void)
 
 static void fail(void);
 
+/* A stalled stream told sooner than the waits' 1 s limit (dma_wait and vert_room, fail()'s sites 1-3). On bench A's
+ * G400 the DMA now and then stops for good with the drawing engine busy (Duke: STATUS 000d0004, the engine hung on a
+ * primitive and the WARPs, the secondary channel and the list backed up behind it; docs/g400-warp.md, "The stream
+ * stops after pipe switches"), and each such stall cost its program the second. A wait gives up as on that limit once
+ * PRIMADDRESS and SECADDRESS have stayed where they were for warp_stall_ms (WARP_STALL_MS by default; DOS-GL's
+ * DGL_WARPSTALL_MS) with DWGENGSTS set; 1000 or more leaves the limit alone, as before 2026-12-29. The recovery is the
+ * limit's: fail()'s soft reset, the next start the loaded way. Both functions take sys_time_us's place in the waits'
+ * code (MGA_NOIPA: that code byte for byte but the calls' targets; gl/docs/layout.md), the registers read only in
+ * the waits' slow path: stall_start the wait's start (and a new record), stall_now the time, or once the stream has
+ * stopped that long a time half the clock's range on (past any wait's limit). */
+#define WARP_STALL_MS 100u
+static uint32_t stall_seen MGA_COLD_BSS, stall_pa MGA_COLD_BSS, stall_sa MGA_COLD_BSS;
+static int stall_looked MGA_COLD_BSS;
+#ifdef MGA_WARP_DIAG
+static uint32_t stall_t0;               /* (the wait's start: its length in the diagnosis) */
+#endif
+
+static MGA_COLD MGA_NOIPA uint32_t stall_start(void)
+{
+    stall_looked = 0;
+#ifdef MGA_WARP_DIAG
+    return stall_t0 = sys_time_us();
+#else
+    return sys_time_us();
+#endif
+}
+
+static MGA_COLD MGA_NOIPA uint32_t stall_now(void)
+{
+    const uint32_t now = sys_time_us(), ms = warp_stall_ms > 0 ? (uint32_t)warp_stall_ms : WARP_STALL_MS;
+    uint32_t pa, sa;
+    if (ms >= 1000u)
+        return now;                     /* (the 1 s limit alone) */
+    pa = MGA_RD32(MGAREG_PRIMADDRESS);
+    sa = MGA_RD32(MGAREG_SECADDRESS);
+    if (!stall_looked || pa != stall_pa || sa != stall_sa || !(MGA_RD32(MGAREG_STATUS) & STATUS_DWGENGSTS)) {
+        stall_looked = 1;               /* (the first look, progress, or the engine idle: the count starts again) */
+        stall_pa = pa, stall_sa = sa, stall_seen = now;
+        return now;
+    }
+    if ((uint32_t)(now - stall_seen) < ms * 1000u)
+        return now;
+    warp_stalls++;
+    return now + 0x80000000u;
+}
+
 #ifdef MGA_WARP_DIAG
 /* WARPDIAG=1 builds (gl/Makefile; a diagnosis, never a layout's: the default build has none of it): the first
  * fail()'s state, for the stream that stops after pipe switches on bench A (docs/g400-warp.md), in warp.h's order. */
@@ -257,6 +305,7 @@ static void diag_fail(int site)
     d[13] = (uint32_t)cur_pipe;
     d[14] = MGA_RD32(MGAREG_DWGSYNC);
     d[15] = warp_dma_kicks;
+    d[16] = site <= 3 ? (sys_time_us() - stall_t0) / 1000u : 0;     /* (the DMA's waits: how long this one lasted) */
 }
 #  define FAIL(site) (diag_fail(site), fail())
 #else
@@ -323,7 +372,7 @@ static int dma_wait(void)
 #ifdef MGA_PROF
     uint64_t w0 = prof_rdtsc();
 #endif
-    start = sys_time_us();
+    start = stall_start();
     for (;;) {
         if ((MGA_RD32(MGAREG_STATUS) & (1u << 17)) &&
             (MGA_RD32(MGAREG_PRIMADDRESS) & ~3u) == lphys + lkick * 4u) {
@@ -331,8 +380,9 @@ static int dma_wait(void)
             break;
         }
         /* A time limit, not a count of reads: in 86Box the CPU can read
-         * far faster than the engine works through a heavy batch. */
-        if ((++polls & 1023) == 0 && (uint32_t)(sys_time_us() - start) > 1000000u)
+         * far faster than the engine works through a heavy batch. 1 s, or
+         * a stall (stall_now: the stream stopped, the engine busy). */
+        if ((++polls & 1023) == 0 && (uint32_t)(stall_now() - start) > 1000000u)
             break;
     }
 #ifdef MGA_PROF
@@ -501,9 +551,9 @@ static int vert_room(uint32_t n)
 #ifdef MGA_PROF
             vw0 = prof_rdtsc();
 #endif
-            start = sys_time_us();
+            start = stall_start();
         }
-        if ((++polls & 63) == 0 && (uint32_t)(sys_time_us() - start) > 1000000u) {
+        if ((++polls & 63) == 0 && (uint32_t)(stall_now() - start) > 1000000u) {     /* (1 s, or a stall) */
             PROF_BACK(o);
             FAIL(3);                    /* (vertex room) */
             return -1;

@@ -726,11 +726,13 @@ static void close_dev(void)
         if (warp_fail_diag[0]) {                /* (WARPDIAG=1 builds: the first failure's state, warp.h) */
             const uint32_t *d = warp_fail_diag;
             RG_ERR("DGL-WARPDIAG fails=%lu site=%lu status=%08lx pa=%lx kick_end=%lx primend=%lx sa=%lx secend=%lx "
-                   "wiaddrnb=%08lx/%08lx uc_end=%lx uc_kicks=%lu switches=%lu pipe=%ld dwgsync=%08lx kicks=%lu",
+                   "wiaddrnb=%08lx/%08lx uc_end=%lx uc_kicks=%lu switches=%lu pipe=%ld dwgsync=%08lx kicks=%lu "
+                   "wait_ms=%lu stalls=%lu",
                    (unsigned long)d[0], (unsigned long)d[1], (unsigned long)d[2], (unsigned long)d[3],
                    (unsigned long)d[4], (unsigned long)d[5], (unsigned long)d[6], (unsigned long)d[7],
                    (unsigned long)d[8], (unsigned long)d[9], (unsigned long)d[10], (unsigned long)d[11],
-                   (unsigned long)d[12], (long)(int32_t)d[13], (unsigned long)d[14], (unsigned long)d[15]);
+                   (unsigned long)d[12], (long)(int32_t)d[13], (unsigned long)d[14], (unsigned long)d[15],
+                   (unsigned long)d[16], (unsigned long)warp_stalls);
         }
 #endif
     } else if (engine_timeouts)                 /* (a stalled engine, reset: say so) */

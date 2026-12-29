@@ -57,4 +57,7 @@ void dgl_mga_clear(GLbitfield mask);
 void dgl_mga_planes_all(void);         /* every plane written before an image load (emit.c) */
 int  dgl_mga_env_exact(int unit);      /* GL_DGL_texture_env_exact's answer (backend.h's env_exact; cold) */
 
+/* backend.c */
+const char *dgl_mga_warp_env(const char *name);   /* getenv(name), DGL_WARPSTALL_MS read too (cold) */
+
 #endif

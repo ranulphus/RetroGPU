@@ -3,6 +3,7 @@
 #include "mga_be.h"
 #include "mga/setup.h"
 #include "mga/warp.h"
+#include <stdlib.h>
 #include <string.h>
 
 const dgl_backend *dgl_be = &dgl_mga_backend;
@@ -114,6 +115,17 @@ static DGL_COLD_ONCE void read_depth(int x, int y, int w, int h, float *out)
             out[(size_t)r * w + c] = v;
         }
     }
+}
+
+/* emit.c's dgl_emit_install reads DGL_WARPCACHE through this, in getenv's place with its argument, so that its code
+ * kept its size and place (gl/docs/layout.md); the G400's WARP settings that came later are read here, after all other
+ * code: DGL_WARPSTALL_MS=n (mga/warp.h's warp_stall_ms: the DMA's waits give up on a stream stopped for n ms with the
+ * engine busy; 100 by default, 1000 or more the 1 s limit alone). */
+DGL_COLD_ONCE const char *dgl_mga_warp_env(const char *name)
+{
+    const char *e = getenv(MGA_COLD_STR("DGL_WARPSTALL_MS"));
+    warp_stall_ms = e && atoi(e) > 0 ? atoi(e) : 0;
+    return getenv(name);
 }
 
 const dgl_backend dgl_mga_backend = {

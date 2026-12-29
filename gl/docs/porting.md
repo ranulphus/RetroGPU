@@ -243,7 +243,9 @@ dglShutdown();
     setup engine with vertices by bus-master DMA (RetroGPU's `docs/g400-warp.md`, `docs/g200-warp.md`). At exit a
     `DGL-WARP tris= failures= kicks= ring= resets= timeouts= seqs=` line counts its triangles, failures and DMA
     transfers. A failure is a start that read no busy bits, which sends the rest to the CPU, or a DMA stream that
-    stopped for a second: then the engine is reset and the WARPs go on. It says what the rings were (1 cached, PCI;
+    stopped: for a second, or for 100 ms with the drawing engine busy (a stall: `DGL_WARPSTALL_MS=n` sets the 100;
+    1000 or more leaves the second alone, as before 2026-12-29). Then the engine is reset, the next start loads the
+    pipe and the WARPs go on. It says what the rings were (1 cached, PCI;
     2 write-combining, PCI; 3 write-combining fetched by AGP; 4 more in an XMS block; 14 and 15 write-through in an
     XMS block, by PCI and by AGP, GLOS 2.45's on a CPU without the PAT, with `wc=2`; and their size), and counts the
     engine's resets and timed-out waits, and the strips and fans sent whole (all / with two textures). `resets=1` is

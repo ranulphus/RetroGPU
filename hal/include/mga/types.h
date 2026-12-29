@@ -51,6 +51,16 @@
 #  define MGA_COLD_ONCE MGA_COLD
 #endif
 
+/* MGA_NOIPA: an MGA_COLD function that a hot one of its own file calls in an extern function's place, kept out of GCC's
+ * interprocedural work (-fipa-ra, its local calling conventions), so that the caller is compiled as it was for the
+ * extern call: its code byte for byte but the call's target (warp.c's stall_start and stall_now, sys_time_us's place in
+ * the DMA's waits). */
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 8
+#  define MGA_NOIPA __attribute__((noipa))
+#else
+#  define MGA_NOIPA
+#endif
+
 /* ... and read-only data that only such code reads (the device's window hooks: rg/device.h), there too */
 #if defined(__GNUC__) && defined(MGA_DJGPP)
 #  define MGA_COLD_DATA __attribute__((section(".rodata.dgl_cold_data")))

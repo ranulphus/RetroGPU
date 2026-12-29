@@ -77,7 +77,8 @@ hangs the PC. `WARPTRI` checks wbusy after starting and waits for FIFO room with
   writes TEXWIDTH and TEXHEIGHT its own way (`setup_wrote_texsize`), the WARP's are written again before its next
   vertices. `setup_dwgctl` writes DWGCTL under the setup's shadow for WARP draws.
 - **Waits are timed, not counted.** In 86Box the CPU can read STATUS far faster than the engine works through a heavy
-  batch; a limit of 2 million reads (about a second on the bench) failed there once.
+  batch; a limit of 2 million reads (about a second on the bench) failed there once. The limit is 1 s; a stalled
+  stream ends a wait sooner ("The stream stops after pipe switches", below: the faster recovery).
 
 On bench-g400 the stream cut DOSBench's DMA transfers from 257,655 to 80,121 for 20 million triangles, and its
 OpenGL score from 1,176 to 1,446. The rings, against two batches of 24 KB of vertices that took turns, made DOS-GL's
@@ -644,6 +645,34 @@ it lasts for the rest of the program.
   - **Left out:** an order in `engine_set_target` before a real retarget with triangles pending (DOS-GL's
     glDrawBuffer and FBO return, the HAL form of Glide's target_for). Duke never meets it, and it cost 112 bytes
     more, moving QDOSDGL's `.data` 512 bytes. It is for a change of its own.
+  - **On bench A it did not stop the stalls (2026-12-29, the owner's OK).** The same jobs as the arms', main (A)
+    and the fix as 1cff92e was (E), both `WARPDIAG=1`, taking turns job by job: 2 of 27 demos each (A jobs 2 and 4,
+    E jobs 5 and 9), all four a flush's wait in pipe 7 with the engine busy (STATUS `000d0004`, `004d0004`,
+    `007d0004`), as before. So the hazards 86Box's checker sees are not what stops the engine. Speed, E against A:
+    Duke's clean demos -0.22 / -0.06 / -0.10%, GLQuake demo1 -0.04%, FW1 -1.97%. FW1 never orders (no barrier with
+    triangles pending, no switch in its first 300 frames in Loop A): its loss was the 64-byte move of its WARP batch
+    code, which 4e61359 takes back (`WARP_SETUP_PAD` 875 -> 811 bytes: from `warp_tex` on every program's code where
+    main's is). The fix stays, as the HAL's rule for draws the host starts among WARP triangles.
+  - **Faster recovery (2026-12-29, on by default).** Each stall cost its demo the waits' 1 s. Now `dma_wait` and
+    `vert_room` (fail()'s sites 1-3: a kick's wait for room, a flush's, vertex room) give up as soon as the stream has
+    made no progress for 100 ms with the drawing engine busy: PRIMADDRESS and SECADDRESS where they were and
+    STATUS's DWGENGSTS set at every look (each 1,024 polls in `dma_wait`, about 1 ms on bench A; each 64 in
+    `vert_room`). The 1 s limit stays for any other wait (a stream stopped with the engine idle). The recovery is the
+    limit's: `fail()`'s soft reset, then the next start the loaded way; `failures=` counts it as before.
+    - `warp_stall_ms` (mga/warp.h; DOS-GL's `DGL_WARPSTALL_MS=n`) is the 100; 1000 or more leaves the 1 s limit
+      alone, as before. `warp_stalls` counts the waits so ended. A `WARPDIAG=1` build's `DGL-WARPDIAG` line ends
+      `wait_ms=` (how long the failed wait had lasted) and `stalls=`.
+    - Glide's OVL has it too (the same warp.c), at 100 ms, with no setting.
+    - **Hot code: none.** `stall_start` and `stall_now`, cold, take `sys_time_us`'s place in the two waits, with
+      `MGA_NOIPA` (no -fipa-ra), so the waits' code is byte for byte as before but the calls' targets; the registers
+      are read only in the waits' slow path. DOS-GL reads `DGL_WARPSTALL_MS` in `dgl_mga_warp_env` (backend.c,
+      cold), which `dgl_emit_install` calls in getenv's place for `DGL_WARPCACHE`: its code byte for byte but that
+      call's target.
+    - **Host test** (`tests/unit/test_warpstall.c`, a model of the channels and a clock): a stall at each of the
+      three sites ends 100-103 ms after the wait began (250 at 250; at 1000 or more the 1 s limit, no stall
+      counted); a stream stopped with the engine idle at 1 s; one that crawls (PRIMADDRESS or SECADDRESS on every 60
+      ms, the wait 0.5-0.6 s) not at all; one that steps every 150 ms at 100 ms; after each, the next vertices start
+      the pipe the loaded way (a planned reset, WIADDR2 at 0).
 
 ## In 86Box (local patch 0122)
 

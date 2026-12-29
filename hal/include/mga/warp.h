@@ -139,6 +139,12 @@ extern uint32_t warp_uc_switches;
 /* 1 (the default): a soft reset (engine_reset) before each load of the
  * instruction memories; 0 only for experiments. */
 extern int warp_reset_before_load;
+/* The DMA's waits (a kick's for room, a flush's, vertex room) give up at 1 s, or as soon as the stream has made no
+ * progress (PRIMADDRESS and SECADDRESS unchanged) for warp_stall_ms with the drawing engine busy: a stall, recovered
+ * as at the limit (a soft reset; the next start loaded). 0: 100 ms, the default; 1000 or more: the 1 s limit alone, as
+ * before 2026-12-29. DOS-GL: DGL_WARPSTALL_MS. warp_stalls counts the waits so given up (each a warp_failures too). */
+extern int warp_stall_ms;
+extern uint32_t warp_stalls;
 /* The last start: STATUS at warp_select, before the start and after it,
  * then WARP0's and WARP1's instruction addresses (WIADDRNB, WIADDRNB1). */
 extern uint32_t warp_diag[6];
@@ -148,8 +154,9 @@ extern uint32_t warp_diag[6];
  * room, 4 a start, 5 the DMA window's FIFO), [2] STATUS, [3] PRIMADDRESS and [4] the last kick's end and [5] PRIMEND
  * (bytes into the list), [6] SECADDRESS and [7] SECEND (bytes into the vertex ring), [8] WIADDRNB, [9] WIADDRNB1,
  * [10] the last in-stream switch's end (bytes into the list; FFFFFFFF once the list has started again since), [11]
- * kicks since that switch, [12] switches so far, [13] the pipe, [14] DWGSYNC, [15] kicks so far. */
-#define WARP_FAIL_DIAG_N 16
+ * kicks since that switch, [12] switches so far, [13] the pipe, [14] DWGSYNC, [15] kicks so far, [16] how long the
+ * wait had lasted (ms; sites 1-3). */
+#define WARP_FAIL_DIAG_N 17
 extern uint32_t warp_fail_diag[WARP_FAIL_DIAG_N];
 #endif
 
