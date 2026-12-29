@@ -3,7 +3,7 @@
  * own, from its header (the device lists, the layout constants, the register names); the layers' .c files use the
  * same macros. No C library: GLOS's kernel builds this file. */
 #include "rg/vramres.h"
-#include "mga/hal.h"
+#include "mga/hal.h"                /* (MGA_CHIP_LIST, the families: no HAL symbol) */
 #include "mga/sys.h"
 #include "nvidia/tnt2.h"
 #include "radeon/radeon.h"
@@ -159,30 +159,8 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram, rg_range *
 
 /* ---- The memory's size ----------------------------------------------------------------------------------------- */
 
-#define MGA_PROBE_MAX_MB 64u            /* (the largest aperture the HAL maps: the G400's and G550's 32 MB) */
-
-static uint32_t mga_measure(volatile void *fbp)
-{
-    uint32_t saved[MGA_PROBE_MAX_MB + 1], n, mb, r;
-    volatile uint8_t *fb = mga_fb;
-    if (!fb || (fbp && fbp != (volatile void *)fb) || mga.fb_size < (1u << 20))
-        return 0;
-    n = mga.fb_size >> 20;
-    if (n > MGA_PROBE_MAX_MB)
-        return 0;
-    /* (the words mga_probe_vram writes: each megabyte's first, and the first megabyte's second) */
-    for (mb = 0; mb < n; mb++)
-        saved[mb] = *(volatile uint32_t *)(fb + (mb << 20));
-    saved[n] = *(volatile uint32_t *)(fb + 4);
-    r = mga_probe_vram();
-    /* (back from the top: a megabyte that mirrors the first (an aperture larger than the memory) gives the first's
-     * word back before the first's own is written last) */
-    for (mb = n; mb-- > 1;)
-        *(volatile uint32_t *)(fb + (mb << 20)) = saved[mb];
-    *(volatile uint32_t *)(fb + 4) = saved[n];
-    *(volatile uint32_t *)fb = saved[0];
-    return r;
-}
+/* The Matrox cards: vramres_mga.c's measure, through the hook (rg/vramres.h) */
+uint32_t (*rg_vram_mga_hook)(volatile void *fb);    /* (NULL until rg_vram_mga_install: Matrox not measured, 0) */
 
 static uint32_t savage_measure(void)
 {
@@ -259,7 +237,7 @@ uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, 
     (void)fb_bytes;
     switch (vendor) {
     case VENDOR_MATROX:
-        return mga_family_of(device) != MGA_FAMILY_NONE ? mga_measure(fb) : 0;
+        return mga_family_of(device) != MGA_FAMILY_NONE && rg_vram_mga_hook ? rg_vram_mga_hook(fb) : 0;
     case VENDOR_NVIDIA:
         if (!(arch = nv_arch(device)) || !r)
             return 0;

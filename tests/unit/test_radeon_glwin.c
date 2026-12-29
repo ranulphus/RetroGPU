@@ -76,9 +76,7 @@ rg_radeon_ctx rg_radeon;
 const uint32_t radeon_cp_microcode[256 * 2], radeon_cp_microcode_r200[256 * 2], radeon_cp_microcode_r300[256 * 2],
                radeon_cp_microcode_r420[256 * 2], radeon_cp_microcode_r520[256 * 2];
 int sys_cache_wc_err;
-mga_chip mga;                                   /* (vramres.c's Matrox measure: unused here) */
-volatile uint8_t *mga_fb;
-uint32_t mga_probe_vram(void) { return 0; }
+/* (vramres.c's Matrox measure, vramres_mga.c, not linked: no Matrox HAL wanted) */
 uint8_t sys_inb(uint16_t port) { (void)port; return 0xFF; }
 void sys_outb(uint16_t port, uint8_t v) { (void)port, (void)v; }
 

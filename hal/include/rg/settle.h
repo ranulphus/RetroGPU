@@ -19,7 +19,8 @@
 
 /* The card (its PCI vendor and device) through its registers, mmio as GLOS mapped them (the Matrox: the HAL's own,
  * mga_mmio, which GLOS's desktop uses; else UNKNOWN; on the G200 and the G400 family the program's DMA ring waited to
- * its end and its WARPs suspended, before or instead of the reset. The Permedia 2 - 104C:3D07, 3D3D:0007 and 0009 - the
+ * its end and its WARPs suspended, before or instead of the reset; UNKNOWN with nothing written until
+ * rg_settle_mga_install, below. The Permedia 2 - 104C:3D07, 3D3D:0007 and 0009 - the
  * caller's own mapping of region 0, 16 KB at least). bus_master(on): the card's PCI command register's bus-master bit
  * off (0) during a reset that wants it, then back as it was found (1); NULL: left as it is (the Permedia 2: DEAD leaves
  * it off, a DMA transfer still counted). The Permedia 2's soft reset keeps the display's registers as the program left
@@ -39,6 +40,18 @@
  * and on, as tnt2_accel_init's first writes: the display's units, the CRTCs and DACs, untouched); bus_master unused
  * (the layer's ring and objects are in video memory: no bus mastering). */
 int rg_engine_settle(uint16_t vendor, uint16_t device, volatile void *mmio, void (*bus_master)(int on));
+
+/* The Matrox cards' settle is hal/src/rg/settle_mga.c's, apart from settle.c because it names the Matrox HAL
+ * (engine_reset, mga_mmio), which GLOS loads as a module rather than building into its kernel: settle.c asks it
+ * through rg_settle_mga_hook, plain data, NULL until rg_settle_mga_install() points it at rg_settle_mga. NULL: every
+ * Matrox card UNKNOWN, nothing read or written (no driver: left as it is). GLOS's kernel exports the hook by name and
+ * its Matrox module calls the install at its load (modules are never unloaded: no way back to NULL is needed); any
+ * other program that settles a Matrox card calls the install first (the host test does; DOS-GL and Glide build
+ * neither file). family: the card's MGA_FAMILY_* (mga/hal.h; settle.c answers UNKNOWN itself for MGA_FAMILY_NONE and
+ * the G200e, hook or not); mmio as rg_engine_settle's, the HAL's own mapping (mga_mmio), else UNKNOWN. */
+extern int (*rg_settle_mga_hook)(volatile void *mmio, int family);
+int rg_settle_mga(volatile void *mmio, int family);
+void rg_settle_mga_install(void);
 
 /* The last reset with the geometry assembler's bit in rg_engine_settle (radeon/r500reset.h; RESET or DEAD): the R500
  * family's, and since branch r300reset the R300 and R400 families' too (the name kept), for the caller's log line:

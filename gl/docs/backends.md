@@ -129,8 +129,8 @@ include the WARP, AGP, dual texture, the HAL's 2D engine and GLOS's GPU lock. Th
       cards follow at W2-W6 (their attached opens); until then their windows stay software ones.
     - **W1b, the engine the program's (GLOS 2.29):** where DRAW_GPU answers `engine` = `GLOS_GPU_ENGINE_OWNED` (GLOS
       draws its desktop with the CPU while the program holds the card, and takes the engine only for sessions, mode
-      sets, kills and `glos shot`, settling it first: `hal/src/rg/settle.c` waits for the program's DMA ring and
-      suspends its WARPs), the Matrox window sets triangles up with the WARP and its DMA ring as full screen
+      sets, kills and `glos shot`, settling it first: `hal/src/rg/settle.c`, its Matrox branch `settle_mga.c`, waits for
+      the program's DMA ring and suspends its WARPs), the Matrox window sets triangles up with the WARP and its DMA ring as full screen
       (`rg_mga_cpu_setup` 0), drained before each `DRAW_PRESENT_BEGIN`, its pipes forgotten when `lost` moves. An
       older GLOS answers 0: W1's window, set up by the CPU, as the compositor's always is. `DGL_WARP=0` gives the CPU's
       set-up in either. Not on a G450 or G550: the WARP's loads soft-reset the engine, and their memory then needs a

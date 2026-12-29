@@ -54,6 +54,22 @@ in a place of their own: the s3's in the card's memory's last kilobyte (`RG_S3_C
 gives GLOS: docs/s3.md, "The attach"), the sis's in its layer's area above `RG_SIS_SURFACE_END`, the R500's at the top
 of its window (in `rg_vram_reserved` too), the 3dlabs's in its RAMDAC.
 
+**The Matrox family's settle and measure are its module's** (2026-12-29, agreed with GLOS's session). GLOS's kernel
+builds `hal/src/rg/settle.c` and `hal/src/rg/vramres.c` (the root Makefile's `KERNEL_HAL_SRCS`), and its Matrox HAL
+(the pci, chip, fifo, engine, blit, cursor, clocks and crtc objects) becomes a loadable module, so the two files'
+Matrox parts, which name that HAL, are apart: `hal/src/rg/settle_mga.c` (`rg_settle_mga`, `rg_engine_settle`'s
+Matrox branch: `engine_reset`, `mga_mmio`) and `hal/src/rg/vramres_mga.c` (`rg_vram_mga_measure`, `rg_vram_measure`'s
+Matrox probe: `mga_fb`, `mga.fb_size`, `mga_probe_vram`). The kernel's files ask them through two hooks, plain global
+data, NULL by default: `int (*rg_settle_mga_hook)(volatile void *mmio, int family)` (`rg/settle.h`; NULL: every
+Matrox card `RG_SETTLE_UNKNOWN`, nothing written; settle.c answers UNKNOWN itself for a device not in
+`MGA_CHIP_LIST` and for the G200e, and passes the card's `MGA_FAMILY_*`) and `uint32_t (*rg_vram_mga_hook)(volatile
+void *fb)` (`rg/vramres.h`; NULL: 0, not measured). GLOS's kernel exports the hooks by name; its Matrox module builds
+the two `*_mga.c` files and calls `rg_settle_mga_install()` and `rg_vram_mga_install()` at its load (modules are never
+unloaded: no way back to NULL). DOS-GL and Glide build neither settle.c nor vramres.c, so nothing of theirs installs
+them; the host test `test_vramres` does, after its cases with no hook and with a fake one. `make hal-kernel-check`
+(the host tier) builds the two `*_mga.c` files as GLOS builds a module and fails when settle.c's or vramres.c's object
+names anything of the Matrox HAL.
+
 **No attach writes to a stuck engine** (2026-12-20: athlon64's X1650 Pro hung when GLOS, ending a windowed DOS-GL
 program it had killed mid-frame, synced and detached its radeon desktop on an engine left busy, RBBM_STATUS 84000140;
 a register write behind a stuck FIFO can hold the PCI bus). Every attach's drawing hooks, its `sync` and its detach

@@ -66,8 +66,29 @@ build/kernel/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
-hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o)
--include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d)
+# GLOS's Matrox HAL is a loadable module (its loadable-drivers plan), so the kernel's two name nothing of it: their
+# Matrox halves are apart (rg/settle.h's rg_settle_mga_hook, rg/vramres.h's rg_vram_mga_hook), in the module, built
+# here as GLOS builds a module (its kernel's flags and -fno-common, as KMOD_CFLAGS: GLOS's headers aren't needed). The
+# check fails when settle.o or vramres.o has a symbol the split moved out (KERNEL_HAL_MGA_SYMS, defined or wanted),
+# or wants one that a file of the Matrox HAL defines (HAL_COMMON's, built for the host: the same names).
+KERNEL_HAL_MOD_SRCS := hal/src/rg/settle_mga.c hal/src/rg/vramres_mga.c
+KERNEL_HAL_MGA_SYMS := engine_reset mga_mmio mga_fb mga_probe_vram mga
+build/kernel-mod/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KERNEL_CFLAGS) -fno-common -MMD -MP -c -o $@ $<
+hal-kernel-check: $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o) $(KERNEL_HAL_MOD_SRCS:%.c=build/kernel-mod/%.o) \
+                  $(HAL_COMMON:%.c=build/host/%.o)
+	@nm --defined-only $(HAL_COMMON:%.c=build/host/%.o) | awk 'NF == 3 && $$2 ~ /^[A-Z]$$/ {print $$3}' | \
+	  sort -u > build/kernel/mgahal.names
+	@fail=0; for o in $(KERNEL_HAL_SRCS:%.c=build/kernel/%.o); do \
+	  bad=$$( { nm $$o | awk '{print $$NF}' | grep -x -F $(addprefix -e ,$(KERNEL_HAL_MGA_SYMS)); \
+	            nm -u $$o | awk '{print $$2}' | grep -x -F -f build/kernel/mgahal.names; } | sort -u | tr '\n' ' '); \
+	  if [ -n "$$bad" ]; then fail=1; \
+	    echo "hal-kernel-check: $$o names the Matrox HAL, which GLOS's kernel doesn't hold: $$bad"; fi; \
+	done; exit $$fail
+	@echo "hal-kernel-check: $(notdir $(KERNEL_HAL_SRCS)) name nothing of the Matrox HAL; $(notdir $(KERNEL_HAL_MOD_SRCS)) built"
+-include $(KERNEL_HAL_SRCS:%.c=build/kernel/%.d) $(KERNEL_HAL_MOD_SRCS:%.c=build/kernel-mod/%.d)
 .PHONY: hal-kernel-check
 
 # GLOS's loadable graphics modules, RetroGPU's half (docs/families.md; docs/s3.md, docs/3dlabs.md, docs/radeon.md and

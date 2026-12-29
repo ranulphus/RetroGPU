@@ -2,7 +2,8 @@
  * the windowed DOS-GL plan, W0): each family's reserved ranges (the numbers worked out from each layer's layout as its
  * comments give it, not from its macros), the memory's size by each family's registers (the Matrox's probe on a
  * 16 MB card mirrored in a 32 MB aperture, every word it wrote put back), and the engine's settle (idle, drained,
- * reset, dead) on fake registers with a simulated clock. */
+ * reset, dead) on fake registers with a simulated clock; the Matrox's measure and settle through their hooks
+ * (vramres_mga.c and settle_mga.c, GLOS's Matrox module's): none set, a fake one, the install. */
 #define _GNU_SOURCE
 #include "unit.h"
 #include "rg/vramres.h"
@@ -307,7 +308,13 @@ static void test_measure_regs(void)
     CHECK_EQ(rg_vram_measure(0x9999, 0x0001, regs, NULL, 0), 0);
 }
 
-/* The Matrox's probe on a 16 MB card in a 32 MB aperture: the upper 16 MB mirrors the lower (one memory file mapped
+/* (a Matrox measure in the hook's place: what vramres.c asks it) */
+static volatile void *fake_vram_fb;
+static int fake_vram_calls;
+static uint32_t fake_vram_hook(volatile void *fb) { fake_vram_fb = fb, fake_vram_calls++; return 7 * MB; }
+
+/* The hook (vramres_mga.c's measure apart, for GLOS's Matrox module): none, a fake one, the install. Then the
+   Matrox's probe on a 16 MB card in a 32 MB aperture: the upper 16 MB mirrors the lower (one memory file mapped
    twice), every word the probe touched put back, a picture in use left as it was. */
 static void test_measure_mga(void)
 {
@@ -328,9 +335,29 @@ static void test_measure_mga(void)
         ((uint32_t *)base)[i] = i * 2654435761u;
     copy = malloc(half);
     memcpy(copy, base, half);
-    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 0);    /* (no HAL mapping yet) */
+    /* no Matrox driver (rg_vram_mga_hook NULL, as in GLOS's kernel before its Matrox module's load): not measured,
+       nothing read or written, the HAL's mapping there or not */
+    CHECK(rg_vram_mga_hook == NULL);
     mga_fb = base;
     mga.fb_size = 32 * MB;
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 0);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, base, 32 * MB), 0);
+    CHECK(memcmp(copy, base, half) == 0);
+    /* a hook: asked with fb as the caller gave it, for the devices in MGA_CHIP_LIST alone */
+    rg_vram_mga_hook = fake_vram_hook;
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, base, 32 * MB), 7 * MB);
+    CHECK(fake_vram_fb == base && fake_vram_calls == 1);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x2527, NULL, NULL, 0), 7 * MB);
+    CHECK(fake_vram_fb == NULL && fake_vram_calls == 2);
+    CHECK_EQ(rg_vram_measure(0x102B, 0x1234, NULL, base, 32 * MB), 0);
+    CHECK_EQ(fake_vram_calls, 2);
+    CHECK(memcmp(copy, base, half) == 0);
+    /* the Matrox module's install: vramres_mga.c's measure, as before the split */
+    rg_vram_mga_install();
+    CHECK(rg_vram_mga_hook == rg_vram_mga_measure);
+    mga_fb = NULL;
+    CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 0);    /* (no HAL mapping yet) */
+    mga_fb = base;
     CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, NULL, 0), 16 * MB);
     CHECK(memcmp(copy, base, half) == 0);
     CHECK_EQ(rg_vram_measure(0x102B, 0x0525, NULL, base, 32 * MB), 16 * MB);
@@ -982,8 +1009,53 @@ static void mga_warps_running(void)
     REG(MGAREG_WIADDRNB2) = 0x00004003u, REG(MGAREG_WIADDRNB) = 0x00004003u, REG(MGAREG_WMISC) = 0x0Bu;
 }
 
+/* (a Matrox settle in the hook's place: what settle.c asks it) */
+static volatile void *fake_settle_mmio;
+static int fake_settle_family, fake_settle_calls;
+static int fake_settle_hook(volatile void *mmio, int family)
+{
+    fake_settle_mmio = mmio, fake_settle_family = family, fake_settle_calls++;
+    return RG_SETTLE_DRAINED;
+}
+
+/* The hook (settle_mga.c's settle apart, for GLOS's Matrox module): none, a fake one, the install; then the settle */
 static void test_settle_mga(void)
 {
+    fresh();
+    mga_mmio = (volatile uint8_t *)regs;
+    /* no Matrox driver (rg_settle_mga_hook NULL, as in GLOS's kernel before its Matrox module's load): UNKNOWN with
+       nothing written, whatever the engine's state (here a ring that never ends, which the driver would reset) */
+    CHECK(rg_settle_mga_hook == NULL);
+    mga_warps_running();
+    REG(MGAREG_STATUS) = 0, REG(MGAREG_PRIMADDRESS) = 0x00101000u, REG(MGAREG_PRIMEND) = 0x00102000u;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0521, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x1001, regs, NULL), RG_SETTLE_UNKNOWN);
+    CHECK_EQ(resets, 0);
+    CHECK_EQ(REG(MGAREG_WIADDRNB2), 0x00004003u);
+    CHECK_EQ(REG(MGAREG_WIADDRNB), 0x00004003u);
+    CHECK_EQ(REG(MGAREG_WMISC), 0x0Bu);
+    CHECK_EQ(REG(MGAREG_STATUS), 0);
+    CHECK_EQ(REG(MGAREG_PRIMADDRESS), 0x00101000u);
+    /* a hook: asked with the registers as the caller gave them and the card's family, for the families the HAL
+       settles alone */
+    rg_settle_mga_hook = fake_settle_hook;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK(fake_settle_mmio == regs && fake_settle_family == MGA_FAMILY_G400 && fake_settle_calls == 1);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0521, regs + 1, NULL), RG_SETTLE_DRAINED);
+    CHECK(fake_settle_mmio == regs + 1 && fake_settle_family == MGA_FAMILY_G200 && fake_settle_calls == 2);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x1000, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK(fake_settle_family == MGA_FAMILY_G100 && fake_settle_calls == 3);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x2527, regs, NULL), RG_SETTLE_DRAINED);
+    CHECK(fake_settle_family == MGA_FAMILY_G400 && fake_settle_calls == 4);
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0534, regs, NULL), RG_SETTLE_UNKNOWN);   /* (the G200e: never asked) */
+    CHECK_EQ(rg_engine_settle(0x102B, 0x1234, regs, NULL), RG_SETTLE_UNKNOWN);   /* (no chip of the HAL's) */
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, NULL, NULL), RG_SETTLE_UNKNOWN);   /* (no registers) */
+    CHECK_EQ(fake_settle_calls, 4);
+    CHECK_EQ(resets, 0);
+    /* the Matrox module's install: settle_mga.c's settle, as before the split */
+    rg_settle_mga_install();
+    CHECK(rg_settle_mga_hook == rg_settle_mga);
     fresh();
     mga_mmio = (volatile uint8_t *)regs;
     REG(MGAREG_FIFOSTATUS) = 1u << 9;
@@ -1050,6 +1122,8 @@ static void test_settle_mga(void)
     CHECK_EQ(rg_engine_settle(0x102B, 0x0534, regs, NULL), RG_SETTLE_UNKNOWN);   /* (the G200e: not settled here) */
     CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs + 1, NULL), RG_SETTLE_UNKNOWN);   /* (not the HAL's registers) */
     mga_mmio = NULL;
+    CHECK_EQ(rg_engine_settle(0x102B, 0x0525, regs, NULL), RG_SETTLE_UNKNOWN);   /* (no HAL mapping) */
+    CHECK_EQ(rg_settle_mga(regs, MGA_FAMILY_G400), RG_SETTLE_UNKNOWN);
     CHECK_EQ(rg_engine_settle(0x9999, 0x0001, regs, NULL), RG_SETTLE_UNKNOWN);
     CHECK_EQ(rg_engine_settle(0x10DE, 0x0028, NULL, NULL), RG_SETTLE_UNKNOWN);
 }

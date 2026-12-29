@@ -87,11 +87,8 @@ int vbe_set_mode_keep(const mga_vbe_mode *m, int pitch_px, int *pitch_out)
 }
 void vbe_set_text_mode(void) { vbe_calls++; }
 uint32_t sys_time_backs, sys_time_held;
-/* (settle.c's and vramres.c's other families: never reached for 10DE) */
-mga_chip mga;
-volatile uint8_t *mga_fb, *mga_mmio;
-void engine_reset(void) { }
-uint32_t mga_probe_vram(void) { return 0; }
+/* (settle.c's and vramres.c's other families: never reached for 10DE; their Matrox halves, settle_mga.c and
+   vramres_mga.c, not linked: no Matrox HAL wanted) */
 uint8_t sys_inb(uint16_t port) { (void)port; return 0xFF; }
 void sys_outb(uint16_t port, uint8_t v) { (void)port, (void)v; }
 void *sys_alloc(uint32_t bytes) { return malloc(bytes); }      /* (the layer's texture loads: unused) */

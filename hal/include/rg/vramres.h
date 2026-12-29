@@ -29,7 +29,7 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram_bytes, rg_r
 /* The card's video memory in bytes by its family's own means, 0 when the HAL doesn't know the card: */
 /*   the Matrox cards: the HAL's probe (mga_probe_vram: a word a megabyte written and read back) on the HAL's own */
 /*     mapping (GLOS's mga_map: mga_fb, mga.fb_size the aperture), every word it touches put back, so the screen may */
-/*     be in use; fb is that mapping or NULL, fb_bytes unused; 0 without it; */
+/*     be in use; fb is that mapping or NULL, fb_bytes unused; 0 without it, and 0 until rg_vram_mga_install (below); */
 /*   NV (the TNT2 layer's chips): PFB 0x10020C from the NV1x on, PFB_BOOT_0 on the NV4 (mmio: BAR0, 0x100210 bytes */
 /*     at least); */
 /*   the Radeons: CONFIG_MEMSIZE, at most CONFIG_APER_SIZE (what the CPU's window reaches; mmio: the registers); */
@@ -43,5 +43,17 @@ int rg_vram_reserved(uint16_t vendor, uint16_t device, uint32_t vram_bytes, rg_r
 /*   the Permedia 2 (104C:3D07, 3D3D:0007): region 0's MemConfig (10C0h; mmio: region 0), bits 30:29 the 2 MB banks */
 /*     less one, read only; 0 when it reads all ones. */
 uint32_t rg_vram_measure(uint16_t vendor, uint16_t device, volatile void *mmio, volatile void *fb, uint32_t fb_bytes);
+
+/* The Matrox cards' measure is hal/src/rg/vramres_mga.c's, apart from vramres.c because it names the Matrox HAL
+ * (mga_fb, mga.fb_size, mga_probe_vram), which GLOS loads as a module rather than building into its kernel:
+ * rg_vram_measure asks it through rg_vram_mga_hook, plain data, NULL until rg_vram_mga_install() points it at
+ * rg_vram_mga_measure. NULL: every Matrox card 0 (not measured), nothing read or written. GLOS's kernel exports the
+ * hook by name and its Matrox module calls the install at its load (modules are never unloaded: no way back to NULL
+ * is needed); any other program that measures a Matrox card calls the install first (the host test does; DOS-GL and
+ * Glide build neither file). fb as rg_vram_measure's (vramres.c answers 0 itself for a device not in MGA_CHIP_LIST).
+ * rg_vram_reserved's Matrox answer needs no hook: the device list alone. */
+extern uint32_t (*rg_vram_mga_hook)(volatile void *fb);
+uint32_t rg_vram_mga_measure(volatile void *fb);
+void rg_vram_mga_install(void);
 
 #endif

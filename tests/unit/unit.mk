@@ -90,8 +90,9 @@ UNIT_CFLAGS_test_sis6326tri := -DSIS6326_MODEL
 # (the 3D probes' OpenGL reference itself: coverage once, texels, wraps, Z, blending, fog)
 UNIT_test_sisref := tests/sis/sisref.c
 # (GLOS's kernel's part of the windowed-GL plan: the reserved ranges, the measure (the Matrox's probe: chip.c), the
-# settle; the HAL's state and the port the test's own)
-UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/chip.c
+# settle; their Matrox halves, GLOS's Matrox module's, through the hooks; the HAL's state and the port the test's own)
+UNIT_test_vramres := hal/src/rg/vramres.c hal/src/rg/settle.c hal/src/rg/vramres_mga.c hal/src/rg/settle_mga.c \
+                     hal/src/chip.c
 # (the present every device shares, the memory device's CPU copy, the device-neutral GPU lock)
 UNIT_test_rgpresent := hal/src/rg/rgpresent.c hal/src/rg/glos.c hal/src/rg/mem.c hal/src/rg/win_mem.c hal/src/rg/log.c
 # (each family's window hooks against fake layers that log their calls)
