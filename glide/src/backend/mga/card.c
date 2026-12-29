@@ -303,6 +303,11 @@ static int in_vblank(void) { return engine_in_vblank(); }
 static unsigned vcount(void) { return engine_vcount(); }
 static void set_ramp(const uint8_t ramp[256]) { dac_set_ramp(ramp); }
 
+/* Another buffer than the registers hold (grRenderBuffer between draws: DOS-Ports' Car & Driver draws a menu into the
+ * front buffer right after the frame's triangles into the back one): on the G400 family the WARPs may still be setting
+ * triangles up, and the new DSTORG, and the clip barrier's zero-length draws at it (engine.c's warp_barrier), would
+ * reach them. The DWGSYNC writes the HAL puts before its own draws first (engine_warp_order: none when no WARP
+ * triangle is pending), as Linux's DRM does before a clear (86Box's MGA-HAZARD warp-inflight, conformance t03). */
 static void target_for(GrBuffer_t b)
 {
     mga_target t;
@@ -311,6 +316,8 @@ static void target_for(GrBuffer_t b)
     t.pitch_px = mg.pitch_px;
     t.bpp = mg.bpp;
     t.zbits = mg.zbits;
+    if (t.color_off != engine_target->color_off || t.pitch_px != engine_target->pitch_px)
+        engine_warp_order();
     engine_set_target(&t);
 }
 

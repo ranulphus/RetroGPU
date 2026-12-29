@@ -48,7 +48,10 @@ static void t02(void)
     ct_close();
 }
 
-/* t03: swaps - front/back contents, render to front, triple buffering. */
+/* t03: swaps - front/back contents, render to front, triple buffering. The switch to the front buffer comes right
+ * after a triangle drawn to the back one, as DOS-Ports' Car & Driver draws a menu over the frame on the screen: on
+ * the G400 family that triangle may still be in the WARPs when the front buffer becomes the target, and must still
+ * land in the back buffer (86Box's MGA-HAZARD warp-inflight; the capture shows the front buffer alone). */
 static void t03(void)
 {
     if (ct_open(2, 1) < 0) return;
@@ -59,6 +62,7 @@ static void t03(void)
     ct_capture(GR_BUFFER_BACKBUFFER);       /* blue */
     gl.grBufferSwap(0);
     ct_capture(GR_BUFFER_FRONTBUFFER);      /* blue */
+    ct_tri(400, 300, 600, 320, 450, 460, 0x00FF00FF);   /* (the back buffer: not in the front's capture) */
     gl.grRenderBuffer(GR_BUFFER_FRONTBUFFER);
     ct_tri(100, 100, 300, 120, 150, 300, 0x00FFFF00);
     gl.grRenderBuffer(GR_BUFFER_BACKBUFFER);
