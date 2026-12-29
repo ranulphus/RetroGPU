@@ -952,6 +952,11 @@ static void uc_switch(int pipe)
     for (i = 0; i < 3; i++)
         MGA_WR32(MGAREG_DMAPAD, 0);
     if (!t2 && (cur_pipe & WARP_T2)) {
+        /* The flush's one-pixel draw is a draw the host starts: after the two-texture pipe's last triangles in order,
+         * as every other one among WARP triangles is (engine_warp_order's DWGSYNC writes; Linux's DRM writes none
+         * here). Without them 86Box's checker saw it start with two of them in flight at every switch from pipe
+         * 15 to 7 in Duke (MGA-HAZARD warp-inflight; docs/g400-warp.md, "The stream stops after pipe switches"). */
+        engine_warp_order();
         MGA_WR32(MGAREG_YDST, 0);
         MGA_WR32(MGAREG_FXLEFT, 0);
         MGA_WR32(MGAREG_FXRIGHT, 1);

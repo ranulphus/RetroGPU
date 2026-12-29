@@ -21,6 +21,7 @@ static int clip_x0, clip_y0, clip_x1 = 0x7FFF, clip_y1 = 0x7FFF;
 int mga_dma_pending;                    /* vertices buffered or in flight by DMA (warp.c; hal.h) */
 int mga_warp_pending;                   /* WARP triangles since the engine was last idle (hal.h) */
 uint32_t mga_warp_dwgctl;               /* the DWGCTL they were drawn with (setup_dwgctl; hal.h) */
+int mga_warp_moved;                     /* DWGCTL or MACCESS changed under them (hal.h) */
 void (*mga_dma_flush)(void);            /* sends and waits for them: register writes come after */
 void (*mga_dma_kick)(void);             /* sends what is queued, without waiting (hal.h) */
 void (*mga_reset_hook)(void);
@@ -43,6 +44,12 @@ static void warp_barrier(void)
                                          : DWG_OPCOD_TRAP | DWG_ATYPE_I | DWG_ZMODE_NOZCMP | DWG_SHFTZERO | DWG_BOP_COPY;
     if (!mga_warp_pending)
         return;
+    /* State the next triangles are to have, written while these were pending (a validate that sent none yet, a
+     * clear, DOS-GL's second pass after a pipe switch): the zero-length draws would carry it to them, so the
+     * DWGSYNC order first, as before a draw the host starts (86Box's checker in Duke: "a draw started with DWGCTL
+     * 000c0536 (theirs 000c0036) and 88 WARP triangles in flight"; docs/g400-warp.md) */
+    if (mga_warp_moved)
+        engine_warp_order();
     fifo_reserve(4);
     MGA_WR32(MGAREG_DWGCTL, dwg);
     MGA_WR32(MGAREG_LEN + MGAREG_EXEC, 0x80000000u);
@@ -423,6 +430,7 @@ void engine_set_maccess_flags(uint32_t flags)
         return;
     maccess_extra = flags;
     cur_maccess = maccess_for(cur.bpp, cur.zbits);
+    mga_warp_moved |= mga_warp_pending;
     fifo_reserve(1);
     MGA_WR32(MGAREG_MACCESS, cur_maccess);
 }
@@ -453,6 +461,7 @@ void engine_warp_order(void)
     fifo_reserve(2);
     MGA_WR32(MGAREG_DWGSYNC, mga_dwgsync_next());
     MGA_WR32(MGAREG_DWGSYNC, mga_dwgsync_next());
+    mga_warp_moved = 0;
 }
 
 static void solid_fill(int x, int y, int w, int h, uint32_t fcol)

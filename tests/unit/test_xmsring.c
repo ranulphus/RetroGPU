@@ -37,6 +37,7 @@ void mga_host_wr8(uint32_t off, uint8_t v) { (void)off, (void)v; }
 void engine_reset(void) { resets++; }
 void engine_reset_planned(void) { resets++; }
 int engine_sync(uint32_t limit) { (void)limit; return 0; }
+void engine_warp_order(void) { }
 void fifo_reserve(int n) { (void)n; }
 void fifo_reset(void) { }
 uint32_t mga_dwgsync_next(void) { return 0; }

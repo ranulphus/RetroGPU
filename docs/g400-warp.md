@@ -601,6 +601,49 @@ it lasts for the rest of the program.
       - Compare the flush sequence with the DRM's own source. Its DWGCTL for the trap is recalled as having
         `clipdis`, which `uc_switch`'s lacks: unverified here.
       - The quicker test for a stopped engine.
+  - **Since (2026-12-29):**
+    - **The DRM's source** (Linux 4.19) has the same switch, and its flush's DWGCTL has no `clipdis`, as ours.
+    - **Its order and packets** (branch duke-stall, unmerged) did not stop the stalls on bench A: main 0 of 27
+      demos, that branch 3 of 27.
+    - **Fixed places:** one of those three had the same kick, switch and fence tag as a default failure, so the
+      stalls have fixed places in the demo and come at some runs only.
+  - **86Box's checker saw it all along.** Duke's Atomic demos in Loop A on the g400, with `LOOPA_HAZARDS=fail`,
+    show 1,000 to 9,999 `MGA-HAZARD warp-inflight` a demo (main, demos 1-3). Two kinds of draw the host starts
+    while WARP triangles are in flight:
+    - **The flush itself:** "a draw started with DWGCTL 00fc3076 (theirs 000c0536) and 2 WARP triangles in
+      flight". 00FC3076h is the flush's one-pixel texture trap, at every switch from pipe 15 to 7, with pipe 15's
+      last triangles still in the WARPs. The DRM writes no order there.
+    - **The clip barrier with the next draw's state:** "a draw started with DWGCTL 000c0536 (theirs 000c0036)
+      [MACCESS 44000001 (theirs 40000001)] and 8-99 WARP triangles in flight".
+      - `setup_dwgctl` keeps the next draw's DWGCTL in `mga_warp_dwgctl` (and `engine_set_maccess_flags` writes
+        its MACCESS) while the last triangles are still in flight.
+      - A clip change before the next triangles then draws `warp_barrier`'s zero-length pair with that state.
+        This happens in DOS-GL's second pass after a switch (`DGL_DIRTY_REGS` takes the target, so the clip
+        again) and at a clear's clip.
+      - On a real G400 a barrier with another DWGCTL reached the triangles (GLQuake's pillar, t32: above).
+    - **This fits every result so far:**
+      - Both kinds need switches in the stream. GLQuake, FW, PrBoom and Echoes run one pipe and never stalled.
+      - The pipes loaded at every switch (a drain, a reset and a load, so nothing in flight) never stalled.
+      - The rings by PCI and the DRM's order leave both kinds, and stalled as before.
+  - **The fix (branch warp-order):** the HAL's own rule for draws the host starts among WARP triangles, the two
+    DWGSYNC writes of `engine_warp_order`, at both:
+    - `uc_switch` writes them before the flush's draw, from pipe 15 to 7.
+    - `setup_dwgctl` (DWGCTL) and `engine_set_maccess_flags` (MACCESS) set `mga_warp_moved` when they change
+      state while WARP triangles are pending. `warp_barrier` then writes the order before its zero-length draws,
+      and `engine_warp_order` clears the flag. A sync leaves it set, which costs the next barrier one ordering
+      more.
+    - DOS-GL's own code is unchanged.
+  - **Its Loop A (g400):**
+    - Duke's Atomic demos 1, 2 and 3 and the shareware E1L1 hash run PASS with `LOOPA_HAZARDS=fail`: no hazard
+      at all, against 1,000 to 9,999 a demo on main. Their hash lines and the hash run's frame are main's.
+    - DOS-GL's t01-t20 and the multitexture tests a G400 runs 30/30, every frame (90) byte for byte main's.
+    - Glide's conformance 27/27 with `LOOPA_HAZARDS=fail`.
+  - **Hot code:** engine.o `.text` +80 bytes, trap.o +16, warp.o -32 (normal builds against main). In DUKEDGL,
+    QDOSDGL and FWHEEL `.data`, `.bss` and `end` stay where they were (etext +80; QDOSDGL keeps 20 bytes before
+    its next 512-byte step). It owes the bench A/B: Duke's stalls counted, and GLQuake, FW1 and Duke's speed.
+  - **Left out:** an order in `engine_set_target` before a real retarget with triangles pending (DOS-GL's
+    glDrawBuffer and FBO return, the HAL form of Glide's target_for). Duke never meets it, and it cost 112 bytes
+    more, moving QDOSDGL's `.data` 512 bytes. It is for a change of its own.
 
 ## In 86Box (local patch 0122)
 

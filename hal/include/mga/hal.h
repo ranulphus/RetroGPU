@@ -358,6 +358,12 @@ extern int mga_warp_pending;
 /* The DWGCTL the WARP's triangles are drawn with: setup_dwgctl keeps it, and
  * the barrier draws with it (0: not known). */
 extern uint32_t mga_warp_dwgctl;
+/* DWGCTL or MACCESS changed while WARP triangles were pending (setup_dwgctl,
+ * engine_set_maccess_flags): the barrier's zero-length draws would then draw
+ * with state the triangles in flight don't have, so it orders them first
+ * (engine_warp_order, which clears it; left set by a sync, it costs the next
+ * barrier one ordering more). */
+extern int mga_warp_moved;
 /* Two DWGSYNC writes while WARP triangles may be in flight, as the DRM's
  * before its clears and blits: the HAL's fills, blits and loads start with
  * them, and so must any other draw a caller starts itself. */

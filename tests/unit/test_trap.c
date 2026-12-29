@@ -22,6 +22,7 @@ void fifo_reserve(int n) { (void)n; }
 unsigned setup_valid;               /* (engine.c's: no shadow holds at the start) */
 int setup_stale, setup_wrote_texsize;   /* (engine.c's) */
 uint32_t mga_warp_dwgctl;          /* (engine.c's) */
+int mga_warp_pending, mga_warp_moved;   /* (engine.c's) */
 static int stub_cx0 = 0, stub_cx1 = W;
 void engine_get_clip(int *x0, int *y0, int *x1, int *y1)  /* (engine.c's: the clip test_empty_textrap sets) */
 {
