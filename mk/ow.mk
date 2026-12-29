@@ -30,6 +30,19 @@ FORCE:
 # DLL and HAL code: no stack probes, no default-library references.
 OW_DLLFLAGS := -bd -s -zl
 
+# (ow_lib: the target library from its objects, $^. WLIB writes a new library beside the one it names, as
+# _wlibNNN.$$$ with NNN the clock's seconds (mod 1000), having only tested that the name was free (no exclusive create),
+# then renames it: two libraries made in one directory in the same second shared one file. Under make -j4 a fresh
+# tree's mgahal.lib and mgahal_exe.lib came out mixed, and HELLO.EXE's link wanted __DLLstart_; two such WLIBs started
+# together end "Unable to replace contents of file" when the other's rename took the file first. So each library is
+# made in a directory of its own, $@.wlib, and moved into place.)
+define ow_lib
+	@rm -rf $@ $@.wlib && mkdir -p $@.wlib
+	$(Q)echo "  WLIB    $@"
+	$(Q)$(WLIB) -q -b -n $@.wlib/$(@F) $(addprefix +,$^)
+	@mv $@.wlib/$(@F) $@ && rmdir $@.wlib
+endef
+
 # A header a dependency file still names but that has moved or gone (glide/src/combine/combine.h, moved to
 # glide/src/backend/mga with the back-end seam): nothing to make, so the objects that named it are rebuilt and their
 # dependency files written afresh, rather than make stopping on an old tree (gcc's -MP gives such targets; Watcom's

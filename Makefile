@@ -40,13 +40,9 @@ HAL_DJGPP  := $(HAL_COMMON) hal/port/djgpp.c hal/src/mtrr.c hal/src/mtrr_fb.c
 HAL_HOST   := $(HAL_COMMON) hal/port/host.c
 
 build/ow/mgahal.lib: $(HAL_OW:%.c=build/ow/%.obj)
-	@rm -f $@
-	$(Q)echo "  WLIB    $@"
-	$(Q)$(WLIB) -q -b -n $@ $(addprefix +,$^)
+	$(ow_lib)
 build/ow/mgahal_exe.lib: $(HAL_OW:%.c=build/ow/exe/%.obj)
-	@rm -f $@
-	$(Q)echo "  WLIB    $@"
-	$(Q)$(WLIB) -q -b -n $@ $(addprefix +,$^)
+	$(ow_lib)
 hal-ow: build/ow/mgahal.lib build/ow/mgahal_exe.lib
 
 build/djgpp/libmgahal.a: $(HAL_DJGPP:%.c=build/djgpp/%.o)

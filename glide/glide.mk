@@ -57,9 +57,7 @@ $(OWP)/gen/%.obj: build/gen/%.c build/ow/regcrc_mode | build/gen/stamp
 	$(Q)echo "  WCC     $< (prof)"
 	$(Q)$(WCC) $(OW_CFLAGS) -dMGA_PROF=1 $(OW_DLLFLAGS) -ad=$(@:.obj=.d) -adt=$@ -add=$< -adfs -fo=$@ $<
 $(OWP)/mgahal.lib: $(HAL_OW:%.c=$(OWP)/%.obj)
-	@rm -f $@
-	$(Q)echo "  WLIB    $@"
-	$(Q)$(WLIB) -q -b -n $@ $(addprefix +,$^)
+	$(ow_lib)
 $(OWP)/GLIDE2X.OVL: $(RT_OBJS_PROF) $(OWP)/mgahal.lib build/ow/glide2x.lnk
 	$(Q)echo "  WLINK   $@"
 	$(Q)$(WLINK) @build/ow/glide2x.lnk name $@ option map=$(OWP)/GLIDE2X.map \
