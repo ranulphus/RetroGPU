@@ -103,6 +103,10 @@ class Glos:
         lines += ["put %s %s/%s" % (lst, remote, self.MANIFEST)]
         return self.sftp(lines)
 
+    def empty(self, remote):
+        """Every file of a directory on the PC removed (made first if missing): OUT, which is ours on every bench."""
+        return self.sftp(["-mkdir " + remote, "-rm %s/*" % remote], timeout=300)
+
     def get_dir(self, remote, local, timeout=300):
         """Every file of a directory on the PC; the names fetched."""
         os.makedirs(local, exist_ok=True)

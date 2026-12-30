@@ -157,8 +157,8 @@ class Judging(unittest.TestCase):
 
 
 class FakeProc:
-    def __init__(self, ends):
-        self.ends = ends
+    def __init__(self, ends, code=0):
+        self.ends, self.returncode = ends, code
 
     def poll(self):
         return 0 if self.ends else None
@@ -177,6 +177,7 @@ class FakeGlos:
     dgl = []                    # DOS-GL's (DGL.LOG with --direct)
     extra = {}                  # other files in OUT
     started = []
+    emptied = []
 
     def __init__(self, target, key):
         self.runbat, self.queue, self.direct = [], [], False
@@ -197,11 +198,21 @@ class FakeGlos:
                     self.runbat = f.read().decode("ascii").split("\r\n")
         return 0, ""
 
+    def empty(self, remote):
+        FakeGlos.emptied.append(remote)
+        return 0, ""
+
     def follow(self):
         return self
 
+    code = 0                    # an --app job's exit code (glos run's)
+
     def start(self, command):
         FakeGlos.started.append(command)
+        if command.startswith("glos run --cwd "):  # (no RUN.BAT: the --env values as its SETs; lines in OUT's logs)
+            self.direct = True
+            self.runbat = ["SET " + w for i, w in enumerate(command.split()) if command.split()[i - 1] == "--env"]
+            return FakeProc(ends=True, code=FakeGlos.code)
         self.direct = "--direct" in command
         for l in self.runbat:
             if l.startswith("SERSAY "):
@@ -238,6 +249,7 @@ class Jobs(Tree):
         run.load_config = lambda: {"host": {"address": "10.0.0.1", "http_port": 8000}, "pc": {"tpc": dict(PC_C)}}
         run.glosssh.Glos = FakeGlos
         FakeGlos.program, FakeGlos.dgl, FakeGlos.extra, FakeGlos.started = [], [], {}, []
+        FakeGlos.code, FakeGlos.emptied = 0, []
 
     def tearDown(self):
         run.load_config, run.glosssh.Glos, sys.argv = self.saved_main
@@ -308,6 +320,51 @@ class Jobs(Tree):
             self.assertEqual(seen["ns"].idle, 180)
         finally:
             run.argparse.ArgumentParser.parse_args = real
+
+
+    def test_app_job(self):
+        """--app: one glos run of the program, its variables as --env, its lines from OUT's logs."""
+        FakeGlos.program = ["HX-START prog", "HX-TEST a PASS", "HX-DONE 0"]
+        FakeGlos.dgl = ["DGL-DEVICE g400"]
+        rc, result, serial = self.job("--app", "--set", "FW_X=1", "--args", "-dbtest FW1")
+        cmd = FakeGlos.started[0]
+        self.assertTrue(cmd.startswith("glos run --cwd C:\\TEST --env HX_CAPWAIT=4 --env HX_OUT=C:\\OUT "), cmd)
+        self.assertIn(" --env HX_LOGFILE=C:\\OUT\\HX.LOG --env DGL_LOG=C:\\OUT\\DGL.LOG --env FW_X=1 ", cmd)
+        self.assertTrue(cmd.endswith(" C:\\TEST\\PROG.EXE -dbtest FW1"), cmd)
+        self.assertEqual((rc, result["status"], result["app"], result["app_code"]), (0, "PASS", True, 0))
+        self.assertEqual(FakeGlos.emptied, ["/C/OUT"])
+        self.assertEqual(serial, ["HX-LOGFILE HX.LOG lines=3", "HX-START prog", "HX-TEST a PASS", "HX-DONE 0",
+                                  "HX-LOGFILE DGL.LOG lines=1", "DGL-DEVICE g400"])
+
+    def test_app_cwd_and_not_run(self):
+        """--cwd is the app's folder; glos run's 126 (couldn't run it) is NOT-RUN."""
+        FakeGlos.code = 126
+        rc, result, _ = self.job("--app", "--cwd", "C:\\GAMES\\FW")
+        self.assertIn("glos run --cwd C:\\GAMES\\FW ", FakeGlos.started[0])
+        self.assertEqual((rc, result["status"], result["app_code"]), (1, "NOT-RUN", 126))
+
+    def test_app_bench_records_and_exit_code(self):
+        """An app's RESULTS.TXT T lines judge it (dgk's records); with no verdict line, its exit code does."""
+        FakeGlos.extra = {"RESULTS.TXT": b"H run=1 prog=FW\r\nT run=1 prog=FW test=FW1 status=ok fps=31.7\r\n"}
+        self.assertEqual(self.job("--app")[1]["status"], "PASS")
+        FakeGlos.extra = {"RESULTS.TXT": b"T run=1 prog=FW test=FW1 status=fail\r\n"}
+        self.assertEqual(self.job("--app")[1]["status"], "FAIL")
+        FakeGlos.extra = {}
+        self.assertEqual(self.job("--app")[1]["status"], "PASS")
+        FakeGlos.code = 3
+        self.assertEqual(self.job("--app")[1]["status"], "FAIL")
+
+    def test_app_refuses_spaces_and_mixes(self):
+        for extra in (["--app", "--set", "A=b c"], ["--cwd", "C:\\X"], ["--app", "--direct"]):
+            with self.assertRaises(SystemExit, msg=extra), redirect_stdout(io.StringIO()), \
+                    warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                saved = sys.stderr
+                sys.stderr = io.StringIO()
+                try:
+                    self.job(*extra)
+                finally:
+                    sys.stderr = saved
 
 
 class Upload(unittest.TestCase):

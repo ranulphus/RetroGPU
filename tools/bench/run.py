@@ -49,7 +49,21 @@ each after an HX-LOGFILE line naming it) and judge the job as live lines do.
 RUN.BAT's own SERSAY lines (real-mode code, still trapped) come live as ever;
 the program's don't, so --idle defaults to --timeout and HX-CAPTURE can't grab.
 
-Statuses: PASS FAIL CRASH HANG TIMEOUT NOT-PICKED-UP.
+--app (ssh only, GLOS main 57dfc5c0+) runs --exe as a GLOS app: an SDL program or a
+windowed DOS-GL one, which GLOS refuses as a child of COMMAND.COM (RUN.BAT's).
+No RUN.BAT then: run.py empties C:\\OUT by SFTP and runs `glos run --cwd DIR
+--env NAME=VALUE ... C:\\TEST\\PROG.EXE ARGS` itself (the program asks to be an
+app, as SDL and windowed DOS-GL programs do), which waits for the program
+and returns its exit code (result.json's app_code; 126, GLOS couldn't run it:
+NOT-RUN). --set gives the --env values (no spaces: --env has no quoting),
+--cwd the app's folder (default C:\\TEST). An app's COM1 lines are trapped, so
+its lines come from C:\\OUT's log files, as a --direct job's do, and its bench
+records from C:\\OUT\\RESULTS.TXT's T lines (dgk's); a program that leaves no
+verdict line at all is judged by its exit code (0 PASS, else FAIL).
+
+  run.py --pc ibm300pl --app --exe FWHEEL.EXE --args "-dbtest FW1" --set DGL_FULLSCREEN=0
+
+Statuses: PASS FAIL CRASH HANG TIMEOUT NOT-PICKED-UP NOT-RUN.
 """
 import argparse
 import atexit
@@ -287,7 +301,7 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
     for spec in a.file:
         src, _, name = spec.partition("=")
         add(src, name or None)
-    if pc.get("sersay") == "test":
+    if pc.get("sersay") == "test" and not a.app:   # (an --app job runs no RUN.BAT: no SERSAY lines)
         add(os.path.join(ROOT, "build/ow/dos/SERSAY.COM"))
     host = cfg["host"]
     addr = pc.get("address", host["address"])
@@ -351,6 +365,33 @@ def build_job(a, pc, cfg, job, token, jd, upload=True):
     return files + ["RUN.BAT", "UP.TXT"]
 
 
+def app_command(a, pc, names):
+    """--app: the job as one `glos run` of the program itself, not RUN.BAT. GLOS refuses an app (an SDL or
+    windowed DOS-GL program) whose parent is COMMAND.COM (GLOS-APP refuse why=parent), so a GLOS app can't run
+    from a batch file: its variables go as --env (GLOS main 57dfc5c0+), its folder as --cwd, and its lines come from the
+    log files in OUT, as a --direct job's. glos run waits for the app and gives back its exit code (126: not run)."""
+    out = dos_dir(pc, "OUT")
+    env = [("HX_CAPWAIT", str(a.capwait)), ("HX_OUT", out), ("DGL_SNAPDIR", out)]
+    env += [(var, "%s\\%s" % (out, name)) for var, name in DIRECT_LOGS]
+    for spec in a.set:
+        name, _, value = spec.partition("=")
+        env.append((name, on_drive(pc, [value])[0] if value else value))
+    for name, value in env:
+        if not name or " " in name + value or "\t" in name + value:
+            sys.exit("bench: --app: glos run --env takes no spaces (%s=%s)" % (name, value))
+    exe = [n for n in names if n == os.path.basename(a.exe).upper()][0]
+    args = a.args or ""
+    if a.ovl and "--glide=" not in args:
+        args = ("--glide=%s\\GLIDE2X.OVL %s" % (dos_dir(pc, "TEST"), args)).strip()
+    cwd = on_drive(pc, [a.cwd])[0] if a.cwd else dos_dir(pc, "TEST")
+    # (no glos run --app: an SDL or windowed DOS-GL program asks to be an app itself, and a job forced into one
+    # by --app lost GLOS's GL-window mark, glw=1, so GLOS gave DOS-GL no drawing engine on bench A's G400: "DGL-ERROR
+    # GLOS has no drawing engine for the program (error 2)", 2026-12-30)
+    cmd = ["glos run --cwd %s" % cwd] + ["--env %s=%s" % (n, v) for n, v in env]
+    cmd += ["%s\\%s" % (dos_dir(pc, "TEST"), exe)] + ([args] if args else [])
+    return " ".join(cmd)
+
+
 def main():
     cfg = load_config()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -370,6 +411,11 @@ def main():
                     "flag); the program's lines come from C:\\OUT's HX.LOG, DGL.LOG and other *.LOG files")
     ap.add_argument("--sysvm", action="store_true",
                     help="ssh: the job in GLOS's system VM (glos run: its queue is the system VM's, no machine, no VDS)")
+    ap.add_argument("--app", action="store_true",
+                    help="ssh: the program as a GLOS app (by glos run: an SDL or windowed DOS-GL program, which "
+                    "GLOS refuses from RUN.BAT); --set as glos run --env (no spaces), its lines from C:\\OUT's "
+                    "HX.LOG, DGL.LOG and other *.LOG files; needs --exe and GLOS main 57dfc5c0 or later")
+    ap.add_argument("--cwd", help="with --app: the app's folder (default C:\\TEST), e.g. a game's data")
     ap.add_argument("--timeout", type=float, default=900, help="seconds from pick-up to HX-EXIT")
     ap.add_argument("--pickup", type=float, default=300, help="seconds for the PC to pick the job up")
     ap.add_argument("--idle", type=float, help="silent seconds that count as a hang (default 180; games "
@@ -390,9 +436,13 @@ def main():
         a.file.append("%s=TRACE.BIN" % a.replay)
         a.args = ("C:\\TEST\\TRACE.BIN %s %s" % (a.frames, a.args)).strip()
     if a.idle is None:
-        a.idle = a.timeout if a.game or a.direct else 180
+        a.idle = a.timeout if a.game or a.direct or a.app else 180
     if not (a.exe or a.game or a.cmd):
         ap.error("one of --exe, --replay, --game, --cmd is needed")
+    if a.app and (a.game or a.cmd or a.direct or a.sysvm or not a.exe or a.transport == "poller"):
+        ap.error("--app runs one --exe over ssh, without --game, --cmd, --direct or --sysvm")
+    if a.cwd and not a.app:
+        ap.error("--cwd goes with --app")
     pc = cfg["pc"][a.pc]
     host = cfg["host"]
     job = "%s-%d" % (a.name or a.game or (os.path.basename(a.exe).split(".")[0].lower() if a.exe else "cmd"),
@@ -424,11 +474,17 @@ def main():
         jd = os.path.join(pub, "job")
         names = build_job(a, pc, cfg, job, token, jd, upload=False)
         drive = drive_of(pc)
+        if a.app:                               # (RUN.BAT unused: an app job is its glos run alone)
+            names = [n for n in names if n != "RUN.BAT"]
         rc, said = glos.put([(os.path.join(jd, n), n) for n in names], sftp_dir(pc, "TEST"))
         if rc != 0:
             sys.exit("bench: sftp to %s failed: %s" % (pc["ssh"], said.strip()[-200:]))
+        if a.app:                               # (RUN.BAT's DEL C:\OUT\*.*, since no RUN.BAT runs)
+            glos.empty(sftp_dir(pc, "OUT"))
         lines = glos.follow()
-        if a.direct:
+        if a.app:
+            runner = glos.start(app_command(a, pc, names))
+        elif a.direct:
             # (glos run --direct posts the job and may return at once: the job's end from its HX lines alone)
             direct_job = glos.start("glos run --direct %s\\RUN.BAT" % dos_dir(pc, "TEST"))
         elif a.sysvm:
@@ -466,6 +522,8 @@ def main():
     log = open(os.path.join(out, "serial.log"), "w")
     t0 = time.time()
     picked = exited = upload_end = ended = None
+    if a.app:                                   # (no RUN.BAT, so no HX-JOB line: the app's job is its own)
+        picked = t0
     last, status, verdict, seen = t0, None, Verdict(), []
     while True:
         now = time.time()
@@ -524,6 +582,7 @@ def main():
             proc.kill()
             said = proc.communicate()[0]
         open(os.path.join(out, "stdout.txt"), "wb").write(said)
+        app_code = proc.returncode if a.app else None
         # (after a hang the PC may have gone down at the kill: fetching from a dead host waited out sftp's whole
         # time-out, and no result was written; Echoes, 2026-11-25)
         received = [] if stuck or (status in ("HANG", "TIMEOUT") and not glos.up()) else glos.get_dir(sftp_dir(pc, "OUT"), files)
@@ -541,17 +600,31 @@ def main():
     os.makedirs(files, exist_ok=True)
     # A direct-mode job's program lines, from the files its RUN.BAT and programs wrote in OUT (fetched only when the PC
     # still answered): judged as live lines are, and put into serial.log where they ran.
-    logs = direct_logs(files) if glos and a.direct else []
+    logs = direct_logs(files) if glos and (a.direct or a.app) else []
     for name, got in logs:
         print("bench: %s: %d lines" % (name, len(got)), flush=True)
         for text in got:
             print(text, flush=True)
             verdict.line(text)
+    if glos and a.app:
+        # (an app's bench records: dgk writes each to C:\OUT\RESULTS.TXT as "T ... status=" and to COM1 as "HX-STAT
+        # bench T ...", which an app's trapped COM1 never brings; judged as those lines are)
+        try:
+            with open(os.path.join(files, "RESULTS.TXT"), "rb") as f:
+                for text in f.read().decode("latin-1").replace("\r", "").split("\n"):
+                    if text.startswith("T "):
+                        verdict.line("HX-STAT bench " + text)
+        except OSError:
+            pass
     if logs:
         with open(os.path.join(out, "serial.log"), "w") as f:
             f.write("".join(l + "\n" for l in with_logs(seen, logs)))
     if status is None:
         status = verdict.status(a.game)
+    if a.app and glos and app_code == 126:      # (glos run's own: the program wasn't run at all)
+        status = "NOT-RUN"
+    elif a.app and glos and status == "CRASH" and verdict.done is None and verdict.rec is None:
+        status = "PASS" if app_code == 0 else "FAIL"    # (no verdict lines at all: the program's exit code is it)
     for fn in sorted(os.listdir(files)):
         if fn.upper().endswith(".PPM"):
             w, h, rgb = png.read_ppm(os.path.join(files, fn))
@@ -559,6 +632,7 @@ def main():
     result = {"job": job, "pc": a.pc, "card": pc["card"], "status": status, "transport": "ssh" if glos else "poller",
               "exe": a.exe, "args": a.args, "ovl": a.ovl, "game": a.game, "cmd": a.cmd,
               "uploaded": received, "upload_complete": bool(upload_end), "direct": a.direct,
+              "app": a.app, "app_code": app_code if glos else None,
               "logs": dict((name, len(got)) for name, got in logs),
               "elapsed_s": round(time.time() - t0, 1)}
     json.dump(result, open(os.path.join(out, "result.json"), "w"), indent=1)
