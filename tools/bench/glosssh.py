@@ -12,6 +12,7 @@ shares one connection (OpenSSH's ControlMaster).
   glosssh.py HOST[:PORT] KEY COMMAND...    run a command, show what it says
 """
 import os
+import re
 import queue
 import shutil
 import subprocess
@@ -19,6 +20,11 @@ import time
 import sys
 import tempfile
 import threading
+
+
+def safe_name(n):
+    """A plain DOS file name (no path, no wildcard): the only kind the manifest may make run.py remove."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_$~!#%&'()@^{}-]{1,8}(\.[A-Za-z0-9_$~!#%&'()@^{}-]{1,3})?", n))
 
 
 class Glos:
@@ -70,10 +76,31 @@ class Glos:
         except subprocess.TimeoutExpired:
             return -1, "timeout"
 
+    MANIFEST = "RUNPY.LST"
+
     def put(self, files, remote="/C/TEST"):
-        """Local files into a directory on the PC, emptied first. files: (local path, DOS name)."""
-        lines = ["-mkdir " + remote, "-rm %s/*" % remote]
+        """Local files into a directory on the PC. files: (local path, DOS name).
+
+        Only run.py's own files there are removed first: the names it put last time (RUNPY.LST, which it leaves
+        beside them) and the names it puts now. Others' files in the same directory stay: bench A's C:\\TEST holds
+        DOS-Ports' loose files beside our jobs, and the old "-rm C:/TEST/*" removed all of them before every job
+        (2026-12-30)."""
+        prev = os.path.join(self.tmp, "prev.lst")
+        if os.path.exists(prev):
+            os.remove(prev)
+        self.sftp(["-get %s/%s %s" % (remote, self.MANIFEST, prev)], timeout=300)
+        old = []
+        if os.path.exists(prev):
+            with open(prev, "rb") as f:
+                old = [n for n in f.read().decode("latin-1").split() if safe_name(n)]
+        names = [name for _, name in files]
+        lst = os.path.join(self.tmp, self.MANIFEST)
+        with open(lst, "wb") as f:
+            f.write("".join(n + "\r\n" for n in names).encode("latin-1"))
+        gone = sorted(set(n.upper() for n in old) | set(n.upper() for n in names))
+        lines = ["-mkdir " + remote] + ["-rm %s/%s" % (remote, n) for n in gone]
         lines += ["put %s %s/%s" % (src, remote, name) for src, name in files]
+        lines += ["put %s %s/%s" % (lst, remote, self.MANIFEST)]
         return self.sftp(lines)
 
     def get_dir(self, remote, local, timeout=300):

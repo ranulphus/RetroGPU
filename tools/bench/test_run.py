@@ -310,5 +310,65 @@ class Jobs(Tree):
             run.argparse.ArgumentParser.parse_args = real
 
 
+class Upload(unittest.TestCase):
+    """glosssh.Glos.put against a fake SFTP directory: run.py's own files replaced, others' left (bench A's C:\\TEST
+    holds DOS-Ports' loose files beside our jobs; 2026-12-30)."""
+
+    def setUp(self):
+        self.g = run.glosssh.Glos.__new__(run.glosssh.Glos)
+        self.g.tmp = tempfile.mkdtemp()
+        self.remote = {"README.TXT": b"theirs", "CANDD.CFG": b"theirs too"}    # the PC's C:\\TEST
+        self.g.sftp = self.sftp
+
+    def tearDown(self):
+        shutil.rmtree(self.g.tmp)
+
+    def sftp(self, lines, timeout=1800):
+        for l in lines:
+            words = l.lstrip("-").split()
+            name = lambda p: p.rsplit("/", 1)[1].upper()
+            if words[0] == "get":
+                if name(words[1]) in self.remote:
+                    with open(words[2], "wb") as f:
+                        f.write(self.remote[name(words[1])])
+            elif words[0] == "rm":
+                assert "*" not in words[1] and "?" not in words[1], l
+                self.remote.pop(name(words[1]), None)
+            elif words[0] == "put":
+                with open(words[1], "rb") as f:
+                    self.remote[name(words[2])] = f.read()
+        return 0, ""
+
+    def put(self, *names):
+        files = []
+        for n in names:
+            src = os.path.join(self.g.tmp, "src-" + n)
+            with open(src, "wb") as f:
+                f.write(n.encode())
+            files.append((src, n))
+        return self.g.put(files)
+
+    def test_others_files_stay(self):
+        self.assertEqual(self.put("RUN.BAT", "PROG.EXE")[0], 0)
+        self.assertEqual(self.remote["README.TXT"], b"theirs")
+        self.assertEqual(self.remote["CANDD.CFG"], b"theirs too")
+        self.assertEqual(self.remote["PROG.EXE"], b"PROG.EXE")
+        self.assertEqual(self.remote["RUNPY.LST"], b"RUN.BAT\r\nPROG.EXE\r\n")
+
+    def test_own_leftovers_go(self):
+        self.put("RUN.BAT", "OLD.EXE", "OLD.DAT")
+        self.put("RUN.BAT", "NEW.EXE")
+        self.assertNotIn("OLD.EXE", self.remote)
+        self.assertNotIn("OLD.DAT", self.remote)
+        self.assertEqual(sorted(self.remote), ["CANDD.CFG", "NEW.EXE", "README.TXT", "RUN.BAT", "RUNPY.LST"])
+
+    def test_manifest_cant_name_others_by_pattern(self):
+        self.remote["RUNPY.LST"] = b"*.*\r\n..\\X\r\nC:\\TEST\\README.TXT\r\nOK.EXE\r\n"
+        self.remote["OK.EXE"] = b"ours"
+        self.put("RUN.BAT")
+        self.assertIn("README.TXT", self.remote)
+        self.assertNotIn("OK.EXE", self.remote)
+
+
 if __name__ == "__main__":
     unittest.main()
