@@ -439,3 +439,36 @@ for RGB, luminance, RGBA and luminance-alpha textures, opaque or not, before and
 checks; the old answer fails 10 of them. The host tier, on devserver in a tree of its own (the fix before that test
 case, built clean, 21 min): every step PASS but no-3dfx, which needs a git checkout (PASS here). Results:
 `/srv/bulk/w3nv-virge-ab/t86fix`.
+
+## 11. The bench (p4cuda, 2026-12-31): steps 1-5 PASS
+
+p4cuda's 7600 GT on GLOS main b2955bb6 (its section 5: c150bf17 + f33e67fe), at 192.168.1.42; the run's files in
+`/srv/bulk/w3-bench` (RESULTS.md, GLOS's lines verbatim in glos-lines.txt).
+
+| Step | Result |
+|---|---|
+| 1 | GLOS's claim and heap: `GLOS-GPU gpuwin app=1`, `GLOS-RGPU up 0391 heap=f0000-2000000`, the reserved top (0FF60000h) outside it; `DGL-GLWIN 640x480x16 engine=owned pitch=640 front=1f6a000 back=1ed4000 z=1e3e000`; every release `settle=0`. Not done: PRAMDAC 680608h and a lent block's read-back (no read-only tool in the kit) |
+| 2 | Conformance in a window against full screen: 800x600x16 127/127 frames, 800x600x32 132/132, none differs; 88 claims, all owned, all released settle=0, each way |
+| 3 | The overlap script: errors 0, renews 0; the corruption the owner saw (below) found and fixed |
+| 4 | Window / full screen at 640x480: GLQuake demo1 100.2% (429.3 / 428.4), PrBoom PBD1 96.9%, FW1 100.8%; a present about 0.1 ms (the fence about 75 µs) |
+| 5 | A session switch (T02 full screen on the card): `GLOS-RGPU take app=194 at=begin waited=0ms`, `DGL-NV window: renews 1 dropped 0 timeouts 0 dead 0`, the window back with its textures right |
+| 6 | The kill: not run (no one at p4cuda's console to power-cycle it if the card stuck) |
+
+**The corruption (step 3).** The owner, watching: while a window moved over or beside TEXCUBE's, TEXCUBE's picture froze
+and the windows repainted slowly with corrupt copies of TEXCUBE's frames in them. Glos shots caught it in screen
+memory. Two causes:
+- **DOS-GL's (fixed, c44427d):** GLOS fills a window from the front block DRAW_PRESENT_END names (every expose and
+  move, with the CPU, while its desk holds the window manager and refuses BEGIN), but every window device exchanged
+  front and back after every swap, presented or not, so at 3,350 fps TEXCUBE drew into the block GLOS was reading.
+  Now a frame not presented for the turn (GLOS_E_REFUSED, OBSCURED, the lock moved, a copy refused) keeps the front
+  as it was: END names the last frame presented and the device draws into the same back block. Errors that leave
+  GLOS's fill as the window's picture (GLOS_E_ROOM, GLOS_E_NO_GPU) name and exchange as before. The rerun with the
+  fixed TEXCUBE: GLOS's repaint shows whole frames only, the same frame across passes 5 s apart.
+- **GLOS's own (GLOS's to fix):** the desk repaints bottom-up straight onto the screen (the desktop's colour first, then
+  the GL window's content from its front, then the windows above), about 2.5 s a pass, slowed further by a presenter at
+  thousands of frames a second on one CPU (GLOS: the window manager's fill at show time, the Desktop session's branch
+  wm-showfill; the starvation, GLOS's scheduler; DOS-GL neither caps nor yields, GLOS's word).
+
+Noted for GLOS: presents of 32 ms (and 190 ms during the shot bursts), Radeon field names in the NV release and take
+lines, no `engine=` in the gpuwin line, every window's first BEGIN refused why=desk, the heap 0x5A00 past the
+screen's end (section 5.3 said 64 KB; no overlap either way).
