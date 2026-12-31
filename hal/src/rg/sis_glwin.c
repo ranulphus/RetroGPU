@@ -423,8 +423,7 @@ static RG_COLD int w_swap(int vsync)
     } else {
         if (sis_sync(SYNC_US) == 0)             /* (the frame drawn; 8284 D31 its 3D drawing left cleared before the */
             (void)sis_ece_flush();              /* 2D copies, as the back end's clears do) */
-        rg_glwin_present(&s);
-        if (st.double_buffer)
+        if (rg_glwin_present(&s) && st.double_buffer)  /* (not presented: the same back again, glwin.h) */
             st.front_is_a = !st.front_is_a;
         after_end();
     }

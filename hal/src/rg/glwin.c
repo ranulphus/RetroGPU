@@ -144,6 +144,8 @@ static struct glw {
     rg_glwin_stats st;
     unsigned said;
     struct glos_rect_xywh first[ROOM0];
+    uint32_t shown_off;                 /* the last frame presented (END names it until another is): GLOS's fill source */
+    int shown_pitch;
 } *g_;
 
 /* The program's name: its app's and its window's (DGL_TITLE, else its file's name without the path or extension). */
@@ -275,7 +277,7 @@ static RG_COLD void screen_of(rg_screen *s, unsigned off, unsigned pitch, int w,
    drain is the fence (the device's sync runs the user's on_sync, and GL isn't set up until the open returns). The
    device's swap ends quiet (RG_GPU_QUIET, as mga.c's), so GLOS's desktop needn't wait for the next frame's safe
    point to have the engine. */
-static RG_COLD void present(const rg_surface *s, int first)
+static RG_COLD int present(const rg_surface *s, int first)
 {
     struct glw *g = g_;
     const rg_win_hooks *h = g->d->dev->win;
@@ -348,12 +350,26 @@ static RG_COLD void present(const rg_surface *s, int first)
             t4 = sys_time_us();
         }
     }
+    /* Presented: BEGIN gave a present (not OBSCURED, not refused), the engine still the program's and every copy
+       queued. Only then is s the window's new front: otherwise END names the last frame presented again and the
+       device keeps drawing into the same back block, so the block GLOS fills the window from (exposes, a move: with
+       the CPU, slowly, while it refuses BEGIN) is never drawn into under it. Exchanging after every frame, presented or
+       not, had the program drawing into the block GLOS was reading within a frame: p4cuda's 7600 GT, TEXCUBE at
+       3,350 fps, its windows repainted with torn copies of it while one was moved (the owner, 2026-12-31). The open's
+       first present names its cleared front whatever BEGIN said. A BEGIN refused for longer than a turn (refused:
+       GLOS_E_ROOM, GLOS_E_NO_GPU after a depth change, another error) leaves GLOS's fill as the window's only picture,
+       so there the finished frame is named and exchanged as before, the window kept live. */
+    const int shown = first || refused || (r == 0 && !(b.flags & GLOS_PRESENT_OBSCURED) && !moved && !copy_err);
+    if (shown) {
+        g->shown_off = s->off;
+        g->shown_pitch = s->pitch_bytes;
+    }
     memset(&e, 0, sizeof e);
     e.size = sizeof e;
     e.handle = g->window;
     e.gen = gen_end;
-    e.front_offset = s->off;            /* the window's pixels from now on (its exposes' source) */
-    e.front_pitch = (unsigned)s->pitch_bytes;
+    e.front_offset = g->shown_off;      /* the window's pixels from now on (its exposes' source) */
+    e.front_pitch = (unsigned)g->shown_pitch;
     r = rg_glos_call(GLOS_DRAW_PRESENT_END, &e);
     /* (no present open from here) */
     t5 = sys_time_us();
@@ -410,6 +426,7 @@ static RG_COLD void present(const rg_surface *s, int first)
             RG_WARN(RG_COLD_STR("DGL-WARN GLWIN the GPU lock moved in DRAW_PRESENT_BEGIN: that frame not copied"));
         g->said |= SAID_LOCK;
     }
+    return shown;
 }
 
 RG_COLD int rg_glwin_preflight(const rg_glwin_dev *d, int *bpp)
@@ -636,12 +653,12 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
 
 RG_COLD int rg_glwin_on(void) { return g_ && g_->window; }
 
-RG_COLD void rg_glwin_present(const rg_surface *finished)
+RG_COLD int rg_glwin_present(const rg_surface *finished)
 {
     if (!g_ || !g_->window)
-        return;
+        return 1;
     RG_GPU_ENTER();                     /* the engine the program's, resynchronised if someone else had it (lost) */
-    present(finished, 0);
+    return present(finished, 0);
 }
 
 RG_COLD void rg_glwin_close(int unlock)
@@ -735,7 +752,7 @@ RG_COLD int rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *ou
     return rg_glwin_preflight(d, &bpp);
 }
 RG_COLD int rg_glwin_on(void) { return 0; }
-RG_COLD void rg_glwin_present(const rg_surface *finished) { (void)finished; }
+RG_COLD int rg_glwin_present(const rg_surface *finished) { (void)finished; return 1; }
 RG_COLD void rg_glwin_close(int unlock) { (void)unlock; }
 RG_COLD void rg_glwin_get_stats(rg_glwin_stats *s) { memset(s, 0, sizeof *s); }
 RG_COLD int rg_glwin_pci_find(int (*match)(const rg_glwin_pci *p), rg_glwin_pci *out, int *err)

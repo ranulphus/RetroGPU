@@ -898,15 +898,18 @@ static void swap_case(int bpp)
     CHECK_EQ(G.end_queued, 0);
     CHECK_EQ(bad_writes, 0u);
     CHECK_EQ(half_seen, 0u);
-    /* BEGIN refused, then OBSCURED: no copy, END naming the finished block */
+    /* BEGIN refused, then OBSCURED: no copy, no exchange, END naming the last frame presented (GLOS's fill source,
+       never drawn into while it isn't presented) */
     memset(gpu, 0x33, G.surf_pitch * 600u);
     blits = 0;
     G.begin_err = GLOS_E_REFUSED;
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
-    CHECK_EQ(G.end_front, front);
+    CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_tnt2_color_off(0), front);    /* (not exchanged: the same back block drawn) */
     G.begin_err = 0, G.obscured = 1;
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
     CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_tnt2_color_off(0), front);
     CHECK_EQ(blits, 0u);
     CHECK_EQ(gpu[60u * G.surf_pitch + 110u * b], 0x33);
     CHECK_EQ(bad_writes, 0u);

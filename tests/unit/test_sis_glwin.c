@@ -626,14 +626,17 @@ static void test_swap(void)
     CHECK_EQ(G.calls_in_present, 0);
     CHECK_EQ(bad_writes, 0);
     CHECK(sr_untouched());
-    /* BEGIN refused, then OBSCURED: no copy, END naming the finished block */
+    /* BEGIN refused, then OBSCURED: no copy, no exchange, END naming the last frame presented (GLOS's fill source,
+       never drawn into while it isn't presented) */
     memset(view, 0x33, 1280u * 480u);
     G.begin_err = GLOS_E_REFUSED;
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
-    CHECK_EQ(G.end_front, front);
+    CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_sis6326_color_off(0), front);    /* (not exchanged: the same back block drawn) */
     G.begin_err = 0, G.obscured = 1;
     CHECK_EQ(d->swap(1), RG_SWAP_TARGET);
     CHECK_EQ(G.end_front, back);
+    CHECK_EQ(rg_sis6326_color_off(0), front);
     CHECK_EQ(px(60u * 1280u + 110u * 2u), 0x3333);
     CHECK_EQ(G.ends, 4);
     d->close();

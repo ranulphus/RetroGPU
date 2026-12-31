@@ -416,8 +416,7 @@ static RG_COLD int w_swap(int vsync)
         W.skip = 0;
         W.skipped++;
     } else {
-        rg_glwin_present(&s);
-        if (st.double_buffer)
+        if (rg_glwin_present(&s) && st.double_buffer)  /* (not presented: the same back again, glwin.h) */
             st.front_is_a = !st.front_is_a;
         after_end();
     }

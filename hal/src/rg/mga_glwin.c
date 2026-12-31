@@ -262,7 +262,7 @@ RG_COLD void rg_mga_glos_show(uint32_t off)
     s.bpp = rg_mga.bpp;
     s.width = rg_mga.width;
     s.height = rg_mga.height;
-    rg_glwin_present(&s);
+    (void)rg_glwin_present(&s);                 /* (mga.c's own swap flips: the compositor's path) */
     if (!rg_mga.double_buffer)
         RG_GPU_QUIET();                         /* (mga.c's swap returns at once single-buffered: quiet between frames,
                                                    as its double-buffered end, so GLOS's desktop needn't wait) */

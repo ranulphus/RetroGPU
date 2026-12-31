@@ -118,7 +118,11 @@ int  rg_glwin_preflight(const rg_glwin_dev *d, int *bpp);
  * -1 with rg_set_error (no window of that size). */
 int  rg_glwin_open(const rg_glwin_dev *d, const rg_open *o, rg_opened *out);
 int  rg_glwin_on(void);                 /* a window that presents is open */
-void rg_glwin_present(const rg_surface *finished);     /* one swap's present (above) */
+/* One swap's present (above): 1 when the frame is the window's front now (presented; or a BEGIN error that leaves
+ * GLOS's fill as the window's picture: GLOS_E_ROOM, GLOS_E_NO_GPU), so the device exchanges its buffers; 0 when it
+ * wasn't presented for the turn (GLOS_E_REFUSED, OBSCURED, the lock lost, a copy refused): the device keeps drawing
+ * into the same back block, and END named the last frame presented, which GLOS composes the window from meanwhile. */
+int  rg_glwin_present(const rg_surface *finished);
 /* The engine idle (while the program holds it), the blocks freed, the window closed; unlock: the GPU lock given back
  * and rg_lock.on cleared too (for a device whose own close doesn't). Safe when nothing is open. */
 void rg_glwin_close(int unlock);

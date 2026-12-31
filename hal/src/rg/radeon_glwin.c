@@ -618,8 +618,7 @@ static RG_COLD int w_swap(int vsync)
     back = st.double_buffer;
     if (w_surface(back ? RG_SURF_BACK : RG_SURF_FRONT, &s) != 0)
         return 0;
-    rg_glwin_present(&s);
-    if (back)
+    if (rg_glwin_present(&s) && back)           /* (not presented: the same back again, glwin.h) */
         st.front_is_a = !st.front_is_a;
     after_end();
     quiet_if_idle();                            /* (the present's fence: the copies done, the ring empty) */

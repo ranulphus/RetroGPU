@@ -364,14 +364,17 @@ static int d_attach(const rg_glwin_blocks *b, const rg_open *o, rg_opened *out)
 }
 static const rg_glwin_dev dev = { &d_dev, d_chip, d_layout, d_attach, d_resync_owned };
 
-/* The device's swap: the finished frame presented, then front and back exchanged. */
+/* The device's swap: the finished frame presented, then front and back exchanged only if it was presented (not
+   presented: the same back block drawn again, END having named the last frame presented: GLOS's fill source). */
+static int last_shown;
 static void swap(void)
 {
     rg_surface s;
     d_surface(RG_SURF_BACK, &s);
-    rg_glwin_present(&s);
-    note("FLIP");
-    D.front_is_a = !D.front_is_a;
+    if ((last_shown = rg_glwin_present(&s)) != 0) {
+        note("FLIP");
+        D.front_is_a = !D.front_is_a;
+    }
     RG_GPU_QUIET();
 }
 
@@ -537,8 +540,9 @@ static void test_obscured(void)
     G.flags = GLOS_PRESENT_OBSCURED;
     ev[0] = 0;
     swap();
-    CHECK_STR(ev, "SYNC BEGIN END FLIP");       /* no copies, no fence; END names the front */
-    CHECK_EQ(G.end_front, D.b.back_off);
+    CHECK_STR(ev, "SYNC BEGIN END");            /* no copies, no fence, no flip; END names the front shown */
+    CHECK_EQ(G.end_front, D.b.front_off);       /* (the open's cleared frame: the last presented) */
+    CHECK_EQ(last_shown, 0);
     rg_glwin_get_stats(&st);
     CHECK_EQ(st.obscured, 1);
     CHECK_EQ(st.timed, 2);                      /* (timed whatever BEGIN said; copies and fence the open's alone) */
@@ -579,7 +583,7 @@ static void test_room(void)
     warns = 0;
     D.copies = 0;
     swap();
-    CHECK_STR(ev, "SYNC BEGIN BEGIN END FLIP");
+    CHECK_STR(ev, "SYNC BEGIN BEGIN END FLIP"); /* (ROOM: GLOS's fill the picture: named and exchanged, as before) */
     CHECK(G.room_in >= 300);
     CHECK_EQ(G.gen_in, 0);                      /* (the second BEGIN holds no generation's rectangles) */
     CHECK_EQ(D.copies, 0);
@@ -617,10 +621,10 @@ static void test_refused(void)
     ev[0] = 0;
     swap();
     swap();
-    CHECK_STR(ev, "SYNC BEGIN END FLIP SYNC BEGIN END FLIP");
+    CHECK_STR(ev, "SYNC BEGIN END SYNC BEGIN END");     /* (no flip: the same back block drawn again) */
     CHECK_EQ(G.ends_outside, 2);
     CHECK_EQ(G.end_gen, 0);
-    CHECK_EQ(G.end_front, D.b.front_off);
+    CHECK_EQ(G.end_front, D.b.front_off);       /* (the open's cleared frame, the last presented, both times) */
     CHECK_EQ(warns, 0);
     CHECK_EQ(share.quiet, 1);                   /* (quiet between frames: the device's swap's end) */
     rg_glwin_get_stats(&st);
@@ -634,6 +638,46 @@ static void test_refused(void)
     CHECK_EQ(G.gen_in, 5);                      /* (the generation held: GLOS may say SAME) */
     rg_glwin_get_stats(&st);
     CHECK_EQ(st.same, 1);
+}
+
+/* While BEGIN is refused (GLOS's desk filling the window from the front with the CPU: a move, an expose), the block
+   END names is never drawn into: no exchange, the same back block each frame, END naming the last frame presented;
+   the next present then shows the newest frame and exchanges. (p4cuda's 7600 GT, 2026-12-31: exchanging after every
+   frame had the program drawing into the block GLOS read, its windows repainted with torn copies of it.) */
+static void test_front_stable(void)
+{
+    rg_surface s;
+    uint32_t shown, drawn;
+    int i;
+    reset(16);
+    CHECK_EQ(open_ok(), 0);
+    swap();                                     /* (one presented: the back block shown, exchanged) */
+    CHECK_EQ(last_shown, 1);
+    shown = G.end_front;
+    d_surface(RG_SURF_BACK, &s);
+    drawn = s.off;
+    CHECK(drawn != shown);
+    G.begin_err = GLOS_E_REFUSED;
+    for (i = 0; i < 5; i++) {
+        swap();
+        CHECK_EQ(last_shown, 0);
+        CHECK_EQ(G.end_front, shown);           /* END names the frame GLOS is filling from... */
+        d_surface(RG_SURF_BACK, &s);
+        CHECK_EQ(s.off, drawn);                 /* ...and the program keeps drawing elsewhere */
+    }
+    G.flags = GLOS_PRESENT_OBSCURED;            /* (OBSCURED the same) */
+    G.begin_err = 0;
+    swap();
+    CHECK_EQ(last_shown, 0);
+    CHECK_EQ(G.end_front, shown);
+    G.flags = 0;
+    D.copies = 0;
+    swap();                                     /* accepted: the newest frame presented, named, exchanged */
+    CHECK_EQ(last_shown, 1);
+    CHECK(D.copies > 0);
+    CHECK_EQ(G.end_front, drawn);
+    d_surface(RG_SURF_BACK, &s);
+    CHECK_EQ(s.off, shown);
 }
 
 static void test_lost(void)
@@ -656,7 +700,7 @@ static void test_lost(void)
     ev[0] = 0;
     D.copies = 0;
     swap();
-    CHECK_STR(ev, "SYNC BEGIN END FLIP");
+    CHECK_STR(ev, "SYNC BEGIN END");            /* (not presented: no flip, END naming the last presented) */
     CHECK_EQ(D.copies, 0);
     CHECK_EQ(G.calls_in_present, 0);
     G.take_lock_in_begin = 0;
@@ -1008,6 +1052,7 @@ int unit_main(void)
     test_lost();
     test_begin_error();
     test_refused();
+    test_front_stable();
     test_depth_change();
     test_close();
     test_refusals();
