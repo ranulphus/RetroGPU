@@ -153,7 +153,9 @@ of the numbers and structures they use (`SDL_glos.h`):
 - **A fullscreen window** (`SDL_WINDOW_FULLSCREEN`) asks DOS-GL for a full-screen GLOS app (patch 0011,
   `DGL_GLOS_FULL`): no frame, the task bar gone while it has the focus, the desktop alive behind it and Alt+Tab
   working. At the desktop's size it fills the screen (and GLOS can show it straight from DOS-GL's buffers); a smaller
-  one stays a framed window until GLOS can show a mode of its own for it.
+  one stays a framed window until GLOS can show a mode of its own for it. `DGL_GLOS_FULL=0` in the environment (a
+  launcher's "play in a window") keeps it a framed window whatever the program asked (patch 0023); one too big for a
+  frame is still shown full screen.
 
 Elsewhere (plain DOS, an 8- or 32-bit desktop, GLOS without a Matrox card)
 the same program takes the screen as before; under GLOS it then runs as a
@@ -198,6 +200,7 @@ chains to SDL's.
 | `0021-cpuinfo-no-cpuid-on-a-486` | `CPU_haveCPUID`'s ID-bit test wrote its answer through an `"=m"` output, so GCC dropped the `has_CPUID = 0` before it: on a CPU without CPUID (a 486) it returned stack garbage and SDL ran CPUID, a SIGILL at video init (`SDL_GetSIMDAlignment` from `SDL_CreateCursor`; bench C's ST 486DX4); now `"+m"`, and on DOS the first CPUID is tried with SIGILL and SIGSEGV caught. No CPUID: no extensions | bug fix |
 | `0022-dos-glos-audio-start-with-a-full-ring` | the `glos` audio driver's stream starts once the program plays and its ring is full, held (`GLOS_PROP_STREAM_PAUSED`) from its opening: SDL3 wrote silence while PrBoom-plus kept its device paused through `I_InitGraphics`, the stream began with that silence, and PrBoom's start-up ran it dry (GLOS's `doom-underruns`, 1-2 underruns in about one run in two, 2026-12-16); the start and what was queued then are logged at close | bug fix |
 | `0007-dos-audio-give-up-a-silent-card` | with BLASTER naming the wrong IRQ the card never asks for audio, the ring stays full and the program hung closing the device; once a full ring has not drained for a second, the driver logs why (an error: is the card on IRQ n?) and gives the device up, and the program carries on silent | bug fix |
+| `0023-dos-glos-window-when-asked` | `DGL_GLOS_FULL=0` in the environment keeps a fullscreen SDL window a framed GLOS window (0011 not asked): a launcher's "play in a window" over a game that asks full screen itself (PrBoom-plus's `use_fullscreen`); a context too big for a frame is still shown full screen | backend change |
 
 `tools/sdl/build.sh` applies them to a copy of the pinned source; the
 submodule itself stays untouched. To move the pin: update the submodule,

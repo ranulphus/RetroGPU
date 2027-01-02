@@ -1,0 +1,17 @@
+--- a/src/video/dos/SDL_glosvideo.c
++++ b/src/video/dos/SDL_glosvideo.c
+@@ -518,8 +518,13 @@
+ #if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x0108
+     // A fullscreen window: full screen as a GLOS app (GLOS_WS_FULL: the desktop alive behind it, Alt+Tab
+     // working, GLOS's sound and input), not a window with a frame.
++    // DGL_GLOS_FULL=0 in the environment (a launcher's "play in a window") keeps it a framed window whatever the
++    // program asked: a context too big for a frame is still shown full screen by DOS-GL.
+     if (window->flags & SDL_WINDOW_FULLSCREEN) {
+-        dglGlosHints(DGL_GLOS_FULL);
++        const char *want = SDL_getenv("DGL_GLOS_FULL");
++        if (!want || *want != '0') {
++            dglGlosHints(DGL_GLOS_FULL);
++        }
+     }
+ #endif
+ #if defined(DGL_API_VERSION) && DGL_API_VERSION >= 0x0103
